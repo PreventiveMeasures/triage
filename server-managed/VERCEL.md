@@ -16,6 +16,7 @@ For all backend combinations and sharing rules, see [storage separation](../serv
 | Reports, bundles, avatars | Private Blob objects under `.managed/`; clients receive authorized responses, not Blob credentials or public URLs |
 | Bundle storage | Sourcemaps are stored as Brotli; Stasis archives retain their uploaded bytes; original sizes and hashes remain in Postgres |
 | Derived data | Brotli bundle metadata and gzip report sources are cached in Blob; source caches include the viewer's permissions |
+| Teams' reports | Each instance keeps those it built in memory, and with [storage encryption](./STORAGE-ENCRYPTION.md) on, stores them in Blob for the deployment's other instances, for three days. Without `VERCEL_DEPLOYMENT_ID` they are not stored: the project's settings must expose [system environment variables](https://vercel.com/docs/environment-variables/system-environment-variables), which older projects have to turn on |
 | Cleanup | Ordinary requests trigger due cleanup, coordinated across instances by a database lease; `GET /api/reap` and the daily 00:00 UTC cron also remain available |
 | Scan schedules | The hourly cron `GET /api/cron/scan-schedules`, and ordinary requests at most every 5 minutes per instance, run due [scheduled scans](../doc/bundles.md#runs) |
 

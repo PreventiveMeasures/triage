@@ -544,14 +544,17 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   state.managedComments.clear()
   state.managedIssues.clear()
   state.managedReport = null
-  // The board is drawn from `lite` reports, the whole ones asked for beside them.
+  // The board is drawn from `lite` reports, so they are asked for first; the
+  // whole ones, far larger, are asked for beside them, at a low priority.
+  const previewed = hiddenReport?.id ?? null
+  const board = deduplication ? null : fetchTeamReports(team.id, { reportId: previewed, lite: true })
   const preload = deduplication ? undefined : preloadManagedTeam(viewSignal)
-  const details = deduplication ? null : fetchTeamReports(team.id, { reportId: hiddenReport?.id ?? null })
+  const details = deduplication ? null : fetchTeamReports(team.id, { reportId: previewed, priority: 'low' })
   void renderSidebar()
   let workspace
   try {
     workspace = deduplication ? await (await loadManagedBundle()).fetchManagedLinkWorkspace(reportId, { signal: viewSignal })
-      : await fetchTeamReports(team.id, { reportId: hiddenReport?.id ?? null, lite: true })
+      : await board
   } catch (error) {
     if (!isStaleLoad(gen)) await failManagedTeamLoad(error.message || 'Could not load link report.')
     return false

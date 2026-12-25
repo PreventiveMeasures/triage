@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createHash } from 'node:crypto'
 import { GithubApiError, githubUnreachable, throwGithubResponseError } from './github-errors.ts'
 import { timed } from './request-timing.ts'
@@ -72,13 +73,17 @@ const taggedRequest = (url: string, token: string | null) => JSON.stringify([url
 export interface TaggedStore { read(key: string): Promise<TaggedRead | null>; write(key: string, read: TaggedRead): Promise<void> }
 let taggedStore: TaggedStore | null = null
 export function keepTaggedReadsIn(store: TaggedStore | null): void { taggedStore = store }
+// Another for the reads `work` makes, as of a request that reads and writes its database together.
+const taggedStores = new AsyncLocalStorage<TaggedStore>()
+export const withTaggedReadsIn = <T>(store: TaggedStore, work: () => Promise<T>): Promise<T> => taggedStores.run(store, work)
 
 function taggedRead(fetchImpl: typeof fetch, request: string): TaggedRead | undefined | Promise<TaggedRead | undefined> {
   const { reads } = taggedOf(fetchImpl)
   const key = requestKey(request)
   const read = reads.get(key)
   if (read) { reads.delete(key); reads.set(key, read); return read }
-  return taggedStore ? storedTaggedRead(fetchImpl, key, taggedStore) : undefined
+  const store = taggedStores.getStore() ?? taggedStore
+  return store ? storedTaggedRead(fetchImpl, key, store) : undefined
 }
 async function storedTaggedRead(fetchImpl: typeof fetch, key: string, store: TaggedStore) {
   const stored = await store.read(key).catch(() => null)
@@ -90,7 +95,7 @@ async function storedTaggedRead(fetchImpl: typeof fetch, key: string, store: Tag
 async function keepTaggedRead(fetchImpl: typeof fetch, request: string, etag: string, text: string): Promise<void> {
   const key = requestKey(request)
   holdTaggedRead(fetchImpl, key, { etag, text })
-  if (text.length <= MAX_STORED_READ_BYTES) await taggedStore?.write(key, { etag, text }).catch(() => {})
+  if (text.length <= MAX_STORED_READ_BYTES) await (taggedStores.getStore() ?? taggedStore)?.write(key, { etag, text }).catch(() => {})
 }
 function holdTaggedRead(fetchImpl: typeof fetch, key: string, read: TaggedRead) {
   const tagged = taggedOf(fetchImpl)

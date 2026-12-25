@@ -656,8 +656,8 @@ test('a test\'s fixture or example its reader refuses is read, but not told; one
     [[told[0], 'read'], [told[1], 'read'], [told[2], 'lockfile-unreadable'], [told[3], 'lockfile-unreadable']])
 })
 
-test('repositories are read eight at a time, as GitHub answers each slowly, each told as it is read, access to it checked again just before', async () => {
-  const repos = Object.fromEntries(Array.from({ length: 12 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }]))
+test('repositories are read twelve at a time, as GitHub answers each slowly, each told as it is read, access to it checked again just before', async () => {
+  const repos = Object.fromEntries(Array.from({ length: 16 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }]))
   const source = sourceOf(repos, () => Promise.resolve(noneFound))
   let most = 0, open = 0
   const opening = source.open, rechecked = [], told = []
@@ -675,9 +675,9 @@ test('repositories are read eight at a time, as GitHub answers each slowly, each
     if (line.type !== 'repo') continue
     assert.ok(rechecked.includes(line.id), 'access to it checked again first')
     told.push(line.id)
-    if (told.length === 11) opened()
+    if (told.length === 15) opened()
   }
-  assert.equal(most, 8, 'eight at a time, not one after another')
+  assert.equal(most, 12, 'twelve at a time, not one after another')
   assert.deepEqual([told.at(-1), told.toSorted((x, y) => x - y)], [1, Object.keys(repos).map(Number)], 'each once, the slow one last')
 })
 
@@ -889,6 +889,71 @@ test('stale packages are assessed again once those with none kept are, those onl
   assert.equal(order[0], 'is-number@7.0.0', 'none kept, though only devDependencies need it')
   assert.deepEqual(order.slice(1, -1).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'], 'stale, and needed')
   assert.deepEqual(order.slice(-1), ['ms@2.1.2'], 'stale, and only devDependencies need it')
+})
+
+// Two hours past a scan of `repos`, one whose stale packages are had `asKept`:
+// what is told of them, those assessed since, and the source scanned.
+async function staleScan(t, repos, asKept, source = {}) {
+  const assessed = [], risks = lineStore()
+  await Array.fromAsync(scan(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), { risks })))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  const later = Object.assign(sourceOf(repos, ({ name, version }) => { assessed.push(`${name}@${version}`); return Promise.resolve(noneFound) }), { risks, asKept, ...source })
+  return { lines: await Array.fromAsync(scan(later, undefined, riskCaches())), assessed, risks, later }
+}
+
+test('stale packages npm says are unchanged are had again as kept, many at once, and kept fresh; only the rest are assessed', async t => {
+  const asked = [], waiting = []
+  const found = { ...noneFound, published: '2020-01-01T00:00:00.000Z' }
+  const asKept = async ({ name, version }, teamScoped) => {
+    asked.push([`${name}@${version}`, teamScoped])
+    // All asked before any is answered.
+    if (asked.length < 6) await new Promise(resolve => { waiting.push(resolve) })
+    else for (const resolve of waiting) resolve()
+    return name === 'mocha' ? null : found
+  }
+  const { lines, assessed, risks, later } = await staleScan(t, devRepos, asKept)
+  assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.2', 'ms@2.1.3', 'wrap@1.0.0'].map(id => [id, false]), 'each once')
+  assert.deepEqual(later.versions, ['mocha@10.0.0'], 'no other\'s document read')
+  assert.deepEqual(assessed, ['mocha@10.0.0'], 'the one changed alone')
+  const told = lines.filter(line => line.type === 'risk')
+  assert.deepEqual([told.filter(line => line.stale).length, told.filter(line => !line.stale).length], [6, 6], 'each stale, then again')
+  assert.deepEqual(told.filter(line => !line.stale && line.published === found.published).length, 5, 'as told now')
+  assert.ok([...risks.rows.values()].every(({ at }) => at === Date.now()), 'kept as had now')
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+test('stale packages are asked of npm as unchanged once their downloads are ready; those whose aren\'t, or can\'t be, are assessed', async t => {
+  const asked = [], ready = []
+  const downloads = { one: name => { ready.push(name); return Promise.resolve() },
+    atOnce(names, tell) { for (const name of names) if (name !== 'ms') tell(name); return names.includes('ms') ? Promise.reject(new NpmPackageError(502, 'upstream-unavailable')) : Promise.resolve() } }
+  const { assessed } = await staleScan(t, devRepos, ({ name, version }) => { asked.push(`${name}@${version}`); return Promise.resolve(noneFound) }, { downloads })
+  assert.deepEqual(assessed.toSorted(), ['ms@2.1.2', 'ms@2.1.3'])
+  assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'wrap@1.0.0'])
+})
+
+test('npm failing to say whether stale packages are unchanged is asked no more, each assessed instead', async t => {
+  const names = Array.from({ length: 200 }, (_, i) => `pkg-${i}`)
+  const lockfile = `${JSON.stringify({ name: 'many', version: '1.0.0', lockfileVersion: 3, requires: true,
+    packages: { '': { name: 'many', version: '1.0.0', dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) },
+      ...Object.fromEntries(names.map(name => [`node_modules/${name}`, { version: '1.0.0', resolved: tgz(name, '1.0.0'), integrity: sri(name) }])) } }, null, 2)}\n`
+  const many = { 1: { fullName: 'org/many', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': lockfile } } }
+  let asked = 0
+  const { lines, assessed } = await staleScan(t, many, async () => { asked++; await delay(1); throw new NpmPackageError(502, 'upstream-unavailable') })
+  assert.equal(assessed.length, 200, 'none told of the failure')
+  assert.ok(asked < 100, `${asked} asked: those under way as it failed, at most`)
+  assert.equal(lines.filter(line => line.type === 'risk' && !line.stale && !line.error).length, 200)
+})
+
+test('a scan is told done, or to go on, once what its stores were given is written', async () => {
+  const order = []
+  const source = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound)), { written: async () => { await delay(5); order.push('written') } })
+  for await (const line of scan(source)) if (line.type === 'done') order.push('done')
+  assert.deepEqual(order, ['written', 'done'])
+  const parted = Object.assign(sourceOf(onePnpmRepo, (_, __, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }) })),
+    { progress: { read: () => Promise.resolve(null), write: () => { order.push('progress'); return Promise.resolve() } }, written: async () => { await delay(5); order.push('written') } })
+  order.length = 0
+  for await (const line of repositoryRiskLines(parted, new AbortController().signal, riskCaches(), { partMs: 50 })) if (line.type === 'continue') order.push('continue')
+  assert.deepEqual(order, ['progress', 'written', 'continue'])
 })
 
 // devNpmLockfile's repository, with a stasis.config.json whose build installs

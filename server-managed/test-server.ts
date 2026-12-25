@@ -833,23 +833,32 @@ function pulseStats(now: number, span: number) {
 }
 
 // Agents tab: Claude Code sessions, Codex tasks, Neo's, Copilot's and Dependabot's
-// pull requests, and work no agent touched; ten pull requests and twenty commits
-// a page, as the server answers.
-const AGENT_FIXTURE_PAGE = { pulls: 10, commits: 20 }
+// pull requests, and work no agent touched, a part an answer as the server's:
+// thirty pull requests a page, the first two pages the last year's. Repository
+// 102's were kept three days ago, each part's first two answers so.
+const AGENT_FIXTURE_PAGE = 30
+const agentReads = new Map<string, number>()
 
 function agentsFixture(url: URL, res: ServerResponse): void {
-  const { pulls, commits, issues, branches } = agentsData(Date.now())
-  const first = !url.searchParams.has('pulls') && !url.searchParams.has('commits')
-  const read = (list: object[], name: 'pulls' | 'commits') => {
-    if (!first && !url.searchParams.has(name)) return { items: [], after: null }
-    const from = cursorAt(url, name)
-    const end = from + AGENT_FIXTURE_PAGE[name]
-    return { items: list.slice(from, end), after: end < list.length ? `page_${end}` : null }
-  }
-  const [readPulls, readCommits] = [read(pulls, 'pulls'), read(commits, 'commits')]
-  const agents = APP_AGENTS.map(({ id, name, avatar }) => ({ id, name, avatar }))
-  sendJson(res, 200, { pulls: readPulls.items, commits: readCommits.items, ...first ? { issues, branches, agents } : {},
-    more: readPulls.after !== null || readCommits.after !== null, after: { pulls: readPulls.after, commits: readCommits.after } })
+  const now = Date.now()
+  const { pulls, commits, issues, branches } = agentsData(now)
+  const part = url.searchParams.get('part')
+  const reads = (agentReads.get(`${part}`) ?? 0) + 1
+  const old = url.searchParams.get('repoId') === '102' && reads <= 2 && !url.searchParams.has('pulls')
+  if (old) agentReads.set(`${part}`, reads)
+  const answer = (body: object) => sendJson(res, 200, { ...body, agents: APP_AGENTS.map(({ id, name, avatar }) => ({ id, name, avatar })), ...old ? { stale: now - 3 * 86_400_000 } : {} })
+  if (part === 'commits') answer({ commits, reading: null, more: false, after: null })
+  else if (part === 'branches') answer({ branches })
+  else if (part === 'issues') answer({ issues })
+  else if (part === 'pulls') {
+    const listed = pulls.toSorted((a, b) => b.updatedAt - a.updatedAt)
+    const from = listed.findIndex(item => `.${item.number}` === url.searchParams.get('pulls')?.replace(/^\d+/u, '')) + 1
+    const end = Math.min(from + AGENT_FIXTURE_PAGE, listed.length)
+    const last = listed[end - 1]!
+    const more = end < listed.length
+    answer({ pulls: listed.slice(from, end), reading: from === 0 && more, highest: 900, more, after: more ? `${last.updatedAt}.${last.number}` : null,
+      ...from > AGENT_FIXTURE_PAGE ? { past: end - from } : { read: end } })
+  } else sendJson(res, 400, { error: 'bad-request' })
 }
 
 type FixturePull = { number: number; title: string; state: string; draft: boolean; author: string; createdAt: number; updatedAt: number; head: string
@@ -901,6 +910,8 @@ function agentsData(now: number) {
   // A commit Claude authored straight to main, naming no session.
   commits.push({ oid: createHash('sha1').update('direct').digest('hex'), title: 'Fix a flaky upload test', at: hours(26), author: null, additions: 3, deletions: 1,
     signals: { ...none, claude: true } })
+  // Codex's of the year before, a pull request a task.
+  for (let index = 0; index < 120; index++) pull(700 - index * 3, `${codex[index % codex.length]} (${index + 2})`, `codex/earlier-${index + 2}`, 200 + index * 30, none)
   // Work no agent touched.
   pull(850, 'Bump dependencies', 'deps/bump', 40, none)
   pull(851, 'Docs: the managed mode', 'docs/managed', 44, none)
@@ -1752,7 +1763,7 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
     sendJson(res, 200, { reports: Object.fromEntries(byReport), entries: Object.fromEntries([...triage].filter(([id]) => ids.has(id))), comments: comments.filter(comment => ids.has(comment.findingId)).map(namedComment) })
     return
   }
-  // Trees apart, as the managed server sends them (team-reports.ts withoutTree).
+  // Trees apart, as the managed server sends them (team-reports.ts takeTree).
   const read = await Promise.all(selected.map(async entry => {
     const { report, data: { tree, ...data } } = await readTeamReport(entry.id)
     return { report, tree, data: tree ? { ...data, treeFiles: Object.keys(tree).length } : data }

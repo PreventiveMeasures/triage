@@ -13,7 +13,7 @@ import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtab
 import { githubUser, githubUserName } from './github-users.js'
 import { reviewLine } from './pull-reviews.js'
 import { groupAt, groupOf, knowItems, knownItem, knownItems, readAtOf } from './repository-items.js'
-import { filtered, modeButtons, moreButton, number, pagedRead, readingBody, sessionKept, shownElements, withNew } from './activity-reads.js'
+import { filtered, modeButtons, moreButton, number, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
 
 export { issueState }
 
@@ -36,7 +36,17 @@ function checked(answer) {
   if (!Array.isArray(answer?.items)) throw new TypeError('The server answered with no list.')
   const items = answer.items.filter(item => Number.isSafeInteger(item?.number) && typeof item.title === 'string' && Array.isArray(item.labels))
   return { items, counts: { open: answer.counts?.open ?? 0, closed: answer.counts?.closed ?? 0 }, more: answer.more === true, after: answer.more === true ? answer.after : null,
-    readAt: readAtOf(answer) }
+    readAt: readAtOf(answer), stale: staleOf(answer) }
+}
+
+// A list's first page read again: those past it, read before, stay beneath it,
+// with where they go on from; those it no longer holds, in the span it does, go.
+function renewed(held, answer) {
+  const oldest = answer.items.at(-1)?.updatedAt ?? 0
+  const past = held.paged && answer.more ? held.items.filter(item => (item.updatedAt ?? 0) <= oldest) : []
+  Object.assign(held, { items: withNew(answer.items, past, item => item.number), readAt: answer.readAt, moreError: null },
+    held.paged && answer.more ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
+  return held
 }
 
 // A list as now known: each item as read latest, those read since that are
@@ -173,7 +183,7 @@ class RepositoryIssues extends Shown {
       return answer
     })
     return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: () => ask(null), next: ask, message: 'The list could not be read.', repaint,
-      ready: entry => rebase(repoId, kind, { ...entry, countsAt: entry.readAt }),
+      ready: entry => rebase(repoId, kind, { ...entry, countsAt: entry.readAt }), renew: (held, answer) => rebase(repoId, kind, renewed(held, answer)),
       merge: (entry, answer) => {
         entry.items = withNew(entry.items, answer.items, item => item.number)
         if (answer.readAt >= entry.countsAt) {
@@ -206,7 +216,7 @@ class RepositoryIssues extends Shown {
         ${activityPicker(this.kind)}${modeButtons(this.kind === 'pulls' ? 'Pull requests' : 'Issues', [['open', html`Open${counted('open')}`], ['closed', html`Closed${counted('closed')}`]], listState,
           picked => () => this.pick(picked), { spaced: true })}<input class="issues-filter" type="search" placeholder="Filter" aria-label=${`Filter the ${noun} read`} .value=${this._filter}
           @input=${event => { this._filter = event.target.value }}>
-        ${now && this._filter.trim() ? html`<span class="history-summary">${shown.length} of ${now.items.length} read</span>` : nothing}
+        ${now && this._filter.trim() ? html`<span class="history-summary">${shown.length} of ${now.items.length} read</span>` : nothing}${ready ? staleNote(entry) : nothing}
       </div>
       ${now ? this.renderTiles(entry, now.items, shown, more, `${listState} ${noun}`)
         : readingBody(entry, `Reading the ${noun}…`, () => { sessionLists().delete(key); repaint() })}`

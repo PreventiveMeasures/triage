@@ -69,13 +69,24 @@ async function fixture(t) {
     await until(() => res.frames.length > 0)
     return { res, done }
   }
-  async function userFeed(teamId = 'team', options = {}) {
+  // Once its first poll has told all it tells: a focused team's triage follows
+  // the catalog, behind the read of its reports (`first`: the catalog alone).
+  async function userFeed(teamId = 'team', { first = teamId ? 'triage' : 'teams', ...options } = {}) {
     const { user } = await db.sessionWithUser(session.id, Date.now())
     const res = new Response()
     const done = serveUserTeamFeed(res, deps, session.id, user, teamId, { pollMs: 10, lifetimeMs: 10000, ...options })
     feeds.push({ res, done })
-    await until(() => res.frames.length > 0)
+    await until(() => res.ended || res.frames.some(frame => frame.startsWith(`event: ${first}\n`)))
     return { res, done }
+  }
+  // A focused team's first poll tells its catalog, then loads its reports over
+  // several turns of the event loop, and tells its triage last. A test that
+  // next writes or replaces a database method waits for that here, so that it
+  // is a later poll it changes.
+  async function focusedFeed() {
+    const opened = await userFeed()
+    await until(() => triageEvents(opened.res) > 0)
+    return opened
   }
   async function shareFeed(options = {}) {
     await db.setUserRole(session.userId, 'manage')
@@ -92,7 +103,7 @@ async function fixture(t) {
     await until(() => res.frames.length > 0)
     return { res, done }
   }
-  return { db, writer, session, deps, request, feed, userFeed, shareFeed }
+  return { db, writer, session, deps, request, feed, userFeed, focusedFeed, shareFeed }
 }
 
 test('GET feed checks session, role, team and method before subscribing', async t => {
@@ -305,7 +316,7 @@ test('one feed covers own memberships and all member teams, but only focused tri
   await writer.createTeam('foreign', 'Foreign', 1)
   await writer.selectRepo({ repoId: 2, fullName: 'own/other', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: session.userId }, 1)
   await writer.setTeamRepo('other', 2, '')
-  const { res } = await h.userFeed()
+  const { res } = await h.focusedFeed()
   assert.equal(teamEvents(res), 1)
   assert.equal(triageEvents(res), 1)
   await writer.renameTeam('foreign', 'Unrelated rename', 2)
@@ -391,7 +402,7 @@ for (const change of ['hiding', 'losing membership in']) {
 }
 
 test('revocation during an annotation read discards the poll, then reports membership loss only', async t => {
-  const h = await fixture(t), { res } = await h.userFeed()
+  const h = await fixture(t), { res } = await h.focusedFeed()
   const original = h.db.getAnnotationRevision
   h.db.getAnnotationRevision = async ids => {
     const revision = await original(ids)
@@ -423,7 +434,7 @@ test('public shares cannot subscribe to the user catalog even with an issuer coo
 })
 
 test('focused visibility is recomputed after grant and report publication changes', async t => {
-  const h = await fixture(t), { res } = await h.userFeed()
+  const h = await fixture(t), { res } = await h.focusedFeed()
   await h.writer.setTeamMember('team', h.session.userId, { security: true, dependencies: true })
   await until(() => teamEvents(res) === 2 && triageEvents(res) === 2)
   await h.writer.setTriage('hidden', { color: 'red' }, null, null, 1)
@@ -441,7 +452,7 @@ test('catalog invalidation arrives before a focused report finishes loading', as
   const bytes = await h.deps.reportStore.get('report')
   h.deps.reportStore.get = () => gate.promise
   try {
-    const { res } = await h.userFeed()
+    const { res } = await h.userFeed('team', { first: 'teams' })
     assert.deepEqual(eventNames(res), ['event: teams'])
     gate.resolve(bytes)
     await until(() => triageEvents(res) === 1)
@@ -513,7 +524,7 @@ test('unchanged user feeds validate sessions with compact revisions without relo
 
 test('unrelated annotations do not reload catalog or workspace snapshots', async t => {
   const h = await fixture(t)
-  const { res } = await h.userFeed()
+  const { res } = await h.focusedFeed()
   const catalog = t.mock.method(h.db, 'getUserTeamFeedSnapshot')
   const workspace = t.mock.method(h.db, 'getTeamReportAccessSnapshot')
   const revisions = t.mock.method(h.db, 'getAnnotationRevision')

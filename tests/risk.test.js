@@ -929,6 +929,27 @@ test('past the hour, a package\'s document asked only whether it changed, by npm
   assert.deepEqual(tagged, [null, '"one"', '"one"', null])
 })
 
+test('of what is kept alone (`keptOnly`), an assessment asks nothing upstream: told as kept, or `not-kept` whichever of its records is gone or stale', async t => {
+  const files = { 'package.json': '{}', 'index.js': 'eval(x)\n' }
+  const versions = [version('kept-alone', '1.0.0', files, { dependencies: {} }, ago(400)), version('kept-alone', '1.1.0', files, { dependencies: { 'kept-dep': '^1.0.0' } }, ago(100))]
+  const packages = [{ name: 'kept-alone', versions }, { name: 'kept-dep', versions: [version('kept-dep', '1.0.0', { 'package.json': '{}' }, { dependencies: {} }, ago(200))] }]
+  const asked = npm(t, packages), cache = store()
+  const assess = options => assessNpm('kept-alone', '1.1.0', { oldVersion: true, now: NOW, cache, ...options })
+  const told = await assess()
+  assert.ok(ids(told).includes('held-runs-code'))
+  asked.length = 0
+  assert.deepEqual(await assess({ keptOnly: true }), told)
+  for (const type of ['risk/npm/advisories', 'risk/npm/assessments', 'risk/npm/downloads', 'risk/npm/old-versions', 'risk/npm/packages', 'risk/npm/public', 'risk/npm/versions']) {
+    assert.ok(cache.written.has(type), type)
+    const without = { ...cache, read: (of, key) => of === type ? Promise.resolve(null) : cache.read(of, key) }
+    await assert.rejects(assess({ keptOnly: true, cache: without }), { code: 'not-kept' }, type)
+  }
+  // Past the hour, by the caller's own document: the advisories to be asked again.
+  await assert.rejects(assess({ keptOnly: true, now: NOW + 2 * HOUR, dependencies: false, packument: () => documentOf(packages[0]) }), { code: 'not-kept' })
+  await assert.rejects(assess({ keptOnly: true, cache: undefined, packument: name => documentOf(packages.find(pkg => pkg.name === name)) }), { code: 'not-kept' }, 'nor anything with no cache')
+  assert.deepEqual(asked, [], 'npm, OSV nor GitHub asked')
+})
+
 test('an account\'s standing on a package: known, one of its maintainers, on it three months or first to publish it, or new to it', () => {
   const row = (publisher, days) => ({ publisher, published: days === null ? null : ago(days) })
   const releases = [row('creator', 400), row('alice', 200), row('bob', 60), row(null, 30), row('carol', 10), row('carol', null), { publisher: null, published: ago(5), removed: true }]

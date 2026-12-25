@@ -5,7 +5,7 @@ import { namedAccounts } from '../common/managed/github-logins.ts'
 import { COAUTHORS_READ } from '../server-managed/commit-coauthors.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { historyPageStore, issueListStore, pullListStore, pulseWalkStore, repositoryReadStore } from '../server-managed/npm-kept.ts'
+import { historyPageStore, issueListStore, pullListStore, pulseWalkStore, repositoryReadStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
 import { AGENTS_READ_VERSION } from '../server-managed/repository-agents.ts'
 import { historyFrom } from '../server-managed/repository-history.ts'
 import { keptWalk } from '../server-managed/pulse-walk.ts'
@@ -13,10 +13,10 @@ import { PULSE_YEAR_VERSION, StatsPending, YEAR_COMMITS, commitStats, periodStat
   from '../server-managed/repository-pulse.ts'
 import { createSession } from '../server-managed/session.ts'
 import { agentCommits, agentMerges, directCommits, sameMerges } from '../server-managed/agent-merges.ts'
-import { ISSUES_LIST_READ_VERSION, PULLS_READ_VERSION, readPulls } from '../server-managed/repository-pulls.ts'
+import { ISSUES_LIST_READ_VERSION, PULLS_READ_VERSION, pullsReadTo, readPulls } from '../server-managed/repository-pulls.ts'
 import { releaseChanges, releaseCommits } from '../server-managed/release-commits.ts'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
+const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 86_400_000 }
 const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
@@ -357,6 +357,27 @@ test('the agents\' pull requests merged in the year: by their branches, the most
   assert.equal('reach' in year, false, 'every one since the year\'s start read, from the newest on again')
 })
 
+test('a read of the pull requests short of the year goes on, once further back is needed, from where it stopped, the newest alone read again', async t => {
+  const now = Math.floor(Date.now() / 1000) * 1000
+  const since = pulseSince(52, now)
+  const pull = (number, at) => ({ number, title: `Pull ${number}`, state: 'MERGED', isDraft: false, createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(), mergedAt: new Date(at).toISOString(),
+    author: null, mergeCommit: null, headRefName: `fix/${number}` })
+  // One an hour, the newest first.
+  const pulls = Array.from({ length: 900 }, (_, at) => pull(900 - at, now - at * HOUR))
+  const asked = github(t, { graphql: mergedPulls(pulls) })
+  const pagesAsked = () => asked.splice(0).filter(item => item.query.includes(PULLS_LISTED)).map(item => Number(item.variables.after ?? 0))
+  const recent = await readPulls('org/repo', 'token', since, null, globalThis.fetch, now - 250 * HOUR)
+  assert.deepEqual(pagesAsked(), [0, 100, 200])
+  assert.deepEqual([recent.rows.length, pullsReadTo(recent) > since], [300, true])
+  // Two more since: what was read has moved down by them, its cursor with them.
+  pulls.unshift(pull(902, now + 2000), pull(901, now + 1000))
+  const further = await readPulls('org/repo', 'token', since, recent, globalThis.fetch, now - 450 * HOUR)
+  assert.deepEqual(pagesAsked().filter(from => from > 0 && from < 300), [], 'none between read again')
+  assert.deepEqual(further.rows.map(row => row.number).slice(0, 3), [902, 901, 900])
+  assert.equal(new Set(further.rows.map(row => row.number)).size, further.rows.length)
+  assert.ok(further.rows.length >= 452 && pullsReadTo(further) <= now - 450 * HOUR)
+})
+
 test('every pull request the repository has, read once its last is, and as the newest are read again; no longer once one is forgotten, updated before a year begun since', async t => {
   const since = Date.UTC(2025, 9, 19)
   const pull = (merge, day) => ({ updatedAt: new Date(since + day * DAY).toISOString(), mergedAt: new Date(since + day * DAY).toISOString(), headRefName: 'fix/x',
@@ -582,7 +603,7 @@ test('a commit tagged a release after its year was counted, the head where it wa
   github(t, { commits, graphql: body => body.query.includes('refs/tags/') ? { data: { repository: { refs: { pageInfo: { hasNextPage: false }, nodes: tags } } } } : { data: {} },
     files: { [commits[3].oid]: ['package.json', 'CHANGELOG.md'], [commits[4].oid]: ['package.json', 'src/index.js'] } })
   const releases = async () => (await request({ repoId: '1' })).body.stats.weeks.flatMap(week => week.releaseDays).reduce((sum, count) => sum + count, 0)
-  const store = repositoryReadStore(request.db)
+  const store = repositoryViewStore(request.db)
   const key = `1\0pulse-merges\0${PULSE_YEAR_VERSION}`
   const age = async () => {
     const { value } = await store.read(key)
@@ -684,7 +705,7 @@ test('a period\'s pull requests and issues told of those the tabs keep, read for
   await issueListStore(request.db).write(`1\0${ISSUES_LIST_READ_VERSION}`, { rows: [{ number: 8, title: 'Issue 8', state: 'closed', author: 'grace', authorId: 9,
     createdAt: yesterday - DAY, updatedAt: yesterday, closedAt: yesterday, reason: 'completed' }], since, through: yesterday, next: null }, Date.now())
   // The branches as Commits read them a moment ago, the default branch's head among them.
-  await repositoryReadStore(request.db).write('1\0heads', { heads: [{ name: 'main', sha: commits[0].oid, at: now }], defaultBranch: 'main', tags: [], cut: false },
+  await repositoryViewStore(request.db).write('1\0heads', { heads: [{ name: 'main', sha: commits[0].oid, at: now }], defaultBranch: 'main', tags: [], cut: false },
     Date.now())
   const month = await request({ repoId: '1' })
   assert.deepEqual([month.body.merged.count, month.body.merged.items.map(item => item.number), month.body.closed.count, month.body.closed.items[0].reason],
@@ -710,7 +731,7 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
   const pulls = [pull(0, [])]
   const asked = github(t, { commits, graphql: mergedPulls(pulls) })
   const agents = async () => (await request({ repoId: '1' })).body.stats.weeks.flatMap(week => week.agentDays).reduce((sum, count) => sum + count, 0)
-  const store = repositoryReadStore(request.db)
+  const store = repositoryViewStore(request.db)
   const mergesKey = `1\0pulse-merges\0${PULSE_YEAR_VERSION}`
   const lists = pullListStore(request.db)
   const listKey = `1\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`
@@ -918,7 +939,8 @@ test('the pulse counts the year from the default branch\'s commits as Commits ke
   assert.equal(asked.length, reads, 'kept by its head')
   const month = await request({ repoId: '1' })
   assert.equal(month.body.stats.weeks.length, 52, 'the year kept by its head, for every period')
-  assert.equal(asked.length, reads, 'the month\'s pull requests and issues told of those kept, those read for the year, none searched for')
+  assert.deepEqual(asked.slice(reads).map(item => /search\(|\bissues\(/u.exec(item.query)?.[0]), ['issues('],
+    'the month\'s pull requests told of those kept, read for the year, its issues read as they are kept, none searched for')
   // When each period's commits are made, its own, the others' not sent.
   const made = body => body.stats.punch.flat().reduce((sum, count) => sum + count, 0)
   const last = (body, weeks) => body.stats.weeks.slice(-weeks).reduce((sum, week) => sum + week.commits, 0)
@@ -942,7 +964,7 @@ test('a head moved on, its year read anew, what was walked before gone on from a
     assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 650)
     // 650 on: its pages from the new head fall fifty commits from those kept.
     commits.unshift(...all.slice(0, 650))
-    await repositoryReadStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
+    await repositoryViewStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
     const before = graphQueries(asked)
     const moved = await request({ repoId: '1', weeks: '52' })
     if (serverless) {
@@ -969,6 +991,59 @@ test('a month counted once its weeks and as many before are read, the rest of th
   assert.deepEqual([year.body.reading, 'from' in year.body.stats, graphQueries(asked), windowPages(asked)], [null, false, 3, 3],
     'two pages read on from the page kept, the rest at once')
   assert.equal(total((await request({ repoId: '1' })).body), total(year.body), 'the year whole kept for every period')
+})
+
+test('a year counted before a push stays one, a week asked of the new head first: no commits of it read again, the push\'s alone', async t => {
+  const request = await fixture(t)
+  const all = chain(703, Date.now(), 11 * HOUR)
+  const commits = all.slice(3)
+  const asked = github(t, { commits })
+  const total = body => body.stats.weeks.reduce((sum, week) => sum + week.commits, 0)
+  await request({ repoId: '1', weeks: '52' })
+  await request.settled()
+  assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 700)
+  commits.unshift(...all.slice(0, 3))
+  await repositoryViewStore(request.db).write('1\0pulse-head', { sha: all[0].oid }, Date.now())
+  asked.length = 0
+  await request({ repoId: '1', weeks: '1' })
+  await request.settled()
+  const week = await request({ repoId: '1', weeks: '1' })
+  assert.deepEqual([week.body.reading, total(week.body), 'from' in week.body.stats], [null, 703, false], 'the year, not the weeks it needs alone')
+  assert.deepEqual([graphQueries(asked), windowPages(asked)], [1, 0])
+  asked.length = 0
+  const year = await request({ repoId: '1', weeks: '52' })
+  assert.deepEqual([year.body.reading, total(year.body), graphQueries(asked), windowPages(asked)], [null, 703, 0, 0])
+})
+
+test('a pulse opened days after is told at once as it was kept, as of when that was read, GitHub not waited for, and is as it is now once read again behind it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const request = await fixture(t)
+  const read = Date.now()
+  const all = chain(120, read + 6 * DAY, 12 * HOUR)
+  const commits = all.filter(commit => Date.parse(commit.committedDate) <= read)
+  github(t, { commits, graphql: () => ({ data: { merged: { issueCount: 3, nodes: [] } } }) })
+  const total = body => body.stats.weeks.reduce((sum, week) => sum + week.commits, 0)
+  await request({ repoId: '1', weeks: '52' })
+  await request.settled()
+  const before = await request({ repoId: '1', weeks: '52' })
+  assert.deepEqual([total(before.body), before.body.stale], [commits.length, undefined])
+  t.mock.timers.setTime(read + 6 * DAY)
+  commits.splice(0, Number.POSITIVE_INFINITY, ...all)
+  // GitHub's answers held till the pulse is told.
+  const answer = globalThis.fetch
+  const held = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', (input, options = {}) => String(input.url ?? input).includes('graphql') && !options.body.includes('pushedAt') ? held.promise.then(() => answer(input, options))
+    : answer(input, options))
+  const late = await request({ repoId: '1', weeks: '52' })
+  assert.deepEqual([late.status, total(late.body), late.body.reading, late.body.pending, late.body.merged.count], [200, all.length - 12, null, false, 3])
+  assert.equal(late.body.stale, read)
+  held.resolve()
+  let now = null
+  for (let asks = 0; asks < 4 && (now === null || now.stale !== undefined || now.reading !== null); asks++) {
+    await request.settled()
+    now = (await request({ repoId: '1', weeks: '52' })).body
+  }
+  assert.deepEqual([total(now), now.stale, now.reading], [120, undefined, null])
 })
 
 test('a pulse answers its period\'s pull requests and issues without waiting on its year past a moment, how many of its commits are read so far told; asked again meanwhile, that read answering, none begun anew', async t => {
@@ -1036,7 +1111,7 @@ test('a head moved on past YEAR_COMMITS, GitHub still computing its statistics, 
   assert.equal(total((await request({ repoId: '1', weeks: '52' })).body), 700)
   const head = 'f'.repeat(40)
   const store = repositoryReadStore(request.db)
-  await store.write('1\0pulse-head', { sha: head }, Date.now())
+  await repositoryViewStore(request.db).write('1\0pulse-head', { sha: head }, Date.now())
   await store.write(`1\0pulse-year\0${PULSE_YEAR_VERSION}\0${head}\0${pulseSince(52, Date.now())}`, { tooMany: true }, Date.now())
   const moved = await request({ repoId: '1', weeks: '52' })
   assert.deepEqual([moved.body.pending, moved.body.reading, total(moved.body)], [true, null, 700])
@@ -1050,7 +1125,7 @@ test('a head moved on past YEAR_COMMITS, GitHub still computing its statistics, 
   // Its year too many kept apart, a week counted beside it leaves it so.
   const next = 'e'.repeat(40)
   const marked = `1\0pulse-year\0${PULSE_YEAR_VERSION}\0${next}\0${pulseSince(52, Date.now())}\0too-many`
-  await store.write('1\0pulse-head', { sha: next }, Date.now())
+  await repositoryViewStore(request.db).write('1\0pulse-head', { sha: next }, Date.now())
   await store.write(marked, { within: pulseSince(52, Date.now()) }, Date.now())
   assert.equal((await request({ repoId: '1', weeks: '1' })).body.pending, false)
   assert.deepEqual((await store.read(marked)).value, { within: pulseSince(52, Date.now()) }, 'the year\'s too many kept')

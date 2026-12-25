@@ -310,6 +310,14 @@ test('packages\' versions are given by the repository each one\'s kept document 
     [['moved', ['1.0.0'], 'org/old'], ['moved', ['2.0.0', '2.1.0'], 'org/new'], ['plain', ['1.0.0'], 'org/plain']])
   assert.equal(told.unknown, false)
   assert.equal((await versionsRepositories(store, [{ name: 'plain', versions: ['1.0.0', '9.9.9'] }])).unknown, true, 'one not kept')
+  // Those of no document kept, as told otherwise.
+  const unread = []
+  const known = keys => { unread.push(keys); return Promise.resolve(new Map([['later@1.0.0', 'org/later'], ['later@2.0.0', null]])) }
+  const later = [{ name: 'plain', versions: ['1.0.0'] }, { name: 'later', versions: ['1.0.0', '2.0.0'] }]
+  assert.deepEqual(await versionsRepositories(store, later, known), { packages: [{ name: 'plain', versions: ['1.0.0'], github: 'org/plain' }, { name: 'later', versions: ['1.0.0'], github: 'org/later' }], unknown: false })
+  assert.equal((await versionsRepositories(store, later, known)).unknown, false)
+  assert.deepEqual(unread, [['later@1.0.0', 'later@2.0.0']], 'asked once, of those alone')
+  assert.equal((await versionsRepositories(store, [{ name: 'later', versions: ['3.0.0'] }], known)).unknown, true)
 })
 
 test('a lazy client asks for its token once, as first needed, and asks GitHub with it for whatever it is asked', async t => {

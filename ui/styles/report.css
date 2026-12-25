@@ -3277,6 +3277,10 @@ repository-history {
   & > button[aria-pressed=true] .n { color: var(--text); }
 }
 .history-summary { margin-left: auto; font-variant-numeric: tabular-nums; }
+.activity-updating {
+  margin-left: auto; font-size: .75rem; text-align: right;
+  & + .history-summary { margin-left: 0; }
+}
 .read-gauge {
   position: relative; display: inline-grid; flex: none; place-items: center; width: 1.6rem; height: 1.6rem;
   & svg { fill: none; stroke-width: 2; }
@@ -3602,6 +3606,9 @@ repository-agents { --claude: #d97757; }
   display: inline-flex; flex-wrap: wrap; gap: .3rem 1.75rem; margin-left: auto;
   & + .history-summary { margin-left: 1rem; }
 }
+.read-gauge + .activity-updating { margin-left: 0; }
+.agents-end { min-height: 1.5rem; }
+.agents-reading { text-align: center; }
 .agent-stats {
   display: inline-flex; align-items: center; gap: .55rem; font-variant-numeric: tabular-nums;
   & .agent-mark :is(svg, img) { width: 16px; height: 16px; }
@@ -3673,7 +3680,6 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
   &.is-reading { opacity: .5; }
 }
 .pulse-panel.is-reading { opacity: .5; transition: opacity .15s; }
-.pulse-updating { margin-left: auto; font-size: .75rem; text-align: right; }
 .pulse-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
 @container pulse (width >= 32rem) { .pulse-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @container pulse (width >= 72rem) { .pulse-tiles { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); } }

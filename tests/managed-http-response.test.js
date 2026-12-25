@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import { createServer, get } from 'node:http'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { createBrotliDecompress } from 'node:zlib'
-import { sendLines } from '../server-managed/http-response.ts'
+import { brotliDecompressSync, createBrotliDecompress } from 'node:zlib'
+import { sendLines, sendPackedJson } from '../server-managed/http-response.ts'
 
 // What a reader has of `lines` as each comes, and whether the response ended whole.
 async function readOf(t, lines, allowed = () => Promise.resolve(true), onLine = () => {}) {
@@ -60,4 +60,27 @@ test('one no longer allowed is told no more, what told the lines stopped', async
   })(), () => Promise.resolve(++times < 3))
   assert.deepEqual([read, whole], [[{ n: 1 }, { n: 2 }], false])
   await stopped
+})
+
+// What `accept` is answered `body` with.
+async function sent(accept, body) {
+  const res = { req: { headers: accept === null ? {} : { 'accept-encoding': accept } }, writeHead(status, headers) { Object.assign(this, { status, headers }) }, end(bytes) { this.bytes = Buffer.from(bytes) } }
+  await sendPackedJson(res, 200, body)
+  return res
+}
+
+test('a large answer is sent Brotli-encoded where the client takes it, else, or a small one, as it is, never stored', async () => {
+  const large = { rows: Array.from({ length: 2000 }, (_, at) => ({ at, name: 'ada' })) }
+  const packed = await sent('gzip, deflate, br, zstd', large)
+  assert.equal(packed.headers['content-encoding'], 'br')
+  assert.deepEqual(JSON.parse(brotliDecompressSync(packed.bytes)), large)
+  assert.ok(packed.bytes.length * 4 < JSON.stringify(large).length)
+  for (const accept of [null, 'gzip', 'gzip, br;q=0']) {
+    const plain = await sent(accept, large)
+    assert.equal(plain.headers['content-encoding'], undefined, `${accept}`)
+    assert.deepEqual(JSON.parse(plain.bytes), large)
+  }
+  const small = await sent('br', { read: 1 })
+  assert.deepEqual([small.headers['content-encoding'], JSON.parse(small.bytes)], [undefined, { read: 1 }])
+  assert.deepEqual([packed.headers['cache-control'], small.headers['cache-control']], ['no-store', 'no-store'])
 })

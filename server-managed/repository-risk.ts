@@ -8,11 +8,12 @@ import type { KeptStore } from './npm-kept.ts'
 import type { LockedPackage } from './locked-packages.ts'
 import { type Queue, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
-import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, assessPackage, failureOf } from './repository-risk-assess.ts'
+import { type AssessedPackage, type AssessingSource, assessPackage, failureOf } from './repository-risk-assess.ts'
 import { type Audit, type AuditSource, type AuditTurns, type PathAudit, type PendingAudit, type ToldAudit, auditAgain, auditConfigs, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
 import { type OpenedRepository, type RepositoryArchived, type RepositoryFailure, type RepositoryRead, SCAN_READ_KEPT_MS, type ScanReads, dependabotLine, readRepository, rechecked, stasisBuilding, stasisVersions } from './repository-risk-read.ts'
 import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo, RiskLine, ScanProgress, ToldRepository } from './repository-risk-lines.ts'
 import { type KeptRepositories, type ToldAsKept, keptAlready, tellKept } from './repository-risk-kept.ts'
+import { isFresh, keepRisk, recheck, riskKey, seenKey } from './repository-risk-recheck.ts'
 import { STASIS_AGAIN_MS, type StasisBuild, type StasisReach, stasisReach } from './repository-risk-stasis.ts'
 import { type Turn, assessingTurn } from './repository-risk-turn.ts'
 import type { StasisRead } from './stasis-dependencies.ts'
@@ -47,13 +48,15 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   // What a scan told of each repository, told first where asked and `readable`.
   kept?: KeptRepositories
   readable?(repo: R): Promise<boolean>
+  // Once what its stores were given is kept, where they keep it behind their writers.
+  written?(): Promise<void>
 }
 
 // Repositories read at once: each asks GitHub one thing after another (opening
 // it, and its head) even where all else is kept.
-const READ_AT_ONCE = 8
+const READ_AT_ONCE = 12
 // Repositories' Dependabot alerts asked at once, no repository's lockfiles waiting on them.
-const ALERTS_AT_ONCE = 8
+const ALERTS_AT_ONCE = 12
 // None is read while this many read wait on their audits or alerts: each holds
 // its lockfiles' packages till then.
 const WAITING_AT_ONCE = 32
@@ -78,6 +81,8 @@ interface Scan {
   given: WeakSet<LockedPackage[]>
   dev: Map<string, AssessedPackage>
   stale: Map<string, AssessedPackage>
+  // The stale ones to have again as kept first, where npm says they are unchanged.
+  rechecks: Queue<AssessedPackage[]>
   // The turn under way, to give or hurry those told Stasis's since.
   reach: StasisReach
   turn: { turn: Turn; stale: boolean } | null
@@ -98,13 +103,7 @@ interface Scan {
   fail(error: unknown): void
 }
 
-// A package as a scan meets it: by its name, version and a mirror's integrity.
-const seenKey = (pkg: AssessedPackage) => `${pkg.name}@${pkg.version}\0${pkg.integrity ?? ''}`
 const isStasis = (scan: Scan, pkg: AssessedPackage) => scan.reach.has(pkg)
-
-const riskKey = (pkg: AssessedPackage, teamScoped: boolean) => `${seenKey(pkg)}\0${teamScoped}`
-// Lines kept before risk told a score (assessNpm `score`) are stale too.
-const isFresh = ({ at, line }: { at: number; line: RiskLine }) => Date.now() - at < RISK_KEPT_MS && ('error' in line || typeof line.score === 'number')
 
 // Kept where it tells what risk found, or that a mirror's copy isn't npm's.
 async function assessed(scan: Scan, pkg: AssessedPackage): Promise<void> {
@@ -112,11 +111,7 @@ async function assessed(scan: Scan, pkg: AssessedPackage): Promise<void> {
   try { teamScoped = await scan.source.teamScoped(pkg.name) } catch (error) { scan.lines.add({ type: 'risk', ...pkg, ...failureOf(error) }); return }
   const key = riskKey(pkg, teamScoped)
   const line = await assessPackage(scan.source, scan.signal, pkg, teamScoped)
-  if (line && (!('error' in line) || line.error === 'integrity-mismatch')) {
-    const at = Date.now()
-    scan.caches.risks.set(key, { at, line })
-    await scan.source.risks?.write(key, line, at)
-  }
+  if (line && (!('error' in line) || line.error === 'integrity-mismatch')) await keepRisk(scan, key, line)
   if (line) scan.lines.add(line)
 }
 
@@ -129,15 +124,20 @@ async function lookUp(scan: Scan, assess: (packages: AssessedPackage[]) => void)
       try { keyed.push({ pkg, key: riskKey(pkg, await scan.source.teamScoped(pkg.name)) }) } catch (error) { scan.lines.add({ type: 'risk', ...pkg, ...failureOf(error) }) }
     }
     const kept = await keptRiskLines(scan.caches, scan.source.risks, keyed.map(({ key }) => key))
-    const missing: AssessedPackage[] = []
+    const missing: AssessedPackage[] = [], stale: AssessedPackage[] = []
     for (const { pkg, key } of keyed) {
       const hit = kept.get(key)
       if (hit && isFresh(hit)) scan.lines.add(hit.line)
-      else if (hit) { scan.lines.add({ ...hit.line, stale: { assessedAt: hit.at } }); scan.stale.set(seenKey(pkg), pkg) }
+      else if (hit) {
+        scan.lines.add({ ...hit.line, stale: { assessedAt: hit.at } })
+        scan.stale.set(seenKey(pkg), pkg)
+        stale.push(pkg)
+      }
       else if (scan.seen.get(seenKey(pkg)) === true && !isStasis(scan, pkg)) scan.dev.set(seenKey(pkg), pkg)
       else missing.push(pkg)
     }
     if (missing.length > 0) assess(missing)
+    if (stale.length > 0) scan.rechecks.add(stale)
   }
 }
 
@@ -331,6 +331,7 @@ async function runScan(scan: Scan, everyMs: number) {
   const watching = new AbortController(), { stasisBuilt } = scan.source, { fail } = scan
   const watch = stasisBuilt ? scan.reach.watch(build => stasisBuilt(build), (build, versions) => { madeSince(scan, build, versions) },
     AbortSignal.any([scan.signal, watching.signal]), everyMs) : null
+  const having = recheck(scan)
   try {
     // Those with no risk line kept assessed first, as their lockfiles are read,
     // those a Stasis build installs before the rest,
@@ -339,9 +340,11 @@ async function runScan(scan: Scan, everyMs: number) {
       // stopped at once where reading fails;
       try { await readRepositories(scan) } catch (error) { fail(error) } finally { scan.lookups.close() }
       await looking
+      scan.rechecks.close()
     })
-    // then those only devDependencies need, and those told stale, in turn.
+    // then those only devDependencies need, and those told stale and changed since, in turn.
     for (const { stale, of } of LEFT_OVER) {
+      if (stale) await having
       const from = stale ? scan.stale : scan.dev, left = [...from.values()].filter(pkg => of(scan, pkg))
       for (const pkg of left) from.delete(seenKey(pkg))
       if (!scan.signal.aborted && left.length > 0) await assessing(scan, assess => { assess(left); return Promise.resolve() }, stale)
@@ -352,6 +355,7 @@ async function runScan(scan: Scan, everyMs: number) {
     await Promise.all((await Promise.all(scan.again.splice(0))).map(again => again?.()))
     await scan.actions?.close()
     await Promise.all(scan.keeping)
+    await scan.source.written?.()
     if (!scan.signal.aborted) scan.lines.add({ type: 'done' })
   } catch (error) { fail(error) } finally { watching.abort(); await watch; scan.lines.close() }
 }
@@ -373,7 +377,7 @@ export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source:
   // A failure of the scan itself kept, to throw once the lines before it are
   // told, and the scan stopped.
   const failed: unknown[] = []
-  const scan: Scan = { source, caches, signal: running, lines, lookups: queue(running), seen: new Map(), given: new WeakSet(), dev: new Map(), stale: new Map(), reach: stasisReach(),
+  const scan: Scan = { source, caches, signal: running, lines, lookups: queue(running), seen: new Map(), given: new WeakSet(), dev: new Map(), stale: new Map(), rechecks: queue(running), reach: stasisReach(),
     turn: null, told: new Map(), actions, audits: auditTurns(AUDITS_AT_ONCE), alerting: inTurns(ALERTS_AT_ONCE), rest: new Set(), retells: inTurns(AUDITS_AT_ONCE), again: [],
     keptFirst: kept, keeping: [], fail: error => { failed.push(error); stopped.abort() } }
   void runScan(scan, stasisEveryMs)
@@ -388,7 +392,8 @@ export async function* repositoryRiskLines<R extends RepositoryRiskRepo>(source:
       // Not waited on past PROGRESS_WRITE_MS, within what Vercel's limit
       // leaves past the part's: the next part then goes on from less.
       let timer
-      await Promise.race([Promise.all([source.progress?.write({ repos: [...scan.told.values()] }), ...scan.keeping]), new Promise(resolve => { timer = setTimeout(resolve, PROGRESS_WRITE_MS) })])
+      const keeping = Promise.all([source.progress?.write({ repos: [...scan.told.values()] }), ...scan.keeping]).then(() => source.written?.())
+      await Promise.race([keeping, new Promise(resolve => { timer = setTimeout(resolve, PROGRESS_WRITE_MS) })])
       clearTimeout(timer)
       yield { type: 'continue' }
     }

@@ -9,6 +9,13 @@ import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 // How long a read is kept, and how long after one failed it is read again.
 export const KEEP_MS = 5 * 60_000
 export const RETRY_MS = 30_000
+// How soon an answer the server says it is reading again behind it (`stale`)
+// is asked for again: STALE_MS after, twice as long after each still so, as
+// many times as STALE_TRIES (a minute or so), then as any held.
+export const STALE_MS = 1000
+export const STALE_TRIES = 6
+// How long since an answer was read is worth telling, while a later one is.
+const STALE_TOLD_MS = 60 * 60_000
 
 export const number = value => value.toLocaleString('en-US')
 
@@ -32,19 +39,52 @@ export function sessionKept(...collections) {
 export const failedRead = (err, message) => err?.name === 'AbortError' ? null
   : { status: 'error', until: Date.now() + RETRY_MS, error: err?.message || message }
 
-// Kept KEEP_MS; a failure is read again RETRY_MS after.
-export const keptRead = (data, key, ask, { ready, message, failed = err => failedRead(err, message), settled, repaint }) => heldRead(data, key, ask, {
-  ready: answer => ({ status: 'ready', until: Date.now() + KEEP_MS, ...ready(answer) }), failed, settled, retryMs: RETRY_MS, repaint,
+// An answer's `stale`: when the server read what it answered from days ago,
+// say, and is reading again; null, one as it is now.
+export const staleOf = answer => Number.isSafeInteger(answer?.stale) ? answer.stale : null
+
+// Marks `entry` by its answer's `stale`, to be asked for again soon where it is
+// (as it is drawn next, `repaint` drawing it then), after as many tries as
+// `held`, what showed before it, had. `further`: it tells more than that did.
+export function askedAgain(entry, stale, held, repaint, further = false) {
+  const tries = stale === null || further ? 0 : held?.tries ?? 0
+  const again = stale !== null && tries < STALE_TRIES
+  const wait = again ? STALE_MS * 2 ** tries : KEEP_MS
+  // A little past it, for a timer a moment early to find it due.
+  if (again) setTimeout(repaint, wait + 20)
+  return Object.assign(entry, { stale, updating: again, tries: again ? tries + 1 : 0, until: Date.now() + wait })
+}
+
+// Kept KEEP_MS, or till asked again (askedAgain); a failure is read again
+// RETRY_MS after. `renew(held, answer)` makes one shown already what it is now,
+// so pages read past its first stay.
+export const keptRead = (data, key, ask, { ready, renew = null, message, failed = err => failedRead(err, message), settled, repaint }) => heldRead(data, key, ask, {
+  ready: (answer, held) => askedAgain(held && renew ? renew(held, answer) : { status: 'ready', ...ready(answer) }, staleOf(answer), held, repaint),
+  failed, settled, retryMs: RETRY_MS, renews: renew !== null, repaint,
 })
 
+// What a view says of an answer read a while ago (`stale`): that it is being
+// read again (`updating`), or, once that is given up on, when it was; null for
+// one read lately.
+export function staleText(stale, updating) {
+  if (stale === null || stale === undefined || Date.now() - stale < STALE_TOLD_MS) return null
+  return updating ? 'Updating…' : `As of ${new Date(stale).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}`
+}
+export function staleNote({ stale, updating }) {
+  const text = staleText(stale, updating)
+  return text ? html`<span class="activity-updating" role="status">${text}</span>` : nothing
+}
+
 // A list read a page at a time: the first by `first`, the next (`more`) by
-// `next(entry.after)`, added by `merge` while it is still the one held.
-export function pagedRead(kept, key, { first, next, ready, merge, message, repaint }) {
-  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), message, repaint })
+// `next(entry.after)`, added by `merge` while it is still the one held. The
+// first read again (`renew`) keeps the pages read past it.
+export function pagedRead(kept, key, { first, next, ready, renew, merge, message, repaint }) {
+  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew, message, repaint })
   return { key, entry, more: () => readMore(entry, { held: () => kept().get(key) === entry, ask: () => next(entry.after), error: 'More could not be read.', repaint,
     merge: answer => {
       entry.more = answer.more
       entry.after = answer.after
+      entry.paged = true
       merge(entry, answer)
     } }) }
 }
@@ -90,20 +130,23 @@ export function shownElements(Base) {
     disconnectedCallback() {
       super.disconnectedCallback()
       shown.delete(this)
-      if (this._moreButton) unwatchNearViewport(this._moreButton)
-      this._moreButton = null
+      if (this._end) unwatchNearViewport(this._end)
+      this._end = null
+    }
+
+    // `nears()` as `end`, the list's last element, nears the viewport; none where null.
+    // Call after every update, so nearness is current.
+    watchEnd(end, nears) {
+      if (this._end && this._end !== end) unwatchNearViewport(this._end)
+      this._end = end
+      if (end) watchNearViewport(end, near => { if (near && end === this._end && end.isConnected) nears() })
     }
 
     // The next page read as its button nears the viewport, as though clicked; not after
-    // one failed, which waits for a click. Call after every update, so nearness is current.
+    // one failed, which waits for a click.
     watchMore(reads) {
       const button = this.querySelector('.history-more > button')
-      if (this._moreButton && this._moreButton !== button) unwatchNearViewport(this._moreButton)
-      this._moreButton = button
-      if (!button) return
-      watchNearViewport(button, near => {
-        if (near && button === this._moreButton && button.isConnected && !button.disabled && !button.parentElement.querySelector('[role=alert]') && reads()) button.click()
-      })
+      this.watchEnd(button, () => { if (!button.disabled && !button.parentElement.querySelector('[role=alert]') && reads()) button.click() })
     }
 
     openPopup(event, target) {

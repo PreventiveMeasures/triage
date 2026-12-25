@@ -40,6 +40,8 @@ const { npmDeltaStore, npmVersionStore } = await import('../server-managed/npm-k
 const { packageOf, registry: npmRegistry } = await import('./_managed-npm.js')
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
+// What the server kept of its reads of a repository, forgotten.
+const forgetReads = db => Promise.all(['reads', 'views'].map(kept => db.deleteUpstreamCacheEntries(`repository/${kept}/`, Number.MAX_SAFE_INTEGER)))
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const [tip, head, mergeBase, since] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
 
@@ -1024,14 +1026,14 @@ test('the default branch\'s dependencies, with their review, tell what its lockf
   const many = Object.fromEntries(Array.from({ length: 101 }, (_, n) => [`p${String(n).padStart(3, '0')}/package-lock.json`, npmLockfile({ [`pkg-${n}`]: registry(`pkg-${n}`, '1.0.0') })]))
   const later = '9'.repeat(40)
   // Its head moved on: the one kept forgotten.
-  await db.deleteUpstreamCacheEntries('repository/reads/', Number.MAX_SAFE_INTEGER)
+  await forgetReads(db)
   github(t, { files: { ...PULL.files, [later]: many }, graphql: body => body.query.includes('defaultBranchRef') ? { repository: { defaultBranchRef: { target: { oid: later } } } } : {} })
   await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: null, lockfiles: { mode: 'include', paths: ['p100/package-lock.json'] } })
   const last = (await ask()).body
   assert.deepEqual(last.lockfiles, [{ paths: ['p100/package-lock.json'], added: [], more: 0, moreLocked: 0, unreviewed: [{ name: 'pkg-100', version: '1.0.0', source: 'registry', reviews: 0 }],
     moreUnreviewed: 0, unsupported: [], moreUnsupported: 0 }], 'the one past the hundred, which it alone holds to, read')
   t.mock.restoreAll()
-  await db.deleteUpstreamCacheEntries('repository/reads/', Number.MAX_SAFE_INTEGER)
+  await forgetReads(db)
   github(t, { files, graphql: body => body.query.includes('defaultBranchRef') ? { repository: { defaultBranchRef: { target: { oid: head } } } } : {} })
 
   // And its lockfiles there, by their paths, for its settings to name.
@@ -1416,7 +1418,7 @@ test('a team\'s Dependencies read each open pull request\'s by the commits its p
   // Told already by those commits, their pull request's number no longer kept with them.
   const { db, asked, read, send } = await teamFixture(t, named)
   const told = (await send('/api/admin/repositories/pull-dependencies?repoId=1&numbers=5&review=1', { who: 'alice' })).body.pulls
-  await db.deleteUpstreamCacheEntries('repository/reads/', Number.MAX_SAFE_INTEGER)
+  await forgetReads(db)
   assert.equal(Object.hasOwn((await send(issues, { who: 'alice' })).body, 'commits'), false, 'its page tells none of them')
   asked.length = 0
   const lines = (await read()).lines
