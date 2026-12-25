@@ -66,7 +66,7 @@ export function riskAnswer(name, version, otherVersion = null, { downloads = nul
   const kept = base === null ? npmLastingRisk(other) : npmLastingRisk(other, base, standingOf(name, published, times))
   const own = npmVersionFindings({ deprecated: other.npm.manifest.deprecated, published, minimumReleaseAge, downloads,
     known: Boolean(other.npm.manifest.knownAccounts), scope: npmKnownScope(name), provenance: Boolean(other.npm.manifest.provenance) })
-  const assessment = npmAssessmentOf(kept, malware ? [malware, ...own] : own, kept.dependencies.added.map(row => ({ ...row, ...told[row.name] })))
+  const assessment = npmAssessmentOf(kept, malware ? [malware, ...own] : own, kept.dependencies.added.map(row => ({ ...row, ...told[row.name] })), [], name)
   return JSON.parse(JSON.stringify({ name, version, oldVersion: old, published, ...assessment,
     score: npmRiskScore(assessment.findings, { published, tier: downloads ? npmDownloadTier(downloads) : null }) }))
 }

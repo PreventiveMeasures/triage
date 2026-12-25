@@ -433,6 +433,82 @@ test('a dependency nothing imports that risk doesn\'t count, lodash or one of Ba
     'a new one among the top 20,000 not looked up as an unused one would be: npm having no document of it here told nothing')
 })
 
+// What npmAssessmentOf is handed of a pair: each dependency added (`told`, as
+// assess.js addedDependencies tells it), those of another spec asked of too
+// (`respecified`), the package assessed, and those the version compared with
+// had already (`had`, with those added what it holds).
+const toldRow = (name, extra = {}) => ({ key: `${extra.kind ?? ''}\0${name}`, name, kind: null, range: '^1.0.0', opens: name, flags: [], ...extra })
+const newDependencies = (told, { name = 'app', findings = [], changed = [], respecified = [], had = [], compared = true } = {}) => npmAssessmentOf({ findings, files: {},
+  dependencies: { added: told, changed, ...compared ? { held: [...had, ...told] } : {} } }, [], told, respecified, name).findings.find(({ id }) => id === 'new-deps')
+
+test('a dependency new since the version compared with graded by its package, whether or not anything imports it: red where its package is new or an old line of it revived, orange where npm has none of it or it runs install scripts unpopular, else not listed', () => {
+  const installs = (scripts, isNew, latest = '4.0.0') => ({ installs: { version: '3.0.1', latest, published: '2026-10-01T00:00:00.000Z', scripts, new: isNew } })
+  const solid = { tier: 5, level: 'is-solid' }, unpopular = { tier: null, level: 'is-unpopular' }
+  const found = newDependencies([toldRow('fresh', { ...unpopular, created: '2026-10-12T00:00:00.000Z', gap: DAY }), toldRow('revived', { ...solid, ...installs(true, true) }),
+    toldRow('pulled', { ...solid, missing: true }), toldRow('scripted', { ...unpopular, ...installs(true, false) }), toldRow('uncounted', installs(true, false)),
+    toldRow('addon', { ...solid, ...installs(true, false) }), toldRow('active', { ...solid, ...installs(true, true, '3.0.1') }), toldRow('bumped', { ...solid, ...installs(false, true) }),
+    toldRow('quiet', { ...unpopular, ...installs(false, false) }), toldRow('untold')])
+  assert.deepEqual(found, { id: 'new-deps', severity: 'critical', dependencies: [
+    { name: 'fresh', kind: null, range: '^1.0.0', severity: 'critical', ...unpopular, created: '2026-10-12T00:00:00.000Z', gap: DAY },
+    { name: 'pulled', kind: null, range: '^1.0.0', severity: 'high', ...solid, missing: true },
+    { name: 'revived', kind: null, range: '^1.0.0', severity: 'critical', ...solid, ...installs(true, true) },
+    { name: 'scripted', kind: null, range: '^1.0.0', severity: 'high', ...unpopular, ...installs(true, false) },
+    { name: 'uncounted', kind: null, range: '^1.0.0', severity: 'high', ...installs(true, false) }] },
+  'by name. First published since; npm having no package of it; the version it installs published since, running install scripts, not its latest; install scripts past the top 20,000, '
+    + 'or its downloads not counted. Not listed: install scripts among the top 20,000, its latest as a package still releasing, a version published since with none, an unpopular one with none, one not told')
+  assert.equal(newDependencies([toldRow('pulled', { ...solid, missing: true }), toldRow('quiet', unpopular)]).severity, 'high', 'the finding as its most severe')
+  assert.equal(newDependencies([toldRow('addon', { ...solid, ...installs(true, false) }), toldRow('quiet', unpopular)]), undefined, 'none listed: no finding')
+  const unused = { id: 'held-unused-deps', severity: 'high', dependencies: [{ name: 'fresh', kind: null, range: '^1.0.0', added: true }] }
+  const { key, name, kind, range, ...facts } = toldRow('fresh', { ...unpopular, created: '2026-10-12T00:00:00.000Z', gap: DAY })
+  assert.equal(newDependencies([{ key, name, kind, range, ...facts, opens: undefined }], { findings: [unused] }), undefined, 'nor one graded as nothing importing it, whatever is told of its package')
+})
+
+test('a dependency new since the version compared with that is a sibling, in the scope of the package assessed or one the version compared with depended on already, graded a level lower where it runs no install scripts, not passed over', () => {
+  const fresh = { tier: null, level: 'is-unpopular', created: '2026-10-12T00:00:00.000Z', gap: DAY }
+  const scripts = { installs: { version: '1.0.0', latest: '1.0.0', published: '2026-10-12T00:00:00.000Z', scripts: true, new: true } }
+  const severities = (told, options) => (newDependencies(told, options)?.dependencies ?? []).map(({ name: of, severity, sibling }) => `${of} ${severity}${sibling ? ' sibling' : ''}`)
+  assert.deepEqual(severities([toldRow('@acme/fresh', fresh), toldRow('@acme/scripted', { ...fresh, ...scripts }), toldRow('@acme/pulled', { missing: true }),
+    toldRow('@other/fresh', fresh), toldRow('aliased', { range: 'npm:@acme/sibling@^1.0.0', opens: '@acme/sibling', ...fresh }), toldRow('acme', fresh)], { name: '@acme/app' }),
+  ['@acme/fresh high sibling', '@acme/pulled moderate sibling', '@acme/scripted critical', '@other/fresh critical', 'acme critical', 'aliased high sibling'],
+  'in its own scope, first published since: orange; npm having none of one: yellow; one running install scripts, another scope\'s, and an unscoped one as any other; an alias by the package it installs')
+  assert.deepEqual(severities([toldRow('@acme/fresh', fresh)], { name: 'acme' }), ['@acme/fresh critical'], 'an unscoped package has no scope of its own')
+  assert.deepEqual(newDependencies([toldRow('@acme/fresh', fresh)], { name: '@acme/app' }),
+    { id: 'new-deps', severity: 'high', dependencies: [{ name: '@acme/fresh', kind: null, range: '^1.0.0', severity: 'high', sibling: true, ...fresh }] }, 'marked a sibling')
+  const platform = (name, extra = {}) => toldRow(name, { kind: 'optional', ...extra })
+  assert.deepEqual(severities([platform('@builder/openharmony-arm64', fresh), platform('@builder/setup', { ...fresh, ...scripts }), platform('@elsewhere/fresh', fresh), platform('@elsewhere/other', fresh)],
+    { name: 'builder', had: [platform('@builder/linux-x64')] }),
+  ['@builder/openharmony-arm64 high sibling', '@builder/setup critical', '@elsewhere/fresh critical', '@elsewhere/other critical'],
+  'a platform\'s package in the scope of those the version compared with had, as esbuild\'s `@esbuild/…`: orange; one running install scripts, and a scope come with the release, as any other')
+  const repointed = { key: '\0tool', name: 'tool', kind: null, from: '^1.0.0', to: 'npm:@taken/tool@^1.0.0', opens: '@taken/tool', flags: [] }
+  assert.deepEqual(severities([toldRow('@taken/fresh', fresh)], { had: [toldRow('tool', { range: repointed.to, opens: repointed.opens })], changed: [repointed] }), ['@taken/fresh critical'],
+    'nor the scope of a dependency whose spec only now installs a package of it')
+})
+
+test('a dependency new since the version compared with is read after what the version holds and before what only its files\' change tells, and of a version alone not at all', () => {
+  const fresh = toldRow('fresh', { tier: null, level: 'is-unpopular', created: '2026-10-12T00:00:00.000Z', gap: DAY })
+  const kept = findings => ({ findings: findings.map(id => id === 'held-unused-deps' ? { id, severity: 'high', dependencies: [{ name: 'debug', kind: null, range: '^1.0.0' }] } : { id, severity: 'high' }),
+    files: {}, dependencies: { added: [fresh], changed: [], held: [] } })
+  const order = (findings, own = []) => npmAssessmentOf(kept(findings), own.map(id => ({ id, severity: 'high' })), [fresh], [], 'app').findings.map(({ id }) => id)
+  assert.deepEqual(order(['publisher', 'held-install-scripts', 'held-runs-code', 'held-non-registry-deps', 'held-unused-deps', 'large-code', 'new-hosts'], ['deprecated', 'too-new']),
+    ['deprecated', 'publisher', 'held-install-scripts', 'held-runs-code', 'held-non-registry-deps', 'held-unused-deps', 'new-deps', 'large-code', 'new-hosts', 'too-new'])
+  assert.deepEqual(order(['publisher', 'provenance-lost', 'new-hosts']), ['publisher', 'provenance-lost', 'new-deps', 'new-hosts'], 'the version holding nothing: after who published it')
+  assert.deepEqual(order([]), ['new-deps'])
+  assert.equal(newDependencies([toldRow('pulled', { missing: true })], { compared: false }), undefined, 'a version alone: each of its dependencies flagged against none, none of them new')
+})
+
+test('a dependency whose spec now installs another registry package than the version compared with did is graded as a new one, its earlier spec told; one of another range alone is not', () => {
+  const fresh = { tier: null, level: 'is-unpopular', created: '2026-10-12T00:00:00.000Z', gap: DAY }
+  const change = (name, from, to, opens) => ({ key: `\0${name}`, name, kind: null, from, to, opens, flags: [] })
+  const changed = [change('crypto-js', '^4.2.0', 'npm:plain-crypto-js@^4.2.1', 'plain-crypto-js'), change('bumped', '^1.0.0', '^2.0.0', 'bumped'),
+    change('renamed', 'npm:old-name@^1.0.0', 'npm:old-name@^2.0.0', 'old-name'), change('published', 'github:someone/published', '^1.0.0', 'published'),
+    change('forked', '^1.0.0', 'github:someone/forked', null)]
+  const respecified = changed.map(row => ({ ...row, range: row.to, ...fresh }))
+  assert.deepEqual(newDependencies([], { changed, respecified }), { id: 'new-deps', severity: 'critical', dependencies: [
+    { name: 'crypto-js', kind: null, range: 'npm:plain-crypto-js@^4.2.1', was: '^4.2.0', severity: 'critical', ...fresh },
+    { name: 'published', kind: null, range: '^1.0.0', was: 'github:someone/published', severity: 'critical', ...fresh }] },
+  'an alias to another package, and one npm installed from elsewhere than its registry before; not another range of the same package, by its name or an alias\'s, nor one now from elsewhere')
+})
+
 test('against the version before: what it adds and changes, its publisher and provenance, and a new dependency\'s package', async t => {
   const known = publishers[0]
   const before = version('axios-like', '1.0.0', { 'package.json': '{}', 'lib/axios.js': 'require("follow-redirects")\n' },
@@ -1620,6 +1696,124 @@ test('a dependency nothing imports moved from another kind, graded as a new one,
   npm(t, [{ name: 'kindmove', versions: [before, after] }, { name: 'old-lib', versions: lib, latest: '4.0.0' }])
   const unused = (await assessNpm('kindmove', '1.1.0', { oldVersion: '1.0.0', now: NOW, advisories: false })).findings.find(({ id }) => id === 'held-unused-deps')
   assert.deepEqual([unused.severity, unused.dependencies[0].installs?.version], ['critical', '3.0.1'], 'a peer dependency of 1.0.0 moved to its dependencies, installing a 3.0.1 published since with a postinstall')
+})
+
+// A patch release out a day, of a package 400 days old, against the version
+// before it: `files` and `fields` (its manifest's) what the release holds,
+// `was` what the version before held; and `packages` beside it on npm.
+async function patchOf(t, name, { files, fields, was = {}, packages = [], downloads = {}, options = {} }) {
+  const index = { 'package.json': '{}', 'index.js': 'module.exports = 1\n' }
+  const before = version(name, '1.0.0', { ...index, ...was.files }, { dependencies: {}, scripts: {}, ...was.fields }, ago(400))
+  const after = version(name, '1.0.1', { ...index, ...files }, { dependencies: {}, scripts: {}, ...fields }, ago(1))
+  const asked = npm(t, [{ name, versions: [before, after] }, ...packages], downloads)
+  return { asked, assessment: await assessNpm(name, '1.0.1', { oldVersion: '1.0.0', now: NOW, advisories: false, ...options }) }
+}
+// A package of one version, first published `days` ago, `scripts` its install scripts.
+const single = (name, number, days, scripts = {}) => ({ name, versions: [version(name, number, { 'package.json': '{}' }, { dependencies: {}, scripts }, ago(days))] })
+const tooNew = { id: 'too-new', severity: 'high', published: ago(1) }
+// What risk tells of plain-crypto-like 4.2.1, first published two days ago, half a day before the release naming it.
+const freshCrypto = { severity: 'critical', tier: null, level: 'is-unpopular', created: ago(1.5), gap: 0.5 * DAY,
+  installs: { version: '4.2.1', latest: '4.2.1', published: ago(1.5), scripts: true, new: true } }
+const cryptoLike = single('plain-crypto-like', '4.2.1', 1.5, { postinstall: 'node setup.js' })
+
+test('a new dependency the code imports, its package first published since the version compared with: red all the same, as plain-crypto-js to axios 1.14.1 had one require named it', async t => {
+  const { assessment } = await patchOf(t, 'requiring', { files: { 'index.js': 'module.exports = require("plain-crypto-like")\n' }, fields: { dependencies: { 'plain-crypto-like': '^4.2.1' } },
+    packages: [cryptoLike] })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: null, range: '^4.2.1', ...freshCrypto }] }, tooNew])
+  assert.equal(assessment.score.score, 50, 'one red finding')
+  assert.deepEqual(assessment.dependencies.added[0].flags, [], 'imported, so not one nothing imports')
+  assert.deepEqual(assessment.dependencies.added[0].installs, freshCrypto.installs, 'the version its spec installs told of it too')
+})
+
+test('a new dependency only a comment names, its package first published since the version compared with: red, not read as imported and passed over', async t => {
+  const { assessment } = await patchOf(t, 'mentioning', { files: { 'index.js': 'module.exports = 1\n// see \'plain-crypto-like\'\n' }, fields: { dependencies: { 'plain-crypto-like': '^4.2.1' } },
+    packages: [cryptoLike] })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: null, range: '^4.2.1', ...freshCrypto }] }, tooNew])
+})
+
+test('a new peer dependency, its package first published since the version compared with: red, as npm and pnpm install a peer all the same', async t => {
+  const { assessment } = await patchOf(t, 'peering', { fields: { peerDependencies: { 'plain-crypto-like': '^4.2.1' } }, packages: [cryptoLike] })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: 'peer', range: '^4.2.1', ...freshCrypto }] }, tooNew])
+  assert.deepEqual(assessment.dependencies.added[0].flags, [], 'a peer still not held to be imported')
+})
+
+test('a dependency the version compared with had, its spec now an alias to a package first published since: red, its earlier spec told', async t => {
+  const uses = { 'index.js': 'module.exports = require("crypto-like")\n' }
+  const { assessment } = await patchOf(t, 'repointing', { files: uses, fields: { dependencies: { 'crypto-like': 'npm:plain-crypto-like@^4.2.1' } },
+    was: { files: uses, fields: { dependencies: { 'crypto-like': '^4.2.0' } } }, packages: [cryptoLike, single('crypto-like', '4.2.0', 2000)] })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical',
+    dependencies: [{ name: 'crypto-like', kind: null, range: 'npm:plain-crypto-like@^4.2.1', was: '^4.2.0', ...freshCrypto }] }, tooNew])
+  assert.deepEqual(assessment.dependencies.changed.map(({ name, from, to, opens }) => [name, from, to, opens]), [['crypto-like', '^4.2.0', 'npm:plain-crypto-like@^4.2.1', 'plain-crypto-like']])
+})
+
+test('a new dependency the code imports whose package is old, orange where the version its spec installs runs install scripts and few download it', async t => {
+  const days = Array.from({ length: 72 }, (_, at) => ({ day: new Date(Date.parse('2026-08-01') + at * DAY).toISOString().slice(0, 10), downloads: 10 }))
+  const { assessment } = await patchOf(t, 'building', { files: { 'index.js': 'module.exports = require("niche-addon")\n' }, fields: { dependencies: { 'niche-addon': '^2.0.0' } },
+    packages: [single('niche-addon', '2.0.0', 900, { install: 'node-gyp rebuild' })], downloads: { 'niche-addon': { start: '2026-08-01', end: '2026-10-11', downloads: days } } })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'high', dependencies: [{ name: 'niche-addon', kind: null, range: '^2.0.0', severity: 'high', tier: null, level: 'is-unpopular',
+    installs: { version: '2.0.0', latest: '2.0.0', published: ago(900), scripts: true, new: false } }] }, tooNew])
+})
+
+test('a new dependency on an old package raises nothing: one many download, and one few do that runs no install scripts', async t => {
+  const days = Array.from({ length: 72 }, (_, at) => ({ day: new Date(Date.parse('2026-08-01') + at * DAY).toISOString().slice(0, 10), downloads: 4e6 }))
+  const { assessment } = await patchOf(t, 'ordinary', { files: { 'index.js': 'require("well-worn")\nrequire("quiet-helper")\n' },
+    fields: { dependencies: { 'well-worn': '^3.0.0', 'quiet-helper': '^1.0.0' }, peerDependencies: { 'well-worn': '>=2' } },
+    packages: [single('well-worn', '3.0.0', 2000), single('quiet-helper', '1.0.0', 900)], downloads: { 'well-worn': { start: '2026-08-01', end: '2026-10-11', downloads: days } } })
+  assert.deepEqual(assessment.findings, [tooNew])
+  assert.equal(assessment.score.score, 0)
+  assert.deepEqual(assessment.dependencies.added.map(({ name, kind, level }) => [name, kind, level]), [['quiet-helper', null, 'is-unpopular'], ['well-worn', null, 'is-top'], ['well-worn', 'peer', 'is-top']])
+})
+
+test('a new dependency nothing imports is graded as one nothing imports alone, not as a new one too, its peer of the same package neither', async t => {
+  const { assessment } = await patchOf(t, 'unusing', { fields: { dependencies: { 'plain-crypto-like': '^4.2.1' }, peerDependencies: { 'plain-crypto-like': '^4.2.1' } }, packages: [cryptoLike] })
+  assert.deepEqual(assessment.findings, [{ id: 'held-unused-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: null, range: '^4.2.1', added: true, ...freshCrypto }] }, tooNew])
+  assert.equal(assessment.score.score, 50, 'one red finding, its package counted once')
+})
+
+test('a new dependency in the scope of the package assessed, first published with the release: orange whether or not anything imports it, as a monorepo adds a sibling', async t => {
+  const sibling = single('@fluo-like/diagnostics', '4.0.0', 1.5)
+  const told = { severity: 'high', sibling: true, tier: null, level: 'is-unpopular', created: ago(1.5), gap: 0.5 * DAY,
+    installs: { version: '4.0.0', latest: '4.0.0', published: ago(1.5), scripts: false, new: true } }
+  const fields = { dependencies: { '@fluo-like/diagnostics': '^4.0.0' } }
+  const imported = await patchOf(t, '@fluo-like/email', { files: { 'index.js': 'module.exports = require("@fluo-like/diagnostics")\n' }, fields, packages: [sibling] })
+  assert.deepEqual(imported.assessment.findings, [{ id: 'new-deps', severity: 'high', dependencies: [{ name: '@fluo-like/diagnostics', kind: null, range: '^4.0.0', ...told }] }, tooNew])
+  const unused = await patchOf(t, '@fluo-like/mail', { fields, packages: [sibling] })
+  assert.deepEqual(unused.assessment.findings, [{ id: 'held-unused-deps', severity: 'high', dependencies: [{ name: '@fluo-like/diagnostics', kind: null, range: '^4.0.0', added: true, ...told }] }, tooNew],
+    'one nothing imports: orange too, not red as another scope\'s would be')
+  assert.equal(unused.assessment.score.score, 20)
+})
+
+test('a new dependency in the scope of the package assessed that runs install scripts is red as any other, imported or not', async t => {
+  const sibling = single('@fluo-like/setup', '4.0.0', 1.5, { postinstall: 'node setup.js' })
+  const told = { severity: 'critical', tier: null, level: 'is-unpopular', created: ago(1.5), gap: 0.5 * DAY, installs: { version: '4.0.0', latest: '4.0.0', published: ago(1.5), scripts: true, new: true } }
+  const fields = { dependencies: { '@fluo-like/setup': '^4.0.0' } }
+  const imported = await patchOf(t, '@fluo-like/email', { files: { 'index.js': 'module.exports = require("@fluo-like/setup")\n' }, fields, packages: [sibling] })
+  assert.deepEqual(imported.assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: '@fluo-like/setup', kind: null, range: '^4.0.0', ...told }] }, tooNew])
+  const unused = await patchOf(t, '@fluo-like/mail', { fields, packages: [sibling] })
+  assert.deepEqual(unused.assessment.findings, [{ id: 'held-unused-deps', severity: 'critical', dependencies: [{ name: '@fluo-like/setup', kind: null, range: '^4.0.0', added: true, ...told }] }, tooNew],
+    'as the @tanstack/setup and @antv/setup packages were to theirs')
+})
+
+test('a new platform package in the scope of those the version compared with depended on already, first published with the release: orange, as esbuild adds an `@esbuild/…`', async t => {
+  const had = { '@builder-like/linux-x64': '1.0.0' }
+  const { assessment } = await patchOf(t, 'builder-like', { files: { 'index.js': 'module.exports = require(`@builder-like/${process.platform}-${process.arch}`)\n' },
+    fields: { optionalDependencies: { '@builder-like/linux-x64': '1.0.1', '@builder-like/openharmony-arm64': '1.0.1' } },
+    was: { files: { 'index.js': 'module.exports = require(`@builder-like/${process.platform}-${process.arch}`)\n' }, fields: { optionalDependencies: had } },
+    packages: [single('@builder-like/openharmony-arm64', '1.0.1', 1.5), { name: '@builder-like/linux-x64',
+      versions: [version('@builder-like/linux-x64', '1.0.0', { 'package.json': '{}' }, { dependencies: {}, scripts: {} }, ago(400)),
+        version('@builder-like/linux-x64', '1.0.1', { 'package.json': '{}' }, { dependencies: {}, scripts: {} }, ago(1.5))] }] })
+  assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'high', dependencies: [{ name: '@builder-like/openharmony-arm64', kind: 'optional', range: '1.0.1', severity: 'high', sibling: true,
+    tier: null, level: 'is-unpopular', created: ago(1.5), gap: 0.5 * DAY, installs: { version: '1.0.1', latest: '1.0.1', published: ago(1.5), scripts: false, new: true } }] }, tooNew])
+  assert.equal(assessment.score.score, 20, 'one orange finding, not red as another scope\'s would be')
+})
+
+test('what npm says of a new dependency\'s package is kept by its spec, the version that installs with it, whether or not anything imports it', async t => {
+  const cache = store()
+  const { asked } = await patchOf(t, 'keeping', { files: { 'index.js': 'module.exports = require("plain-crypto-like")\n' }, fields: { dependencies: { 'plain-crypto-like': '^4.2.1' } },
+    packages: [cryptoLike], options: { cache } })
+  assert.deepEqual([...cache.kept.keys()].filter(key => key.startsWith('risk/npm/public ')), ['risk/npm/public plain-crypto-like@^4.2.1'])
+  assert.deepEqual(cache.kept.get('risk/npm/public plain-crypto-like@^4.2.1'), { at: NOW, created: ago(1.5), installs: { version: '4.2.1', latest: '4.2.1', published: ago(1.5), scripts: true } })
+  assert.equal(asked.filter(url => url === `${REGISTRY}/plain-crypto-like`).length, 1, 'its document asked once')
 })
 
 test('the version a dependency\'s spec installs, as npm picks it: a tag it names, else latest where that satisfies it, else the highest, one not deprecated first', async () => {
