@@ -8,9 +8,11 @@ import { graphBackground } from './colors.js'
 import { buildSizeFlow, fitSizeFlowWidth, layoutSizeFlow, sizeFlowConnector, sizeFlowLargeThreshold } from './size-flow-model.js'
 import { SizeFlowChart, flowAmount, packageCount } from './size-flow-chart.js'
 import { formatBytes } from '../format.js'
+import { plainPlural } from '../count.js'
 import { graphTerms } from './data.js'
 import { graphZoomMetrics } from './zoom.js'
 import css from './size-flow.css'
+import graphPanelCSS from './graph-panel.css'
 import sidebarListCSS from './sidebar-list.css'
 import zoomControlsCSS from './zoom-controls.css'
 import detailActionCSS from '../../styles/detail-action.css'
@@ -25,12 +27,15 @@ function flowRow(node, amount, onClick) {
   </button>`
 }
 
+const packages = n => n === 1 ? 'package' : 'packages'
+const metrics = rows => html`<div class="flow-metrics">${rows.map(([value, label]) => html`<b>${value}</b><span>${label}</span>`)}</div>`
+
 // `<size-flow>` draws Size flow, weighing files or packages by their bytes, or
 // with `metric` 'count' Package flow, weighing packages by how many packages
 // they bring (buildSizeFlow).
 class SizeFlow extends LitElement {
   static properties = { graph: { attribute: false }, packages: { type: Boolean }, metric: { type: String } }
-  static styles = [unsafeCSS(sidebarListCSS), unsafeCSS(css), unsafeCSS(zoomControlsCSS), unsafeCSS(detailActionCSS)]
+  static styles = [unsafeCSS(sidebarListCSS), unsafeCSS(graphPanelCSS), unsafeCSS(css), unsafeCSS(zoomControlsCSS), unsafeCSS(detailActionCSS)]
 
   constructor() {
     super()
@@ -279,16 +284,6 @@ class SizeFlow extends LitElement {
     })
   }
 
-  renderHeading(node) {
-    return html`<div class="flow-panel-heading"><h3>${node.label}</h3><button type="button" class="detail-action" aria-label="Clear flow selection" @click=${() => this.select(null)}>×</button></div>`
-  }
-
-  renderFlows(node, outgoing, incoming) {
-    return html`<h4>${outgoing} · ${node.outgoing.length}</h4>${this.renderLinks(node.outgoing)}
-      <h4>${incoming} · ${node.incoming.length}</h4>${this.renderLinks(node.incoming, true)}
-      ${Math.max(node.incoming.length, node.outgoing.length) > 100 ? html`<p>Showing the 100 largest flows in each direction.</p>` : null}`
-  }
-
   renderSearch() {
     if (!graph2.pathFilter.trim()) return null
     const matches = this.chart.searchMatches()
@@ -297,58 +292,49 @@ class SizeFlow extends LitElement {
       ${matches.length > 100 ? html`<p>Showing the 100 largest matches. Refine the search to find ${beyond}, including those beyond the visible graph.</p>` : null}`
   }
 
+  // Package flow counts packages once each, so it shows no byte sizes, and a
+  // lockfile's packages depend on each other rather than import files.
   renderPanel() {
-    if (this.counts) return this.renderCountPanel()
-    const node = this.model.byId.get(this.selection?.node)
-    const edge = this.model.edgeById.get(this.selection?.edge)
-    if (!node) {return html`<h3>Size flow</h3><div class="flow-metrics"><b>${formatBytes(this.model.total.size)}</b><span>unique reachable source</span></div>
-      <p>Bar width shows how much source leaves the bundle when a file or package is removed.</p>
-      <p>Select a bar or ribbon for details.<br>Double-click a bar to follow its imports.</p>
-      ${this.model.total.missing ? html`<p>${this.model.total.missing} files have unknown sizes; totals include known bytes only.</p>` : null}
-      ${this.model.weakEdges ? html`<p>${this.model.weakEdges} weak config/metadata loads excluded.</p>` : null}
-      ${this.model.omittedFiles ? html`<p>${this.model.omittedFiles} files are not reachable from these entry points.</p>` : null}
-      <h4>${this.model.inferred ? 'Inferred roots (no entry points in this view)' : 'Entry points'}</h4>
-      ${this.renderRoots()}`}
-    return html`${this.renderHeading(node)}
-      ${edge ? html`<p class="flow-direction">${this.model.byId.get(edge.from).label}<br>↓ imports<br>${this.model.byId.get(edge.to).label}</p><div class="flow-metrics"><b>${formatBytes(edge.size)}</b><span>reachable through this edge · ${edge.count} ${edge.count === 1 ? 'file import' : 'file imports'}</span></div>` : null}
-      <div class="flow-metrics"><b>${formatBytes(node.removable)}</b><span>unique size · removed if deleted · bar width</span><b>${formatBytes(node.size)}</b><span>reachable size</span><b>${formatBytes(node.own)}</b><span>own source size · ${node.files.length} ${node.files.length === 1 ? 'file' : 'files'}</span></div>
+    const { model, counts } = this, { packagesOnly } = this.graph, terms = graphTerms(this.graph)
+    const node = model.byId.get(this.selection?.node)
+    const edge = model.edgeById.get(this.selection?.edge)
+    const followed = counts ? 'dependencies' : 'imports'
+    if (!node) {
+      const { total } = model, omitted = counts ? model.omittedPackages : model.omittedFiles
+      return html`<h3>${counts ? 'Package flow' : 'Size flow'}</h3>
+        ${metrics([[this.amount(total.size), counts ? `${packages(total.size)} reachable` : 'unique reachable source']])}
+        <p>${counts ? 'Bar width shows how many packages leave the graph when a package is removed: the package itself and every dependency nothing else still needs.'
+          : 'Bar width shows how much source leaves the bundle when a file or package is removed.'}</p>
+        <p>Select a bar or ribbon for details.<br>Double-click a bar to follow its ${followed}.</p>
+        ${total.missing ? html`<p>${total.missing} files have unknown sizes; totals include known bytes only.</p>` : null}
+        ${model.weakEdges ? html`<p>${model.weakEdges} weak config/metadata loads excluded.</p>` : null}
+        ${omitted ? html`<p>${counts ? `${packageCount(omitted)} ${omitted === 1 ? 'is' : 'are'}` : `${omitted} files are`} not reachable from these ${packagesOnly ? 'workspaces' : 'entry points'}.</p>` : null}
+        <h4>${model.inferred ? 'Inferred roots (no entry points in this view)' : packagesOnly ? 'Workspaces' : 'Entry points'}</h4>
+        ${model.roots.slice(0, 100).map(id => { const n = model.byId.get(id); return flowRow(n, this.amount(n.removable), () => this.select(id)) })}
+        ${model.roots.length > 100 ? html`<p>Showing the first 100 entry points. Search to find another.</p>` : null}`
+    }
+    return html`<div class="flow-panel-heading"><h3>${node.label}</h3><button type="button" class="detail-action" aria-label="Clear flow selection" @click=${() => this.select(null)}>×</button></div>
+      ${edge ? html`<p class="flow-direction">${model.byId.get(edge.from).label}<br>↓ ${terms.linked}<br>${model.byId.get(edge.to).label}</p>
+        ${metrics([[this.amount(edge.size), [counts ? `${packages(edge.size)} reachable through this dependency` : 'reachable through this edge',
+          ...packagesOnly ? [] : [plainPlural(edge.count, 'file import')]].join(' · ')]])}` : null}
+      ${metrics(counts ? [
+        [node.removable, `unique ${packages(node.removable)} · removed if deleted · bar width`],
+        [node.size, `${packages(node.size)} reachable · itself and ${plainPlural(node.size - 1, 'dependency', 'dependencies')}`],
+      ] : [
+        [formatBytes(node.removable), 'unique size · removed if deleted · bar width'],
+        [formatBytes(node.size), 'reachable size'],
+        [formatBytes(node.own), `own source size · ${plainPlural(node.files.length, 'file')}`],
+      ])}
       ${this.renderVersions(node)}
-      ${sizeFlowConnector(node, this.minSize) ? html`<p>Kept by Large so retained dependencies remain connected to an entry point.</p>` : null}
+      ${sizeFlowConnector(node, this.minSize) ? html`<p>Kept by Large so retained dependencies remain connected to ${packagesOnly ? 'a workspace' : 'an entry point'}.</p>` : null}
       ${node.removableMissing ? html`<p>${node.removableMissing} removed files have unknown sizes; removal totals include known bytes only.</p>` : null}
       ${node.missing ? html`<p>${node.missing} reachable file sizes are unknown.</p>` : null}
       ${node.virtual ? html`<p>Entry source is absent from this bundle; only its recorded imports are counted.</p>` : null}
-      <div class="flow-actions"><button aria-pressed=${!!this.focus} @click=${() => this.follow(this.focus ? null : node.id)}>Follow imports</button>
-      ${!this.packages && !node.virtual ? html`<button data-bundle-view-source=${this.model.files.get(node.files[0]).origFile ?? node.files[0]}>View source</button>` : null}</div>
-      ${this.renderFlows(node, 'Imports', 'Imported by')}`
-  }
-
-  renderRoots() {
-    return html`${this.model.roots.slice(0, 100).map(id => { const n = this.model.byId.get(id); return flowRow(n, this.amount(n.removable), () => this.select(id)) })}
-      ${this.model.roots.length > 100 ? html`<p>Showing the first 100 entry points. Search to find another.</p>` : null}`
-  }
-
-  // Package flow's panel: packages counted once each, so no byte sizes, and
-  // a lockfile's packages depend on each other rather than import files.
-  renderCountPanel() {
-    const { model } = this, terms = graphTerms(this.graph)
-    const node = model.byId.get(this.selection?.node)
-    const edge = model.edgeById.get(this.selection?.edge)
-    if (!node) {return html`<h3>Package flow</h3><div class="flow-metrics"><b>${model.total.size}</b><span>${model.total.size === 1 ? 'package' : 'packages'} reachable</span></div>
-      <p>Bar width shows how many packages leave the graph when a package is removed: the package itself and every dependency nothing else still needs.</p>
-      <p>Select a bar or ribbon for details.<br>Double-click a bar to follow its dependencies.</p>
-      ${model.weakEdges ? html`<p>${model.weakEdges} weak config/metadata loads excluded.</p>` : null}
-      ${model.omittedPackages ? html`<p>${packageCount(model.omittedPackages)} ${model.omittedPackages === 1 ? 'is' : 'are'} not reachable from these ${this.graph.packagesOnly ? 'workspaces' : 'entry points'}.</p>` : null}
-      <h4>${model.inferred ? 'Inferred roots (no entry points in this view)' : this.graph.packagesOnly ? 'Workspaces' : 'Entry points'}</h4>
-      ${this.renderRoots()}`}
-    const dependencies = node.size - 1
-    return html`${this.renderHeading(node)}
-      ${edge ? html`<p class="flow-direction">${model.byId.get(edge.from).label}<br>↓ ${terms.linked}<br>${model.byId.get(edge.to).label}</p><div class="flow-metrics"><b>${edge.size}</b><span>${edge.size === 1 ? 'package' : 'packages'} reachable through this dependency${this.graph.packagesOnly ? '' : ` · ${edge.count} ${edge.count === 1 ? 'file import' : 'file imports'}`}</span></div>` : null}
-      <div class="flow-metrics"><b>${node.removable}</b><span>unique ${node.removable === 1 ? 'package' : 'packages'} · removed if deleted · bar width</span><b>${node.size}</b><span>${node.size === 1 ? 'package' : 'packages'} reachable · itself and ${dependencies} ${dependencies === 1 ? 'dependency' : 'dependencies'}</span></div>
-      ${this.renderVersions(node)}
-      ${sizeFlowConnector(node, this.minSize) ? html`<p>Kept by Large so retained dependencies remain connected to ${this.graph.packagesOnly ? 'a workspace' : 'an entry point'}.</p>` : null}
-      ${node.virtual ? html`<p>Entry source is absent from this bundle; only its recorded imports are counted.</p>` : null}
-      <div class="flow-actions"><button aria-pressed=${!!this.focus} @click=${() => this.follow(this.focus ? null : node.id)}>Follow dependencies</button></div>
-      ${this.renderFlows(node, terms.outgoing, terms.incoming)}`
+      <div class="flow-actions"><button aria-pressed=${!!this.focus} @click=${() => this.follow(this.focus ? null : node.id)}>Follow ${followed}</button>
+      ${!model.packages && !node.virtual ? html`<button data-bundle-view-source=${model.files.get(node.files[0]).origFile ?? node.files[0]}>View source</button>` : null}</div>
+      <h4>${terms.outgoing} · ${node.outgoing.length}</h4>${this.renderLinks(node.outgoing)}
+      <h4>${terms.incoming} · ${node.incoming.length}</h4>${this.renderLinks(node.incoming, true)}
+      ${Math.max(node.incoming.length, node.outgoing.length) > 100 ? html`<p>Showing the 100 largest flows in each direction.</p>` : null}`
   }
 
   renderVersions(node) {

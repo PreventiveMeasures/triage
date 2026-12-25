@@ -8,13 +8,14 @@ import { matrixMembers, renderMatrixPanel } from './matrix-panel.js'
 import { graphTerms } from './data.js'
 import { graphTheme } from './colors.js'
 import css from './dependency-matrix.css'
+import graphPanelCSS from './graph-panel.css'
 import sidebarListCSS from './sidebar-list.css'
 import zoomControlsCSS from './zoom-controls.css'
 import detailActionCSS from '../../styles/detail-action.css'
 
 class DependencyMatrix extends LitElement {
   static properties = { graph: { attribute: false } }
-  static styles = [unsafeCSS(sidebarListCSS), unsafeCSS(css), unsafeCSS(detailActionCSS), unsafeCSS(zoomControlsCSS)]
+  static styles = [unsafeCSS(sidebarListCSS), unsafeCSS(graphPanelCSS), unsafeCSS(css), unsafeCSS(detailActionCSS), unsafeCSS(zoomControlsCSS)]
 
   constructor() {
     super()
