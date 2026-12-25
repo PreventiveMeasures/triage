@@ -1,7 +1,8 @@
-import type { ServerResponse } from 'node:http'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
 import { pipeline } from 'node:stream/promises'
 import { createBrotliCompress, constants as zlibConstants } from 'node:zlib'
+import type { OpenedBlob } from './blob-store.ts'
 import { UPLOAD_CHUNK_BYTES } from './uploads.ts'
 
 // Keep the header ASCII while filename* carries the original UTF-8 name.
@@ -31,6 +32,19 @@ export function sendJson(res: ServerResponse, status: number, body: unknown, hea
   res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers })
   writeResponse(res, JSON.stringify(body))
 }
+
+// The browser's HTTP stack decompresses Brotli, so no JS dependency is needed for it.
+export const BROTLI_JSON = { 'content-type': 'application/json', 'content-encoding': 'br' }
+
+// A blob's bytes as they are stored. A failure midway cuts the response short.
+export async function sendBlob(req: IncomingMessage, res: ServerResponse, { size, stream }: OpenedBlob, headers: Record<string, string>) {
+  res.writeHead(200, { ...(size == null ? {} : { 'content-length': String(size) }), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff', ...headers })
+  if (req.method === 'HEAD') { stream.destroy(); res.end(); return }
+  try { await pipeline(stream, res) } catch { res.destroy() }
+}
+
+export const sendEncoded = (req: IncomingMessage, res: ServerResponse, blob: OpenedBlob, headers: Record<string, string> = {}) =>
+  sendBlob(req, res, blob, { ...BROTLI_JSON, ...headers })
 
 // A reader gone or no longer `allowed`, or a failing line, cuts the response
 // short: only a response that ends has every line.

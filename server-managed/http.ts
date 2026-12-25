@@ -4,7 +4,6 @@ import { mergeLinkGroups } from './link-reports.ts'
 import { advisoryLinker } from '../common/advisory-links.js'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, lockfileReadStore,
@@ -91,7 +90,7 @@ import type { ProfileChoice } from './github-links.ts'
 import { withAppUsers, withLineUsers } from './github-users.ts'
 import { COMMIT_WEEKS, type CommitWeeks, commitWeeks } from './commit-weeks.ts'
 import { isBlobId } from './object-storage.ts'
-import { attachmentDisposition, openLines, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
+import { BROTLI_JSON, attachmentDisposition, openLines, sendBlob, sendEncoded, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { handlePublicWorkspace } from './public-workspace.ts'
 import { serveUserTeamFeed } from './team-feed.ts'
@@ -145,11 +144,11 @@ import { type NpmAdvisoryOptions, keptNpmAdvisories, npmAdvisories, npmCommitTag
 import { npmProvenance } from './npm-provenance.ts'
 import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
-import { type ComparedSide, type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
+import { type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
 import { npmCopies } from './pretty-copies.ts'
 import { renameDiffOf, renameDiffRequest, renamedPairs } from './rename-diff.ts'
 import { runsAsked, typeOnlyFiles } from './type-only.ts'
-import { comparisonBody, emptySide, npmComparedSide, patchedVersionBody } from './comparison.ts'
+import { bundlesCompared, comparisonBody, emptySide, npmComparedSide, patchedVersionBody } from './comparison.ts'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, npmPackageScope } from '../common/managed/npm-packages.js'
 
 const LOGOUT_PATH = '/api/auth/logout'
@@ -191,6 +190,11 @@ function readerGone(res: ServerResponse): AbortSignal {
   return controller.signal
 }
 function dropIdle(res: ServerResponse): void { res.setTimeout(NPM_RESPONSE_IDLE_MS, () => res.destroy()) }
+function sendBytes(res: ServerResponse, bytes: Buffer, type: Record<string, string> = BROTLI_JSON): void {
+  dropIdle(res)
+  res.writeHead(200, { ...type, 'content-length': String(bytes.byteLength), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
+  writeResponse(res, bytes)
+}
 const MAX_TEAM_NAME = 100
 // A view-as covers these and the auth routes. Other paths fall through to a
 // combined e2e server, whose own authentication a view never touches.
@@ -1548,14 +1552,6 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
     const repo = access.repo.fullName
     const client = createClient({ token: reader.readToken() })
     const fenced = async () => await stillAuthorized(res, reader, authorize, access.repo) !== null
-    const send = (bytes: Buffer) => {
-      dropIdle(res)
-      res.writeHead(200, {
-        'content-type': 'application/json', 'content-encoding': 'br', 'content-length': String(bytes.byteLength),
-        'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
-      })
-      writeResponse(res, bytes)
-    }
     // A kept load holds its place among the active loads till it is written or
     // abandoned, else gives it up before a GitHub read asks for its own.
     const at = { repoId, repo, commit, path }, kept = repositoryCodeKeptOf(deps)
@@ -1565,7 +1561,7 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
       res.once('close', keptLoad.release)
       const held = await keptLoad.result
       if (held) {
-        if (await fenced() && !res.destroyed) send(held)
+        if (await fenced() && !res.destroyed) sendBytes(res, held)
         return
       }
       keptLoad.release()
@@ -1592,7 +1588,7 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
     // Like other GitHub caches, kept before the access fence below.
     if (atHead) kept.keep(at, bytes)
     if (!(await fenced()) || res.destroyed) return
-    send(bytes)
+    sendBytes(res, bytes)
   } catch (err) {
     if (res.headersSent || res.destroyed) return
     if (err instanceof GithubApiError) { sendRefusal(res, githubRefusal(err)); return }
@@ -3054,23 +3050,6 @@ function prebuildBundle(deps: ManagedHttpDeps, id: string) {
   })().catch(err => console.warn('managed: bundle cache build failed:', err)))
 }
 
-// A failure midway cuts the response short.
-async function sendBody(req: IncomingMessage, res: ServerResponse, stream: OpenedBlob['stream']) {
-  if (req.method === 'HEAD') { stream.destroy(); res.end(); return }
-  try { await pipeline(stream, res) } catch { res.destroy() }
-}
-
-// Brotli-encoded bytes as they are: the browser's HTTP stack decompresses
-// them without a Brotli JS dependency.
-async function sendEncoded(req: IncomingMessage, res: ServerResponse, blob: OpenedBlob, headers: Record<string, string> = {}) {
-  res.writeHead(200, {
-    'content-type': 'application/json', 'content-encoding': 'br',
-    ...(blob.size == null ? {} : { 'content-length': String(blob.size) }), 'cache-control': 'private, no-store',
-    'x-content-type-options': 'nosniff', ...headers,
-  })
-  await sendBody(req, res, blob.stream)
-}
-
 // How often a risk scan rechecks access between lines, and how long its
 // connection may idle before the scan stops.
 const REPO_RISK_RECHECK_MS = 10_000
@@ -3374,67 +3353,36 @@ function sendBundleFailure(res: ServerResponse, err: unknown) {
   sendJson(res, err instanceof PrettyError ? err.status : 422, { error: err instanceof PrettyError ? err.message : 'bundle-unavailable' })
 }
 
-// `open` reads already-encoded bytes; it is absent where the cache is.
-async function handleBundleCache(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string,
-  open: ((rec: ManagedBundle) => Promise<OpenedBlob>) | undefined, headers: Record<string, string> = {}) {
-  const rec = await readableBundle(res, deps, session, id)
-  if (!rec) return
-  if (!open) { sendJson(res, 503, { error: 'unavailable' }); return }
-  let cached
-  try { cached = await open(rec) }
-  catch (err) { sendBundleFailure(res, err); return }
-  // A cold build can outlast a session or membership change.
-  if (await readableBundle(res, deps, session, id)) await sendEncoded(req, res, cached, headers)
-  else cached.stream.destroy()
-}
-
-// Access to both bundles is checked before the work and again before sending.
-async function sendOfBothBundles(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, otherId: string,
-  work: (cache: PrettyCache, records: readonly [ManagedBundle, ManagedBundle]) => Promise<OpenedBlob>) {
+// Sends what `work` makes of bundles: already-encoded bytes, or lines. `work` is absent where the
+// cache is. A cold build can outlast a session or membership change, so access to every bundle is
+// checked before it, and again before the bytes or each line is sent.
+async function sendOfBundles(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, ids: string[],
+  work: ((records: ManagedBundle[]) => Promise<OpenedBlob | AsyncIterable<unknown>>) | undefined, headers: Record<string, string> = {}) {
+  const access = () => Promise.all(ids.map(id => deps.db.getBundleAccessSnapshot(session.id, Date.now(), id)))
   const readable = async () => {
-    const [base, other] = await Promise.all([id, otherId].map(bundle => deps.db.getBundleAccessSnapshot(session.id, Date.now(), bundle)))
-    if (!base || !other) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-    if (!base.bundle || !other.bundle) { sendJson(res, 404, { error: 'no-bundle' }); return null }
-    return [base.bundle, other.bundle] as const
+    const snapshots = await access()
+    if (!snapshots.every(Boolean)) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
+    const records = snapshots.flatMap(snapshot => snapshot?.bundle ?? [])
+    if (records.length < ids.length) { sendJson(res, 404, { error: 'no-bundle' }); return null }
+    return records
   }
   const records = await readable()
   if (!records) return
-  const { prettyCache } = deps
-  if (!prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
-  let body
-  try { body = await work(prettyCache, records) }
+  if (!work) { sendJson(res, 503, { error: 'unavailable' }); return }
+  let told
+  try { told = await work(records) }
   catch (err) { sendBundleFailure(res, err); return }
-  if (await readable()) await sendEncoded(req, res, body)
-  else body.stream.destroy()
+  if (!('stream' in told)) await sendLines(res, told, async () => (await access()).every(snapshot => snapshot?.bundle))
+  else if (await readable()) await sendEncoded(req, res, told, headers)
+  else told.stream.destroy()
 }
 
-async function handleBundleRenameDiff({ req, res, deps, s: { session }, id, query: params }: DataAsked): Promise<void> {
-  const otherId = params.get('other') ?? '', request = renameDiffRequest(params)
-  if (!request || !/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-file' }); return }
-  await sendOfBothBundles(req, res, deps, session, id, otherId, (cache, [base, other]) => renameDiffOf(request, async () => [
-    await prettyText(await cache.bundle(base, request.base)), await prettyText(await cache.bundle(other, request.other))]))
-}
-
-async function handleBundleComparison({ req, res, deps, s: { session }, id, query: params }: DataAsked): Promise<void> {
-  const otherId = params.get('other') ?? ''
-  if (!/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-bundle' }); return }
-  await sendOfBothBundles(req, res, deps, session, id, otherId, async (cache, [base, other]) =>
-    comparisonBody(await cache.bundleDetails(base), await cache.bundleDetails(other), params.get('scope') ?? ''))
-}
-
-// Lines about two bundles, access to both rechecked before each line.
-async function handleBundleChanges(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, otherId: string,
-  linesOf: (cache: PrettyCache, base: ManagedBundle, other: ManagedBundle) => Promise<AsyncIterable<unknown>>) {
-  if (!/^[a-f\d-]{36}$/iu.test(otherId)) { sendJson(res, 400, { error: 'bad-bundle' }); return }
-  const access = () => Promise.all([id, otherId].map(bundle => deps.db.getBundleAccessSnapshot(session.id, Date.now(), bundle)))
-  const [base, other] = await access()
-  if (!base || !other) { sendJson(res, 401, { error: 'unauthenticated' }); return }
-  if (!base.bundle || !other.bundle) { sendJson(res, 404, { error: 'no-bundle' }); return }
-  if (!deps.prettyCache) { sendJson(res, 503, { error: 'unavailable' }); return }
-  let lines
-  try { lines = await linesOf(deps.prettyCache, base.bundle, other.bundle) }
-  catch (err) { sendBundleFailure(res, err); return }
-  await sendLines(res, lines, async () => (await access()).every(snapshot => snapshot?.bundle))
+async function handleBundlesCompared({ req, res, deps, s: { session }, id, part, query }: DataAsked): Promise<void> {
+  const compare = bundlesCompared(part, query), otherId = query.get('other') ?? '', { prettyCache } = deps
+  if (!compare || !/^[a-f\d-]{36}$/iu.test(otherId)) {
+    sendJson(res, 400, { error: part === 'rename-diff' && query.has('path') ? 'bad-file' : 'bad-bundle' }); return
+  }
+  await sendOfBundles(req, res, deps, session, [id, otherId], prettyCache && (([base, other]) => compare(prettyCache, base!, other!)))
 }
 
 // Published dependency advisories require security access, independently of access to
@@ -3442,15 +3390,7 @@ async function handleBundleChanges(res: ServerResponse, deps: ManagedHttpDeps, s
 async function handleBundleAdvisories({ res, deps, s: { session }, id, query }: DataAsked): Promise<void> {
   const entry = query.get('entry') ?? '', reason = query.get('reason') ?? '', teamId = query.get('team')
   const details = query.get('details') === 'true', repoAdvisories = query.get('repoAdvisories') === 'true'
-  const authorize = async () => {
-    const access = await deps.db.getBundleAccessSnapshot(session.id, Date.now(), id, teamId)
-    if (!access) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
-    if (!access.bundle) { sendJson(res, 404, { error: 'no-bundle' }); return null }
-    if (!access.canReadAdvisories) {
-      sendJson(res, 403, { error: 'security-access-required' }); return null
-    }
-    return access.bundle
-  }
+  const authorize = () => readableBundle(res, deps, session, id, teamId)
   const record = await authorize()
   if (!record) return
   if (record.kind !== 'stasis') { sendJson(res, 422, { error: 'unsupported-bundle' }); return }
@@ -3489,11 +3429,13 @@ async function handleBundleAdvisories({ res, deps, s: { session }, id, query }: 
   }
 }
 
-// Null once answered 401/404.
-async function readableBundle(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string) {
-  const access = await deps.db.getBundleAccessSnapshot(session.id, Date.now(), id)
+// Null once answered 401/404; or 403 where its advisories are asked for, of a team
+// (`advisoriesTeamId`) or of any (null), and may not be read.
+async function readableBundle(res: ServerResponse, deps: ManagedHttpDeps, session: ManagedSession, id: string, advisoriesTeamId?: string | null) {
+  const access = await deps.db.getBundleAccessSnapshot(session.id, Date.now(), id, advisoriesTeamId)
   if (!access) { sendJson(res, 401, { error: 'unauthenticated' }); return null }
   if (!access.bundle) { sendJson(res, 404, { error: 'no-bundle' }); return null }
+  if (advisoriesTeamId !== undefined && !access.canReadAdvisories) { sendJson(res, 403, { error: 'security-access-required' }); return null }
   return access.bundle
 }
 
@@ -3819,15 +3761,10 @@ async function handleGetBundle({ req, res, deps, s: { session }, id }: DataAsked
     stored.stream.destroy()
     sendJson(res, current ? 404 : 401, { error: 'no-bundle' }); return
   }
-  res.writeHead(200, {
-    'content-type': 'application/octet-stream',
-    ...(rec.kind === 'sourcemap' ? { 'content-encoding': 'br' } : {}),
-    ...(stored.size == null ? {} : { 'content-length': String(stored.size) }),
-    'content-disposition': attachmentDisposition(rec.filename),
-    'x-content-type-options': 'nosniff',
-    'cache-control': 'no-store',
+  await sendBlob(req, res, stored, {
+    'content-type': 'application/octet-stream', ...(rec.kind === 'sourcemap' ? { 'content-encoding': 'br' } : {}),
+    'content-disposition': attachmentDisposition(rec.filename), 'cache-control': 'no-store',
   })
-  await sendBody(req, res, stored.stream)
 }
 
 // Asked before a delete. Reports the caller can't read are counted, never named.
@@ -5243,14 +5180,8 @@ async function handleNpm({ req, res, deps, cookie, path, query: params, s }: Dat
     res.once('close', load.release)
     const bytes = await load.result
     if (!(await recheck(doc.private))) return
-    dropIdle(res)
-    res.writeHead(200, {
-      ...download
-        ? { 'content-type': 'application/gzip', 'content-disposition': attachmentDisposition(npmTarballFilename(doc.name, doc.version)) }
-        : { 'content-type': 'application/json', 'content-encoding': 'br' },
-      'content-length': String(bytes.byteLength), 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
-    })
-    writeResponse(res, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+    sendBytes(res, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), download
+      ? { 'content-type': 'application/gzip', 'content-disposition': attachmentDisposition(npmTarballFilename(doc.name, doc.version)) } : BROTLI_JSON)
   } catch (err) {
     if (err instanceof NpmPackageError || err instanceof PrettyError) { if (!res.headersSent && !res.destroyed) sendJson(res, err.status, { error: err.message }); return }
     if (err instanceof NpmRiskError) { if (!res.headersSent && !res.destroyed) sendRefusal(res, riskRefusal(err)); return }
@@ -5370,26 +5301,18 @@ async function handleListUsers({ res, deps, s }: DataAsked): Promise<void> {
   sendJson(res, 200, { users: await deps.db.listUsers() })
 }
 
-async function handleBundleLines(asked: DataAsked): Promise<void> {
-  const { res, deps, s: { session }, id, part, query } = asked
-  if (part === 'rename-diff' && query.has('path')) { await handleBundleRenameDiff(asked); return }
-  const typeOnly = (sides: [ComparedSide, ComparedSide]) => typeOnlyFiles(sides, runsAsked(query))
-  const [linesOf, scope] = part === 'pretty' ? [compared, ''] : [part === 'type-only' ? typeOnly : renamedPairs, query.get('scope') ?? '']
-  await handleBundleChanges(res, deps, session, id, query.get('other') ?? '', async (cache, base, other) => linesOf(await cache.bundleSides(base, other, scope)))
-}
-
 async function handleBundlePart({ req, res, deps, s: { session }, id, part }: DataAsked): Promise<void> {
   const { bundleCache } = deps
-  await handleBundleCache(req, res, deps, session, id, bundleCache && (rec => bundleCache.open(rec, part as BundleCachePart)))
+  await sendOfBundles(req, res, deps, session, [id], bundleCache && (([rec]) => bundleCache.open(rec!, part as BundleCachePart)))
 }
 
 async function handleBundlePretty(asked: DataAsked): Promise<void> {
   const { req, res, deps, s: { session }, id, query } = asked, { prettyCache } = deps
-  if (query.has('other')) { await answerRoute({ GET: handleBundleLines }, asked); return }
+  if (query.has('other')) { await answerRoute({ GET: handleBundlesCompared }, asked); return }
   if (req.method !== 'GET' && req.method !== 'HEAD') { send405(res, 'GET, HEAD'); return }
   const file = prettyRequest(query)
   if (!file) { sendJson(res, 400, { error: 'bad-file' }); return }
-  await handleBundleCache(req, res, deps, session, id, prettyCache && (rec => prettyCache.bundle(rec, file)), prettySource(file))
+  await sendOfBundles(req, res, deps, session, [id], prettyCache && (([rec]) => prettyCache.bundle(rec!, file)), prettySource(file))
 }
 
 async function handleTeamFeed({ res, deps, s, id: teamId, query }: DataAsked): Promise<void> {
@@ -5546,8 +5469,8 @@ const DATA_PATTERNS: [RegExp, Route<DataAsked>][] = [
   [/^\/api\/bundles\/([a-f\d-]{36})\/advisories$/iu, { GET: handleBundleAdvisories }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/validation$/iu, { GET: handleBundleValidation, POST: handleBundleValidation }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/dependency-review$/iu, { GET: handleBundleDependencyReview }],
-  [/^\/api\/bundles\/([a-f\d-]{36})\/comparison$/iu, { GET: handleBundleComparison }],
-  [/^\/api\/bundles\/([a-f\d-]{36})\/(rename-diff|type-only)$/iu, { GET: handleBundleLines }],
+  [/^\/api\/bundles\/([a-f\d-]{36})\/comparison$/iu, { GET: asked => handleBundlesCompared({ ...asked, part: 'comparison' }) }],
+  [/^\/api\/bundles\/([a-f\d-]{36})\/(rename-diff|type-only)$/iu, { GET: handleBundlesCompared }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/(pretty)$/iu, handleBundlePretty],
   [/^\/api\/bundles\/([a-f\d-]{36})\/download$/iu, { GET: handleGetBundle, HEAD: handleGetBundle }],
   [/^\/api\/bundles\/([a-f\d-]{36})\/(metadata|contents)$/iu, { GET: handleBundlePart, HEAD: handleBundlePart }],
