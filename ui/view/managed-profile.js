@@ -27,32 +27,28 @@ export class ManagedProfile extends LitElement {
   disconnectedCallback() { super.disconnectedCallback(); this._controller.abort(); this._key = null }
   // An admin viewing as this user, and the console preview, change nothing.
   get _readOnly() { return Boolean(this.session?.viewer) || getPreviewRole() !== null }
-  async _load() {
+  // `work`'s answer to `done`, or its failure shown, while the page is still the same user's.
+  async _request(work, done) {
     const key = this._key
     this._busy = true
     this._error = null
     try {
-      const profile = await fetchProfile({ signal: this._controller.signal })
-      if (key === this._key) this._profile = profile
+      const profile = await work({ signal: this._controller.signal })
+      if (key === this._key) done(profile)
     } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
-    finally { if (key === this._key) this._busy = false }
+    finally { if (key === this._key) { this._busy = false; this._pending = null } }
   }
+  _load() { return this._request(fetchProfile, profile => { this._profile = profile }) }
   // `unlinked`, the account the change unlinks, by its login and GitHub id.
   async _change(work, unlinked = null) {
     if (this._busy || this._readOnly) return
-    const key = this._key
-    this._busy = true
-    this._error = null
-    try {
-      const profile = await work(this.session.csrfToken, { signal: this._controller.signal })
-      if (key !== this._key) return
+    await this._request(options => work(this.session.csrfToken, options), profile => {
       const avatarChanged = profile.avatarAccount !== this._profile?.avatarAccount
       if (avatarChanged) this._avatarRevision++
       this._profile = profile
       knowProfile(this.session.id, profile, avatarChanged, unlinked)
       document.dispatchEvent(new CustomEvent('managed-profile-change', { detail: { userId: this.session.id, name: profile.name, avatarChanged } }))
-    } catch (error) { if (key === this._key && error.name !== 'AbortError') this._error = error.message }
-    finally { if (key === this._key) { this._busy = false; this._pending = null } }
+    })
   }
   // The choice shows as made while it saves, and reverts if it fails.
   _choose(kind, id) {
