@@ -737,23 +737,27 @@ test('Postgres repository removal compares report references and rolls back part
   const bundleId = await seedBundle(db, bundles, session.userId)
   // The same finding ID in repository 2 has triage of its own (annotation-scope.ts).
   for (const repoId of [1, 2]) await db.setTriage(keyAt(repoId, 'shared-finding'), { fix: `PR-${repoId}` }, session.userId, 'admin', Date.now())
+  // No report carries this one, nor sits in its directory.
+  await db.setTriage(keyAt(1, 'stale-finding', 'src'), { fix: 'PR-3' }, session.userId, 'admin', Date.now())
+  const keys = [keyAt(1, 'shared-finding'), keyAt(1, 'stale-finding', 'src'), keyAt(2, 'shared-finding')]
   const snapshot = reportReferenceSnapshot(await db.listReports())
   const survivor = await seedReport(db, reports, session.userId, 2)
   const repo = (await db.listAllRepos()).find(row => row.repoId === 1)
   const sessionId = hashToken(session.setCookie.split(';')[0].slice('sid='.length))
-  await assert.rejects(db.removeRepository(sessionId, repo, { reports: snapshot, ids: [keyAt(1, 'shared-finding')] }), { message: 'repository-changed' })
+  await assert.rejects(db.removeRepository(sessionId, repo, { reports: snapshot }), { message: 'repository-changed' })
+  assert.equal((await db.listTriage(keys)).length, 3)
   faults.deleteBundle = true
   t.mock.method(console, 'warn', () => {})
   assert.equal((await send('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })).status, 500)
   assert.ok(await db.getReport(reportId))
   assert.ok(await db.getBundle(bundleId))
   assert.equal((await db.listAllRepos()).length, 2)
-  assert.equal((await db.listTriage([keyAt(1, 'shared-finding'), keyAt(2, 'shared-finding')])).length, 2)
+  assert.equal((await db.listTriage(keys)).length, 3)
   assert.ok(await reports.get(reportId))
   assert.ok(await bundles.get(bundleId))
   assert.equal((await send('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })).status, 200)
   assert.ok(await db.getReport(survivor))
-  assert.deepEqual((await db.listTriage([keyAt(1, 'shared-finding'), keyAt(2, 'shared-finding')])).map(row => [row.findingId, row.fix]), [[keyAt(2, 'shared-finding'), 'PR-2']])
+  assert.deepEqual((await db.listTriage(keys)).map(row => [row.findingId, row.fix]), [[keyAt(2, 'shared-finding'), 'PR-2']])
 })
 
 test('Postgres per-row encryption keys and migration progress are shared across instances', async t => {

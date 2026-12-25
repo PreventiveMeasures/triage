@@ -833,7 +833,9 @@ test('repository removal completes triage and blob cleanup when a bundle cache d
   const reportId = uploaded.json().id
   // The report sits at the root of repository 1, where its triage is kept.
   const triageKey = at(1, findingId)
-  await h.db.setTriage(triageKey, { comment: 'Private discussion' }, h.users.admin.userId, 'admin', Date.now())
+  // No report carries this one: it is found by where it is kept.
+  const staleKey = at(1, randomUUID(), 'src')
+  for (const key of [triageKey, staleKey]) await h.db.setTriage(key, { comment: 'Private discussion' }, h.users.admin.userId, 'admin', Date.now())
   const deleteCache = h.cache.delete, deletedCaches = []
   h.cache.delete = id => {
     deletedCaches.push(id)
@@ -845,7 +847,7 @@ test('repository removal completes triage and blob cleanup when a bundle cache d
     repoId: 1, fullName: 'org/repo1', acknowledge: true, deleteTriage: true,
   }))
   assert.equal(removed.status, 200)
-  assert.deepEqual(removed.json(), { ok: true, deletedReports: 1, deletedBundles: 2, deletedTriage: 1 })
+  assert.deepEqual(removed.json(), { ok: true, deletedReports: 1, deletedBundles: 2, deletedTriage: 2 })
   assert.deepEqual(new Set(deletedCaches), new Set(records.map(record => record.id)))
   assert.equal(warnings.mock.callCount(), 1)
   assert.equal(await h.db.getReport(reportId), null)
@@ -856,8 +858,8 @@ test('repository removal completes triage and blob cleanup when a bundle cache d
     assert.equal((await h.send(`/api/bundles/${record.id}/metadata`)).status, 404, 'orphaned cache cannot be served')
   }
   await assert.rejects(readdir(join(h.cacheDir, records[1].id)), { code: 'ENOENT' })
-  assert.deepEqual(await h.db.listTriage([triageKey]), [])
-  assert.deepEqual(await h.db.listTriageHistory(triageKey, 10), [])
+  assert.deepEqual(await h.db.listTriage([triageKey, staleKey]), [])
+  for (const key of [triageKey, staleKey]) assert.deepEqual(await h.db.listTriageHistory(key, 10), [])
   assert.deepEqual((await h.db.listAllRepos()).map(repo => repo.repoId), [2])
 })
 

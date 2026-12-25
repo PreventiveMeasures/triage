@@ -46,7 +46,7 @@ import { GITHUB_AGENTS } from '../common/managed/github-agents.ts'
 import { isDirectoryEcosystem } from '../common/managed/directory-packages.ts'
 import { MAX_FINDING_ID, MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, MAX_TRIAGE_HISTORY, parseTriageEntryPatch } from '../common/managed/triage.ts'
 import { reportRepoGithub, repoDirectory as stampedDirectory } from '@preventive/report'
-import { findingsRepository, loadManagedFindings, ownFileDirectory, readManagedReport } from '../common/managed/report-content.ts'
+import { findingsRepository, ownFileDirectory, readManagedReport } from '../common/managed/report-content.ts'
 import type { ReportSourcesCache } from './report-sources.ts'
 import { normalizeTeamPath } from './repo-path.ts'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
@@ -1001,45 +1001,14 @@ async function handleRepositoryDependencyReview(req: IncomingMessage, res: Serve
   sendJson(res, 200, { ok: true, dependencyReview: setting })
 }
 
-async function repositoryFindingIds(deps: ManagedHttpDeps, reports: { id: string, filename: string }[]): Promise<Set<string>> {
-  const ids = new Set<string>()
-  for (const report of reports) {
-    const bytes = await deps.reportStore.get(report.id)
-    if (bytes == null) throw new Error(`Cannot establish repository triage overlap: report ${report.id} is unavailable`)
-    const parsed = await loadManagedFindings(bytes.toString('utf8'), report.filename)
-    if (parsed == null) throw new Error(`Cannot establish repository triage overlap: report ${report.id} is unreadable`)
-    for (const finding of parsed.findings) {
-      const id = (finding as { id?: unknown })?.id
-      if (typeof id === 'string' && id !== '') ids.add(id)
-    }
-  }
-  return ids
-}
-
 async function repositoryImpact(deps: ManagedHttpDeps, repoId: number) {
-  const allReports = await deps.db.listReports()
-  const reports = allReports.filter((report) => report.repoId === repoId)
+  const reports = (await deps.db.listReports()).filter((report) => report.repoId === repoId)
   const bundles = await deps.db.listBundlesForRepo(repoId)
-  const triageIds = await repositoryAnnotationKeys(deps, reports)
   return {
     reports: reports.map((report) => ({ id: report.id, filename: report.filename, repoDirectory: report.repoDirectory })),
     bundles,
-    triageCount: triageIds.length,
+    triageCount: await deps.db.getRepositoryTriageCount(repoId),
   }
-}
-
-// The annotation keys of a repository's reports: what was written where each
-// sits (annotation-scope.ts), which no other repository's reports reach. Removal
-// takes every one, including annotations created during the blob scan; impact
-// only needs the currently annotated subset.
-async function repositoryAnnotationKeys(deps: ManagedHttpDeps, reports: { id: string; filename: string; repoId: number | null; repoDirectory: string }[], annotatedOnly = true): Promise<string[]> {
-  const keys = new Set<string>()
-  for (const report of reports) {
-    for (const id of await repositoryFindingIds(deps, [report])) keys.add(annotationKey(reportScope(report), id))
-  }
-  if (!annotatedOnly || keys.size === 0) return [...keys]
-  const triage = await deps.db.listTriage([...keys])
-  return [...new Set([...triage.map(entry => entry.findingId), ...await deps.db.listCommentedFindingIds([...keys])])]
 }
 
 // What a permanent removal would destroy; separate from the repository list so
@@ -1068,10 +1037,8 @@ async function handleRemoveRepository(req: IncomingMessage, res: ServerResponse,
   const repo = (await deps.db.listAllRepos()).find((candidate) => candidate.repoId === repoId)
   if (repo == null) { sendJson(res, 404, { error: 'no-repo' }); return }
   if (repo.fullName !== fullName) { sendJson(res, 400, { error: 'repo-name-mismatch' }); return }
-  const allReports = deleteTriage ? await deps.db.listReports() : []
-  const triageIds = deleteTriage ? await repositoryAnnotationKeys(deps, allReports.filter(report => report.repoId === repoId), false) : []
   const { reports, bundles, deletedReports, deletedBundles, deletedTriage } = await deps.db.removeRepository(s.session.id, repo,
-    deleteTriage ? { reports: reportReferenceSnapshot(allReports), ids: triageIds } : null)
+    deleteTriage ? { reports: reportReferenceSnapshot(await deps.db.listReports()) } : null)
   // Remove metadata first so a blob-store failure leaves an orphaned blob for
   // later cleanup, rather than a live row pointing at missing report data.
   for (const report of reports) {

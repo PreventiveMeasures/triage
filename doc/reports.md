@@ -173,7 +173,7 @@ A [public link](./navigation.md) shows authors by login only, since a chosen nam
 Comment text must be nonempty and at most 10,000 characters.
 Editing or deleting a comment that changed since it was read fails with `409`, instead of overwriting newer text.
 Imported comments, and comments carried over from older triage rows, have no author.
-Removing a repository's annotations also deletes their comments.
+Removing a repository with its triage deletes all the triage and comments written in it, with their history, in every directory and whether or not a report still carries the finding.
 
 ## Fix pull requests and issues
 
