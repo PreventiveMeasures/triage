@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { NpmRiskError, SEVERITIES, type Severity } from '../risk/index.js'
 import { GithubApiError } from './github-errors.ts'
 import { NpmPackageError, type NpmVersionDocument } from './npm-packages.ts'
-import type { RiskLine } from './repository-risk.ts'
+import type { RiskLine } from './repository-risk-lines.ts'
 
 // Retries for an assessment refused as busy (`npm-busy`), or that npm asked to
 // ask later (risk's `upstream-busy`, as its downloads API does past a burst).

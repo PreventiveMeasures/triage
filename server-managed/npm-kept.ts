@@ -115,10 +115,10 @@ export function npmPublishTimeStore(db: UpstreamCacheStore, debug = false): NpmP
 // Risk lines, each kept `keptMs`, for good where Infinity, a scan telling one
 // past RISK_KEPT_MS as stale (repository-risk.ts).
 export const riskLineStore = <T>(db: UpstreamCacheStore, keptMs: number, debug = false): KeptStore<T> => keptStore<T>(db, 'repository-risk/lines', keptMs, debug)
-// What a scan read: of GitHub, lockfile listings at a commit and a lockfile's packages by its blob;
+// What a scan read: of GitHub, lockfile listings and the lockfiles a stasis.config.json names at a commit, and a lockfile's packages by its blob;
 // of npm, a lockfile's advisories by its blob; the repositories a scan in parts told whole; Actions'
 // files by commit, and others' actions they name, resolved (public repositories alone).
-export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
+export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'config-lockfiles' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository-risk/${type}`, keptMs, debug)
 // What the code viewer read of a repository (http.ts readWholeRepository), by
 // its id and what was asked, each kept REPOSITORY_READ_KEPT_MS.

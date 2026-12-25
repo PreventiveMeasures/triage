@@ -62,7 +62,9 @@ import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
-import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
+import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
+import type { RepositoryRiskLine, ScanProgress } from './repository-risk-lines.ts'
+import { riskLinePacker } from '../common/managed/risk-lines.js'
 import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, type StasisConfigRow, advisedOf, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { type Audit, auditAdvised } from './repository-risk-audit.ts'
@@ -3378,11 +3380,18 @@ function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
 // Logins that dismissed a Dependabot line's alerts, for the page to name them.
 const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' && 'alerts' in line ? line.alerts.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) : []
 
+async function* packedLines(lines: AsyncIterable<object>) {
+  const pack = riskLinePacker()
+  for await (const line of lines) yield pack(line)
+}
+
 // Repositories are read with the reader's own GitHub access, rechecked before
 // any of it is told. The reader leaving or losing access, or shutdown, stops
-// the scan. `kept=1` first tells what was kept of the reader's last scan.
+// the scan. `kept=1` first tells what was kept of the reader's last scan;
+// `packed=1` sends lines as risk-lines.js packs them, as a page of a build
+// before it doesn't read them.
 async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, query: URLSearchParams): Promise<void> {
-  if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if (['kept', 'packed'].some(name => !['1', null].includes(query.get(name)))) { sendJson(res, 400, { error: 'bad-request' }); return }
   const s = await readRiskSession(res, deps, cookie, query, { handed: true })
   if (!s) return
   const repos = await riskRepositories(deps.db, query)
@@ -3396,6 +3405,13 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
   res.setTimeout(REPO_RISK_IDLE_MS, () => res.destroy())
   const user = await repositoryBrowserUser(deps, s.user.id)
   const browser = repositoryBrowser(deps, user)
+  // Asked for what is kept of a repository and to read it at once: one reader for both.
+  const readers = new Map<number, ReturnType<typeof browser.reader>>()
+  const readerOf = (repo: SelectedRepo) => {
+    const asked = readers.get(repo.repoId) ?? browser.reader(repo).finally(() => { readers.delete(repo.repoId) })
+    readers.set(repo.repoId, asked)
+    return asked
+  }
   const scopes = new Map<string, Promise<boolean>>()
   const teamScoped = (name: string) => {
     const scope = npmPackageScope(name)
@@ -3411,7 +3427,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     progress: scanProgress(deps, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
     repos: () => Promise.resolve(repos),
     async open(repo) {
-      const reader = await browser.reader(repo)
+      const reader = await readerOf(repo)
       // Nothing installs anew from an archived repository.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
@@ -3434,7 +3450,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
     kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
     async readable(repo) {
-      try { return !(await browser.reader(repo)).archived } catch { return false }
+      try { return !(await readerOf(repo)).archived } catch { return false }
     },
     // Advisories are asked as a bundle's `github` packages' are, each bounded on its own.
     actions: { ...githubActionsSource(user.token), async advisories(name, asked, internal) {
@@ -3467,6 +3483,7 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     listings: scanReadStore(deps.db, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
     lockfiles: scanReadStore(deps.db, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
     lockfileKeys: scanReadStore(deps.db, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
+    configLockfiles: scanReadStore(deps.db, 'config-lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
     audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
     // Each lockfile's audit is bounded on its own, so one npm doesn't answer
     // fails alone and the scan carries on.
@@ -3489,7 +3506,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
-  await sendLines(res, withLineUsers(deps.db, lines, dismissersOf), async () => {
+  const told = withLineUsers(deps.db, lines, dismissersOf)
+  await sendLines(res, query.get('packed') === '1' ? packedLines(told) : told, async () => {
     if (deps.isShuttingDown()) return false
     if (Date.now() - checked < REPO_RISK_RECHECK_MS) return true
     const current = await readSession(deps.config, deps.db, cookie, Date.now())

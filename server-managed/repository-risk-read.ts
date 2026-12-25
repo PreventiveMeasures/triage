@@ -14,7 +14,7 @@ import type { KeptStore } from './npm-kept.ts'
 import { inTurns } from './queue.ts'
 import { type WorkflowsRead, lastingRead, readActions } from './repository-actions.ts'
 import { type RiskFailure, failureOf } from './repository-risk-assess.ts'
-import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
+import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk-lines.ts'
 import type { StasisAdvised, StasisDependency } from './bundle-build.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import type { StasisBuilt, StasisRead } from './stasis-dependencies.ts'
@@ -91,19 +91,25 @@ export interface OpenedRepository {
 
 // Kept beyond this instance (npm-kept.ts scanReadStore), so a scan answered in
 // parts goes on from where the last stopped on whichever instance answers.
-export interface ScanReads { listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>; lockfileKeys?: KeptStore<string>; actionFiles?: KeptStore<WorkflowsRead> }
+export interface ScanReads { listings?: KeptStore<ListedLockfile[]>; lockfiles?: KeptStore<LockfileRead>; lockfileKeys?: KeptStore<string>; actionFiles?: KeptStore<WorkflowsRead>;
+  // The lockfiles each stasis.config.json names (namedLockfiles), by its commit and path.
+  configLockfiles?: KeptStore<ConfigLockfiles> }
+export type ConfigLockfiles = { lockfiles: string[] | null }
 
 interface RepositoryReading<R extends RepositoryRiskRepo> {
   source: ScanReads & { open(repo: R): Promise<OpenedRepository | { archived: true }> }
-  caches: { listings: Lru<ListedLockfile[]>; lockfiles: Lru<LockfileRead>; lockfileKeys: Lru<string>; actionFiles: Lru<WorkflowsRead> }
+  caches: { listings: Lru<ListedLockfile[]>; lockfiles: Lru<LockfileRead>; lockfileKeys: Lru<string>; actionFiles: Lru<WorkflowsRead>; configLockfiles: Lru<ConfigLockfiles> }
   signal: AbortSignal
+  // Turns to ask repositories' Dependabot alerts in, across the scan.
+  alerting: ReturnType<typeof inTurns>
 }
 
 // `recheck` just before lines are told, as GitHub may have withdrawn access meanwhile.
 export interface RepositoryRead {
   commit: string
   lockfiles: { sha: string; line: LockfileLine }[]
-  dependabot: DependabotRead | null
+  // Asked meanwhile, for the rest to be told without it.
+  dependabot: Promise<DependabotRead | null>
   // Its Actions' files, where it lists its workflows.
   actions: WorkflowsRead | null
   // Its stasis.config.json files, where it has some and the source reads them.
@@ -186,7 +192,7 @@ async function readDependabot(opened: OpenedRepository, paths: readonly string[]
   }
 }
 
-async function readStasis(opened: OpenedRepository, paths: readonly string[] | undefined): Promise<StasisConfigsRead | null> {
+async function readStasis({ source, caches }: RepositoryReading<RepositoryRiskRepo>, opened: OpenedRepository, { repoId, paths }: RepositoryRiskRepo): Promise<StasisConfigsRead | null> {
   const { files, stasis } = opened
   if (!files || !stasis) return null
   let configs
@@ -195,7 +201,8 @@ async function readStasis(opened: OpenedRepository, paths: readonly string[] | u
   }
   if (configs.length === 0) return null
   return { configs: await Promise.all(configs.map(async path => {
-    const lockfiles = await opened.file(path).then(namedLockfiles(path), () => null)
+    const lockfiles = await keptRead(caches.configLockfiles, source.configLockfiles, `${repoId}@${opened.commit}\0${path}`,
+      async () => ({ lockfiles: namedLockfiles(path)(await opened.file(path)) })).then(read => read.lockfiles, () => null)
     try { return { ...stasisConfigRow(path, await stasis(path)), ...lockfiles && { lockfiles } } } catch (error) { return { path, ...failureOf(error) } }
   })) }
 }
@@ -222,8 +229,8 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
   const listed = await listLockfiles(reading, repo)
   if (!listed || 'type' in listed) return listed
   const { opened } = listed
-  const alerting = readDependabot(opened, repo.paths)
-  const reaching = readStasis(opened, repo.paths)
+  const dependabot = reading.alerting(() => (reading.signal.aborted ? Promise.resolve(null) : readDependabot(opened, repo.paths)))
+  const reaching = readStasis(reading, opened, repo)
   const { workflows } = opened
   const acting = workflows ? keptRead(reading.caches.actionFiles, reading.source.actionFiles, `${repo.repoId}@${opened.commit}`,
     () => readActions({ workflows, file: path => opened.file(path) }), lastingRead) : Promise.resolve(null)
@@ -235,7 +242,6 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
     if (!read) return null
     if (!('error' in read.line && read.line.error === 'lockfile-unreadable' && isTestFixture(read.line.path))) lockfiles.push(read)
   }
-  const dependabot = await alerting
   const actions = await acting
   const stasis = await reaching
   return reading.signal.aborted ? null : { commit: opened.commit, lockfiles, dependabot, actions, stasis, recheck: () => opened.recheck() }
