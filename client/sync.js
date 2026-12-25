@@ -10,7 +10,6 @@ export {
   discoverRemoteFileNames,
   downloadFileFromRemote,
   fetchBundleFromRemote,
-  fetchFile,
   holdLocalChangeChecks,
   isBundleInRemote,
   isInRemote,
