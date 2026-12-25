@@ -7,6 +7,9 @@ import { DAY_MS } from './downloads.js'
 const WEIGHTS = { critical: 0.5, high: 0.2, moderate: 0.08, low: 0.03, notice: 0 }
 // Exposure accounts for age instead.
 const TOLD_BY_AGE = new Set(['too-new'])
+// Few downloads are no sign of an attack, as most packages have few, but few
+// would notice one: `popularity` raises the rest by its weight, nothing alone.
+const RAISES_OTHERS = new Set(['popularity'])
 
 // An attack out for years among millions would have been found and pulled.
 const MOST_LOWERED = 0.9
@@ -34,9 +37,12 @@ export function npmExposure(published, now, tier) {
 export function npmRiskScore(findings, { published = null, now = Date.now(), tier = null } = {}) {
   if (findings.some(({ id }) => id === 'malware')) return { score: 100, level: 'critical', raised: [{ id: 'malware', severity: 'critical' }] }
   const raised = findings.filter(({ id, severity }) => !TOLD_BY_AGE.has(id) && WEIGHTS[severity] > 0).map(({ id, severity }) => ({ id, severity }))
-  const called = 1 - raised.reduce((left, { severity }) => left * (1 - WEIGHTS[severity]), 1)
+  const together = rows => 1 - rows.reduce((left, { severity }) => left * (1 - WEIGHTS[severity]), 1)
+  const found = together(raised.filter(({ id }) => !RAISES_OTHERS.has(id)))
+  const few = together(raised.filter(({ id }) => RAISES_OTHERS.has(id)))
+  const called = found + few * found * (1 - found)
   const exposure = npmExposure(published, now, tier)
   const score = Math.round(100 * called * (1 - MOST_LOWERED * exposure))
-  return { score, level: npmRiskLevel(score), raised,
+  return { score, level: npmRiskLevel(score), raised: found > 0 ? raised : [],
     ...exposure > 0 ? { lowered: { days: Math.floor((now - Date.parse(published)) / DAY_MS), tier: Number.isFinite(tier) ? tier : null, by: Math.round(100 * MOST_LOWERED * exposure) / 100 } } : {} }
 }

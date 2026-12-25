@@ -62,12 +62,13 @@ const keysOf = (found: unknown) => found && typeof found === 'object' ? Object.k
 const first = (key: string, rows: unknown, pick: (row: Row) => Row, most = TOLD_ROWS) => Array.isArray(rows)
   ? { [key]: (rows as Row[]).slice(0, most).map(pick), count: rows.length } : {}
 const FILES: Partial<Record<string, (row: Row) => Row>> = {
-  'held-runs-code': row => ({ path: row['path'], kinds: keysOf(row['found']) }),
-  'held-credentials': row => ({ path: row['path'], kinds: keysOf(row['found']) }),
+  ...Object.fromEntries(['runs-code', 'credentials', 'whole-env', 'publish', 'shell', 'persistence']
+    .map(id => [`held-${id}`, (row: Row): Row => ({ path: row['path'], kinds: keysOf(row['found']) })])),
   'held-exfiltration': row => ({ path: row['path'], services: keysOf(row['found']) }),
   'held-remote': row => ({ path: row['path'], services: keysOf(row['found']) }),
   'held-ip-lookup': row => ({ path: row['path'], services: keysOf(row['found']) }),
   'held-obfuscated': row => ({ path: row['path'], ...row['found'] as Row }),
+  'held-invisible': row => ({ path: row['path'], characters: row['found'] }),
   'held-symlinks': row => ({ path: row['path'], link: row['link'], ...row['outside'] === true ? { outside: true } : {} }),
   'large-code': row => ({ path: row['path'], bytes: row['bytes'] }),
   'binary-code': row => ({ path: row['path'], bytes: row['bytes'] }),
@@ -80,7 +81,8 @@ export function toldFinding({ id, severity, ...found }: { id: string; severity: 
   switch (id) {
     case 'deprecated': return { ...told, message: cut(found['message']) }
     case 'popularity': return { ...told, tier: typeof found['tier'] === 'number' && Number.isFinite(found['tier']) ? found['tier'] : null,
-      ...found['known'] ? { known: true } : {}, ...typeof found['scope'] === 'string' ? { scope: found['scope'] } : {}, ...typeof found['account'] === 'string' ? { account: found['account'] } : {} }
+      ...found['uncounted'] === true ? { uncounted: true } : {}, ...found['known'] ? { known: true } : {}, ...typeof found['scope'] === 'string' ? { scope: found['scope'] } : {}, ...typeof found['account'] === 'string' ? { account: found['account'] } : {} }
+    case 'trusted-publisher-lost': return { ...told, was: found['was'], now: found['now'] }
     case 'publisher': return { ...told, was: found['was'], now: found['now'], wasStanding: found['wasStanding'] ?? (found['wasKnown'] ? 'known' : 'unknown'),
       nowStanding: found['nowStanding'] ?? (found['nowKnown'] ? 'known' : 'unknown'), ...found['major'] ? { major: true } : {} }
     case 'held-install-scripts': {

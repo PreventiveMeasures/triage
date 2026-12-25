@@ -30,7 +30,8 @@ export interface AssessNpmOptions {
   // Younger than this, in ms, a version is `too-new`; 0 for none, as a
   // caller's own scopes take. Two weeks unless given.
   minimumReleaseAge?: number
-  // Whether the package is flagged as few download it (`popularity`); false
+  // Whether the package is flagged as few download it, or npm counts no
+  // download of it where `osv` says its name is public (`popularity`); false
   // for none, as a caller's own scopes take, its downloads then not asked.
   // True unless given.
   popularity?: boolean
@@ -123,9 +124,9 @@ export interface DependencyRisk {
   missing?: true
 }
 
-// A version's risk as one number (risk/npm/score.js): `raised` by its findings,
-// `lowered` by its exposure (`days` out among `tier`'s downloads). `level`: from
-// 75 critical, 50 high, 25 moderate, else low.
+// A version's risk as one number (risk/npm/score.js): `raised` by its findings
+// (`popularity` raising the others alone), `lowered` by its exposure (`days` out
+// among `tier`'s downloads). `level`: from 75 critical, 50 high, 25 moderate, else low.
 export interface RiskScore {
   score: number
   level: 'critical' | 'high' | 'moderate' | 'low'
@@ -177,7 +178,7 @@ export function npmReadyDownload(name: string, options: { cache: CacheStore; sig
 // @preventive/upstream's rule (`MAL-…` ids or aliases, CWE-506, or its title).
 export function npmMalwareAdvisory(advisory: { id?: string | undefined; aliases?: readonly string[] | undefined; cwe?: readonly string[] | undefined; title?: string | undefined }): boolean
 
-export function npmFileRisk(path: string, text: string | null, bytes?: number, script?: boolean): unknown
+export function npmFileRisk(path: string, text: string | null, bytes?: number, script?: boolean, shell?: boolean): unknown
 
 // How many levels up a package's symlinks may point: any (npm/tarball.js).
 export const NPM_SYMLINKS_ABOVE: number

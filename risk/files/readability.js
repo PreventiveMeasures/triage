@@ -122,6 +122,20 @@ export const READABILITY = new Map([
   ['ascii', { name: 'ASCII', tag: 'ASCII', mark: null }],
 ])
 
+// How many invisible characters hide something in a file, 0 for a stray few:
+// what hides code or text in them writes each byte, or bit, as one. A list of
+// emoji can hold dozens of the two selectors emoji take (VS15, VS16).
+const HIDING = 16
+const HIDING_SELECTORS = 256
+export function npmHiddenCharacters(readability) {
+  let all = 0, others = 0
+  for (const [point, times] of charactersOf(readability?.controls, 'invisible')) {
+    all += times
+    if (point !== 0xfe0e && point !== 0xfe0f) others += times
+  }
+  return others >= HIDING || all >= HIDING_SELECTORS ? all : 0
+}
+
 // npmTextEncoding's counts of one label's characters, `[point, times]`, most
 // found first, told apart by code point.
 const CONTROL = new RegExp(CONTROLS.source, 'u')

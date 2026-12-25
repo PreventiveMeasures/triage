@@ -3,7 +3,7 @@
 // toldFinding); a finding kept before its detail was says what it is alone.
 import { OBFUSCATED_COUNTED } from '../../risk/files/readability.js'
 import { EXFILTRATION } from '../../risk/files/hosts.js'
-import { RUNS_CODE } from '../../risk/files/runs-code.js'
+import { CODE_FINDINGS, RUNS_CODE } from '../../risk/files/runs-code.js'
 import { formatBytes } from '../scan/metrics.js'
 import { html } from 'lit'
 import { code, findingTip, lines, styled } from './repository-risk-finding.js'
@@ -14,16 +14,22 @@ const ABOUT = {
   'deprecated': 'npm marks this version deprecated.',
   'publisher': 'Published by a different npm account than the version before.',
   'provenance-lost': 'Published without the npm provenance the version before has.',
+  'trusted-publisher-lost': 'Published by an account, where a CI npm trusts published the version before.',
   'too-new': 'Published too recently to trust yet.',
-  'popularity': 'Few downloads: outside npm’s top 20,000 packages.',
+  'popularity': 'Few downloads: outside npm’s top 20,000 packages. It raises the score of what else is found, and nothing alone.',
   'held-install-scripts': 'Runs scripts as it installs: its own, a bundled package’s, or its native build’s commands.',
   'held-unlisted-scripts': 'Its `package.json` runs install scripts npm’s registry doesn’t list for it.',
   'held-runs-code': 'Code that runs other code or programs.',
   'held-credentials': 'Code that reaches for credentials.',
+  'held-whole-env': 'Code that reads out the whole environment.',
+  'held-publish': 'Code that publishes to npm.',
+  'held-shell': 'Shell commands that fetch code or hand it off.',
+  'held-persistence': 'Names a place code runs from again later.',
   'held-exfiltration': 'Names a host that catches whatever is sent to it.',
   'held-remote': 'Names a service malicious code sends what it takes to, or fetches payloads from.',
   'held-ip-lookup': 'Looks up the machine’s public IP address.',
   'held-obfuscated': 'Code with an obfuscator’s fingerprint.',
+  'held-invisible': 'Characters no one sees, enough of them to hide code or text.',
   'held-symlinks': 'Symlinks, which Yarn installs.',
   'held-non-registry-deps': 'Dependencies from outside npm’s registry.',
   'held-unused-deps': 'Dependencies nothing imports, installed all the same.',
@@ -45,13 +51,13 @@ const sizeOf = file => formatBytes(file.bytes)
 
 // What each file of a finding holds, beside its path.
 const FILES = {
-  'held-runs-code': kindsNamed,
-  'held-credentials': kindsNamed,
+  ...Object.fromEntries([...CODE_FINDINGS.keys()].map(id => [`held-${id}`, kindsNamed])),
   'held-exfiltration': servicesNamed,
   'held-remote': servicesNamed,
   'held-ip-lookup': servicesNamed,
   'held-obfuscated': file => [file.names ? `${file.names.toLocaleString('en')}${file.names >= OBFUSCATED_COUNTED ? '+' : ''} names such as ` : null,
     file.names ? code('_0x1a2b') : null, file.names && file.loop ? ', ' : null, file.loop ? code('while(!![])') : null].filter(Boolean),
+  'held-invisible': file => `${Number(file.characters).toLocaleString('en')} characters`,
   'held-symlinks': file => ['→ ', code(file.link), file.outside ? ', out of the package' : ''],
   'large-code': sizeOf,
   'binary-code': sizeOf,
@@ -66,8 +72,9 @@ function rowsOf(finding, row) {
     return [['Before', [account(finding.was, finding.wasStanding), `, ${STANDING[finding.wasStanding] ?? 'unknown'}`]],
       ['Now', [account(finding.now, finding.nowStanding), `, ${STANDING[finding.nowStanding] ?? 'unknown'}`]]]
   }
+  if (id === 'trusted-publisher-lost' && finding.now) return [['Before', finding.was], ['Now', account(finding.now)]]
   if (id === 'too-new' && row.risk?.published) return [['Published', new Date(row.risk.published).toLocaleDateString('en', { dateStyle: 'medium' })]]
-  if (id === 'popularity' && 'tier' in finding) return [['Downloads', finding.tier === null ? 'Fewer than npm’s top packages' : `npm’s top ${finding.tier.toLocaleString('en')}`]]
+  if (id === 'popularity' && 'tier' in finding) return [['Downloads', finding.uncounted ? 'None counted by npm yet' : finding.tier === null ? 'Fewer than npm’s top packages' : `npm’s top ${finding.tier.toLocaleString('en')}`]]
   if (FILES[id]) return (finding.files ?? []).map(file => [code(file.path), FILES[id](file)])
   if (id === 'held-install-scripts') {
     return [...(finding.scripts ?? []).map(([script, command]) => [code(script), code(command)]),

@@ -1,6 +1,7 @@
 // A version's findings against the compared one as one list: what it holds
 // always (no change hides it), each change to that folded into its held
 // finding at the higher severity, its new rows marked; other changes as they are.
+import { CODE_FINDINGS } from '../files/runs-code.js'
 import { SEVERITIES } from '../files/stamps.js'
 import { HOST_TAGS } from '../files/hosts.js'
 import { npmDependencyFindings } from './compare.js'
@@ -12,16 +13,14 @@ export const npmHeldDependencyFindings = dependencies => npmDependencyFindings(d
 const higher = (a, b) => SEVERITIES[Math.min(SEVERITIES.indexOf(a), SEVERITIES.indexOf(b))]
 
 // Per change id: its held finding, and how the change marks that finding's
-// rows. `kept-*` changes mark nothing, their files held already.
+// rows.
 const byPath = (rows, key) => new Map(rows.map(row => [row.path, row[key]]))
 const marked = (held, rows) => ({ ...held, files: held.files.map(row => rows.has(row.path) ? { ...row, added: rows.get(row.path) } : row) })
 const markAdded = (held, change) => marked(held, byPath(change.files, 'added'))
 const FOLDS = {
-  'runs-code': ['held-runs-code', markAdded],
-  'kept-runs-code': ['held-runs-code', held => held],
-  credentials: ['held-credentials', markAdded],
-  'kept-credentials': ['held-credentials', held => held],
+  ...Object.fromEntries([...CODE_FINDINGS.keys()].map(id => [id, [`held-${id}`, markAdded]])),
   obfuscated: ['held-obfuscated', (held, change) => marked(held, byPath(change.files, 'obfuscation'))],
+  invisible: ['held-invisible', markAdded],
   // A bundled package's script the change adds or changes takes its row:
   // `added`, and `was`. The commands new to its gyp files are told only so (`gyp`).
   'install-scripts': ['held-install-scripts', (held, change) => {
@@ -40,8 +39,8 @@ const FOLDS = {
   ...Object.fromEntries([...HOST_TAGS.keys()].map(npmHostFinding).map(id => [id, [`held-${id}`, markAdded]])),
 }
 
-// Read before what the version holds; other changes come after.
-const FIRST = new Set(['publisher', 'provenance-lost'])
+// Who published it: read before what the version holds; other changes come after.
+export const PUBLISHING = new Set(['publisher', 'provenance-lost', 'trusted-publisher-lost'])
 
 // A change whose held finding is missing is kept as it is.
 export function npmCombinedFindings(held, changed) {
@@ -53,5 +52,5 @@ export function npmCombinedFindings(held, changed) {
     if (into) combined.set(id, { ...fold(into, change), severity: higher(into.severity, change.severity) })
     else rest.push(change)
   }
-  return [...rest.filter(({ id }) => FIRST.has(id)), ...combined.values(), ...rest.filter(({ id }) => !FIRST.has(id))]
+  return [...rest.filter(({ id }) => PUBLISHING.has(id)), ...combined.values(), ...rest.filter(({ id }) => !PUBLISHING.has(id))]
 }

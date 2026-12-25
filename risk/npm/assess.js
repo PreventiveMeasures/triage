@@ -2,7 +2,7 @@
 // an older version (given or picked), file stamps and dependencies, read from
 // npm and kept in the caller's cache (registry.js).
 import { npmBaseFilesTell, npmCompareFindings } from './compare.js'
-import { npmCombinedFindings, npmHeldDependencyFindings } from './combined.js'
+import { PUBLISHING, npmCombinedFindings, npmHeldDependencyFindings } from './combined.js'
 import { npmHeldFindings, npmVersionFindings } from './held.js'
 import { npmVersionFileRisk } from './files.js'
 import { npmDependencyChanges, npmDependencyOrder, npmDependencyRepointed, npmFlagDependencyChanges, npmUnusedDependencyCounted } from './dependencies.js'
@@ -17,7 +17,7 @@ import { npmRiskScore } from './score.js'
 
 // Bump whenever a heuristic changes what it finds, so cached assessments
 // (`risk/npm/assessments`) are read anew.
-const RISK_VERSION = 25
+const RISK_VERSION = 26
 
 // A cap on a cached assessment's JSON, and on either version's file reads,
 // checked as they are read. Real packages need a few MiB at most.
@@ -161,8 +161,10 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
   const { published, manifest } = facts.versions.get(version)
   const kept = await keeping
   const counted = await counting
+  // A private package, whose name `osv` false keeps from OSV, npm counts none of.
+  const uncounted = counting !== null && counted === null && osv
   const own = npmVersionFindings({ deprecated: facts.deprecated[version], published, minimumReleaseAge, now, known: Boolean(manifest.knownAccounts), scope: npmKnownScope(name),
-    provenance: Boolean(manifest.provenance), downloads: counted })
+    provenance: Boolean(manifest.provenance), downloads: counted, uncounted })
   const was = old === null ? null : facts.versions.get(old).published
   // Dependencies with a changed spec are told by their new one, like added
   // ones (`respecified`), where nothing imports them or the spec now installs
@@ -173,7 +175,7 @@ export async function assessNpm(name, version, { oldVersion = null, fromEmpty = 
     : [...kept.dependencies.added, ...respecified]
   const added = told.slice(0, kept.dependencies.added.length)
   const assessment = npmAssessmentOf(files ? kept : summaryOf(kept), malware ? [malware, ...own] : own, added, told.slice(added.length), name)
-  return { name, version, oldVersion: old, published, ...assessment, score: npmRiskScore(assessment.findings, { published, now, tier: counted ? npmDownloadTier(counted) : null }) }
+  return { name, version, oldVersion: old, published, ...assessment, score: npmRiskScore(assessment.findings, { published, now, tier: counted ? npmDownloadTier(counted) : uncounted ? Infinity : null }) }
 }
 
 const keyOf = row => `${row.kind ?? ''}\0${row.name}`
@@ -242,12 +244,11 @@ function newGraded(kept, told, scopes) {
 // `new-deps` (of the package `name`) comes after what the version holds, else
 // after who published it, before what only its files' change tells.
 const FIRST = new Set(['malware', 'deprecated'])
-const BEFORE_NEW_DEPENDENCIES = new Set(['publisher', 'provenance-lost'])
 export function npmAssessmentOf(kept, own, added = kept.dependencies.added, respecified = [], name = null) {
   const compared = Boolean(kept.dependencies.held), scopes = siblingScopes(name, kept.dependencies), told = [...added, ...respecified]
   const findings = kept.findings.map(finding => finding.id === 'held-unused-deps' ? unusedGraded(finding, told, compared, kept.dependencies, scopes) : finding)
   const fresh = compared ? newGraded(kept, told, scopes) : null
-  if (fresh) findings.splice(findings.findLastIndex(({ id }) => id.startsWith('held-') || BEFORE_NEW_DEPENDENCIES.has(id)) + 1, 0, fresh)
+  if (fresh) findings.splice(findings.findLastIndex(({ id }) => id.startsWith('held-') || PUBLISHING.has(id)) + 1, 0, fresh)
   return {
     findings: [...own.filter(({ id }) => FIRST.has(id)), ...findings,
       ...own.filter(({ id }) => !FIRST.has(id)).map(finding => finding.id === 'popularity' ? { ...finding, ...tierOf(finding.tier) } : finding)],

@@ -5,15 +5,15 @@ import { bundleFileLink, bundleFileSizes, bundleFilesAsMap } from '../../common/
 import { npmLoadedScripts, npmVersionFileRisk, npmVersionHosts } from './files.js'
 import { npmHostFinding } from './held.js'
 import { HOST_TAGS, npmHostSeverity, npmHostsTagged } from '../files/hosts.js'
-import { npmBecameUnreadable, npmBinaryCode, npmLargeCode, npmUnreadable } from '../files/readability.js'
+import { npmBecameUnreadable, npmBinaryCode, npmHiddenCharacters, npmLargeCode, npmUnreadable } from '../files/readability.js'
 import { npmIsScript } from '../files/script.js'
 import { besideFile, isSourceMap, mapNamed } from '../files/source-map-link.js'
 import { SEVERITIES } from '../files/stamps.js'
-import { CREDENTIAL_TAGS, npmFoundAdded, npmRunsCodeFlags, npmRunsCodeTagged, npmRunsCodeWithout } from '../files/runs-code.js'
+import { CODE_FINDINGS, npmFoundAdded, npmRunsCodeTagged } from '../files/runs-code.js'
 import { npmDependencySpecs } from './dependencies.js'
 import { npmFilesDiff } from './diff.js'
 import { npmBundledInstallScripts, npmGypCommands, npmInstallScripts } from './install-scripts.js'
-import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange } from './release.js'
+import { npmInstallScriptsChange, npmProvenanceLost, npmPublisherChange, npmTrustedPublisherLost } from './release.js'
 
 const basePathOf = row => row.renamedFrom ?? row.copiedFrom ?? row.path
 
@@ -28,9 +28,20 @@ function npmWokenFiles(base, other, files) {
     .filter(row => !ran(basePathOf(row)))
 }
 
+// What `gained` rows add beyond their files' own code, by finding (runs-code.js
+// CODE_FINDINGS). Critical, but high for `runs-code` where some file of `base`
+// ran each kind already, as a tool's next command does.
+function npmCodeFindings(base, gained) {
+  const ran = new Set([...bundleFilesAsMap(base).keys()].flatMap(path => [...npmVersionFileRisk(base, path).runsCode?.keys() ?? []]))
+  return [...CODE_FINDINGS].map(([id, tags]) => {
+    const files = gained.map(row => ({ path: row.path, added: npmRunsCodeTagged(row.added, tags) })).filter(row => row.added)
+    return { id, severity: id === 'runs-code' && files.every(row => [...row.added.keys()].every(kind => ran.has(kind))) ? 'high' : 'critical', files }
+  })
+}
+
 // Findings on what added, changed or woken files gain against their old paths.
-// `kept-*` (code `runs-code` doesn't name) is high; `now-unreadable` is high in
-// a major release or where every file's source map was rebuilt with it.
+// `now-unreadable` is high in a major release or where every file's source map
+// was rebuilt with it.
 function npmFileFindings(base, other, files, major) {
   const added = new Set(files.onlyOther)
   const after = row => npmVersionFileRisk(other, row.path)
@@ -41,13 +52,9 @@ function npmFileFindings(base, other, files, major) {
   const loaded = npmLoadedScripts(other), sizes = bundleFileSizes(other)
   const binaryCode = (version, path, readability) => bundleFileLink(version, path) === undefined && npmBinaryCode(path, readability, npmLoadedScripts(version).has(path))
   const gained = key => touched.map(row => ({ path: row.path, added: npmFoundAdded(after(row)[key], before(row)?.[key] ?? null) })).filter(row => row.added)
-  const exfiltration = gained('exfiltration'), runsCode = gained('runsCode')
-  const flagged = new Set(runsCode.flatMap(row => npmRunsCodeFlags(row.added).map(({ name }) => name)))
-  const kept = [...bundleFilesAsMap(other).keys()].map(path => ({ path, found: npmRunsCodeWithout(npmVersionFileRisk(other, path).runsCode, flagged) })).filter(row => row.found)
-  const ofKinds = (rows, key, of) => rows.map(row => ({ ...row, [key]: of(row[key], CREDENTIAL_TAGS) })).filter(row => row[key])
+  const exfiltration = gained('exfiltration')
   return [
-    { id: 'runs-code', severity: 'critical', files: ofKinds(runsCode, 'added', npmRunsCodeWithout) },
-    { id: 'credentials', severity: 'critical', files: ofKinds(runsCode, 'added', npmRunsCodeTagged) },
+    ...npmCodeFindings(base, gained('runsCode')),
     ...[...HOST_TAGS.keys()].map(tag => {
       const rows = exfiltration.map(row => ({ path: row.path, added: npmHostsTagged(row.added, tag) })).filter(row => row.added)
       return { id: npmHostFinding(tag), severity: rows.length > 0 ? npmHostSeverity(tag, rows[0].added, null) : HOST_TAGS.get(tag), files: rows }
@@ -60,11 +67,11 @@ function npmFileFindings(base, other, files, major) {
         ...rebuiltWithMap(base, other, row.path, basePathOf(row)) ? { rebuilt: true } : {} }))) },
     { id: 'obfuscated', severity: 'critical', files: touched.filter(row => after(row).readability.obfuscation && !before(row)?.readability.obfuscation)
       .map(row => ({ path: row.path, obfuscation: after(row).readability.obfuscation })) },
+    { id: 'invisible', severity: 'critical', files: touched.filter(row => npmHiddenCharacters(after(row).readability) > 0 && npmHiddenCharacters(before(row)?.readability) === 0)
+      .map(row => ({ path: row.path, added: npmHiddenCharacters(after(row).readability) })) },
     { id: 'binary-code', severity: 'critical', files: touched.filter(row => binaryCode(other, row.path, after(row).readability)
       && !binaryCode(base, basePathOf(row), before(row)?.readability))
       .map(row => ({ path: row.path, bytes: sizes.get(row.path) })) },
-    { id: 'kept-runs-code', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeWithout) },
-    { id: 'kept-credentials', severity: 'high', files: ofKinds(kept, 'found', npmRunsCodeTagged) },
   ].filter(finding => finding.files.length > 0)
 }
 
@@ -123,7 +130,7 @@ export function npmBaseFilesTell(other, manifest) {
   return [...bundleFilesAsMap(other).keys()].some(path => {
     const { runsCode, exfiltration, readability, hosts } = npmVersionFileRisk(other, path)
     const script = loaded.has(path)
-    return Boolean(runsCode || exfiltration || readability.obfuscation) || npmUnreadable(path, readability, script) || npmLargeCode(path, sizes.get(path), script)
+    return Boolean(runsCode || exfiltration || readability.obfuscation) || npmHiddenCharacters(readability) > 0 || npmUnreadable(path, readability, script) || npmLargeCode(path, sizes.get(path), script)
       || npmBinaryCode(path, readability, script)
       || [...hosts?.keys() ?? []].some(host => !ALLOWED_HOSTS.has(host))
   })
@@ -150,12 +157,14 @@ export function npmDependencyFindings({ added, changed }, base) {
 export function npmCompareFindings(base, other, dependencies, standing = null) {
   const major = npmMajorRelease(base.npm.version, other.npm.version)
   const publisher = npmPublisherChange(base.npm.manifest, other.npm.manifest, standing)
+  const trusted = npmTrustedPublisherLost(base.npm.manifest, other.npm.manifest)
   const scripts = npmInstallScriptsChange(base, other)
   const files = base.json ? npmFilesDiff(base, other) : null
   const hosts = files ? npmNewHosts(base, other, files) : []
   return [
     ...publisher ? [{ id: 'publisher', ...publisher, ...major ? { severity: lower(publisher.severity), major } : {} }] : [],
     ...npmProvenanceLost(base.npm.manifest, other.npm.manifest) ? [{ id: 'provenance-lost', severity: 'critical' }] : [],
+    ...trusted ? [{ id: 'trusted-publisher-lost', severity: 'critical', ...trusted }] : [],
     ...scripts ? [{ id: 'install-scripts', ...scripts, ...major ? { severity: lower(scripts.severity), major } : {} }] : [],
     ...npmDependencyFindings(dependencies, base),
     ...files ? npmFileFindings(base, other, files, major) : [],

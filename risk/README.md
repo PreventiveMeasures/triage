@@ -165,11 +165,20 @@ The managed server's repository scan does so for each package whose result is ov
   - `held-unlisted-scripts`, red: the install scripts the tarball's own `package.json` holds that npm's document lists otherwise or not at all (`scripts`), with what the document lists for the same hooks (`listed`).
     An install from a lockfile, pnpm and Yarn run the tarball's, whatever the document says, so a document saying less hides what runs.
     Both sides take the `node-gyp rebuild` for a `binding.gyp` first, and a leading `node_modules/.bin/`, which npm drops as it publishes, is no difference.
-  - `held-runs-code`, `held-credentials` (the kinds reaching for credentials, apart from the code a file runs: `files/runs-code.js` `CREDENTIAL_TAGS`), `held-exfiltration` (red), `held-remote` (orange), `held-ip-lookup` (yellow), `held-obfuscated`
+  - what its code does beyond itself, orange, a finding for each (`files/runs-code.js` `CODE_FINDINGS`):
+    - `held-runs-code`: running a string as code, or another program. Most of it is ordinary.
+    - `held-credentials`, `held-whole-env`, `held-publish`, `held-shell` and `held-persistence`: what an attack does with that.
+      Each counts apart, because code that does several is worse than code that does one.
+  - `held-exfiltration` (red), `held-remote` (orange), `held-ip-lookup` (yellow), `held-obfuscated`
+  - `held-invisible`: files with enough invisible characters to hide code or text (`files/readability.js` `npmHiddenCharacters`), `found` how many.
+    What hides code so writes each byte, or bit, as one character no viewer draws.
+    16 are enough, or 256 where they are all emoji's own selectors (VS15, VS16), as a list of emoji can hold dozens of those.
   - `held-symlinks`: each symlink and its target, red where one points out of the package, else orange, as Yarn installs them (npm and pnpm skip them).
   - `held-non-registry-deps` and `held-unused-deps` for its dependencies, flagged against none
   - `too-new`
   - `popularity`: red where the package is unpopular, else orange.
+    One npm counts no download of is unpopular too (`uncounted`), as a package is until the day after it was first published.
+    A private package's name (`osv: false`) is not told so, because npm counts none of any.
     It is yellow at most, whatever its tier, in two cases.
     The first is where an account known to publish one of npm's most downloaded packages published the version (`known`), because few download a new package such an account starts.
     The second is where the version was published with provenance and the package is in a known scope (`known` with its `scope`).
@@ -186,6 +195,9 @@ The managed server's repository scan does so for each package whose result is ov
     It is yellow where the new publisher is a known account or one of the package's maintainers, red where a known account gave way to one new to the package, and orange otherwise.
     It is one level lower in a major release (a higher major number, or a higher minor for 0.x), as when a package changes hands with a rewrite.
   - `provenance-lost`
+  - `trusted-publisher-lost`, red: an account (`now`) published the version, where a trusted publisher (`was`, a CI npm trusts by OIDC) published `oldVersion`.
+    A trusted publisher has no token to steal, so a stolen one publishes as an account.
+    It is told only where `provenance-lost` isn't, as one event would otherwise count twice.
   - `held-install-scripts`: the scripts added or changed (`flagged`), and what ran before (`was`); a bundled package's new or changed script is marked (`added`, with its `was`).
     The commands new to its gyp files are told too (`gyp`, `{ path, command }` each): node-gyp runs a gyp file's command expansions and actions as it builds, so a command moved from `package.json` into `binding.gyp` runs all the same.
     Every `.gyp` and `.gypi` file counts, as one includes another, where the version runs any install script.
@@ -229,9 +241,12 @@ The managed server's repository scan does so for each package whose result is ov
     A sibling is a dependency whose registry package is in the scope of the package assessed, or in the scope of a dependency `oldVersion` already had (a platform's `@esbuild/…` to esbuild), and whose installed version runs no install scripts.
     It is not passed over, because whoever can publish a package can often publish in its scope.
     Each dependency carries what an unused one does.
-  - `held-runs-code`, `held-credentials`: red where code a file runs beyond itself, or a credential it reaches for, is new to that file.
+  - `held-runs-code`: red where a kind of code is new to a file and no file of `oldVersion` had it.
+    It stays orange, though marked, where some other file of `oldVersion` did, as when a command-line tool gains a command.
+  - `held-credentials`, `held-whole-env`, `held-publish`, `held-shell`, `held-persistence`: red where a kind is new to a file.
   - `held-exfiltration`, `held-remote`, `held-ip-lookup`: one level higher where a file names a service under the tag anew (`files/hosts.js`), so red, red and orange.
   - `held-obfuscated`: red where a file's fingerprint is new.
+  - `held-invisible`: red where a file had none, or too few to hide anything.
   - `large-code`, `now-unreadable`.
     `now-unreadable` is orange where each such file's source map was rebuilt with it (its last line names its map, and the `.map` beside it is new or changed), or in a major release; else it is red.
   - `binary-code`: a JavaScript or TypeScript file (a declaration file too) added or changed that isn't text (not UTF-8, or holding a NUL), where the old version's file wasn't one.
@@ -257,6 +272,10 @@ The managed server's repository scan does so for each package whose result is ov
   Its code, hosts and size (`Large`, `large-code`) are read as any script's.
   Prose and source maps are no longer passed over for it, but a stylesheet is still read as one.
   Such files are:
+  - A file an install's command runs by path (`node lib/data.txt`, `node -r ./hook.txt x.js`, past a `cd`), and one the code it hands `node -e` requires.
+    A file it hands a shell (`sh setup`) is read as a shell script.
+    A gyp file's commands count only where the version runs an install script, its own or a bundled package's, as nothing else builds it.
+    A command that builds its path, or copies the file first, is not followed, nor is a script it runs by name (`npm run setup`).
   - Text that a script of the version names by a relative path, written out whole as a string anywhere in its text, whatever takes it (`require(('./x.txt'))`, `module.require`, a template's `${…}`, a comment or another string too, as code can be written to have its tokens read wrong).
     A path through the package's own name counts too (`'<name>/x.txt'`).
     `require` runs any file but JSON and a native addon (`require('./data.txt')`, `require('./.npmignore')`, the `.gitignore` npm installs as that), and `import` runs one with no extension (`import('./payload')`).
@@ -288,9 +307,11 @@ The managed server's repository scan does so for each package whose result is ov
     The weights combine as independent chances do (`1 − Π(1 − weight)`), so each finding adds less the more there are, and none takes the score past 100.
     One red finding alone is 50, two red are 75, and a red one with two orange is 68.
     `too-new` counts for nothing, because the version's age is told below.
+  - `popularity` raises the score of what else is found, and nothing alone, because most packages are downloaded little.
+    It adds its weight's share of what the others leave: an unpopular package (0.5) with one red finding is 63, and with one orange 28.
   - Then the version's exposure lowers the score, by up to 90%.
     Exposure is how long the version has been out, from two weeks (none before, as an attack on the most downloaded package is new) to two years on a log scale.
-    It is multiplied by how widely its package is downloaded now, by its tier: fully in the top 200, 95% to the top 1,000, 85% to 5,000, 65% to 20,000, 35% to 100,000, 10% past that, and 25% where its downloads aren't known (a caller's own package, `popularity: false`).
+    It is multiplied by how widely its package is downloaded now, by its tier: fully in the top 200, 95% to the top 1,000, 85% to 5,000, 65% to 20,000, 35% to 100,000, 10% past that or where npm counts none, and 25% where its downloads aren't known (a caller's own package, `popularity: false`).
     A version out for years among millions would have been found and pulled were it an attack.
     For example, progress@2.0.3, whose publisher changed from a known account to one new to it in 2018 (a red `publisher` finding), scores 7.
   - The result is `{ score, level, raised, lowered? }`:
@@ -299,6 +320,7 @@ The managed server's repository scan does so for each package whose result is ov
     - `lowered`, where exposure lowered it, is `{ days, tier, by }`: the days the version has been out, its package's tier (null past the last or where unknown), and the share taken off.
 
   The earlier evaluation scored each of its pairs as a reviewer would have seen it the hour it came out: no exposure, no deprecation made since, and its package's tier then.
+  It was run when `popularity` still counted as any other finding and everything a file's code runs was one finding, and has not been run again since.
   Each version was compared with the version before it.
   The score tells the dataset's compromised versions apart from popular packages' latest releases:
 

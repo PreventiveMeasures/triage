@@ -215,10 +215,11 @@ export const RUNS_CODE = new Map([
 
 // Each kind's lines (of its first NPM_MAX_FOUND places), or null. A file can
 // be both a shell script and JavaScript, as a `#!/bin/sh` launcher is. `commands`
-// are those an install runs of it (a package.json's install scripts, a gyp file's).
-export function npmRunsCode(path, text, nodeRuns = false, commands = npmInstallCommands(path, text)) {
+// are those an install runs of it (a package.json's install scripts, a gyp file's);
+// `shellRuns` where one hands it to a shell, whatever its name.
+export function npmRunsCode(path, text, nodeRuns = false, commands = npmInstallCommands(path, text), shellRuns = false) {
   const script = npmIsScript(path, text, nodeRuns)
-  const shell = typeof text === 'string' && (SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text))
+  const shell = typeof text === 'string' && (shellRuns || SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text))
   if (!script && !shell && commands.length === 0) return null
   const found = new Map()
   const at = (kind, offset) => {
@@ -336,16 +337,17 @@ export function npmFoundAdded(found, was) {
 // The tags any of `founds` holds, each once: `eval, child_process`.
 export const npmRunsCodeKinds = founds => [...new Set([...RUNS_CODE].filter(([kind]) => founds.some(found => found.has(kind))).map(([, { tag }]) => tag))].join(', ')
 
-// `found` without, or with only, the kinds whose tag is in `tags`; null for none.
-function npmRunsCodeOf(found, kept) {
-  const of = new Map([...found ?? []].filter(([kind]) => kept(RUNS_CODE.get(kind).tag)))
+// `found` with only the kinds whose tag is in `tags`; null for none.
+export function npmRunsCodeTagged(found, tags) {
+  const of = new Map([...found ?? []].filter(([kind]) => tags.has(RUNS_CODE.get(kind).tag)))
   return of.size > 0 ? of : null
 }
-export const npmRunsCodeWithout = (found, tags) => npmRunsCodeOf(found, tag => !tags.has(tag))
-export const npmRunsCodeTagged = (found, tags) => npmRunsCodeOf(found, tag => tags.has(tag))
 
-// Credentials are a version finding of their own (risk/npm/held.js).
-export const CREDENTIAL_TAGS = new Set([CREDENTIALS.tag])
+// The version finding each tag is told by (risk/npm/held.js): what runs other
+// code or programs as one, as most of it is ordinary, and each other tag as
+// its own, as an attack that does several is worse than one that does one.
+export const CODE_FINDINGS = new Map([['runs-code', new Set([AS_CODE.tag, 'child_process'])],
+  ...['credentials', 'whole env', 'publish', 'shell', 'persistence'].map(tag => [tag.replace(' ', '-'), new Set([tag])])])
 
 // Its tags as a file's flags (file-flags.js), each once, `high` or `critical`.
 export const npmRunsCodeFlags = found => [...new Map([...found?.keys() ?? []].map(kind => RUNS_CODE.get(kind))

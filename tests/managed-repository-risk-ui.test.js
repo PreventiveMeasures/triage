@@ -134,7 +134,10 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
     { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'evil', version: '1.0.0', source: 'registry' }, { name: 'old', version: '2.0.0', source: 'registry' },
-      { name: 'built', version: '3.0.0', source: 'registry' }] },
+      { name: 'built', version: '3.0.0', source: 'registry' }, { name: 'handed', version: '4.0.0', source: 'registry' }] },
+    { type: 'risk', name: 'handed', version: '4.0.0', published: null, severity: 'critical', score: 90, findings: [
+      { id: 'trusted-publisher-lost', severity: 'critical', was: 'GitHub Actions', now: 'mallory' }, { id: 'held-whole-env', severity: 'critical', files: [{ path: 'a.js', kinds: ['env'] }], count: 1 },
+      { id: 'held-invisible', severity: 'high', files: [{ path: 'b.js', characters: 3000 }], count: 1 }, { id: 'popularity', severity: 'critical', tier: null, uncounted: true }] },
     { type: 'risk', name: 'evil', version: '1.0.0', published: '2026-11-28T12:00:00.000Z', severity: 'critical', score: 90, findings: [
       { id: 'held-runs-code', severity: 'high', files: [{ path: 'lib/run.js', kinds: ['child-process', 'eval'] }], count: 3 },
       { id: 'held-install-scripts', severity: 'high', scripts: [['postinstall', 'node setup.js']], count: 1 },
@@ -162,7 +165,12 @@ test('a package\'s finding says in its tooltip what it is and what of it the sca
   assert.match(publisher, /<span class=npm-compare-account is-known>~sindresorhus<\/span>, publishes a top package[^]*<span class=npm-compare-account is-unknown>~mallory<\/span>, new to the package/u,
     'each account in its standing\'s color, as the package\'s page tints it')
   assert.match(deprecated, /data-tooltip=Deprecated · Critical\nnpm marks this version deprecated\.\nnpm says: Use new instead /u)
-  assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
+  assert.match(unpopular, /data-tooltip=Unpopular · High\nFew downloads: outside npm’s top 20,000 packages\. It raises the score of what else is found, and nothing alone\. \.tooltipContent=/u, 'one kept before its detail was, what it is alone')
+  const [handed, env, invisible, uncounted] = items('handed')
+  assert.match(handed, /data-tooltip=Trusted publisher lost · Critical\n[^\n]*\nBefore: GitHub Actions\nNow: ~mallory /u)
+  assert.match(env, /data-tooltip=Whole environment · Critical\nCode that reads out the whole environment\.\na\.js: process\.env, by /u)
+  assert.match(invisible, /data-tooltip=Invisible characters · High\n[^\n]*\nb\.js: 3,000 characters /u)
+  assert.match(uncounted, /\nDownloads: None counted by npm yet /u)
   // What an install runs: its own scripts, a bundled package's under its
   // directory, a command new to its build; those npm doesn't list, with what it
   // lists; and a new dependency whose package calls for a look.

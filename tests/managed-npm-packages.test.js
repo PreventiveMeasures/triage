@@ -283,7 +283,8 @@ test('a version\'s risk is told on the server, as risk tells it, for whoever can
   assert.equal(res.status, 200)
   const body = res.json()
   assert.deepEqual([body.name, body.version, body.oldVersion, body.published], ['@pub/pkg', '1.2.3', null, '2025-01-01T00:00:00.000Z'])
-  assert.deepEqual(body.findings.map(({ id }) => id), ['held-install-scripts', 'held-runs-code', 'held-unused-deps'], 'what it holds: its postinstall, child_process, and a dependency nothing imports')
+  assert.deepEqual(body.findings.map(({ id }) => id), ['held-install-scripts', 'held-runs-code', 'held-unused-deps', 'popularity'],
+    'what it holds: its postinstall, child_process, and a dependency nothing imports; npm counting none of its downloads')
   assert.deepEqual(body.files['lib/index.js'].stamps, [{ name: 'child_process', severity: 'high' }])
   const fromEmpty = await h.send(riskPath({ version: '1.2.3', otherVersion: '(empty)' }))
   assert.equal(fromEmpty.status, 200)

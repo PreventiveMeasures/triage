@@ -1,9 +1,11 @@
 // What risk reads of each file of a version (stamps.js npmFileRisk), cached
 // per version, and which files node runs as scripts whatever their names.
 import { bundleFileSizes, bundleFilesAsMap } from '../../common/bundle-sources.js'
+import { npmCommandEvaluated, npmCommandFiles, npmGypFile, npmInstallCommands } from '../files/install-commands.js'
 import { NPM_PROSE } from '../files/readability.js'
 import { npmIsScript } from '../files/script.js'
 import { npmFileRisk } from '../files/stamps.js'
+import { npmRunsInstall, npmUnlistedScripts } from './install-scripts.js'
 
 const keyOf = version => version.bundle ?? version.json ?? version
 
@@ -219,9 +221,29 @@ const manifestsOf = files => [...files].filter(([path]) => /(?:^|\/)package\.jso
 // Popular packages have 4 patterns at most; past this, every file counts as loaded.
 const MAX_PATTERNS = 64
 
-// Files node runs as JavaScript whatever their names: reached from entry points or
-// a whole-string path a script writes, as `require` (all but JSON and addons) or
-// `import` (extensionless) would, case-folded too; built paths aren't followed.
+const dirOf = path => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+
+// Each command an install runs of a version's files, by the directory it runs
+// in: a gyp file's only where an install script, its tarball's too, may build it.
+function installRuns(version) {
+  const builds = npmRunsInstall(version) || npmUnlistedScripts(version) !== null
+  return [...bundleFilesAsMap(version)].filter(([path]) => builds || !npmGypFile(path))
+    .flatMap(([path, text]) => npmInstallCommands(path, text).map(({ command }) => ({ dir: dirOf(path), command })))
+}
+
+// The values of the strings `strings` (quoted) finds in a text, each with
+// whether `import` takes it.
+function* stringsIn(text, strings) {
+  for (const { 1: double, 2: single, 3: template, index: start } of text.matchAll(strings)) {
+    const body = double ?? single ?? template, quote = text[start]
+    for (const value of valuesOf(quote, body)) yield { value, importing: () => imported(text, quote, start, start + body.length + 2) }
+  }
+}
+
+// Files node runs as JavaScript whatever their names: reached from entry points,
+// an install's commands (`node lib/data.txt`) or a whole-string path a script
+// writes, as `require` (all but JSON and addons) or `import` (extensionless)
+// would, case-folded too; built paths aren't followed.
 const loadedByVersion = new WeakMap()
 export function npmLoadedScripts(version) {
   let loaded = loadedByVersion.get(keyOf(version))
@@ -295,26 +317,36 @@ export function npmLoadedScripts(version) {
     if (by === 'require') for (const required of requiredPaths(root, from, spec)) requires(required, DIRECTORY.test(spec))
     add(urlJoined(root, from, spec), 'import')
   }
-  for (let index = 0; index < queue.length; index++) {
-    const path = queue[index], text = files.get(path)
-    const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
-    for (const { 1: double, 2: single, 3: template, index: start } of text.matchAll(strings)) {
-      const body = double ?? single ?? template, quote = text[start]
-      for (const value of valuesOf(quote, body)) follow(value, dir, () => imported(text, quote, start, start + body.length + 2))
-    }
+  const read = (text, dir) => { for (const { value, importing } of stringsIn(text, strings)) follow(value, dir, importing) }
+  for (const { dir, command } of installRuns(version)) {
+    for (const { path, shell } of npmCommandFiles(command)) if (!shell) for (const required of requiredPaths(root, dir, `./${path}`)) requires(required, DIRECTORY.test(path))
+    for (const code of npmCommandEvaluated(command)) read(code, dir)
   }
+  for (let index = 0; index < queue.length; index++) read(files.get(queue[index]), dirOf(queue[index]))
   loadedByVersion.set(keyOf(version), loaded)
   return loaded
 }
 
-// Read as a script too where node runs it as one (npmLoadedScripts).
+// Files an install's commands hand a shell by path, whatever their names (`sh setup`).
+const shelledByVersion = new WeakMap()
+function shelledScripts(version) {
+  let shelled = shelledByVersion.get(keyOf(version))
+  if (!shelled) {
+    const named = installRuns(version).flatMap(({ dir, command }) => npmCommandFiles(command).filter(({ shell }) => shell).map(({ path }) => joined([], dir, path)))
+    shelled = new Set(named.length > 0 ? named.flatMap(installedOf(bundleFilesAsMap(version)).installed) : [])
+    shelledByVersion.set(keyOf(version), shelled)
+  }
+  return shelled
+}
+
+// Read as a script too where node or a shell runs it as one (npmLoadedScripts).
 const reads = new WeakMap()
 export function npmVersionFileRisk(version, path) {
   let files = reads.get(keyOf(version))
   if (!files) reads.set(keyOf(version), files = new Map())
   if (!files.has(path)) {
     const text = bundleFilesAsMap(version).get(path)
-    files.set(path, npmFileRisk(path, typeof text === 'string' ? text : null, bundleFileSizes(version).get(path), npmLoadedScripts(version).has(path)))
+    files.set(path, npmFileRisk(path, typeof text === 'string' ? text : null, bundleFileSizes(version).get(path), npmLoadedScripts(version).has(path), shelledScripts(version).has(path)))
   }
   return files.get(path)
 }
