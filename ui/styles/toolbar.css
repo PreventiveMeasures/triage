@@ -395,10 +395,10 @@ view-mode-buttons {
   }
 }
 
-/* Paper rings selected icon controls as its filters; the property also
-   reaches the Findings chooser inside a graph. */
+/* Paper rings selected icon controls and filters; the property also reaches
+   the Findings chooser inside a graph. */
 :is(.revalidation-detail, .revalidation-upstream, .view-mode-btn) { position: relative; }
-:is(.revalidation-detail.on, .revalidation-upstream.on, .view-mode-btn.active,
+:is(.revalidation-detail.on, .revalidation-upstream.on, .view-mode-btn.active, .annotation-chip:is(.sel-with, .sel-without),
     .g2-layout-tabs button[aria-pressed='true'], .activity-views button[aria-pressed='true'])::before {
   content: var(--selected-icon-ring-content, none);
   position: absolute;
@@ -501,7 +501,9 @@ toolbar-search,
   }
 }
 
-.search-negate-btn {
+/* Borderless icon buttons, framed by the border of the field they stand in. */
+.search-negate-btn,
+.bundle-code-search-mode {
   flex-shrink: 0;
   width: 20px; height: 20px;
   display: grid; place-items: center;

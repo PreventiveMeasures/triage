@@ -53,10 +53,6 @@
   100% { opacity: 1; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #drop-zone { animation: none; }
-}
-
 .drop-prompt {
   width: 100%; max-width: 780px;
   color: var(--muted);

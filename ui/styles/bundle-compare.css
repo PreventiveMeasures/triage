@@ -552,9 +552,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
    Diff view's sticky file head. */
 .bundle-compare-diff-table > .diff-row.is-sought { animation: link-target-flash 1.6s ease-out; }
 .bundle-compare-all-file .diff-row { scroll-margin-top: 2.5rem; }
-@media (prefers-reduced-motion: reduce) {
-  .bundle-compare-diff-table > .diff-row.is-sought { animation-duration: 0s; }
-}
 .bundle-compare-code-kinds {
   display: flex;
   flex-wrap: wrap;

@@ -49,14 +49,6 @@
   border-bottom: 1px solid var(--graph-divider);
 }
 
-/* As `.toolbar-row`, which these rows also carry. */
-.graph2-topbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: .75rem;
-}
-
 .graph2-topbar .g2-spacer { flex: 1; }
 
 /* Bundle graph first row: the controls wrap among themselves, fullscreen

@@ -113,7 +113,6 @@
     --bg: #fff;
     --theme-bar: var(--w95-face);
     --surface: var(--w95-face);
-    --surface-raised: var(--w95-face);
     --surface-active: var(--w95-face);
     --border: var(--w95-shadow);
     --text: #000;
@@ -158,10 +157,10 @@
     --graph-divider: var(--w95-shadow);
     --graph-layout-active-shadow: var(--w95-sunken);
     --kanban-column-bg: #fff;
-    --mark-red-bg: #ffc1bd;   --mark-red-tab-border: #ff8182;
-    --mark-blue-bg: #a5d6ff;  --mark-blue-tab-border: #54aeff;
-    --mark-green-bg: #aceebb; --mark-green-tab-border: #4ac26b;
-    --mark-gray-bg: #d0d7de;  --mark-gray-tab-border: #8c959f;
+    --mark-red-bg: #ffc1bd;
+    --mark-blue-bg: #a5d6ff;
+    --mark-green-bg: #aceebb;
+    --mark-gray-bg: #d0d7de;
     --badge-low-text: #fff;
     --ui-radius: 0;
     --theme-toggle-bg: var(--w95-face);

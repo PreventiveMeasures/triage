@@ -199,7 +199,6 @@
 }
 .path {
   color: var(--muted);
-  font-family: var(--mono);
   font-size: .75rem;
   overflow-wrap: anywhere;
 }
@@ -291,7 +290,6 @@
   padding: .35rem .35rem .35rem .45rem;
   border: 1px solid var(--border);
   border-radius: 4px;
-  font-family: var(--mono);
   font-size: .75rem;
 }
 /* A snug hover box around the remove icon; the chip's padding keeps its size. */
