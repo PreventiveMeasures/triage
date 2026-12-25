@@ -119,13 +119,14 @@ export function lockfileOf(path: string, paths: readonly string[] | undefined) {
   return !paths || paths.some(scope => dir === '' || dir === scope || dir.startsWith(`${scope}/`) || scope.startsWith(`${dir}/`))
 }
 
-// What is kept by `key`: in this instance's memory, else in `store` within
-// SCAN_READ_KEPT_MS, else `read` and kept in both, where it is to be.
-async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key: string, read: () => Promise<T>, keep = (_value: T) => true) {
+// What is kept by `key`: in this instance's memory, else in `store` where it is `fit` to be
+// read (kept within SCAN_READ_KEPT_MS), else `read` and kept in both, where it is to be.
+export async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefined, key: string, read: () => Promise<T>, keep = (_value: T) => true,
+  fit = (_value: T, at: number) => Date.now() - at < SCAN_READ_KEPT_MS) {
   const known = memory.get(key)
   if (known !== undefined) return known
   const kept = await store?.read(key)
-  if (kept && Date.now() - kept.at < SCAN_READ_KEPT_MS) { memory.set(key, kept.value); return kept.value }
+  if (kept && fit(kept.value, kept.at)) { memory.set(key, kept.value); return kept.value }
   const value = await read()
   if (!keep(value)) return value
   memory.set(key, value)

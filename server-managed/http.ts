@@ -63,14 +63,14 @@ import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySa
 import { RepositoryDiscovery } from './repository-discovery.ts'
 import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
 import { keptRepositories } from './repository-risk-kept.ts'
-import { type RiskStasisRead, type StasisConfigRow, advisedOf, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
+import { type RiskStasisRead, type StasisConfigRow, advisedOf, keptRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { type Audit, auditAdvised } from './repository-risk-audit.ts'
 import { isNpmLegacy, isYarnBerry } from './locked-packages.ts'
 import { WORKFLOWS_DIR } from './repository-actions.ts'
 import { githubActionsSource } from './github-actions.ts'
 import { type KeptWalk, keptWalk } from './pulse-walk.ts'
 import { type RepositoryEntry, createRepositoryBrowser, repositoryTreeFiles, scopedDirectory } from './repository-browser.ts'
-import { type Lru, lru } from './lru.ts'
+import { lru } from './lru.ts'
 import { CALLBACK_PATH, LOGIN_PATH, OAuthError, buildLoginRedirect, cacheAvatar, ensureUserAccessToken, handleCallback } from './github-oauth.ts'
 import { clearCookie, endSession, readSession, runRequestPresence, sessionIds } from './session.ts'
 import { runTimed } from './request-timing.ts'
@@ -1492,32 +1492,16 @@ const directoryListing = (value: unknown): value is DirectoryListing => plainObj
 function repositoryTreesOf(deps: ManagedHttpDeps) {
   const { ids, files, listings } = repositoryTrees(deps.db)
   return {
-    id: (key: string, read: () => Promise<string>) => keptTree(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, treeId, read),
-    files: (key: string, read: () => Promise<TreeFiles>) => keptTree(files, codeTreeStore<TreeFiles>(deps.db, 'tree-files', deps.config.debug), key, treeFiles, read),
+    id: (key: string, read: () => Promise<string>) => keptRead(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, read, undefined, treeId),
+    files: (key: string, read: () => Promise<TreeFiles>) => keptRead(files, codeTreeStore<TreeFiles>(deps.db, 'tree-files', deps.config.debug), key, read, undefined, treeFiles),
     // A listing GitHub failed a suggestion's read for (degraded) is answered
     // with what was read, but neither held nor kept: the next asks again.
     listing: async (key: string, read: () => Promise<DirectoryListing>): Promise<DirectoryListing> => {
-      const { degraded: _degraded, ...listing } = await keptTree(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, directoryListing, read,
-        value => !value.degraded)
+      const { degraded: _degraded, ...listing } = await keptRead(listings, codeTreeStore<DirectoryListing>(deps.db, 'listings', deps.config.debug), key, read,
+        value => !value.degraded, directoryListing)
       return listing
     },
   }
-}
-// What `read` answers is held and kept unless `keep` refuses it.
-async function keptTree<T>(memory: Lru<T>, store: KeptStore<T>, key: string, kept: (value: unknown) => value is T, read: () => Promise<T>,
-  keep: (value: T) => boolean = () => true): Promise<T> {
-  const held = memory.get(key)
-  if (held !== undefined) return held
-  const stored = await store.read(key)
-  let value: T
-  if (stored && kept(stored.value)) value = stored.value
-  else {
-    value = await read()
-    if (!keep(value)) return value
-    await store.write(key, value, Date.now())
-  }
-  memory.set(key, value)
-  return value
 }
 
 // The default branch head's directories, kept in byte storage where the server
