@@ -16,6 +16,7 @@ import { prefs } from './bundle-compare-prefs.js'
 import { setPrettySource } from './pretty-source.js'
 import { managedHistory } from './managed-history.js'
 import { render } from './render.js'
+import { leaveReport, showOpenedPage } from './leave-report.js'
 import { bundleOriginLinks, githubTagHref } from './bundle-origin-links.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
 import { overviewColumn } from './bundle-overview-column.js'
@@ -258,9 +259,7 @@ function showNpmPage(lookup, opening = null) {
   state.currentView = 'npm'
   state.npmLookup = lookup
   state.npmOpening = opening
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  document.body.classList.remove('report-fullscreen')
+  leaveReport()
   render({ animate: false })
 }
 
@@ -337,13 +336,7 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
   state.bundleDetails = details
   state.npmLookup = { input: entry.name, error: null }
   state.npmOpening = null
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  state.reports = []
-  document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
-  renderSidebar()
-  document.querySelector('#main-content')?.scrollTo({ top: 0 })
+  showOpenedPage(renderSidebar)
   return npmPackageRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 

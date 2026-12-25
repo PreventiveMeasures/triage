@@ -26,7 +26,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
     return promise
   },
 } })
-const { commitWeeks, latestCommit, lastCommit } = await import('../ui/view/repository-last-commit.js')
+const { commitWeeks, latestCommit } = await import('../ui/view/repository-last-commit.js')
 const { knowGithubUsers } = await import('../ui/view/github-users.js')
 // Not connected: its updates none.
 const Element = class extends customElements.get('repository-last-commit') { requestUpdate() {} }
@@ -101,7 +101,7 @@ test('none shows for an empty repository, one refused, or one whose read failed'
   assert.equal(asked.length, 0, 'read again only later')
 
   // A kept one stays through a failed read of the latest.
-  lastCommit(5, '')
+  latestCommit(5, [])
   asked.shift().resolve({ commit: commit(a, 1000), kept: true })
   await setImmediate()
   asked.shift().reject(Object.assign(new Error('GitHub took too long to answer.'), { status: 502 }))
@@ -110,7 +110,7 @@ test('none shows for an empty repository, one refused, or one whose read failed'
 })
 
 test('another session forgets what was held', async () => {
-  lastCommit(6, '')
+  latestCommit(6, [])
   asked.shift().resolve({ commit: commit(a, 1000), kept: false })
   await setImmediate()
   assert.equal(latestCommit(6, []).sha, a)

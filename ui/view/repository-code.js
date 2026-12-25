@@ -14,13 +14,15 @@ import { COMMIT_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { managedHistory } from './managed-history.js'
 import { render } from './render.js'
+import { leaveReport, showOpenedPage } from './leave-report.js'
 import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
 import { prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
 import { shallowestNamed } from './bundle-source-tree.js'
 import { installShadowTooltipListener } from './tooltip.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
-import { sessionKept } from './activity-reads.js'
+import { failedRead, sessionKept } from './activity-reads.js'
+import { heldRead } from './held-read.js'
 import './repository-selector.js'
 import './revision-select.js'
 
@@ -38,38 +40,22 @@ export const repositoryCodeName = ({ repo, path }) => path ? `${repo}/${path}` :
 // opened by (`{ kind, name }`, `name` null for the default branch).
 const revisionNames = new Map()
 const sessionData = sessionKept(new Map(), revisionNames)
-const DATA_RETRY_MS = 30_000
 const HEADER_FRESH_MS = 30_000
 
-// `{ status }`: 'loading', then 'ready' with its `value`, or 'error' till
-// its retry is due; each a new object, so the header repaints. A stale one
-// stays 'ready' with what it held, kept where the reread fails.
-function headerRead(key, ask) {
-  const data = sessionData()
-  const held = data.get(key)
-  if (held && !held.stale && !(held.status === 'error' && Date.now() >= held.retryAt)) return held
-  const reading = held?.stale ? { status: 'ready', value: held.value } : { status: 'loading' }
-  data.set(key, reading)
-  ask().then(value => ({ status: 'ready', value, at: Date.now() }), err => err?.name === 'AbortError' ? null : { status: 'error', retryAt: Date.now() + DATA_RETRY_MS })
-    .then(answer => {
-      if (data.get(key) !== reading) return null
-      if (answer?.status === 'ready' || (answer && reading.status === 'loading')) data.set(key, answer)
-      else if (reading.status === 'loading') data.delete(key)
-      else return null
-      render()
-      return null
-    })
-    .catch(() => {})
-  return reading
-}
+// `{ status }`: 'loading', then 'ready' with its `value`, till it is reread
+// (rereadHeader), or 'error' till its retry is due; each a new object, so the
+// header repaints. One whose reread fails keeps what it held.
+const headerRead = (key, ask) => heldRead(sessionData(), key, ask, {
+  ready: value => ({ status: 'ready', until: Infinity, value, at: Date.now() }),
+  failed: failedRead, retryMs: Infinity, repaint: render,
+})
 
 // `key` read again when next asked for, what it holds shown meanwhile, unless
 // it was read less than HEADER_FRESH_MS ago.
 function rereadHeader(key) {
   const held = sessionData().get(key)
-  if (held?.status === 'ready' && Date.now() - held.at < HEADER_FRESH_MS) return
-  if (held?.status === 'ready') sessionData().set(key, { ...held, stale: true })
-  else sessionData().delete(key)
+  if (held?.status !== 'ready') sessionData().delete(key)
+  else if (Date.now() - held.at >= HEADER_FRESH_MS) held.until = 0
 }
 
 export const browsableRepositories = () => headerRead('repositories', () => fetchBrowsableRepositories())
@@ -162,9 +148,7 @@ const openRevision = ({ repoId, repo, path }, revision, tab) => openDirectory({ 
 function showOpening(opening) {
   state.currentView = 'repository-code'
   state.repositoryCodeOpening = opening
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  document.body.classList.remove('report-fullscreen')
+  leaveReport()
   render({ animate: false })
 }
 
@@ -380,13 +364,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   }
   state.bundleDetails = details
   state.repositoryCodeOpening = null
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  state.reports = []
-  document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
-  renderSidebar()
-  document.querySelector('#main-content')?.scrollTo({ top: 0 })
+  showOpenedPage(renderSidebar)
   return repositoryCodeRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 

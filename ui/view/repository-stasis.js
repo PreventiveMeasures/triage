@@ -1,15 +1,15 @@
 // A team repository row's Stasis mark, where the default branch holds a stasis.config.json within
 // its paths or their parents. Read after the row's commit, as the sparkline is.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { fetchRepositoryStasisConfigs } from './client-managed.js'
-import { heldRead, onRowReads } from './repository-row-reads.js'
+import { RowReadsElement, heldReads } from './repository-row-reads.js'
 
 const STASIS_CONFIGS = { name: 'stasis', fetch: fetchRepositoryStasisConfigs, valueOf: answer => answer.configs ?? null, seed: configs => configs, later: true }
 const LISTED = 3
 
 // Undefined till every path is told.
 export function stasisConfigs(repoId, paths, told = {}) {
-  const read = (paths.length > 0 ? paths : ['']).map(path => heldRead(STASIS_CONFIGS, repoId, path, told))
+  const read = heldReads(STASIS_CONFIGS, repoId, paths, told)
   return read.includes(undefined) ? undefined : [...new Set(read.flatMap(configs => configs ?? []))].toSorted()
 }
 
@@ -18,27 +18,7 @@ export function stasisTip(configs) {
   return `Stasis: ${configs.slice(0, LISTED).join(', ')}${more > 0 ? ` and ${more} more` : ''}`
 }
 
-class RepositoryStasisElement extends LitElement {
-  static properties = { repoId: { attribute: false }, paths: { attribute: false }, told: { attribute: false } }
-
-  createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.paths = []
-    this.told = {}
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._unlisten = onRowReads(() => this.requestUpdate())
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._unlisten?.()
-  }
-
+class RepositoryStasisElement extends RowReadsElement {
   render() {
     if (!Number.isSafeInteger(this.repoId)) return nothing
     const configs = stasisConfigs(this.repoId, this.paths ?? [], this.told ?? {})

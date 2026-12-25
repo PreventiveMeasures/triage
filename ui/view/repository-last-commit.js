@@ -1,13 +1,13 @@
 // Never waits on GitHub: what was last told shows at once (from the team catalog, the
 // session, or the server's kept read), and the latest is read behind it.
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { fetchRepositoryCommitWeeks, fetchRepositoryLastCommit } from './client-managed.js'
 import { tooltipTitle } from './bundle-origin-links.js'
 import { listDate } from './format.js'
 import { commitAuthor, knowGithubUsers } from './github-users.js'
 import { COMMIT_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
-import { heldRead, onRowReads } from './repository-row-reads.js'
+import { RowReadsElement, heldReads } from './repository-row-reads.js'
 
 const LAST_COMMIT = { name: 'commit', fetch: fetchRepositoryLastCommit, valueOf: answer => answer.commit ?? null, seed({ users, ...commit }) {
   knowGithubUsers({ commit, users })
@@ -15,10 +15,8 @@ const LAST_COMMIT = { name: 'commit', fetch: fetchRepositoryLastCommit, valueOf:
 } }
 const COMMIT_WEEKS = { name: 'weeks', fetch: fetchRepositoryCommitWeeks, valueOf: answer => answer.weeks ?? null, seed: weeks => weeks, later: true }
 
-export const lastCommit = (repoId, path, told = {}) => heldRead(LAST_COMMIT, repoId, path, told)
-
 export function latestCommit(repoId, paths, told = {}) {
-  const commits = (paths.length > 0 ? paths : ['']).map(path => lastCommit(repoId, path, told)).filter(commit => commit !== undefined)
+  const commits = heldReads(LAST_COMMIT, repoId, paths, told).filter(commit => commit !== undefined)
   if (commits.length === 0) return undefined
   return commits.reduce((latest, commit) => !latest || (commit && (commit.committedAt ?? 0) > (latest.committedAt ?? 0)) ? commit : latest, null)
 }
@@ -29,7 +27,7 @@ const WEEK_MS = 7 * 24 * 60 * 60_000
 // Each path's weeks refresh apart, so one may still start a week earlier: summed by date, not by index,
 // its weeks past the latest's reach counting none.
 export function commitWeeks(repoId, paths, told = {}) {
-  const weeks = (paths.length > 0 ? paths : ['']).map(path => heldRead(COMMIT_WEEKS, repoId, path, told))
+  const weeks = heldReads(COMMIT_WEEKS, repoId, paths, told)
   if (weeks.includes(undefined)) return undefined
   const counted = weeks.filter(Boolean)
   if (counted.length === 0) return null
@@ -60,26 +58,12 @@ export function commitTip(commit) {
       ? html`<span class="tooltip-commit-meta">${author ?? nothing}${author && time ? ' · ' : ''}${time ?? nothing}</span>` : nothing}</div>`
 }
 
-class RepositoryLastCommitElement extends LitElement {
-  static properties = { repoId: { attribute: false }, paths: { attribute: false }, told: { attribute: false }, toldWeeks: { attribute: false } }
-
-  createRenderRoot() { return this }
+class RepositoryLastCommitElement extends RowReadsElement {
+  static properties = { toldWeeks: { attribute: false } }
 
   constructor() {
     super()
-    this.paths = []
-    this.told = {}
     this.toldWeeks = {}
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._unlisten = onRowReads(() => this.requestUpdate())
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._unlisten?.()
   }
 
   render() {
