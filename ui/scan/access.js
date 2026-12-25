@@ -1,5 +1,5 @@
 import { scanModelCatalogue } from '../view/scan-models.js'
-import { defaultScanModels } from './default-models.js'
+import { defaultScanModels } from '../../common/default-scan-models.ts'
 import { scanServerRequest } from './request.js'
 
 // One in-memory connection owns discovery and model requests. Model pickers

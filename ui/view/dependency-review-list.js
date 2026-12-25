@@ -1,6 +1,7 @@
 import { LitElement, html, nothing } from 'lit'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { isPatchHash } from '../../common/managed/npm-packages.js'
+import { plainClick } from './activity-reads.js'
 import { discardDependencyReview, myDependencyReviews, teamDependencyReviews } from './client-managed.js'
 import { openDiscardReviewDialog } from './lazy-dialogs.js'
 import { managedHistory } from './managed-history.js'
@@ -81,7 +82,7 @@ export class DependencyReviewList extends LitElement {
     const others = review.teams.filter(team => team.id !== this.team).map(team => team.name).join(', ')
     const teams = others && this.team ? `also ${others}` : others
     const open = event => {
-      if (event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && managedHistory?.active) {
+      if (plainClick(event) && managedHistory?.active) {
         event.preventDefault(); selectReviewOnOpen(review); void managedHistory.navigate(route)
       }
     }

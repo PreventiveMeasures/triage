@@ -114,11 +114,11 @@ export function heldAnswers(state) {
       else answers.held.delete(key)
       answers.changed()
     },
-    ask(key, fetch, read, { fresh = entry => Date.now() < entry.until, refresh = {} } = {}) {
+    ask(key, fetch, read, { fresh = entry => Date.now() < entry.until } = {}) {
       const held = answers.current()
       const entry = held.get(key)
       if (entry && fresh(entry)) return entry
-      const loading = entry?.status === 'ready' ? { ...entry, until: Number.POSITIVE_INFINITY, ...refresh } : { status: 'loading', until: Number.POSITIVE_INFINITY }
+      const loading = entry?.status === 'ready' ? { ...entry, until: Number.POSITIVE_INFINITY } : { status: 'loading', until: Number.POSITIVE_INFINITY }
       held.set(key, loading)
       fetch().then(answer => ({ status: 'ready', until: Date.now() + KEEP_MS, ...read(answer) }))
         .catch(err => aborted(err) ? null : { status: 'error', until: Date.now() + RETRY_MS, error: err?.message || 'It couldn’t be read.' })

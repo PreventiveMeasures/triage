@@ -37,7 +37,7 @@ function checkedBundleReview(answer) {
 
 // Keyed by where the bundle is too, so that one moved is asked again at once.
 const bundleDependencyReview = bundle => reviews.ask(`${bundle.managedId}\0${bundle.repoId}\0${bundle.repoDirectory ?? ''}`,
-  () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }), { refresh: { refreshing: true } })
+  () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }))
 
 const paths = list => list.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
 

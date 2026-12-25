@@ -145,11 +145,6 @@ class NpmDownloadsChart extends LitElement {
   }
 
   // `1.2K/week`, in full in its tooltip.
-  _stat(label, figure, per) {
-    return html`<div class="npm-stat"><dt class="sr-only">${label}</dt>
-      <dd data-tooltip=${figure?.tooltip || nothing}>${this._figure(figure, per)}</dd></div>`
-  }
-
   _figure(figure, per) {
     return html`${figure ? compact.format(figure.total) : this.status === 'loading' ? '…' : '—'}<span class="npm-stat-per">/${per}</span>`
   }
@@ -177,7 +172,8 @@ class NpmDownloadsChart extends LitElement {
     return html`<div class="npm-downloads-head">
       <dl class="npm-stats">
         ${this._latestStat()}
-        ${this._stat('Downloads, last 12 months', this._year, 'year')}
+        <div class="npm-stat"><dt class="sr-only">Downloads, last 12 months</dt>
+          <dd data-tooltip=${this._year?.tooltip || nothing}>${this._figure(this._year, 'year')}</dd></div>
         ${this._tier ? html`<div class="npm-stat"><dt class="sr-only">Popularity</dt>${tierChip(this._tier, this.known)}</div>` : nothing}
       </dl>
       ${charted ? this._controls(at) : nothing}

@@ -41,14 +41,16 @@ function advisoryRail(severity, cvss) {
   </div>`
 }
 
+const httpUrl = url => typeof url === 'string' && /^https?:\/\//iu.test(url) ? url : null
+
 function advisoryReference(a) {
-  const url = typeof a.url === 'string' && /^https?:\/\//iu.test(a.url) ? a.url : null
+  const url = httpUrl(a.url)
   const advisoryId = a.ghsa ?? ghsaIdFrom(url) ?? (typeof a.id === 'string' ? a.id : null)
   const source = ADVISORY_SOURCES.get(a.source)
   if (!source && !(advisoryId && url)) return nothing
   return html`<span class="bundle-advisory-reference">
     ${source ? html`<span class="bundle-advisory-source" role="img" aria-label=${source.label}>${source.icon}</span>` : nothing}
-    ${advisoryId && url ? html`<a class="bundle-advisory-ghsa" href=${url} target="_blank" rel="noopener noreferrer">${advisoryId}${EXTERNAL_LINK_ICON}</a>` : nothing}
+    ${advisoryId && url ? outLink(advisoryId, url, 'bundle-advisory-ghsa') : nothing}
   </span>`
 }
 
@@ -98,8 +100,6 @@ export function advisoryIdUrl(id) {
   if (CVE_ID.test(id)) return `https://www.cve.org/CVERecord?id=${canonicalId(id)}`
   return OSV_ID.test(id) ? `https://osv.dev/vulnerability/${id}` : null
 }
-
-const httpUrl = url => typeof url === 'string' && /^https?:\/\//iu.test(url) ? url : null
 
 // Every id an advisory is known by, each once in any case: its GHSA, the id it
 // is filed under, its CVE, then its other ids, in that order.

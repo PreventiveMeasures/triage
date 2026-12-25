@@ -52,12 +52,12 @@ test('Scans is a bundle of its own, without managed fixtures or transport', asyn
   for (const outputs of [main, managed]) {
     assert.equal(Object.hasOwn(outputs, 'ui/scan/page.js'), false)
     assert.equal(Object.hasOwn(outputs, 'ui/view/local-scan-page.js'), false)
-    assert.equal(Object.hasOwn(outputs, 'ui/scan/default-models.js'), false)
+    assert.equal(Object.hasOwn(outputs, 'common/default-scan-models.ts'), false)
     assert.equal(Object.hasOwn(outputs, 'ui/scan/fixtures.js'), false)
   }
   assert.ok(scan['ui/scan/page.js'])
   assert.ok(scan['ui/view/local-scan-page.js'])
-  assert.ok(scan['ui/scan/default-models.js'])
+  assert.ok(scan['common/default-scan-models.ts'])
   assert.equal(Object.hasOwn(scan, 'ui/scan/fixtures.js'), false)
   for (const outputs of [main, scan]) {
     assert.equal(Object.hasOwn(outputs, 'ui/managed/pages.js'), false)
