@@ -14,7 +14,7 @@ export const SEVERITIES: readonly Severity[]
 export const DEFAULT_MINIMUM_RELEASE_AGE: number
 
 // `code`: `package-not-found`, `version-not-found`, `package-too-large`,
-// `tarball-conflict`, `upstream-busy` (a 429, to wait on and retry),
+// `tarball-conflict`, `not-kept` (`keptOnly`), `upstream-busy` (a 429, to wait on and retry),
 // `upstream-unavailable`, `upstream-too-large` or `upstream-invalid`.
 export class NpmRiskError extends Error {
   constructor(code: string, message?: string)
@@ -63,6 +63,10 @@ export interface AssessNpmOptions {
   // Whether each file's stamps are told (`files`): a scan needs none, and reads a
   // hundredth as much without them. True unless given.
   files?: boolean
+  // Whether to tell only of what `cache` keeps, npm asked nothing but by `packument`
+  // and `tarball`: an NpmRiskError `not-kept` where anything else would be. False
+  // unless given.
+  keptOnly?: boolean
   // With `advisories`, those the version's GitHub repository publishes count too
   // (kept in `cache`); where GitHub fails, npm's alone. None unless given.
   github?: Client | null

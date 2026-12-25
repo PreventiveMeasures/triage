@@ -16,7 +16,7 @@ import { npmManifest, npmVersionFields } from '../server-managed/npm-manifest.ts
 import { npmPublishTimeStore, npmVersionStore, ownKeptPrunes, riskLineStore } from '../server-managed/npm-kept.ts'
 import { MAX_TAR_BYTES, loadNpmFiles, loadNpmPackageBody, loadNpmTarball, setNpmTarballCache } from '../server-managed/npm-loads.ts'
 import { npmCommitTags, npmGithubStats } from '../server-managed/npm-insights.ts'
-import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskCache, npmRiskRemoved } from '../server-managed/npm-risk.ts'
+import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskAsKept, npmRiskCache, npmRiskRemoved } from '../server-managed/npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec, normalizeNpmScope, npmPackageScope } from '../common/managed/npm-packages.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
@@ -658,7 +658,7 @@ test('risk\'s downloads of a public package are kept in the database, for anothe
 // type and key (npm-risk.ts databaseKey).
 const hourlyKey = (type, key) => `risk/hourly/${createHash('sha256').update(`${type}\0${key}`).digest('hex')}`
 
-test('risk\'s hourly records of a public package kept in the database too, for a cold instance, read of it once; a private one\'s, and one past 256 KiB, in memory alone; removed a day on', async t => {
+test('risk\'s hourly records of a public package kept in the database too, for a cold instance, read of it once; a private one\'s, and one past 256 KiB, in memory alone; removed a month on', async t => {
   const db = openSqliteManagedDb(':memory:')
   const DAY = 24 * 60 * 60_000, now = Date.now()
   const record = { at: now, deprecated: {}, takenDown: false, removed: {} }
@@ -683,10 +683,13 @@ test('risk\'s hourly records of a public package kept in the database too, for a
   assert.deepEqual(await npmRiskCache({ db: counted }, true).read('risk/npm/advisories', 'hourly-cold@1.0.0'), advised)
   assert.deepEqual(reads, [hourlyKey('risk/npm/advisories', 'hourly-cold@1.0.0')], 'the database read once')
 
-  t.mock.timers.enable({ apis: ['Date'], now: now + 2 * DAY })
-  await npmRiskCache({ db }, true).write('risk/npm/public', 'hourly-later', { at: now + 2 * DAY, created: '2020-01-01T00:00:00.000Z' })
+  t.mock.timers.enable({ apis: ['Date'], now: now + 29 * DAY })
+  await npmRiskCache({ db }, true).write('risk/npm/public', 'hourly-within', { at: now + 29 * DAY, created: '2020-01-01T00:00:00.000Z' })
+  assert.equal((await kept([['risk/npm/packages', 'hourly-pad']])).size, 1, 'within it, kept: npm is asked only whether it changed')
+  t.mock.timers.setTime(now + 31 * DAY)
+  await npmRiskCache({ db }, true).write('risk/npm/public', 'hourly-later', { at: now + 31 * DAY, created: '2020-01-01T00:00:00.000Z' })
   assert.deepEqual([...(await kept([['risk/npm/packages', 'hourly-pad'], ['risk/npm/advisories', 'hourly-cold@1.0.0'], ['risk/npm/public', 'hourly-later']])).keys()],
-    [hourlyKey('risk/npm/public', 'hourly-later')], 'two days on, those before removed as another is written')
+    [hourlyKey('risk/npm/public', 'hourly-later')], 'past it, those before removed as another is written')
 })
 
 test('an assessment keeps a public package\'s hourly records in the database, a private one\'s none, nor is OSV asked of it', async t => {
@@ -1276,6 +1279,58 @@ test('a scan past the hour asks npm only whether its package\'s document changed
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
   assert.deepEqual((await scan()).findings, first.findings)
   assert.deepEqual(asked, [null, 'W/"one"'])
+})
+
+test('a package npm says is unchanged is assessed again of what is kept alone, as a scan would; one changed, gone, of another integrity or whose downloads are past their week left to it', async t => {
+  const pkg = packageOf('scan-kept', '1.0.0', { 'package.json': '{}', 'index.js': 'eval(x)\n' }, { dependencies: {}, repository: 'github:org/kept' })
+  let asked = [], now = { etag: 'W/"one"' }
+  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
+    const given = new Headers(init.headers).get('if-none-match'), url = String(input)
+    const kind = url === pkg.doc.dist.tarball ? 'tarball' : url.startsWith('https://api.npmjs.org/downloads/range/') ? 'downloads' : 'document'
+    asked.push(kind === 'document' ? given : kind)
+    if (kind === 'tarball') return Promise.resolve(new Response(pkg.tgz))
+    if (kind === 'downloads') return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
+    if (now.status) return Promise.resolve(new Response(null, { status: now.status }))
+    return Promise.resolve(given === now.etag ? new Response(null, { status: 304 })
+      : Response.json({ name: pkg.doc.name, versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }, { headers: { etag: now.etag } }))
+  })
+  const db = openSqliteManagedDb(':memory:')
+  t.after(() => db.close())
+  const doc = { ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }
+  const HOUR = 60 * 60_000, signal = new AbortController().signal, start = Date.now()
+  const scan = () => npmRisk(doc, 'pick', { db, teamScoped: false, privileged: false, signal, spare: true })
+  const asKept = (options = {}, version = '1.0.0') => npmRiskAsKept('scan-kept', version, { db, teamScoped: false, signal, ...options })
+  assert.equal(await asKept(), null, 'none kept of it')
+  assert.deepEqual(asked, [], 'npm asked nothing')
+  await scan()
+  t.mock.timers.enable({ apis: ['Date'], now: start + 2 * HOUR })
+  asked = []
+  assert.equal(await asKept({ integrity: `sha512-${'A'.repeat(86)}==` }), null, 'a mirror\'s copy that isn\'t npm\'s')
+  assert.equal(await asKept({}, '2.0.0'), null, 'a version not assessed before')
+  asked = []
+  const kept = await asKept({ integrity: pkg.doc.dist.integrity })
+  assert.deepEqual(asked, ['W/"one"'], 'npm asked only whether its document changed')
+  assert.ok(kept.findings.some(({ id }) => id === 'held-runs-code'))
+  assert.deepEqual(kept, await scan(), 'told as a scan tells it')
+  const own = await asKept({ teamScoped: true })
+  assert.deepEqual(own, await npmRisk(doc, 'pick', { db, teamScoped: true, privileged: false, signal, spare: true }), 'and of a team\'s own')
+  assert.deepEqual(await npmKeptRepositories(['scan-kept@1.0.0', 'scan-kept@2.0.0'], { db }), new Map([['scan-kept@1.0.0', 'org/kept']]))
+
+  t.mock.timers.setTime(start + 4 * HOUR)
+  for (const [status, etag] of [[404, null], [401, null], [undefined, 'W/"two"']]) {
+    asked = []
+    now = { status, etag }
+    assert.equal(await asKept(), null, `answered ${status ?? 'another'}`)
+    assert.deepEqual(asked, ['W/"one"'])
+  }
+  now = { status: 503 }
+  await assert.rejects(asKept(), { message: 'upstream-unavailable' }, 'npm failing told apart')
+  now = { etag: 'W/"one"' }
+  assert.ok(await asKept(), 'and none the worse once it answers')
+  t.mock.timers.setTime(start + 9 * 24 * HOUR)
+  asked = []
+  assert.equal(await asKept(), null, 'its downloads to be asked again')
+  assert.ok(!asked.includes('downloads'), 'by what readies them')
 })
 
 test('a package\'s first version was published when the earliest time its whole document lists says, one since unpublished among them', async t => {

@@ -24,9 +24,10 @@ export interface UpstreamCacheStore {
   // Kept entries of `first`, else of `then`, in one statement; `first` says which.
   getFirstUpstreamCacheEntries(first: string[], then: string[]): Promise<{ first: boolean; entries: Map<string, string> }>
   setUpstreamCacheEntry(key: string, value: string, cachedAt: number): Promise<void>
-  // In one statement; a key given twice keeps its last value.
-  setUpstreamCacheEntries(entries: [key: string, value: string][], cachedAt: number): Promise<void>
-  // Deletes entries under `prefix` (no LIKE wildcards) kept before `before`.
+  // In one statement; a key given twice keeps its last value. One with its own `at` is kept at it.
+  setUpstreamCacheEntries(entries: [key: string, value: string, at?: number][], cachedAt: number): Promise<void>
+  deleteUpstreamCacheEntry(key: string): Promise<void>
+  // Deletes entries under `prefix` (no LIKE wildcards) kept before `before`, reading the whole table.
   deleteUpstreamCacheEntries(prefix: string, before: number): Promise<number>
 }
 
@@ -42,7 +43,8 @@ export function upstreamCacheMethods(db: ManagedSql): UpstreamCacheStore {
     ON CONFLICT (cache_key) DO UPDATE SET value = excluded.value, cached_at = excluded.cached_at
     WHERE managed_upstream_cache.cached_at <= excluded.cached_at`)
   const set = insert(1)
-  const remove = db.prepare('DELETE FROM managed_upstream_cache WHERE cache_key LIKE ? AND cached_at < ?')
+  const remove = db.prepare('DELETE FROM managed_upstream_cache WHERE cache_key = ?')
+  const removeMany = db.prepare('DELETE FROM managed_upstream_cache WHERE cache_key LIKE ? AND cached_at < ?')
   // By row count.
   const setMany = new Map<number, ReturnType<ManagedSql['prepare']>>()
   return {
@@ -64,14 +66,17 @@ export function upstreamCacheMethods(db: ManagedSql): UpstreamCacheStore {
       await set.run(key, value, cachedAt)
     },
     async setUpstreamCacheEntries(entries, cachedAt) {
-      const rows = [...new Map(entries)]
+      const rows = [...new Map(entries.map(entry => [entry[0], entry])).values()]
       if (rows.length === 0) return
       let many = setMany.get(rows.length)
       if (!many) setMany.set(rows.length, many = insert(rows.length))
-      await many.run(...rows.flatMap(([key, value]) => [key, value, cachedAt]))
+      await many.run(...rows.flatMap(([key, value, at = cachedAt]) => [key, value, at]))
+    },
+    async deleteUpstreamCacheEntry(key) {
+      await remove.run(key)
     },
     async deleteUpstreamCacheEntries(prefix, before) {
-      return Number((await remove.run(`${prefix}%`, before)).changes)
+      return Number((await removeMany.run(`${prefix}%`, before)).changes)
     },
   }
 }

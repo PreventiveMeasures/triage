@@ -5,12 +5,12 @@ import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import type { Client } from '@preventive/upstream/github.js'
 import type { CacheStore } from '@preventive/upstream/npm.js'
-import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, assessNpm, npmMalware, npmPackument, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
+import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, NpmRiskError, assessNpm, npmMalware, npmPackument, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
 import { readBytes } from './blob-store.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
 import { npmVersionStore, pruneKept } from './npm-kept.ts'
 import { loadNpmTarball } from './npm-loads.ts'
-import { NpmPackageError, type NpmVersionDocument, npmTokenReads, readNpmPackument, readNpmTaggedPackument, readNpmVersion } from './npm-packages.ts'
+import { NPM_REGISTRY, NpmPackageError, type NpmVersionDocument, askUpstream, npmTokenReads, readNpmPackument, readNpmTaggedPackument, readNpmVersion } from './npm-packages.ts'
 import { npmPackageScope } from '../common/managed/npm-packages.js'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 
@@ -49,11 +49,11 @@ const IN_DATABASE = new Set(['risk/npm/versions', 'risk/npm/downloads'])
 const IN_NPM_CACHE = new Set(['risk/npm/assessments', 'risk/npm/summaries'])
 const DOWNLOADS_KEPT_MS = 8 * 24 * 60 * 60_000
 // What of a public package risk asks again after an hour, kept in memory and
-// in the database (HOURLY_PREFIX), each a day, none past HOURLY_LENGTH as
-// JSON there.
+// in the database (HOURLY_PREFIX), each a month since it was last asked, as npm
+// then tells whether it changed; none past HOURLY_LENGTH as JSON there.
 const HOURLY = new Set(['risk/npm/packages', 'risk/npm/old-versions', 'risk/npm/public', 'risk/npm/advisories'])
 const HOURLY_PREFIX = 'risk/hourly/'
-const HOURLY_KEPT_MS = 24 * 60 * 60_000
+const HOURLY_KEPT_MS = 30 * 24 * 60 * 60_000
 const HOURLY_LENGTH = 256 * 1024
 const databaseKey = (type: string, key: string) => HOURLY.has(type) ? `${HOURLY_PREFIX}${digest(type, key)}` : `${type}/${key}`
 
@@ -160,6 +160,11 @@ async function tarballOf(doc: NpmVersionDocument | undefined, signal: AbortSigna
   }
 }
 
+// What a team's own package (`teamScoped`) is trusted in: however new or unpopular.
+const trusting = (teamScoped: boolean) => ({ minimumReleaseAge: teamScoped ? 0 : DEFAULT_MINIMUM_RELEASE_AGE, popularity: !teamScoped })
+// What a `spare` assessment asks nothing of npm of, and tells none of.
+const SPARE = { dependencies: false, advisories: false, files: false }
+
 // The version `doc` names assessed against `old`, or the one risk picks (`'pick'`). A team's own scope
 // (`teamScoped`, `ownScope`) is trusted however new or unpopular. What is kept is shared only where neither
 // version is private, whose name is never sent to OSV. A `spare` one asks npm of no dependencies, advisories nor stamps.
@@ -177,15 +182,55 @@ export function npmRisk(doc: NpmVersionDocument, old: NpmVersionDocument | 'pick
   // The one picked, read as the viewer reads a version, kept a day where public.
   const documentOf = async (version: string) => [doc, given].find(read => read?.version === version)
     ?? await readNpmVersion(doc.name, version, privileged, signal, npmVersionStore(stores.db, stores.debug)) ?? undefined
-  return bounded(spare, () => assessNpm(doc.name, doc.version, { oldVersion: old === 'pick' ? true : old?.version ?? null, fromEmpty,
-    minimumReleaseAge: teamScoped ? 0 : DEFAULT_MINIMUM_RELEASE_AGE,
-    popularity: !teamScoped, cache: npmRiskCache(stores, !doc.private && !given?.private), signal, dependencies: !spare, advisories: !spare, files: !spare, osv: !doc.private,
+  return bounded(spare, () => assessNpm(doc.name, doc.version, { oldVersion: old === 'pick' ? true : old?.version ?? null, fromEmpty, ...trusting(teamScoped), ...spare && SPARE,
+    cache: npmRiskCache(stores, !doc.private && !given?.private), signal, osv: !doc.private,
     github: doc.private ? null : github, owned,
     packument: async (name, { authorized, etag }) => {
       const read = await readNpmTaggedPackument(name, privileged && authorized, signal, { etag })
       return read === 'unchanged' ? npmPackument(undefined, etag ?? null) : read && npmPackument(read.json, read.etag)
     },
     tarball: async (_name, version) => tarballOf(await documentOf(version), signal) }))
+}
+
+// Whether npm answers anyone that a package's whole document is still the one tagged `etag`, one
+// changed (or gone) left unread, so none counts to the documents read at once.
+async function unchanged(name: string, etag: string, signal: AbortSignal): Promise<boolean> {
+  let status = 0
+  await askUpstream(`${NPM_REGISTRY}/${name}`, { headers: { accept: 'application/json', 'if-none-match': etag }, limit: 0, signal, absent: [200, 304, 401, 403, 404],
+    answered: res => { status = res.status } })
+  return status === 304
+}
+
+// A public version as npmRisk assesses a `spare` one against the one risk picks, told of what is kept
+// alone, npm asked only whether the package's document is still the one kept: null where more would be
+// read, as of one changed or removed, or where its `integrity`, if given, isn't npm's. It holds no
+// document nor tarball, so takes no assessment's place. Throws where npm doesn't answer.
+export async function npmRiskAsKept(name: string, version: string,
+  { teamScoped, integrity, signal, ...stores }: NpmRiskStores & { teamScoped: boolean; integrity?: string | undefined; signal: AbortSignal }): Promise<NpmAssessment | null> {
+  const cache = npmRiskCache(stores, true)
+  const anew = () => Promise.reject(new NpmRiskError('not-kept'))
+  try {
+    if (integrity !== undefined) {
+      const kept = await cache.read('risk/npm/versions', `${name}@${version}`) as { dist?: { integrity?: unknown } } | null
+      if (!integrity.split(/\s+/u).some(each => each === kept?.dist?.integrity)) return null
+    }
+    const told = await assessNpm(name, version, { oldVersion: true, ...trusting(teamScoped), ...SPARE, keptOnly: true, cache, signal, tarball: anew,
+      packument: async (_, { etag }) => etag !== undefined && await unchanged(name, etag, signal) ? npmPackument(undefined, etag) : anew() })
+    return told.removed ? null : told
+  } catch (error) {
+    if (error instanceof NpmRiskError && !signal.aborted) return null
+    throw error
+  }
+}
+
+// The GitHub repository each of `versions` names, by `name@version`, null where it names none, of
+// those risk keeps what npm says of, as it does for good once it has assessed one.
+export async function npmKeptRepositories(versions: string[], stores: NpmRiskStores): Promise<Map<string, string | null>> {
+  const kept = await npmRiskCache(stores, true).readMany('risk/npm/versions', versions)
+  return new Map([...kept].flatMap(([key, fact]) => {
+    const repo = fact && typeof fact === 'object' && 'repo' in fact ? fact.repo : undefined
+    return typeof repo === 'string' || repo === null ? [[key, repo] as const] : []
+  }))
 }
 
 // The malware finding npmRisk would tell of `doc`'s version alone (risk npmMalware), reading neither
@@ -213,7 +258,7 @@ export function npmRiskRemoved(name: string, version: string,
   { teamScoped, privileged, signal, ...stores }: NpmRiskStores & { teamScoped: boolean; privileged: boolean; signal: AbortSignal }): Promise<NpmAssessment> {
   return bounded(true, async () => {
     const open = await readNpmPackument(name, false, signal)
-    return assessNpm(name, version, { minimumReleaseAge: teamScoped ? 0 : DEFAULT_MINIMUM_RELEASE_AGE, popularity: false, downloads: false, dependencies: false,
+    return assessNpm(name, version, { ...trusting(teamScoped), popularity: false, downloads: false, dependencies: false,
       osv: open !== null, cache: npmRiskCache(stores, false), signal,
       packument: (read, { authorized }) => read === name
         ? open || !npmTokenReads(name, privileged && authorized) ? Promise.resolve(open) : readNpmPackument(name, true, signal, { anonymous: false })

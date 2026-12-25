@@ -66,8 +66,10 @@ async function jsonOf(res, limit, what) {
 
 // npm's JSON answer, or null for 404 or a conditional ask's 304. The caller's
 // abort is rethrown as is; 429 is `upstream-busy`, any other failure
-// `upstream-unavailable`. `answered` sees the response first.
-async function askNpm(url, headers, limit, what, { signal }, answered = () => {}) {
+// `upstream-unavailable`. `answered` sees the response first. Asked nothing where
+// the caller wants what is kept alone (`keptOnly`): `not-kept`.
+async function askNpm(url, headers, limit, what, { signal, keptOnly = false }, answered = () => {}) {
+  if (keptOnly) throw new NpmRiskError('not-kept', `${what} would have to be asked of npm`)
   try {
     const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(REQUEST_MS), ...signal ? [signal] : []]) })
     answered(res)

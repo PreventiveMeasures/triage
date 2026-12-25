@@ -15,7 +15,8 @@ import { plainObject } from './npm-manifest.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
-import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
+import { type UpstreamCacheStore, auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
+import { batchedCache } from './batched-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
 import { UPLOAD_CHUNK_BYTES, type UploadKind, deleteUpload, newUploadKey, openSessionUpload, putUploadPart, readUpload, uploadPublicKey, validUpload, validUploadPart } from './uploads.ts'
 import { UPLOAD_SEAL_HEADER, maxSealedBytes } from '../common/managed/upload-seal.ts'
@@ -53,7 +54,7 @@ import { isScheduleLockfile, lockfileDirectory, parseScheduleInput } from '../co
 import { CONFIG_PATH, type ManagedSessionInfo, type ServerInfo } from '../common/server-info.ts'
 import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
-import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
+import { type TaggedRead, type TaggedStore, keepTaggedReadsIn, withTaggedReadsIn } from './github-requests.ts'
 import { SHA, timeOf } from './github-values.ts'
 import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
@@ -149,7 +150,7 @@ import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, Review
 import { MAX_PUBLISHED_REVIEWS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, keptNpmAdvisories, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
-import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
+import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskAsKept, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { type ComparedSide, type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
 import { npmCopies } from './pretty-copies.ts'
@@ -1944,8 +1945,8 @@ async function handleRepositoryTree(res: ServerResponse, deps: ManagedHttpDeps, 
   })
 }
 
-function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
-  const store = historyTreeStore<CommitTree>(deps.db, deps.config.debug)
+function commitTreeKept(deps: ManagedHttpDeps, repoId: number, db: UpstreamCacheStore = deps.db) {
+  const store = historyTreeStore<CommitTree>(db, deps.config.debug)
   return { read: async (sha: string) => {
     const value = (await store.read(`${repoId}\0${TREES_READ}\0${sha}`))?.value
     return value && Array.isArray(value.files) && Array.isArray(value.sizes) && value.sizes.length === value.files.length ? value : null
@@ -3494,9 +3495,9 @@ async function handleRepositoryRiskLockfile(res: ServerResponse, deps: ManagedHt
 }
 
 // None where the page gave no scan id.
-function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
+function scanProgress(deps: ManagedHttpDeps, db: UpstreamCacheStore, key: string, scan: string | null) {
   if (scan === null || !/^[\w-]{1,64}$/u.test(scan)) return undefined
-  const kept = scanReadStore<ScanProgress>(deps.db, 'progress', SCAN_READ_KEPT_MS, deps.config.debug)
+  const kept = scanReadStore<ScanProgress>(db, 'progress', SCAN_READ_KEPT_MS, deps.config.debug)
   return { read: () => kept.read(key), write: (progress: ScanProgress) => kept.write(key, progress, Date.now()) }
 }
 
@@ -3535,6 +3536,8 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     readers.set(repo.repoId, asked)
     return asked
   }
+  // What the scan reads and keeps, together: its queries take turns on the request's connection.
+  const cache = batchedCache(deps.db, error => { if (deps.config.debug) console.warn('managed: risk scan write failed:', error) })
   const scopes = new Map<string, Promise<boolean>>()
   const teamScoped = (name: string) => {
     const scope = npmPackageScope(name)
@@ -3542,12 +3545,12 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     if (!scopes.has(scope)) scopes.set(scope, deps.db.hasTeamNpmScope(scope))
     return scopes.get(scope)!
   }
-  const versions = npmVersionStore(deps.db, deps.config.debug)
-  const stores = { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
+  const versions = npmVersionStore(cache, deps.config.debug)
+  const stores = { db: cache, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
   const repositoriesGithub = lazyGithubClient(() => Promise.resolve(user.token))
   const lines = repositoryRiskLines({
     // For a scan's next part to go on past the repositories told whole.
-    progress: scanProgress(deps, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
+    progress: scanProgress(deps, cache, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
     repos: () => Promise.resolve(repos),
     async open(repo) {
       const reader = await readerOf(repo)
@@ -3565,13 +3568,14 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
         dependabot: () => reader.dependabotAlerts(),
         workflows: () => reader.directory(WORKFLOWS_DIR, commit).then(({ entries }) => entries.filter(entry => entry.type === 'file' && /\.ya?ml$/iu.test(entry.name)).map(entry => entry.path),
           (error: unknown) => { if (error instanceof GithubApiError && error.status === 404) return []; throw error }),
-        files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
+        files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId, cache)))?.files ?? [],
         stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, headAt),
       }
     },
     // The scan only looks; the page asks for the build again (handleRepositoryRiskStasis).
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
-    kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
+    kept: keptRepositories(riskKeptStore<string>(cache, deps.config.debug), s.user),
+    written: () => cache.flush(),
     async readable(repo) {
       try { return !(await readerOf(repo)).archived } catch { return false }
     },
@@ -3580,12 +3584,12 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = [{ ecosystem: 'github' as const, name, versions: asked, internal }]
       const audited = await fetchBundleAdvisories(packages, signal, { debug: deps.config.debug, githubToken: user.token,
-        cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
+        cache: auditCache(deps.config.upstreamCacheDir, cache, signal, deps.config.debug, auditedKeys(packages, false)) })
       if (audited.status !== 200) throw new GithubApiError(502, audited.body.error)
       return audited.body
     } },
-    actionFiles: scanReadStore(deps.db, 'action-files', SCAN_READ_KEPT_MS, deps.config.debug),
-    actionLines: scanReadStore(deps.db, 'actions', RISK_KEPT_MS, deps.config.debug),
+    actionFiles: scanReadStore(cache, 'action-files', SCAN_READ_KEPT_MS, deps.config.debug),
+    actionLines: scanReadStore(cache, 'actions', RISK_KEPT_MS, deps.config.debug),
     teamScoped,
     // Readied ahead so no assessment waits on npm's downloads API; risk asks
     // none for a team's own packages.
@@ -3599,22 +3603,23 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     },
     version: async (name, version, signal) => found(await readNpmVersion(name, version, true, signal, versions)),
     assess: (doc, ownScope, signal) => npmRisk(doc, 'pick', { ...stores, teamScoped: ownScope, privileged: true, signal, spare: true }),
+    asKept: ({ name, version, integrity }, ownScope, signal) => npmRiskAsKept(name, version, { ...stores, teamScoped: ownScope, integrity, signal }),
     removed: (name, version, ownScope, signal) => npmRiskRemoved(name, version, { ...stores, teamScoped: ownScope, privileged: true, signal }),
     // Kept for good; one past RISK_KEPT_MS is told at once as stale.
-    risks: riskLineStore(deps.db, Infinity, deps.config.debug),
+    risks: riskLineStore(cache, Infinity, deps.config.debug),
     // Kept in the database so a scan in parts goes on on whichever instance answers.
-    listings: scanReadStore(deps.db, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
-    lockfiles: scanReadStore(deps.db, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
-    lockfileKeys: scanReadStore(deps.db, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
-    configLockfiles: scanReadStore(deps.db, 'config-lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
-    audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
+    listings: scanReadStore(cache, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
+    lockfiles: scanReadStore(cache, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
+    lockfileKeys: scanReadStore(cache, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
+    configLockfiles: scanReadStore(cache, 'config-lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
+    audits: scanReadStore(cache, 'advisories', RISK_KEPT_MS, deps.config.debug),
     // Each lockfile's audit is bounded on its own, so one npm doesn't answer
     // fails alone and the scan carries on.
     async advisories(asked, scanning) {
       const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = asked.map(pkg => ({ ecosystem: 'npm' as const, ...pkg }))
       const audited = await fetchBundleAdvisories(packages, signal,
-        { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
+        { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, cache, signal, deps.config.debug, auditedKeys(packages, false)) })
       if (audited.status === 200) return audited.body
       const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
@@ -3622,22 +3627,24 @@ async function handleRepositoryRisk(res: ServerResponse, deps: ManagedHttpDeps, 
     advised: riskAdvisedSource(deps, user.token).advised,
     // As known; GitHub is asked behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
-      const { packages, unknown } = await versionsRepositories(versions, asked)
-      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: deps.db, github: repositoriesGithub,
-        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
+      const { packages, unknown } = await versionsRepositories(versions, asked, unread => npmKeptRepositories(unread, stores))
+      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: cache, github: repositoriesGithub,
+        behind: work => { trackBehind(deps, work.finally(() => cache.flush(false))) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
       return { advisories: known.advisories, again: known.again || unknown }
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
   const told = withLineUsers(deps.db, lines, dismissersOf)
-  await sendLines(res, query.get('packed') === '1' ? packedLines(told) : told, async () => {
+  // What a scan left is kept too.
+  res.on('close', () => { trackBehind(deps, cache.flush()) })
+  await withTaggedReadsIn(taggedReadsIn(cache, deps.config.debug), () => sendLines(res, query.get('packed') === '1' ? packedLines(told) : told, async () => {
     if (deps.isShuttingDown()) return false
     if (Date.now() - checked < REPO_RISK_RECHECK_MS) return true
     const current = await readSession(deps.config, deps.db, cookie, Date.now())
     if (current?.user.id !== s.user.id || !await mayReadRisk(deps.db, current.user, query)) return false
     checked = Date.now()
     return true
-  })
+  }))
 }
 
 // For the viewer to check which source the copy was formatted from.
@@ -5683,6 +5690,11 @@ const REPOSITORY_QUERY_READS = new Map<string, (res: ServerResponse, deps: Manag
   [REPO_PULSE_PATH, handleRepositoryPulse], [REPO_PULSE_ITEMS_PATH, handleRepositoryPulseItems],
 ])
 
+function taggedReadsIn(db: UpstreamCacheStore, debug: boolean | undefined): TaggedStore {
+  const tags = githubTagStore<TaggedRead>(db, debug)
+  return { read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) }
+}
+
 export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
   const { config, db, avatarStore, isShuttingDown, track } = deps
   const repositoryDiscovery = new RepositoryDiscovery(config)
@@ -5690,8 +5702,7 @@ export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
   ownKeptPrunes(db, prune => { trackBehind(deps, prune) })
   if (deps.teamWorkspaceStorage) shareTeamWorkspaces(db, deps.teamWorkspaceStorage, write => { trackBehind(deps, write) })
   // Persisted so a fresh instance can still ask If-None-Match (github-requests.ts).
-  const tags = githubTagStore<TaggedRead>(db, config.debug)
-  keepTaggedReadsIn({ read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) })
+  keepTaggedReadsIn(taggedReadsIn(db, config.debug))
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost')
