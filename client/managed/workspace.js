@@ -3,9 +3,9 @@
 import { isManagedUiMode, state } from '../state.ts'
 import { collectDuplicates } from '../linked-findings.js'
 import { dependencyDirectory } from '../dependency-paths.js'
-import { findingTitle, inheritReportMeta, isAppFinding, reportEntries } from '@preventive/report'
+import { stampReportFinding } from '../stamp-report-finding.js'
+import { findingTitle, reportEntries } from '@preventive/report'
 import { reportCommit } from '../../common/repo-commit.js'
-import { dropForeignRepo } from '../../common/finding-repo.js'
 import { revalidationLinks } from '../../common/security-links.js'
 
 let workspace = null
@@ -19,18 +19,11 @@ export function managedWorkspace() {
 export function managedReportRows(report) {
   const data = report.data
   const entries = reportEntries(data) ?? []
-  const commit = reportCommit(data, report.repo.github)
+  const repo = { ...report.repo, commit: reportCommit(data, report.repo.github) }
   const directory = dependencyDirectory([{ groups: [entries.flat().filter(f => f && typeof f === 'object')], tree: data.tree, treeDependencies: data.treeDependencies }])
   return entries.map((entry, index) => {
-    const members = (Array.isArray(entry) ? entry : [entry]).filter(f => f && typeof f === 'object').map(f => {
-      const finding = { ...dropForeignRepo(f, report.repo.github), _managedReportId: report.id, _reportName: report.filename,
-        _repoFallback: report.repo.github, _repoDirectory: report.repo.directory, _repoCommit: commit,
-        _source: f.source ?? data.source ?? null, _bundleHashes: data.bundleHashes ?? [], _depsDirectory: directory }
-      inheritReportMeta(finding, data)
-      finding._analyzer = finding._source ?? finding.type ?? null
-      if (!('isApp' in finding)) finding.isApp = isAppFinding(finding, finding._source)
-      return finding
-    })
+    const members = (Array.isArray(entry) ? entry : [entry]).filter(f => f && typeof f === 'object')
+      .map(f => Object.assign(stampReportFinding(f, data, report.filename, repo), { _managedReportId: report.id, _depsDirectory: directory }))
     return { report: report.filename, managedReportId: report.id, index, members }
   })
 }

@@ -1704,10 +1704,10 @@ test('a team\'s Risk tab scans its team alone, as it shows: neither Manage\'s na
   page.team = 't1'
   told(page, 'team', 'selection')
   assert.deepEqual([page._scope, page._target, page._state], ['team', 't1', 'idle'], 'its route\'s selection, none, ignored')
-  const installed = []
-  page.installTooltips = root => installed.push(root)
-  page.updated(new Map([['installTooltips', null]]))
-  assert.deepEqual(installed, [page.renderRoot], 'its tooltips wired by its host, as this bundle can\'t')
+  const heard = []
+  page.renderRoot = { addEventListener: type => heard.push(type) }
+  page.firstUpdated()
+  assert.ok(heard.includes('mouseover'), 'its tooltips wired')
   const shown = templateText(page.render())
   assert.match(shown, /^<div class=wrap is-embedded>\s*<div class="risk-progress-line">/u, 'no navigation, nor a heading of its own, nor a line saying what the page is')
   assert.doesNotMatch(shown, /risk-scope-bar|What to scan|Which team/u)

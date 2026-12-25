@@ -357,7 +357,7 @@ test('My reviews lists each frozen set and its final verdict, with copy restrict
   const written = []
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: value => { written.push(value); return Promise.resolve() } } } })
   await copy._copy()
-  assert.deepEqual([written, copy._copied], [['Reviewed: @scope/lib'], true])
+  assert.deepEqual([written, copy._copied.state], [['Reviewed: @scope/lib'], 'done'])
   copy.disconnectedCallback()
 })
 

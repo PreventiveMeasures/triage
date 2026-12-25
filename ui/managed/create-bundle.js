@@ -4,7 +4,9 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { managedFetch } from '../../client/managed/request.js'
+import { emit } from '../view/emit.js'
 import { sourceFileIcon, sourceFolderIcon } from '../view/source-file-icon.js'
+import { installPageTooltips } from '../view/tooltip.js'
 import { commitIcon } from '../view/revision-select.js'
 import { defaultBundleConditions } from './bundle-conditions.js'
 import '../view/repository-selector.js'
@@ -53,7 +55,7 @@ function entryPointSuggestions(paths, selected, apply, label, name, limited = fa
 export class ManagedCreateBundle extends LitElement {
   static styles = [unsafeCSS(commonStyles), unsafeCSS(browserStyles), unsafeCSS(styles)]
   static properties = {
-    installTooltips: { attribute: false }, initialRepoId: { attribute: false }, createBundle: { attribute: false },
+    initialRepoId: { attribute: false }, createBundle: { attribute: false },
     _repos: { state: true }, _loadingRepos: { state: true }, _reposError: { state: true },
     _repoId: { state: true }, _refs: { state: true }, _refKind: { state: true }, _refName: { state: true },
     _path: { state: true }, _entries: { state: true }, _commit: { state: true },
@@ -80,11 +82,8 @@ export class ManagedCreateBundle extends LitElement {
     this.showDirectory(null)
   }
 
-  updated(changed) {
-    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
-  }
-
   firstUpdated() {
+    installPageTooltips(this.renderRoot)
     void this.loadRepositories()
   }
 
@@ -325,7 +324,7 @@ export class ManagedCreateBundle extends LitElement {
       if (!request.signal.aborted) {
         // Navigation replaces this form with the bundle as it opens it.
         this._opening = true
-        this.dispatchEvent(new CustomEvent('bundle-created', { detail: bundle, bubbles: true, composed: true }))
+        emit(this, 'bundle-created', bundle)
       }
     } catch (error) {
       if (!request.signal.aborted) this._buildError = error.message
@@ -338,7 +337,7 @@ export class ManagedCreateBundle extends LitElement {
     return html`<div class="source-fields">
         <div class="field"><span>Repository</span><repository-selector label="Repository" ?disabled=${this._loadingRepos} .options=${this._repos.map(item => ({ value: item.repoId, label: item.fullName }))} .value=${this._repoId} @repository-change=${event => this.selectRepository(event.detail.value)}></repository-selector></div>
         <revision-select .refs=${this._refs} .kind=${this._refKind} .name=${this._refName} ?disabled=${!repo || this._loadingRefs}
-          .installTooltips=${this.installTooltips} @revision-change=${this.revisionChanged}></revision-select>
+          @revision-change=${this.revisionChanged}></revision-select>
       </div>
       ${this._reposError ? html`<p class="message" role="alert">${this._reposError} <button type="button" class="text-action" @click=${() => this.loadRepositories()}>Retry</button></p>` : nothing}
       ${this._refsError ? html`<p class="message" role="status">${this._refsError} <button type="button" class="text-action" @click=${() => this.selectRepository(this._repoId)}>Retry</button></p>` : nothing}`

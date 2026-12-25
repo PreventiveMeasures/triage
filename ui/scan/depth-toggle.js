@@ -1,4 +1,5 @@
 import { LitElement, css, html, nothing } from 'lit'
+import { emit } from '../view/emit.js'
 
 const LIST_ICON = html`<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 4h7M6 8h7M6 12h7M3 4h.01M3 8h.01M3 12h.01"/></svg>`
 const ISOLATE_ICON = html`<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3M7 5v4M5 7h4"/></svg>`
@@ -9,7 +10,7 @@ class ScanDepthToggle extends LitElement {
   _select(isolate) {
     if (this.isolate === isolate) return
     this.isolate = isolate
-    this.dispatchEvent(new CustomEvent('depth-change', { detail: { isolate }, bubbles: true, composed: true }))
+    emit(this, 'depth-change', { isolate })
   }
   render() {
     return html`<div class="scan-depth">

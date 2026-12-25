@@ -1,6 +1,8 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
+import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
+import { installShadowTooltipListener } from './tooltip.js'
 
 // The option the arrow `key` moves to from `options[index]`: the one beside it, or in rows as
 // wide as the first, the one in line on the row below or above (the last where that row is
@@ -125,9 +127,7 @@ export class SearchableSelector extends LitElement {
 
   connectedCallback() {
     super.connectedCallback()
-    // This component also ships in the lazy managed bundle. Ask the host
-    // to wire its shared tooltip instance instead of bundling another one.
-    this.dispatchEvent(new CustomEvent('tooltip-root-connected', { bubbles: true, composed: true }))
+    installShadowTooltipListener(this.renderRoot)
     this._listening = new AbortController()
     const options = { capture: true, signal: this._listening.signal }
     const place = () => this._position()
@@ -279,7 +279,7 @@ export class SearchableSelector extends LitElement {
   _pick(value) {
     if (this.disabled || !this.options.some(option => option.value === value && !option.disabled)) return
     this._close()
-    this.dispatchEvent(new CustomEvent(this.changeEvent, { detail: { value }, bubbles: true, composed: true }))
+    emit(this, this.changeEvent, { value })
   }
 
   _close(focus = true) {

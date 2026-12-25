@@ -6,7 +6,7 @@ export function showView(teamId = null) {
   state.currentManagedTeam = teamId
   state.currentManagedReport = null
   document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
+  render()
 }
 
 // One opened by its route: the sidebar with it, and scrolled to its top.

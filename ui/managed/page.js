@@ -2,6 +2,8 @@ import { LitElement, html, nothing } from 'lit'
 import { managedAppState } from './state.js'
 import { adminIcon, adminNavigation } from './navigation.js'
 import { installFileDropZone, pickFiles } from './file-uploads.js'
+import { emit } from '../view/emit.js'
+import { installPageTooltips } from '../view/tooltip.js'
 
 // The host passes its session across the lazy-bundle boundary rather than each
 // page probing for it. A page names what it loads as `static collection = [key,
@@ -28,6 +30,8 @@ export class ManagedPage extends LitElement {
     super.connectedCallback()
     void this._load()
   }
+
+  firstUpdated() { installPageTooltips(this.renderRoot) }
 
   disconnectedCallback() {
     this._loadRequest?.abort()
@@ -72,7 +76,7 @@ export class ManagedPage extends LitElement {
 
   _nav() { return adminNavigation(this.constructor.view, this._role, this.allowShare) }
 
-  _emit(type, detail) { this.dispatchEvent(new CustomEvent(type, { detail, bubbles: true, composed: true })) }
+  _emit(type, detail) { emit(this, type, detail) }
 
   // A list `render`ed once `loaded`; placeholder rows until then, none after a failed first load.
   _list(loaded, label, render) {

@@ -19,7 +19,6 @@ import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './reposi
 import { prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
 import { shallowestNamed } from './bundle-source-tree.js'
-import { installShadowTooltipListener } from './tooltip.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
 import { failedRead, sessionKept } from './activity-reads.js'
 import { heldRead } from './held-read.js'
@@ -186,7 +185,7 @@ async function sizeAt(opening) {
     if (state.repositoryCodeOpening === opening && COMMIT.test(listed?.commit ?? '')) {
       claimCodeLoad(opening.repoId, routeRef(opening), opening.path, listed.commit.toLowerCase())
       state.repositoryCodeOpening = { ...opening, commit: listed.commit.toLowerCase() }
-      render({ animate: false })
+      render()
     }
   } catch {}
 }
@@ -309,7 +308,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
       repository: { repoId, repo: opening.repo, commit, ref: opening.ref, path, revision } } : null
     if (pending) {
       state.repositoryCodePending = pending
-      render({ animate: false })
+      render()
     } else {
       showOpening(opening)
       renderSidebar()
@@ -336,7 +335,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
       // Given up, superseded or failed, the one shown is itself again.
       if (pending && state.repositoryCodePending === pending) {
         state.repositoryCodePending = null
-        if (state.currentView === 'bundles' && state.selectedBundle === pending.integrity) render({ animate: false })
+        if (state.currentView === 'bundles' && state.selectedBundle === pending.integrity) render()
       }
     }
     if (!isCurrent() || !isManagedUiMode()) return false
@@ -450,7 +449,7 @@ class RepositoryCodeSource extends LitElement {
           : html`<button type="button" @click=${() => openDirectory(this.repository, parts.slice(0, index + 1).join('/'), this.tab)}>${part}</button><span aria-hidden="true">/</span>`)}
       </nav>` : nothing}
       ${whole ? nothing : html`<revision-select class="repository-code-revision" .refs=${this.refs?.status === 'ready' ? this.refs.value : null}
-        .kind=${revision.kind} .name=${revision.name} .installTooltips=${root => installShadowTooltipListener(root)} @revision-change=${this.revisionChanged}></revision-select>`}
+        .kind=${revision.kind} .name=${revision.name} @revision-change=${this.revisionChanged}></revision-select>`}
       ${tree && !whole ? html`<a class="bundles-slide-commit" href=${tree} data-tooltip=${commit} data-tooltip-icon="commit" target="_blank" rel="noopener noreferrer"
         aria-label=${`View this directory at commit ${commit.slice(0, 7)} on GitHub`}>${appMarkup(COMMIT_ICON_SVG)}<span>${commit.slice(0, 7)}</span></a>` : nothing}`
   }

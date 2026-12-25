@@ -1,3 +1,4 @@
+import { TRIAGE_LABELS } from '@preventive/report'
 import { managedBundleRoute, managedCodeLocation, prepareNpmReviewTab } from './managed-bundle-navigation.js'
 import { npmRisk } from './npm-risk.js'
 import { setFindingTriage } from '../../client/ignored-triage.js'
@@ -11,7 +12,7 @@ import { BUNDLE_SOURCE_WRAP_KEY, KANBAN_DETAIL_FULLSCREEN_KEY, SEVERITY_MODE_KEY
 import { downloadBlob, report } from './dom.js'
 import { commonPrefix, configureRevalidation, depsDirName, handoffBlock, isModule, lineRange } from './format.js'
 import { activeTabFor, canApplyFixToGroup, canEditTriage, canTriageFinding, findGroupById, findingRepo, fixApplies, getShownGroups, groupState, groupWithPassRows, syncGroupTriage, tabKey, triageActionPlan, triageEntry, triageScope } from './group.js'
-import { applyOpeningFilters, clearFilterOverride, defaultConfidenceFloor, defaultRevalidateFilter, resetFilters, setFilterOverride } from './filters.js'
+import { applyOpeningFilters, clearFilterOverride, defaultConfidenceFloor, defaultRevalidateFilter, resetFilters, setFilterOverride, withFilterOverride } from './filters.js'
 import { bundleDependencyRepo, focusCodeHistory, focusCodeLinkPosition, loadBundleDependencyRepos, revealFocusCodeLines } from './focus-code.js'
 import { pushed, stepped } from './focus-code-history.js'
 import { bundleFileHistory, stepBundleFile, visitBundleFile } from './bundle-code-history.js'
@@ -416,35 +417,49 @@ const ENTITY = {
   package: { id: 'selectedPackage', version: 'selectedPackageVersion', tab: 'packageDetailsTab', triage: 'packageSlideTriage', transient: 'packageSlideTransient' },
   repository: { id: 'selectedRepository', tab: 'repositoryDetailsTab', triage: 'repositorySlideTriage', transient: 'repositorySlideTransient' },
 }
-function openEntity(kind, id, version, tab, transient) {
-  const keys = ENTITY[kind]
-  state[keys.id] = id
-  if (keys.version) state[keys.version] = version
-  state[keys.tab] = tab
-  state[keys.triage] = null
-  state[keys.transient] = transient
-  render()
-}
-function closeEntity(kind) {
-  const keys = ENTITY[kind]
-  state[keys.id] = null
-  if (keys.version) state[keys.version] = null
-}
-function setEntityTab(kind, tab) {
-  const key = ENTITY[kind].tab
-  if ((tab !== 'overview' && tab !== 'issues') || state[key] === tab) return
-  state[key] = tab
-  render()
-}
-function entitySlideBack(kind) {
-  const keys = ENTITY[kind]
-  state[keys.tab] = 'overview'
-  state[keys.triage] = null
-  if (state[keys.transient]) {
-    closeEntity(kind)
-    state[keys.transient] = false
+// The clicks of a view's rows and details (render-packages.js). An empty version
+// is the package aggregate / only version slot; repositories have none.
+function entityClicks([kind, keys]) {
+  const open = (id, version, tab, transient) => {
+    state[keys.id] = id
+    if (keys.version) state[keys.version] = version
+    state[keys.tab] = tab
+    state[keys.triage] = null
+    state[keys.transient] = transient
+    render()
   }
-  render()
+  const close = () => {
+    state[keys.id] = null
+    if (keys.version) state[keys.version] = null
+  }
+  const picked = (el, attribute) => [el.getAttribute(attribute), el.getAttribute(`${attribute}-version`) || null]
+  return [
+    // Inside the row: before its own handler.
+    [near(`[data-${kind}-row-issues]`), (el) => { open(...picked(el, `data-${kind}-row-issues`), 'issues', true) }],
+    [near(`[data-select-${kind}]`), (el) => {
+      const [id, version] = picked(el, `data-select-${kind}`)
+      if (state[keys.id] !== id || (keys.version && state[keys.version] !== version)) open(id, version, 'overview', false)
+    }],
+    [near(`[data-deselect-${kind}]`), () => {
+      close()
+      render()
+    }],
+    [near(`[data-${kind}-tab]`), (el) => {
+      const tab = el.getAttribute(`data-${kind}-tab`)
+      if ((tab !== 'overview' && tab !== 'issues') || state[keys.tab] === tab) return
+      state[keys.tab] = tab
+      render()
+    }],
+    [near(`[data-action="${kind}-slide-back"]`), () => {
+      state[keys.tab] = 'overview'
+      state[keys.triage] = null
+      if (state[keys.transient]) {
+        close()
+        state[keys.transient] = false
+      }
+      render()
+    }],
+  ]
 }
 
 const REPORT_CLICKS = [
@@ -502,23 +517,7 @@ const REPORT_CLICKS = [
     toggleIn(state.expandedPackages, el.dataset.packageExpand)
     render()
   }],
-  [near('[data-package-row-issues]'), (el) => {
-    openEntity('package', el.dataset.packageRowIssues, el.dataset.packageRowIssuesVersion || null, 'issues', true)
-  }],
-  [near('[data-repository-row-issues]'), (el) => { openEntity('repository', el.dataset.repositoryRowIssues, null, 'issues', true) }],
-  // An empty version is the package aggregate / only version slot.
-  [near('[data-select-package]'), (el) => {
-    const pkg = el.dataset.selectPackage
-    const ver = el.dataset.selectPackageVersion || null
-    if (state.selectedPackage === pkg && state.selectedPackageVersion === ver) return
-    openEntity('package', pkg, ver, 'overview', false)
-  }],
-  [near('[data-deselect-package]'), () => {
-    closeEntity('package')
-    render()
-  }],
-  [near('[data-package-tab]'), (el) => { setEntityTab('package', el.dataset.packageTab) }],
-  [near('[data-action="package-slide-back"]'), () => { entitySlideBack('package') }],
+  ...Object.entries(ENTITY).flatMap(entityClicks),
   // Opens the finding in its original report, keeping its grouping and annotations.
   [deep('[data-links-report][data-links-finding]'), (el, e) => {
     e.preventDefault()
@@ -526,16 +525,6 @@ const REPORT_CLICKS = [
     if (name && id) revealOrAlert(id, name, managedReport).catch((err) => console.warn('links: reveal in report failed:', err))
   }],
   [near('[data-package-report]'), (el) => { if (el.dataset.packageReport) switchToFile(el.dataset.packageReport) }],
-  [near('[data-select-repository]'), (el) => {
-    const repo = el.dataset.selectRepository
-    if (state.selectedRepository !== repo) openEntity('repository', repo, null, 'overview', false)
-  }],
-  [near('[data-deselect-repository]'), () => {
-    closeEntity('repository')
-    render()
-  }],
-  [near('[data-repository-tab]'), (el) => { setEntityTab('repository', el.dataset.repositoryTab) }],
-  [near('[data-action="repository-slide-back"]'), () => { entitySlideBack('repository') }],
   [near('[data-bundle-tab]'), (el) => {
     const tab = el.dataset.bundleTab
     if (!(BUNDLE_TABS.has(tab) || tab === 'review' && state.bundleDetails?.npm || REPOSITORY_FILELESS_TABS.has(tab) && state.bundleDetails?.repository)) return
@@ -790,7 +779,7 @@ const REPORT_CLICKS = [
     const gid = popover?.dataset.gid
     const group = gid ? findGroupById(gid) : null
     const action = el.dataset.triageAction
-    if (!group || !['inprogress', 'fixed', 'invalid', 'deleted', 'ignored', 'restore'].includes(action)) return
+    if (!group || !(action === 'restore' || Object.hasOwn(TRIAGE_LABELS, action))) return
     const { targets, clearing } = triageActionPlan(group, action)
     if (targets.length === 0) return
     applyTriage(targets, clearing ? 'untriaged' : action)
@@ -1479,15 +1468,7 @@ async function runPrint(fields, { oneSamplePerGroup = false } = {}) {
 
 // `fields` is a relaxed clone of the toolbar's, scoped to the synchronous
 // serialization.
-function withExportFilters(fields, fn) {
-  if (!fields) return fn()
-  setFilterOverride(fields)
-  try {
-    return fn()
-  } finally {
-    clearFilterOverride()
-  }
-}
+const withExportFilters = (fields, fn) => fields ? withFilterOverride(fields, fn) : fn()
 
 document.addEventListener('download-requested', async () => {
   if (state.reports.length === 0) return

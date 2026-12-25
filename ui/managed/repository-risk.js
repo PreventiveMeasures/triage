@@ -539,7 +539,7 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, riskView: { attribute: false }, installTooltips: { attribute: false },
+  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, riskView: { attribute: false },
     _state: { state: true }, _filter: { state: true }, _kind: { state: true },
     _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
     _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
@@ -549,9 +549,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   constructor() {
     super()
     // _state: idle, running, stopped or done. _kind is shared by the Packages and
-    // Advisories tabs (_shownKind). On a team's or repository's Risk tab its host
-    // wires the tooltips (`installTooltips`), which this bundle can't. `riskView`: the tab and kind its address names.
-    Object.assign(this, { selection: null, team: null, repo: null, riskView: null, installTooltips: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
+    // Advisories tabs (_shownKind). `riskView`: the tab and kind its address names.
+    Object.assign(this, { selection: null, team: null, repo: null, riskView: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
       _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false, _showDos: true })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
@@ -629,8 +628,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
 
   // A team's or a repository's Risk tab scans as it shows, and again once
   // shown for another, not where its scan was stopped.
-  updated(changed) {
-    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
+  updated() {
     if ((this.team || this.repo) && this._state === 'idle' && this.isConnected) queueMicrotask(() => { if (this._state === 'idle' && this.isConnected) void this.start() })
   }
 
@@ -671,7 +669,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // Those picked, at the page's address (sidebar.js); a search typed in place of the last (`replace`).
   _pickView(change, replace = false) {
     Object.assign(this, change)
-    this.dispatchEvent(new CustomEvent('managed-risk-view', { detail: { ...this._viewFields(), ...replace ? { replace } : {} }, bubbles: true, composed: true }))
+    this._emit('managed-risk-view', { ...this._viewFields(), ...replace ? { replace } : {} })
   }
 
   // The teams a scope is chosen among: hidden ones not, nor their links.

@@ -5,6 +5,7 @@ import { styleMap } from '../style-map.js'
 import { appMarkup } from '../markup.js'
 import { DEPENDENCIES_ICON_SVG, GRAPH_ICON_SVG, LAYERS_ICON_SVG, MATRIX_ICON_SVG, PACKAGE_FLOW_ICON_SVG } from '../icons.js'
 import { SEVERITIES, formatBytes } from '../format.js'
+import { severityCountChips } from '../file-counts.js'
 import { graph2 } from './state.js'
 import { pkgColor } from './utils.js'
 import { graphTerms, packageVersions } from './data.js'
@@ -185,11 +186,8 @@ function renderFileList(graph, label, files, referenceDir) {
 }
 
 export function renderSevChips(counts) {
-  const present = SEVERITIES.filter((s) => (counts?.[s] ?? 0) > 0)
-  if (present.length === 0) return html`<div class="g2-sel-section-empty">none</div>`
-  return html`<div class="tree-count-chips">
-    ${present.map((s) => html`<span class=${`tree-count-chip ${s}`}>${counts[s]} ${s.replaceAll('_', ' ')}</span>`)}
-  </div>`
+  const chips = severityCountChips(counts)
+  return chips ? html`<div class="tree-count-chips">${chips}</div>` : html`<div class="g2-sel-section-empty">none</div>`
 }
 
 // Filters dim rather than hide, so the stats count every node.

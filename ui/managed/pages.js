@@ -1200,7 +1200,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   static hintSource = 'metadata'
   static uploadCopy = 'Drop source archives here or browse files above.'
   static properties = {
-    createRepoId: { attribute: false }, installTooltips: { attribute: false },
+    createRepoId: { attribute: false },
     _visibilityBusy: { state: true }, _deleting: { state: true }, _creating: { state: true },
   }
   static styles = [unsafeCSS(bundlesStyles), unsafeCSS(locationStyles), unsafeCSS(commonStyles), unsafeCSS(localImportStyles)]
@@ -1240,7 +1240,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
     if (this._creating) {
       return html`<div class="wrap">${this._nav()}
       ${breadcrumb('Bundles', 'Back to bundles', () => this._showCreate(false), 'Create a bundle')}
-      <managed-create-bundle .initialRepoId=${this.createRepoId ?? null} .installTooltips=${this.installTooltips}
+      <managed-create-bundle .initialRepoId=${this.createRepoId ?? null}
         .createBundle=${this._csrf ? (input, signal) => this.appState.mutate(() => createBundle(input, this._csrf, signal), ['bundles', 'bundle-metadata', 'reports', 'repo-impact', 'history', 'scan-sources']) : undefined}
         @bundle-created=${event => this._emit('managed-bundle-open', event.detail)}></managed-create-bundle>
     </div>`

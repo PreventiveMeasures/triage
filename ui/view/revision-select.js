@@ -4,8 +4,10 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
+import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { toggled } from './toggled.js'
+import { installShadowTooltipListener } from './tooltip.js'
 
 export const commitIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/></svg>`
 
@@ -62,7 +64,6 @@ function groupBranches(names, expanded, defaultBranch) {
 export class RevisionSelect extends LitElement {
   static properties = {
     refs: { attribute: false }, kind: { type: String }, name: { type: String }, disabled: { type: Boolean },
-    installTooltips: { attribute: false },
     _open: { state: true }, _query: { state: true }, _active: { state: true }, _expanded: { state: true }, _keyboard: { state: true },
   }
 
@@ -183,8 +184,9 @@ export class RevisionSelect extends LitElement {
     super.disconnectedCallback()
   }
 
+  firstUpdated() { installShadowTooltipListener(this.renderRoot) }
+
   updated(changed) {
-    if (changed.has('installTooltips')) this.installTooltips?.(this.renderRoot)
     // A commit has no suggestions: switching to it closes those of the kind
     // before, as focusing the name again may have opened them.
     if (changed.has('kind') && this.kind === 'commit' && this._open) this.close()
@@ -192,7 +194,7 @@ export class RevisionSelect extends LitElement {
   }
 
   change(how, kind, name) {
-    this.dispatchEvent(new CustomEvent('revision-change', { detail: { how, kind, name }, bubbles: true, composed: true }))
+    emit(this, 'revision-change', { how, kind, name })
   }
 
   suggestions(kind = this.kind) {

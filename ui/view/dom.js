@@ -6,6 +6,12 @@ export const report = document.querySelector('#report')
 // `<app-sidebar>`, whose host stays in light DOM for the collapse class.
 export const sidebar = document.querySelector('app-sidebar')
 
+// Bring the report pane up over the landing page.
+export function showReport() {
+  report.classList.add('active')
+  dropZone.classList.add('hidden')
+}
+
 // The slots Lit renders #report's views into: its children, or those of a
 // wrapper among them (render.js).
 const slots = new WeakSet()

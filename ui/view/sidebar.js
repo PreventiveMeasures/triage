@@ -3,7 +3,7 @@ import { openManagedShareDialog } from './client-managed.js'
 import { LitElement, html, render as litRender, nothing, unsafeCSS } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
-import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, writeCachedServerInfo } from '#client/index.js'
+import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, workspaceById, writeCachedServerInfo } from '#client/index.js'
 import { deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
 import { clearPreviewRole, fetchManagedBundleCatalog, getPreviewRole, loadManagedBundle, logout as managedLogout, probeSession as managedProbeSession, probeTeams as managedProbeTeams, resetManagedAppState, setManagedAppSession, setManagedReportCatalog, stopViewing } from './client-managed.js'
 import { resetManagedFixes } from './managed-pull-requests.js'
@@ -477,7 +477,7 @@ export function showStoredBundle(integrity, tab, options) {
 
 const workspaceOf = (el) => {
   const row = el.closest('[data-workspace-id]')
-  return row ? listWorkspaces().find((w) => w.id === row.dataset.workspaceId) : null
+  return row ? workspaceById(row.dataset.workspaceId) : null
 }
 
 // An OPFS error refuses the dialog rather than show it over a wrong count.
@@ -901,7 +901,7 @@ function onSidebarDblclick(e) {
   const labelSpan = wsRow.querySelector('.file-label')
   if (!labelSpan || labelSpan.querySelector('input')) return
   const id = wsRow.dataset.workspaceId
-  const ws = listWorkspaces().find((w) => w.id === id)
+  const ws = workspaceById(id)
   if (!ws) return
   e.preventDefault()
   const input = document.createElement('input')
@@ -922,7 +922,7 @@ function onSidebarDblclick(e) {
       alert(`Failed to rename workspace: ${err.message}`)
     } finally {
       // Restored explicitly: Lit skips an unchanged `.textContent` binding.
-      if (labelSpan.contains(input)) labelSpan.textContent = listWorkspaces().find((w) => w.id === id)?.name ?? ws.name
+      if (labelSpan.contains(input)) labelSpan.textContent = workspaceById(id)?.name ?? ws.name
       renderSidebar()
     }
   }
@@ -1015,7 +1015,7 @@ const MOVES = {
 
 async function moveDragged(id, sourceWsId, targetId, { name, inRemote, confirmDetach, deleteRemoteCopy, add, remove }) {
   if (sourceWsId && sourceWsId !== targetId && inRemote(sourceWsId, id)) {
-    const sourceWs = listWorkspaces().find((w) => w.id === sourceWsId)
+    const sourceWs = workspaceById(sourceWsId)
     const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '' })
     if (!confirmed) return false
     try { await deleteRemoteCopy(sourceWsId, id) }
@@ -1186,7 +1186,7 @@ function applyServerInfo(info, { runtime = true } = {}) {
     }).catch((err) => console.warn('sync: resume failed', err))
   }
   if (changed) renderSidebar()
-  if (labelsChanged) render({ animate: false })
+  if (labelsChanged) render()
   if (isManagedUiMode()) void refreshManagedSession()
 }
 
@@ -1244,7 +1244,7 @@ async function revalidateManagedSession({ keepTeams = false } = {}) {
       managedHistory.reset()
       void goHome({ history: false })
     } else if (Object.hasOwn(MANAGED_PAGES, state.currentView) && canAccessManagedPage(state.currentView)) {
-      render({ animate: false })
+      render()
     }
     renderAuthStatus()
     // A no-op unless the session's role can write triage.
@@ -1318,7 +1318,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
       accessible = await refreshManagedBundleView(state, teams, {
         fetchCatalog: () => fetchManagedBundleCatalog({ signal: AbortSignal.any([signal, currentViewSignal()]) }),
         isCurrent: bundleIsCurrent,
-        render: () => render({ animate: false }),
+        render,
         replaceRoute: route => managedHistory.replaceRoute(route),
       })
     } catch (err) {
@@ -1356,7 +1356,7 @@ async function refreshManagedTeams(isCurrent, { strict = false, signal = current
   if (!managedNavigationPending && WORKSPACE_CONTENT_VIEWS.includes(state.currentView) && !teams.some(team => team.id === state.currentManagedTeam)) {
     return leaveForHome()
   }
-  if (!managedNavigationPending && (state.currentWorkspace || state.bundleDetails?.npm || previousTeamName !== teams.find(team => team.id === state.currentManagedTeam)?.name)) render({ animate: false })
+  if (!managedNavigationPending && (state.currentWorkspace || state.bundleDetails?.npm || previousTeamName !== teams.find(team => team.id === state.currentManagedTeam)?.name)) render()
   renderSidebar()
   return true
 }
@@ -1473,7 +1473,7 @@ async function restoreManagedPageContent(route, isCurrent) {
   state.currentView = state.currentLinks ? 'links' : route.view
   document.body.classList.remove('report-fullscreen')
   // Synchronously with its URL: in a background window a transition may wait for a paint.
-  render({ animate: false })
+  render()
   readyManagedView = currentViewGeneration()
   startManagedTeamFeed()
   renderSidebar()
@@ -1542,7 +1542,7 @@ export async function navigateToAdminPage(view, options = {}) {
     : options.bundleId ? { bundleId: options.bundleId, ...(options.scanMode === 'dependencies' ? { mode: 'dependencies' } : {}) } : null : null
   state.bundleCreationRepoId = view === 'manage-bundles' ? options.createRepoId ?? null : null
   state.riskSelection = view === 'manage-repo-risk' ? riskRoute(view, options) : null
-  render({ animate: false })
+  render()
   renderSidebar()
   // The session is asked each time, as another tab may have changed the cookie;
   // the teams only where it changed or the feed isn't live.

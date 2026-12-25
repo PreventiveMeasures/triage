@@ -71,11 +71,11 @@ import { bundleEntryPackages, bundleFlowEntries, bundleImportsAsMap, bundleLayer
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { tabKey } from './group.js'
 import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
-import { computeTransitiveCounts } from './file-counts.js'
+import { computeTransitiveCounts, emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
 import { graph2 } from './graph/state.js'
 import { loadedGraphMod } from './graph-attach.js'
-import { hideTooltip, installPageTooltips, showTooltip } from './tooltip.js'
+import { hideTooltip, showTooltip } from './tooltip.js'
 import { ensureBundleAdvisories, renderBundleAdvisoriesTab, showAdvisoriesTab } from './render-bundle-advisories.js'
 import { bundleDependencyReviewFact } from './bundle-dependency-review.js'
 import { bundleValidationFact } from './bundle-validation.js'
@@ -169,7 +169,7 @@ export function buildBundleGraphData(details) {
   const colorSets = new Map()
   const fileFindings = new Map()
   for (const [file, findings] of issuesShown ? findingsByFile : []) {
-    const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+    const counts = emptySeverityCounts()
     const ff = findings.map((f) => ({ severity: f.severity, color: state.triage.get(tabKey(f))?.color ?? 'none' }))
     for (const { severity } of ff) counts[severity] = (counts[severity] || 0) + 1
     ownCounts.set(file, counts)
@@ -353,7 +353,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
   const distContent = renderBundleSizeDistribution(facts.dist, packagesSort, details)
   // The matched findings by severity, and by the OPFS report each came from,
   // a finding counting toward every report it appears in.
-  const issueSummary = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+  const issueSummary = emptySeverityCounts()
   const matched = [...bundleFindingsByFile(state.bundleDetails?.fileHashes, 'issues').values()].flat()
   const reportCounts = new Map()
   for (const f of matched) {
@@ -361,9 +361,6 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
     for (const name of reportsForFinding(f.fileHash, f)) reportCounts.set(name, (reportCounts.get(name) ?? 0) + 1)
   }
   const reports = [...reportCounts.keys()].toSorted()
-  const issueChips = SEVERITIES
-    .filter((s) => issueSummary[s] > 0)
-    .map((s) => html`<span class=${`tree-count-chip ${s}`}>${issueSummary[s]} ${s.replaceAll('_', ' ')}</span>`)
   // A source's row opens the source viewer; a resource's, with no source to show, is plain.
   const filesTpl = sources.length > 0 ? html`<ul class="bundles-sources-list">
     ${listed.map((i) => {
@@ -399,7 +396,7 @@ function renderBundleSourcesPanel(renderMeta, extras, sources, sizes, packageDir
         </dl>
         ${exportsCol ?? nothing}
       </div>
-      ${matched.length > 0 ? html`<div class="bundles-issue-summary tree-count-chips">${issueChips}</div>` : nothing}
+      ${matched.length > 0 ? html`<div class="bundles-issue-summary tree-count-chips">${severityCountChips(issueSummary)}</div>` : nothing}
       ${summaryExtra}
     </div>
     <div class="bundles-overview-columns">
@@ -1449,7 +1446,7 @@ const repositoryCodeTabs = tab => [['treemap', 'Treemap'], ['code', 'Code'], ['s
 function repositoryFilelessTab(repository, tab) {
   if (tab === 'risk') {
     return canScanRepositoryRisk(state.managedSession) ? keyed(repository.repoId, html`<managed-admin-repo-risk class="repository-risk" .repo=${repository.repoId}
-      .riskView=${state.riskView} .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)
+      .riskView=${state.riskView}></managed-admin-repo-risk>`)
       : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
   }
   prefetchActivityView(repository.repoId, tab)

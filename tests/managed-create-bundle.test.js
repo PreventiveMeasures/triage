@@ -221,17 +221,15 @@ test('conditions depend on selected JS/TS entry-file extensions, including mixed
   assert.equal(shown(), false)
 })
 
-test('the picker installs the host-provided shared tooltip listener on its own root', () => {
-  const page = new ManagedCreateBundle()
-  const root = {}
-  page.renderRoot = root
-  const roots = []
-  page.updated(new Map())
-  page.installTooltips = target => roots.push(target)
-  page.updated(new Map([['installTooltips', undefined]]))
-  assert.deepEqual(roots, [root])
-  page.updated(new Map([['_selected', new Set()]]))
-  assert.deepEqual(roots, [root], 'ordinary selection renders do not reinstall listeners')
+test('the picker and its revisions install the shared tooltip listener on their own roots', () => {
+  for (const element of [Object.assign(new ManagedCreateBundle(), { loadRepositories() {} }), new RevisionSelect()]) {
+    const heard = []
+    element.renderRoot = { addEventListener: type => heard.push(type) }
+    element.firstUpdated()
+    assert.deepEqual(heard, ['mouseover', 'mouseout', 'scroll'])
+    element.firstUpdated()
+    assert.equal(heard.length, 3, 'once')
+  }
 })
 
 test('the commit link opens the current directory at the pinned commit on GitHub', () => {

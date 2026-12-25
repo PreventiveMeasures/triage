@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { limiter } from '../view/server-asks.js'
+import { emit } from '../view/emit.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 
 // Each listing is a GitHub tree read; keep the burst small.
@@ -103,7 +104,7 @@ export class ScheduleLockfiles extends LitElement {
 
   _change(value) {
     this.value = value
-    this.dispatchEvent(new CustomEvent('targets-change', { detail: { value }, bubbles: true, composed: true }))
+    emit(this, 'targets-change', { value })
   }
 
   _toggle(repo, paths, on) {

@@ -75,7 +75,7 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
         : indexed
       details.managedId = id
       state.bundleDetails = details
-      render({ animate: false })
+      render()
     }
     return isCurrent() && generation === currentViewGeneration() && state.bundleDetails?.managedId === id && state.selectedBundle === entry.integrity
   } catch (err) { return failed(err, true) }

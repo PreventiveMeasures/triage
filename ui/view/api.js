@@ -1,3 +1,4 @@
+import { TRIAGE_LABELS } from '@preventive/report'
 import { patchEntry, saveTriage, state } from '#client/index.js'
 import { triageSync } from './client-sync.js'
 import { render } from './render.js'
@@ -10,7 +11,7 @@ import { getTheme, setTheme } from './theme.js'
 // console and external scripts; `triage.set` is the one write. IDs are the renderer's
 // (`f.id ?? String(f._id)`): uuid-shaped ones persist, numeric session-local ones don't.
 
-const TRIAGE_BUCKETS = new Set(['inprogress', 'fixed', 'invalid', 'deleted', 'ignored'])
+const TRIAGE_BUCKETS = new Set(Object.keys(TRIAGE_LABELS))
 
 // Falsy values (the `false` flag tombstone among them) are left out.
 function projectField(field) {

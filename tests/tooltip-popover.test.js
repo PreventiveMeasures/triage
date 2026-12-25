@@ -281,7 +281,7 @@ test('tooltips preserve popover lifecycle and keep repository paths inside the v
       assert.deepEqual([...node.children[0].children[0].children].map(field => field.textContent), ['dep', '2 files', '42 LoC', '1.0 KiB'], 'prepared before the details are read')
       hideTooltip()
     })
-    await t.test('pickers register with the host tooltip and handle transitions within their own root', nested => {
+    await t.test('pickers install the shared listener on their own root and handle transitions within their own root', nested => {
       nested.mock.timers.enable({ apis: ['setTimeout'] })
       const outerListeners = {}
       const pageRoot = { nodeType: 11, addEventListener(type, listener) { outerListeners[type] = listener } }
@@ -293,12 +293,10 @@ test('tooltips preserve popover lifecycle and keep repository paths inside the v
       const event = { target: pickerHost, composedPath: () => [label, file, pickerRoot, pickerHost, pageRoot] }
       installShadowTooltipListener(pageRoot)
       installGlobalTooltipListener()
-      pickerHost.shadowRoot = pickerRoot
-      const connected = { composedPath: () => [pickerHost, pageRoot] }
-      listeners['tooltip-root-connected'](connected)
+      installShadowTooltipListener(pickerRoot)
       const firstListener = innerListeners.mouseover
-      assert.equal(typeof firstListener, 'function', 'the host installs the nested picker listener')
-      listeners['tooltip-root-connected'](connected)
+      assert.equal(typeof firstListener, 'function', 'the nested picker has its listener')
+      installShadowTooltipListener(pickerRoot)
       assert.equal(innerListeners.mouseover, firstListener, 'reconnects do not add duplicate listeners')
       outerListeners.mouseover(event)
       nested.mock.timers.tick(100)

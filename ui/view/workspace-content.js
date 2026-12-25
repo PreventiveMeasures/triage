@@ -10,7 +10,6 @@ import { BUNDLE_ICON_SVG, COMMIT_ICON_SVG, DEPENDENCIES_ICON_SVG, FINDINGS_ICON_
 import { FILE_ICONS, PRODUCER_LABELS, displayName, reportGroup } from './file-display.js'
 import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { appMarkup } from './markup.js'
-import { installPageTooltips } from './tooltip.js'
 import { withCompare } from './compare-load.js'
 import { listDate } from './format.js'
 import './repository-last-commit.js'
@@ -189,14 +188,12 @@ export function renderWorkspaceContent(context, kind) {
         : html`<team-dependencies .repositories=${context.repositories} .team=${context.id}></team-dependencies>`
         : html`<p class="workspace-content-empty">You review no dependencies in this team.</p>`}</section>`
   }
-  // Manage's Risk for the team (repository-risk.js), its tooltips wired here,
-  // which the page's own bundle can't (repository-risk.js installTooltips).
+  // Manage's Risk for the team (repository-risk.js).
   if (kind === 'risk' && context.scope === 'team') {
     return html`<section class="workspace-content-view">${teamHeaderTemplate(context, view)}
       ${context.risk == null ? html`<p class="workspace-content-empty">${canScanTeamRisk(context.session)
         ? 'This team has no repositories to scan.' : 'Only the team’s managers and admins scan its risk.'}</p>`
-        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id} .riskView=${context.riskView}
-          .installTooltips=${installPageTooltips}></managed-admin-repo-risk>`)}</section>`
+        : keyed(context.risk, html`<managed-admin-repo-risk class="team-risk" .team=${context.id} .riskView=${context.riskView}></managed-admin-repo-risk>`)}</section>`
   }
   const items = context[kind] ?? []
   return html`<section class="workspace-content-view">

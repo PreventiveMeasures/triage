@@ -6,7 +6,6 @@ import { fetchRepositoryCode } from './client-managed.js'
 import { navigateToRepositoryCode, rememberRevision, repositoryCodeDetails, repositoryCodeEntry, repositoryRefs, revisionNamed, revisionPicked,
   revisionRef, shownRevision } from './repository-code.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon } from './source-file-icon.js'
-import { installShadowTooltipListener } from './tooltip.js'
 import { currentViewSignal } from './view-navigation.js'
 import './revision-select.js'
 
@@ -103,7 +102,7 @@ class RepositoryRevisionPick extends LitElement {
   render() {
     const revision = this._edit ?? this.revision ?? { kind: 'branch', name: '' }
     return html`<revision-select role="group" aria-label=${this.label} .refs=${this.refs} .kind=${revision.kind} .name=${revision.name}
-      .installTooltips=${root => installShadowTooltipListener(root)} @revision-change=${this.changed}></revision-select>`
+      @revision-change=${this.changed}></revision-select>`
   }
 }
 if (!customElements.get('repository-revision-pick')) customElements.define('repository-revision-pick', RepositoryRevisionPick)

@@ -9,28 +9,28 @@ import { setManagedWorkspace } from '../../client/managed/workspace.js'
 import { DEPENDENCY_TABS, managedRouteForIds, parseManagedRoute } from '../../common/managed/routes.js'
 import { managedTeamTabShown } from './managed-sidebar.js'
 import { plainClick } from './activity-reads.js'
-import { LINKS_KIND, adoptRepoUrlFor, analyzeContent, computeLinkHint, deleteBundle, deleteFile, deleteWorkspace, dropBundleFromHashIndex, ensureTriageLoaded, getSecureItem, getWorkspaceAppMetadata, isManagedUiMode, listBundles, listFiles, listWorkspaces, loadRepoUrlFor, parseLinkedFindings, pruneOrphanTriage, readFile, readFileBytes, removeCount, removeSecureItem, saveBundle, saveFile, saveRepoUrlFor, setBundleWorkspace, setCount, setReportWorkspace, setSecureItem, state, workspaceAppCacheToken } from '#client/index.js'
+import { LINKS_KIND, adoptRepoUrlFor, analyzeContent, computeLinkHint, deleteBundle, deleteFile, deleteWorkspace, dropBundleFromHashIndex, ensureTriageLoaded, getSecureItem, getWorkspaceAppMetadata, isManagedUiMode, listBundles, listFiles, listWorkspaces, loadRepoUrlFor, parseLinkedFindings, pruneOrphanTriage, readFile, readFileBytes, removeCount, removeSecureItem, saveBundle, saveFile, saveRepoUrlFor, setBundleWorkspace, setCount, setReportWorkspace, setSecureItem, state, workspaceAppCacheToken, workspaceById } from '#client/index.js'
 import { closeWorkspace as closePresence, deleteBundleFromRemote, deleteFromRemote as deletePresence, holdLocalChangeChecks, isInRemoteOrCached, openWorkspace as openPresence, putFile, triageSync } from './client-sync.js'
 import { openImportConflictDialog, openSyncDownloadDialog } from './lazy-dialogs.js'
 // Up front, not in the dialogs' bundle (lazy-dialogs.js says why).
 import { openPasskeyUnlockDialog } from './dialogs/passkey-unlock-dialog.js'
-import { dropZone, replaceReport, report } from './dom.js'
+import { dropZone, replaceReport, report, showReport } from './dom.js'
 import { clearMergedGroups, getRevalidationConflicts, getShownGroups } from './group.js'
 import { configureDepsDir, stampUpstreamFindings } from './format.js'
 import { hasRevalidateStamp } from '../../common/finding-filters.js'
 import { reportCommit } from '../../common/repo-commit.js'
-import { dropForeignRepo } from '../../common/finding-repo.js'
 import { applyOpeningFilters, resetFilters } from './filters.js'
 import { reportWorkspaceFor } from './finding-link.js'
 import { readManagedReport } from '../../common/managed/report-content.ts'
 import { encodeReportLocation } from '../../client/report-location.js'
+import { stampReportFinding } from '../../client/stamp-report-finding.js'
 import { configureReportRevalidation, render, renderEmptyWorkspace, renderTriageLoading } from './render.js'
 import { ensureClientMode, navigateToAdminPage, renderSidebar } from './sidebar.js'
 import { createManagedAnnotationRead, hydrateManagedReportTriage } from './managed-triage.js'
 import { resetBundleTerminal } from './terminal-attach.js'
 import { cleanupGraph2, graph2 } from './graph/state.js'
 import { openBundle, prefetchBundleHashesAfterPaint, selectBundle } from './bundle-load.js'
-import { backfillFindingIds, detectFormat, inheritReportMeta, isAppFinding, parseCodexCsvToScans, readReport, repoDirectory, reportEntries, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
+import { backfillFindingIds, detectFormat, parseCodexCsvToScans, readReport, repoDirectory, reportEntries, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
 import { importWorkspaceFromGzip } from './workspace-import.js'
 import { maybePromptFirstUse } from './first-import-prompt.js'
 import { droppedLockfile, openDroppedLockfile as readAndShowLockfile } from './lockfile-drop.js'
@@ -124,11 +124,6 @@ function clearManagedReport() {
 // Report navigation leaves non-report surfaces, but keeps the Files lens.
 function openFindingsView() {
   if (state.currentView !== 'findings' && state.currentView !== 'files') state.currentView = 'findings'
-}
-
-function showReportPane() {
-  report.classList.add('active')
-  dropZone.classList.add('hidden')
 }
 
 function workspacesWith(name) {
@@ -479,7 +474,7 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   const managed = isManagedUiMode()
   if (!['reports', 'bundles', ...managed ? ['repositories', 'dependencies', 'risk'] : []].includes(kind)) return false
   const view = `workspace-${kind}`
-  const parent = managed ? state.managedTeams.find(team => team.id === id) : listWorkspaces().find(workspace => workspace.id === id)
+  const parent = managed ? state.managedTeams.find(team => team.id === id) : workspaceById(id)
   if (!parent || !managedTeamTabShown(parent, state.managedSession, kind) || kind === 'dependencies' && !DEPENDENCY_TABS.has(tab)) return false
   if (managed && history && managedHistory.active) {
     return managedHistory.navigate(managedRouteForIds({ view, teamId: id, ...kind === 'dependencies' ? { dependencyTab: tab, pullReview } : {} }, state.managedTeams))
@@ -490,7 +485,7 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   }
   // Another view of the team's Risk shown, as Back gives, keeps its scan.
   if (kind === 'risk' && state.currentView === view && state.currentManagedTeam === id) {
-    render({ animate: false })
+    render()
     return true
   }
   const workspaceId = managed ? `managed-team:${id}` : id
@@ -501,14 +496,14 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
   state.currentManagedTeam = managed ? id : null
   state.currentView = view
   if (managed) state.bundles = managedTeamBundleEntries(state.managedTeams)
-  showReportPane()
+  showReport()
   document.body.classList.remove('report-fullscreen')
-  render({ animate: false })
+  render()
   document.querySelector('#main-content')?.scrollTo({ top: 0 })
   if (!managed) setSecureItem(LAST_FILE_KEY, `${kind === 'reports' ? 'wrs' : 'wbs'}:${id}`).catch(() => {})
   await renderSidebar()
   if (isStaleLoad(gen)) return false
-  render({ animate: false })
+  render()
   return !isStaleLoad(gen)
 }
 
@@ -527,7 +522,7 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   closeSessionsExcept(new Set())
   clearReportSources()
   renderTriageLoading(reportId === null && !deduplication ? team.id : null)
-  showReportPane()
+  showReport()
   state.currentView = 'findings'
   clearLoadedReports()
   state.currentFile = opened?.filename ?? null
@@ -683,7 +678,7 @@ export async function switchToWorkspace(workspaceId) {
   state.currentManagedTeam = null
   state.currentManagedReport = null
   clearManagedReport()
-  const ws = listWorkspaces().find((w) => w.id === workspaceId)
+  const ws = workspaceById(workspaceId)
   if (!ws) return
   const gen = beginViewNavigation()
   closeSessionsExcept(new Set([workspaceId]))
@@ -884,7 +879,7 @@ export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } 
 // From THIS browser only: the server's chain is untouched. Its reports stay
 // ('detach') or go with their counts and repo URLs ('delete').
 export async function leaveWorkspace(workspaceId, mode = 'detach', { triage = 'keep' } = {}) {
-  const ws = listWorkspaces().find((w) => w.id === workspaceId)
+  const ws = workspaceById(workspaceId)
   if (!ws) return
   beginViewNavigation()
   const reports = Array.isArray(ws.reports) ? [...ws.reports] : []
@@ -944,9 +939,11 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
     // assignment, even an unassigned one, overrides the embedded one.
     const reportRepo = managedRepo ?? data?.repo
     const declaredRepo = reportRepoGithub({ repo: reportRepo })
-    const repoFallback = declaredRepo ?? (managedReportId == null ? loadRepoUrlFor(name) : '')
-    const repoDir = repoDirectory(reportRepo)
-    const repoCommit = reportCommit(data, declaredRepo)
+    const repo = {
+      github: declaredRepo ?? (managedReportId == null ? loadRepoUrlFor(name) : ''),
+      directory: repoDirectory(reportRepo),
+      commit: reportCommit(data, declaredRepo),
+    }
     // Report boundaries and every original copy are kept: workspace grouping
     // depends on the App lens.
     const depsDirectory = dependencyDirectory([{ groups: rawEntries.map(toGroup), tree: data.tree, treeDependencies: data.treeDependencies }])
@@ -956,28 +953,16 @@ async function ingestReport(name, content, gen = null, { renderView = true, mana
       if (members.length === 0) continue
       const stamped = []
       for (const f of members) {
-        const filled = {
-          ...dropForeignRepo(f, repoFallback),
+        const filled = stampReportFinding(f, data, name, repo)
+        stamped.push(Object.assign(filled, {
           _id: state.nextFindingId++,
-          _repoFallback: repoFallback,
-          _repoDirectory: repoDir,
-          _repoCommit: repoCommit,
-          _reportName: name,
           _depsDirectory: depsDirectory,
           _managedReportId: managedReportId,
-          _bundleHashes: data.bundleHashes ?? [],
           // As the server told it beside the report, never as its content
           // wrote; its team then counts the finding as covered.
           _opensAsApp: managedReportId !== null && managedOpensAsApp === true,
-        }
-        inheritReportMeta(filled, data)
-        // The PRODUCER (null for DeepView's own dump): a re-imported export
-        // stamps it per finding.
-        filled._source = filled.source ?? data.source ?? null
-        if (!('isApp' in filled)) filled.isApp = isAppFinding(filled, filled._source)
-        filled._sourcePass = judgedSources.has(filled._source)
-        filled._analyzer = filled._source ?? filled.type ?? null
-        stamped.push(filled)
+          _sourcePass: judgedSources.has(filled._source),
+        }))
       }
       groups.push(stamped)
     }

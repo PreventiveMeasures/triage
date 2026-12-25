@@ -1,7 +1,8 @@
+import { TRIAGE_LABELS } from '@preventive/report'
+
 const FIELDS = { triage: 'Status', color: 'Label', flagged: 'Flagged', fix: 'Fix', comment: 'Comment' }
-const STATUSES = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 function value(entry, field) {
-  if (field === 'triage') return STATUSES[entry?.triage] ?? 'Untriaged'
+  if (field === 'triage') return TRIAGE_LABELS[entry?.triage] ?? 'Untriaged'
   if (field === 'flagged') return entry?.flagged ? 'Yes' : 'No'
   return entry?.[field] || 'None'
 }

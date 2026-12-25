@@ -5,12 +5,14 @@ import { html, nothing } from 'lit'
 import { literal, html as staticHtml } from 'lit/static-html.js'
 import { classMap } from 'lit/directives/class-map.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { TRIAGE_LABELS } from '@preventive/report'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { compareVersionsDesc, ensureBundleFindingsIndexed, getPackagesIndex, state } from '#client/index.js'
 import { sharedFindingTriage } from '../../client/ignored-triage.js'
 import { tabKey } from './group.js'
-import { SEVERITIES, displayedSeverity } from './format.js'
+import { displayedSeverity } from './format.js'
+import { emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
 import { renderIssuesGroupedByFile } from './render-bundle.js'
@@ -24,7 +26,7 @@ const KINDS = {
 }
 
 // Shared App/own-code ignores count; per-report dependency ignores stay live.
-const TRIAGE_STATES = ['inprogress', 'fixed', 'invalid', 'deleted', 'ignored']
+const TRIAGE_STATES = Object.keys(TRIAGE_LABELS)
 
 const triageOf = (f) => sharedFindingTriage(f, state.triage.get(tabKey(f))) ?? null
 const pushTo = (map, key, value) => {
@@ -66,20 +68,20 @@ const countOf = (byFile) => [...byFile.values()].reduce((n, fs) => n + fs.length
 const countsLine = (bucket) => `${plainPlural(bucket.files.size, 'file')} · ${plainPlural(bucket.reports.size, 'report')}`
 const githubUrl = (slug) => /^https?:/iu.test(slug) ? slug : `https://github.com/${slug}`
 
-function severityCounts(findings) {
-  const counts = { critical: 0, high: 0, medium: 0, low: 0, high_bug: 0, bug: 0, informational: 0 }
+function severityChips(findings, options) {
+  const counts = emptySeverityCounts()
   for (const f of findings) {
     const sev = displayedSeverity(f, state.severityMode)
     if (counts[sev] !== undefined) counts[sev]++
   }
-  return { counts, present: SEVERITIES.filter((s) => counts[s] > 0) }
+  return severityCountChips(counts, options)
 }
 
 // One list row: a click selects it, `Issues →` opens the slide directly. A package's `version`
 // is `''` for the unknown one.
 export function entityRow(kind, { classes, key, version = nothing, name, label, bucket }) {
   const { stem } = KINDS[kind]
-  const { counts, present } = severityCounts(bucket.findings)
+  const chips = severityChips(bucket.findings, { compact: true })
   return staticHtml`<li
     class=${classes}
     data-select-${stem}=${key}
@@ -89,9 +91,7 @@ export function entityRow(kind, { classes, key, version = nothing, name, label, 
     <div class="packages-row-text">
       ${name}${kind === 'repository' ? ' ' : nothing}<span class="packages-row-meta">${plainPlural(bucket.findings.length, 'finding')} · ${countsLine(bucket)}</span>
     </div>
-    ${present.length > 0 ? html`<div class="packages-row-chips">
-      ${present.map((s) => html`<span class=${`tree-count-chip ${s}`} data-tooltip=${s.replaceAll('_', ' ')}>${counts[s]}</span>`)}
-    </div>` : nothing}
+    ${chips ? html`<div class="packages-row-chips">${chips}</div>` : nothing}
     <button
       type="button"
       class="packages-row-issues"
@@ -159,7 +159,7 @@ export function entityPage(kind, { indexing, filtered, triageCounts, rows, detai
 export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) => file }) {
   const issuesCount = countOf(findingsByFile(files, 'live'))
   const { stem } = KINDS[kind]
-  const { counts, present } = severityCounts(bucket.findings)
+  const chips = severityChips(bucket.findings)
   const sortedFiles = [...bucket.files.entries()].toSorted(([fa, a], [fb, b]) => b.length - a.length || fa.localeCompare(fb))
   return staticHtml`<div class="bundles-tabs" role="tablist">
     <button
@@ -182,9 +182,7 @@ export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) =>
     <dt>Files</dt><dd>${bucket.files.size}</dd>
     <dt>Reports</dt><dd>${bucket.reports.size}</dd>
   </dl>
-  ${present.length > 0 ? html`<div class="packages-detail-chips">
-    ${present.map((s) => html`<span class=${`tree-count-chip ${s}`}>${counts[s]} ${s.replaceAll('_', ' ')}</span>`)}
-  </div>` : nothing}
+  ${chips ? html`<div class="packages-detail-chips">${chips}</div>` : nothing}
   <h3 class="packages-detail-section">Reports</h3>
   <ul class="packages-detail-reports">
     ${[...bucket.reports].toSorted((a, b) => a.localeCompare(b)).map((r) => html`<li>

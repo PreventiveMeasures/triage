@@ -3,6 +3,7 @@
 // find-in-page) until it nears the viewport; Lit renders only the empty shells.
 import { html, nothing, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
+import { Copied } from '../copied.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { highlight, splitHighlightedLines } from '../prism-highlight.js'
 import { unwatchNearViewport, watchNearViewport } from '../lazy-render.js'
@@ -29,22 +30,18 @@ class ExportViewDialog extends AppDialog {
   // The palette `<finding-card>` adopts, so a snippet reads the same here.
   static styles = [...AppDialog.styles, unsafeCSS(codeTokensCSS), unsafeCSS(detailActionCSS), unsafeCSS(exportViewCSS)]
 
-  static properties = {
-    markdown: { attribute: false },
-    // '', or 'done' / 'failed' for a moment after a copy.
-    _copied: { state: true },
-  }
+  static properties = { markdown: { attribute: false } }
+
+  _copied = new Copied(this, 1500)
 
   // Derived from `markdown` in willUpdate; nothing renders from them reactively.
   _lines = []
   _kb = '0.0'
   _chunks = []
-  _copiedTimer = null
 
   constructor() {
     super()
     this.markdown = ''
-    this._copied = ''
   }
 
   // Nothing to type into or commit: focus the way out.
@@ -65,8 +62,9 @@ class ExportViewDialog extends AppDialog {
   render() {
     const count = this._lines.length
     // Only a refused clipboard needs hover text: the way out.
-    const copyLabel = this._copied === 'done' ? 'Copied' : this._copied === 'failed' ? 'Copy failed' : 'Copy'
-    const copyHint = this._copied === 'failed' ? 'Select the text and copy it by hand' : nothing
+    const copied = this._copied.state
+    const copyLabel = copied === 'done' ? 'Copied' : copied === 'failed' ? 'Copy failed' : 'Copy'
+    const copyHint = copied === 'failed' ? 'Select the text and copy it by hand' : nothing
     // Close leads the source, pinned in the corner where a reader tabbing in
     // meets it. `--evd-chunk-lines` sizes a chunk while skipped.
     return html`<dialog @close=${this._onClose}>
@@ -82,7 +80,7 @@ class ExportViewDialog extends AppDialog {
         <span class="evd-meta">· ${count} ${count === 1 ? 'line' : 'lines'} · ${this._kb} KB</span>
         <button
           type="button"
-          class="evd-copy ${this._copied === 'done' ? 'evd-done' : this._copied === 'failed' ? 'evd-failed' : ''}"
+          class="evd-copy ${copied && `evd-${copied}`}"
           data-role="copy"
           data-tooltip=${copyHint}
           @click=${this._onCopy}
@@ -120,27 +118,12 @@ class ExportViewDialog extends AppDialog {
 
   disconnectedCallback() {
     for (const el of this.renderRoot.querySelectorAll('.evd-chunk[data-watched]')) unwatchNearViewport(el)
-    clearTimeout(this._copiedTimer)
     super.disconnectedCallback()
   }
 
   // The whole file, not the lines on screen, without a select-all laying out
-  // every line. Close may land while the write is pending.
-  _onCopy = async () => {
-    let state = 'done'
-    try {
-      await navigator.clipboard.writeText(this.markdown)
-    } catch {
-      state = 'failed'
-    }
-    if (!this.isConnected) return
-    this._copied = state
-    clearTimeout(this._copiedTimer)
-    this._copiedTimer = setTimeout(() => {
-      this._copied = ''
-      this._copiedTimer = null
-    }, 1500)
-  }
+  // every line.
+  _onCopy = () => { void this._copied.copy(this.markdown) }
 
   // A chunk cut from a table's body goes to Prism with the table's header lines
   // in front (`tableLead`). The markup is used only when it splits into as many

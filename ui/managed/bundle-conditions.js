@@ -1,4 +1,5 @@
 import { LitElement, html, nothing, svg, unsafeCSS } from 'lit'
+import { emit } from '../view/emit.js'
 import { NODEJS_MARK_PATH } from '../view/icons.js'
 import commonStyles from './styles/common.css'
 import styles from './styles/bundle-conditions.css'
@@ -55,7 +56,7 @@ export class BundleConditions extends LitElement {
   }
 
   notifyChange() {
-    this.dispatchEvent(new CustomEvent('conditions-change', { detail: this.value, bubbles: true, composed: true }))
+    emit(this, 'conditions-change', this.value)
   }
 
   selectPreset(id) {

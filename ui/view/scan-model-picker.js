@@ -3,6 +3,7 @@ import { styleMap } from './style-map.js'
 import { defaultEffort, effortName, fetchScanModels, modelDeveloper, modelName } from './scan-models.js'
 import { modelColumns, modelRows, modelSections } from './scan-model-layout.js'
 import { providerIcon } from './provider-icons.js'
+import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 
 
@@ -275,7 +276,7 @@ class ScanModelPicker extends LitElement {
 
   _setEffort(effort) {
     this.effort = effort
-    this.dispatchEvent(new CustomEvent('model-change', { detail: { model: this.value, effort }, bubbles: true, composed: true }))
+    emit(this, 'model-change', { model: this.value, effort })
   }
 
   render() {

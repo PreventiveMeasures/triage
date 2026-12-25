@@ -4,6 +4,8 @@
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { live } from 'lit/directives/live.js'
 import chipCSS from './repo-chip.css'
+import { Copied } from './copied.js'
+import { emit } from './emit.js'
 import { prettyRepoLabel } from './format.js'
 import { GITHUB_ICON } from './lit-icons.js'
 
@@ -14,17 +16,17 @@ class RepoChip extends LitElement {
     url:      { type: String },
     editable: { type: Boolean, reflect: true },
     editing:  { type: Boolean, reflect: true },
-    _copied:  { state: true },
   }
 
   static styles = unsafeCSS(chipCSS)
+
+  _copied = new Copied(this, 1000)
 
   constructor() {
     super()
     this.url = ''
     this.editable = false
     this.editing = false
-    this._copied = false
     // The value the input opened with (`_onFocus`), which Escape restores.
     this._opener = ''
   }
@@ -52,7 +54,7 @@ class RepoChip extends LitElement {
     if (this.editable) {
       // Empty, the whole pill opens the input (`Set repo` IS the
       // affordance); with a URL only the pencil does, the slug copying.
-      const cls = hasUrl ? (this._copied ? 'chip copied' : 'chip') : 'chip empty'
+      const cls = hasUrl ? (this._copied.state === 'done' ? 'chip copied' : 'chip') : 'chip empty'
       return html`<span class=${cls} @click=${hasUrl ? null : this._onEdit}>
         ${GITHUB_ICON}
         ${hasUrl ? this._slugLabel(label) : html`<span class="label">${label}</span>`}
@@ -65,7 +67,7 @@ class RepoChip extends LitElement {
       </span>`
     }
     if (!hasUrl) return nothing
-    return html`<span class=${this._copied ? 'chip readonly copied' : 'chip readonly'}>
+    return html`<span class=${this._copied.state === 'done' ? 'chip readonly copied' : 'chip readonly'}>
         ${GITHUB_ICON}
         ${this._slugLabel(label)}
       </span>`
@@ -91,48 +93,37 @@ class RepoChip extends LitElement {
   // Stopping the bubble keeps the pencil's click off the chip's handler.
   _onEdit = (e) => {
     e?.stopPropagation()
-    this._emit('repo-edit-start')
+    emit(this, 'repo-edit-start')
   }
 
   // A silent no-op without clipboard access (an insecure context).
   _onCopyLabel = (e) => {
     e?.stopPropagation()
     const text = prettyRepoLabel(this.url)
-    if (!text) return
-    try {
-      navigator.clipboard.writeText(text).then(() => {
-        this._copied = true
-        setTimeout(() => { this._copied = false }, 1000)
-        return null
-      }).catch(() => {})
-    } catch {}
+    if (text) void this._copied.copy(text)
   }
 
   _onFocus = (e) => { this._opener = e.target.value }
 
   _onInput = (e) => {
     this.url = e.target.value
-    this._emit('repo-input', { url: this.url })
+    emit(this, 'repo-input', { url: this.url })
   }
 
   _onKeydown = (e) => {
     if (e.key === 'Enter') {
       e.preventDefault()
-      this._emit('repo-commit', { url: this.url })
+      emit(this, 'repo-commit', { url: this.url })
     } else if (e.key === 'Escape') {
       e.preventDefault()
       this.url = this._opener
-      this._emit('repo-cancel', { url: this._opener })
+      emit(this, 'repo-cancel', { url: this._opener })
     }
   }
 
   // Not after a keydown already committed or cancelled.
   _onBlur = () => {
-    if (this.editing) this._emit('repo-commit', { url: this.url })
-  }
-
-  _emit(name, detail) {
-    this.dispatchEvent(new CustomEvent(name, { detail, bubbles: true, composed: true }))
+    if (this.editing) emit(this, 'repo-commit', { url: this.url })
   }
 }
 

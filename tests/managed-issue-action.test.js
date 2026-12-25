@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
-import { templates } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 
 // Render the actual card without the page renderer and source-preview DOM.
 mock.module('../ui/view/render.js', { namedExports: { render() {} } })
@@ -122,17 +122,18 @@ test('a finding naming the advised package\'s repository is filed in the report\
   assert.equal(new URL(issueAction(t, {}, other).values[0]).pathname, '/expressjs/body-parser/issues/new')
 })
 
+const linkBlock = (label, url) => `<span class="fix-label">${label}:</span> <managed-fix-link .url=${url}></managed-fix-link>`
+
 for (const manual of ['', 'https://github.com/o/r/pull/2', 'https://github.com/o/r/pull/3']) {
   test(`saved issue replaces creation and renders automatic Fix alongside manual ${manual || '(empty)'}`, t => {
     const autoFix = 'https://github.com/o/r/pull/3', url = 'https://github.com/o/r/issues/1'
     const rendered = cardTemplates(t, { triage: new Map([['finding', { fix: manual }]]), managedIssues: new Map([['finding', { url, autoFix, duplicateOf: null }]]) })
     assert.equal(rendered.some(template => template.strings[0].includes('class="mark-issue"')), false)
-    const links = rendered.filter(template => template.strings.join('').includes('<managed-fix-link'))
-    assert.ok(links.some(template => template.strings.join('').includes('Issue:') && template.values.includes(url)))
-    const auto = links.filter(template => template.strings.join('').includes('Fix from issue:'))
-    assert.equal(auto.length, manual === autoFix ? 0 : 1, 'matching links are shown once')
-    if (auto.length > 0) assert.ok(auto[0].values.includes(autoFix))
-    if (manual) assert.ok(links.some(template => template.values.includes(manual)))
+    const text = templateText(rendered[0])
+    assert.ok(text.includes(linkBlock('Issue', url)))
+    assert.equal(text.split(linkBlock('Fix from issue', autoFix)).length - 1, manual === autoFix ? 0 : 1, 'matching links are shown once')
+    assert.equal(text.includes('Fix from issue:'), manual !== autoFix)
+    assert.equal(text.includes(linkBlock('Fix', manual)), manual !== '')
   })
 }
 
@@ -160,10 +161,9 @@ test('kanban cards link the manual Fix, else the issue\'s pull request, else the
 
 test('an issue closed as a duplicate shows the issue it duplicates beside it', t => {
   const duplicateOf = 'https://github.com/o/r/issues/9', url = 'https://github.com/o/r/issues/1'
-  const rendered = cardTemplates(t, { triage: new Map(), managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf }]]) })
-  const links = rendered.filter(template => template.strings.join('').includes('<managed-fix-link'))
-  assert.ok(links.some(template => template.strings.join('').includes('Issue:') && template.values.includes(url)), 'the saved issue is kept')
-  assert.ok(links.some(template => template.strings.join('').includes('Duplicate of:') && template.values.includes(duplicateOf)))
-  const plain = cardTemplates(t, { triage: new Map(), managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf: null }]]) })
-  assert.equal(plain.some(template => template.strings.join('').includes('Duplicate of:')), false)
+  const [card] = cardTemplates(t, { triage: new Map(), managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf }]]) })
+  assert.ok(templateText(card).includes(linkBlock('Issue', url)), 'the saved issue is kept')
+  assert.ok(templateText(card).includes(linkBlock('Duplicate of', duplicateOf)))
+  const [plain] = cardTemplates(t, { triage: new Map(), managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf: null }]]) })
+  assert.equal(templateText(plain).includes('Duplicate of:'), false)
 })

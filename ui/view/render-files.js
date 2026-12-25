@@ -1,21 +1,23 @@
 import { html, nothing } from 'lit'
 import { bundlesForFileHash, state } from '#client/index.js'
-import { SEVERITIES, formatBytes } from './format.js'
-import { totalFindings, treeAnchor } from './file-counts.js'
+import { formatBytes } from './format.js'
+import { severityCountChips, totalFindings, treeAnchor } from './file-counts.js'
 
-// A file's Code button, opening the first bundle holding a file of this hash (the hash index
-// fills lazily as bundles parse) through the finding card's `data-finding-code-*` handler.
+// Opens a bundle's file in the source viewer (events.js `data-finding-code-bundle`).
+export const bundleCodeButton = (cls, { integrity, file }, line = nothing) => html`<button
+  type="button"
+  class=${cls}
+  data-finding-code-bundle=${integrity}
+  data-finding-code-file=${file}
+  data-finding-code-line=${line}
+  data-tooltip=${`Open ${file} in bundle source viewer`}
+>Code</button>`
+
+// A file's Code button, of the first bundle holding a file of this hash (the hash index
+// fills lazily as bundles parse).
 function fileCodeButton(fileHash) {
-  if (!fileHash) return nothing
-  const match = bundlesForFileHash(fileHash)[0]
-  if (!match) return nothing
-  return html`<button
-    type="button"
-    class="tree-code-btn"
-    data-finding-code-bundle=${match.integrity}
-    data-finding-code-file=${match.file}
-    data-tooltip=${`Open ${match.file} in bundle source viewer`}
-  >Code</button>`
+  const match = fileHash ? bundlesForFileHash(fileHash)[0] : null
+  return match ? bundleCodeButton('tree-code-btn', match) : nothing
 }
 
 // The Files tab: `table`, a row per file opening a details panel, or `list`, every file a
@@ -33,13 +35,8 @@ export function renderTreeView(treeData, findingCounts) {
     : html`<span class="name">${target}</span>`
 
   const sevChips = (file) => {
-    const counts = findingCounts.get(file)
-    if (!counts) return null
-    const present = SEVERITIES.filter((s) => (counts[s] ?? 0) > 0)
-    if (present.length === 0) return null
-    return html`<span class="tree-count-chips">
-      ${present.map((s) => html`<span class=${`tree-count-chip ${s}`}>${counts[s]} ${s.replaceAll('_', ' ')}</span>`)}
-    </span>`
+    const chips = severityCountChips(findingCounts.get(file))
+    return chips && html`<span class="tree-count-chips">${chips}</span>`
   }
 
   const empty = files.length === 0 ? html`<div class="tree-table-empty">No files match the search.</div>` : nothing

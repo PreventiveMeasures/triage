@@ -212,9 +212,6 @@ export function groupState(group) {
   let color
   let bucket
   let hasConflict = false
-  let anyTriage = false
-  // Every annotated tab carries a shared bucket (a per-report ignore isn't).
-  let allBucketed = true
   for (const f of members) {
     const entry = triageEntry(f)
     const tabBucket = tabTriage(f, entry)
@@ -226,25 +223,16 @@ export function groupState(group) {
     }
     if (annotated++ === 0) bucket = tabBucket
     else if (tabBucket !== bucket) hasConflict = true
-    if (!tabBucket || (tabBucket === 'ignored' && entry?.triage !== 'ignored')) allBucketed = false
-    else anyTriage = true
   }
   // One of 'inprogress' / 'fixed' / 'invalid' / 'deleted' / 'ignored', or null.
   const commonTriage = !hasConflict && bucket ? bucket : null
   return {
     hasConflict,
     commonColor: !hasConflict && color !== undefined ? color : null,
-    anyTriage,
-    allTriaged: annotated > 0 && allBucketed,
     commonTriage,
     // Every member ignored, dependency members whose per-report ignore a
     // shared one can't level included.
     allIgnored: commonTriage === 'ignored' && annotated === members.length,
-    isInProgress: commonTriage === 'inprogress',
-    isFixed:    commonTriage === 'fixed',
-    isInvalid:  commonTriage === 'invalid',
-    isDeleted:  commonTriage === 'deleted',
-    isIgnored:  commonTriage === 'ignored',
   }
 }
 

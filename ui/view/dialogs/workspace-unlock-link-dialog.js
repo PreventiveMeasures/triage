@@ -2,13 +2,11 @@
 // payload, then a name (the sender's, editable, not colliding with a local
 // workspace's) attaches it. Attaching is the boot handler's (view.js).
 import { html } from 'lit'
-import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName } from '#client/index.js'
+import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName, workspaceById } from '#client/index.js'
 import { actions, button } from './actions.js'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
-
-const workspaceWithId = (id) => listWorkspaces().find((w) => w.id === id) ?? null
 
 class WorkspaceUnlockLinkDialog extends PasswordDialog {
   static properties = {
@@ -47,7 +45,7 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
   unlock(password) { return decodeShareLink({ encoded: this.encoded, password }) }
 
   unlocked(decoded) {
-    this._existingById = workspaceWithId(decoded.id)
+    this._existingById = workspaceById(decoded.id)
     this._decoded = decoded
     this._name = decoded.name
     this._password = ''
@@ -60,7 +58,7 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
     if (!sanitised) return
     // Against the live list, not the unlock-time snapshot: a sibling tab or an
     // import may have attached the same workspace meanwhile.
-    const existing = workspaceWithId(this._decoded.id)
+    const existing = workspaceById(this._decoded.id)
     if (existing) {
       this._existingById = existing
       return

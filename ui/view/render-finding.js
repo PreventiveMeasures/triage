@@ -4,7 +4,7 @@ import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { bundlesForFileHash, duplicatesOf, encodeFindingRef, isLinkableFindingId, isManagedUiMode, isPlaceholderNpmPackage, reportRowsForFindingIds, reportsForFindingId, state } from '#client/index.js'
 import { publicSharePath } from '../../client/managed/public-share.js'
-import { reportRepoGithub } from '@preventive/report'
+import { TRIAGE_LABELS, reportRepoGithub } from '@preventive/report'
 import { newIssueLabels } from '../../common/github-issue-labels.js'
 import { NESTING_DEPTH, SEVERITY_ORDER, codeBlockSegments, commitUrl, correctedVariants, descriptionSections, displayFindingId, displayedSeverity, effectiveSeverity, evidenceMarkdown, evidenceNote, evidenceUrl, findingDisplayName, findingTitle, findingUrl, flowText, formatRunMeta, githubIssueUrl, githubRefLabel, hasSeverityCorrection, isHttpUrl, lineBlockSegments, lineRange, listSegments, locationLabel, markdownLinkToken, quoteSegments, revalidateStamp, revalidationShown, shortFindingId, snippetWindow, splitDescription, stripExportMarker, unquotedText } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, findingRepo, findingRepoTarget, groupKey, groupState, groupTabsByLevel, scopedTriage, sortTabs, tabKey, tabTriage, triageEntry, triageScope, triageTabs } from './group.js'
@@ -16,6 +16,7 @@ import { CLAUDE_MARK_PATH } from './icons.js'
 import { findingLinkFor } from './finding-link.js'
 import { managedCommentsFor } from './managed-comments.js'
 import { automaticFixFor, managedIssueFor } from './managed-issues.js'
+import { bundleCodeButton } from './render-files.js'
 import { createIssueDraft } from './issue-draft.js'
 import { findingAdvisorySection } from './advisory-parts.js'
 import { placeOnOpen } from './place-popover.js'
@@ -570,7 +571,6 @@ function actionButtonsTemplate(group, sortedTabs, groupSt, activeTab, context = 
 
 const placeTriageMenu = placeOnOpen({ end: true, width: 110, height: 100 })
 
-const TRIAGE_STATES = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Deleted', ignored: 'Ignored' }
 const TRIAGE_ACTIONS = { inprogress: 'In progress', fixed: 'Fixed', invalid: 'Invalid', deleted: 'Delete', ignored: 'Ignore' }
 
 // The triage menu: a native `popover="auto"`, in the top layer so no `overflow: hidden` row
@@ -587,7 +587,7 @@ function triageMenuTemplate(group, title, context, groupSt, activeTab) {
   const popId = `triage-menu-${gid.replaceAll(/[^A-Za-z0-9_-]/gu, '_')}`
   return html`<div class="triage-menu-wrap">
     <button type="button" class=${shown ? `mark-triage-menu with-label triage-state-${shown}` : 'mark-triage-menu'} popovertarget=${popId} popovertargetaction="toggle" aria-label=${title} ?disabled=${disabled}>
-      ${shown && TRIAGE_STATES[shown] ? html`<span class="mark-triage-label">${TRIAGE_STATES[shown]}</span>` : nothing}
+      ${shown && TRIAGE_LABELS[shown] ? html`<span class="mark-triage-label">${TRIAGE_LABELS[shown]}</span>` : nothing}
       ${MENU_CHEVRON}
     </button>
     <div popover="auto" id=${popId} class="triage-menu" data-gid=${gid} role="menu" @beforetoggle=${placeTriageMenu}>
@@ -679,6 +679,10 @@ function npmChipTemplate(npm) {
   >npm: ${hasVersion ? `${name}@${version}` : name}</a></span>`
 }
 
+// A typed Fix may be plain text in place of a link.
+const fixBlock = (label, url) => url ? html`<div class="fix-block"><span class="fix-label">${label}:</span> ${isHttpUrl(url)
+  ? html`<managed-fix-link .url=${url}></managed-fix-link>` : url}</div>` : nothing
+
 // One tab's body. Only the active one shows on screen; print stacks them all, each "N of M".
 function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
   const key = tabKey(f)
@@ -716,16 +720,7 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
     void state.bundleHashTick
     const allowed = new Set(f._bundleHashes)
     const match = bundlesForFileHash(f.fileHash).find(({ integrity }) => allowed.has(integrity))
-    if (match) {
-      codeButton = html`<button
-        type="button"
-        class="finding-code-btn"
-        data-finding-code-bundle=${match.integrity}
-        data-finding-code-file=${match.file}
-        data-finding-code-line=${f.line ?? ''}
-        data-tooltip=${`Open ${match.file} in bundle source viewer`}
-      >Code</button>`
-    }
+    if (match) codeButton = bundleCodeButton('finding-code-btn', match, f.line ?? '')
   }
   const { title: descTitle, body: descBody } = splitDescription(f)
   // The prose leading the body, then the evidence, then the labelled sections, as a
@@ -784,14 +779,10 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
       ${isManagedUiMode() ? managedCommentsFor(f).map(item => html`<div class="comment-block">
         ${managedCommentTemplate(item, renderCommentText(item.body))}
       </div>`) : comment ? html`<div class="comment-block"><span class="comment-label">Comment:</span> ${renderCommentText(comment)}</div>` : nothing}
-      ${issue ? html`<div class="fix-block"><span class="fix-label">Issue:</span> <managed-fix-link .url=${issue.url}></managed-fix-link></div>` : nothing}
-      ${issue?.duplicateOf ? html`<div class="fix-block"><span class="fix-label">Duplicate of:</span> <managed-fix-link .url=${issue.duplicateOf}></managed-fix-link></div>` : nothing}
-      ${fix
-        ? html`<div class="fix-block"><span class="fix-label">Fix:</span> ${isHttpUrl(fix)
-          ? html`<managed-fix-link .url=${fix}></managed-fix-link>`
-          : fix}</div>`
-        : nothing}
-      ${automaticFix && automaticFix !== fix ? html`<div class="fix-block"><span class="fix-label">Fix from issue:</span> <managed-fix-link .url=${automaticFix}></managed-fix-link></div>` : nothing}
+      ${fixBlock('Issue', issue?.url)}
+      ${fixBlock('Duplicate of', issue?.duplicateOf)}
+      ${fixBlock('Fix', fix)}
+      ${automaticFix === fix ? nothing : fixBlock('Fix from issue', automaticFix)}
     </div>
   </div>`
 }

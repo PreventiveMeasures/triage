@@ -11,6 +11,7 @@ import { factFile, npmAge, npmDeprecation, npmPackageData, npmPublishedDay, npmP
 import { NPM_LICENSE_FILE } from './npm-entries.js'
 import { ISSUE_ICON_SVG, PULL_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
+import { emit } from './emit.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { render } from './render.js'
 import { state } from '#client/index.js'
@@ -632,7 +633,7 @@ function hostsBadge(finding) {
   const [only] = hosts
   const place = hosts.length === 1 && only.places.length === 1 ? { path: only.path, line: only.line, query: only.host } : null
   return listBadge('is-warn npm-compare-hosts', rows.length === 1 ? 'New host' : 'New hosts', rows, row => row.at, rows.length === 1 ? rows[0].path : null,
-    place && (event => event.currentTarget.dispatchEvent(new CustomEvent('compare-open-line', { detail: place, bubbles: true, composed: true }))))
+    place && (event => emit(event.currentTarget, 'compare-open-line', place)))
 }
 
 // A chip counting `rows` (or saying `value`), each row in its tooltip with what

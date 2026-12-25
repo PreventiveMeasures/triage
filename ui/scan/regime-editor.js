@@ -1,6 +1,7 @@
 import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { emit } from '../view/emit.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import { effortName, modelName } from '../view/scan-models.js'
@@ -43,9 +44,7 @@ export class RegimeEditor extends LitElement {
     if (!this._loading) this._syncAppModel()
     const ready = !this._loading && !this._error && this._resolvedAppModel != null && value.length > 0 && !duplicateRegimes(value).includes(true)
     this._lastEmitted = value
-    this.dispatchEvent(new CustomEvent('regimes-change', {
-      detail: { value, ready, appModel: this._resolvedAppModel ?? this.appModel, appModelAutomatic: this.appModelAutomatic }, bubbles: true, composed: true,
-    }))
+    emit(this, 'regimes-change', { value, ready, appModel: this._resolvedAppModel ?? this.appModel, appModelAutomatic: this.appModelAutomatic })
   }
   _syncAppModel() {
     const shared = sharedRegimeModel(this._rows)

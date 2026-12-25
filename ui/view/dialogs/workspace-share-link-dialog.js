@@ -4,12 +4,15 @@
 import { html } from 'lit'
 import { buildShareUrl, encodeShareLink } from '#client/index.js'
 import { actions, button } from './actions.js'
+import { Copied } from '../copied.js'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
 class WorkspaceShareLinkDialog extends PasswordDialog {
-  static properties = { _name: { state: true }, _url: { state: true }, _copied: { state: true } }
+  static properties = { _name: { state: true }, _url: { state: true } }
+
+  _copied = new Copied(this, 1500)
 
   // The link embeds the private key.
   static secrets = { _password: '', _confirm: '', _url: '', privateKeyBase64: '' }
@@ -18,15 +21,9 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
     super()
     this._name = ''
     this._url = ''
-    this._copied = false
   }
 
   beforeOpen() { this._name = this.initialName }
-
-  disconnectedCallback() {
-    clearTimeout(this._copiedTimer)
-    super.disconnectedCallback()
-  }
 
   _onNameInput = (e) => { this._name = e.target.value }
 
@@ -48,16 +45,7 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
   _onCopy = async () => {
     if (!this._url) return
     this._error = ''
-    try {
-      await navigator.clipboard.writeText(this._url)
-      if (this._settled) return
-      this._copied = true
-      clearTimeout(this._copiedTimer)
-      this._copiedTimer = setTimeout(() => { this._copied = false }, 1500)
-    } catch {
-      // Blocked clipboard (insecure context, denied permission).
-      if (!this._settled) this._error = 'Copy failed — select the link and copy it manually.'
-    }
+    if (!(await this._copied.copy(this._url)) && !this._settled) this._error = 'Copy failed — select the link and copy it manually.'
   }
 
   _onKeydown = onEnter(() => {
@@ -78,7 +66,7 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
           @focus=${(e) => e.target.select()}
         >${this._url}</textarea>`)}
         ${alertLine(this._error)}
-        ${actions(html`${button('Close', this._onCancel)}${button(this._copied ? 'Copied' : 'Copy link', this._onCopy, { kind: 'primary' })}`)}
+        ${actions(html`${button('Close', this._onCancel)}${button(this._copied.state === 'done' ? 'Copied' : 'Copy link', this._onCopy, { kind: 'primary' })}`)}
       `
     }
     return html`

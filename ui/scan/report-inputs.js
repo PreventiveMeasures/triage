@@ -1,9 +1,11 @@
 import { LitElement, css, html, nothing } from 'lit'
+import { emit } from '../view/emit.js'
 import { appMarkup } from '../view/markup.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { modelName } from '../view/scan-models.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import { toggled } from '../view/toggled.js'
+import { installShadowTooltipListener } from '../view/tooltip.js'
 import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.js'
 import '../view/bundle-selector.js'
 import '../view/repository-selector.js'
@@ -26,10 +28,7 @@ export class ReportInputs extends LitElement {
     this._merge = emptySelection('bundle')
     this._link = emptySelection('repository')
   }
-  connectedCallback() {
-    super.connectedCallback()
-    this.dispatchEvent(new CustomEvent('tooltip-root-connected', { bubbles: true, composed: true }))
-  }
+  firstUpdated() { installShadowTooltipListener(this.renderRoot) }
   disconnectedCallback() { super.disconnectedCallback(); this._controller?.abort() }
   updated(changed) {
     if (changed.has('loadSources')) { void this._load(); return }
@@ -73,7 +72,7 @@ export class ReportInputs extends LitElement {
     return { mode: this.mode, source,
       inputs: this._loading || this._error ? [] : this._inputs.filter(input => this._current.ids.has(input.id)) }
   }
-  _notify() { this.dispatchEvent(new CustomEvent('report-inputs-change', { detail: this.selection, bubbles: true, composed: true })) }
+  _notify() { emit(this, 'report-inputs-change', this.selection) }
   async _load() {
     this._loading = true
     this._error = null
