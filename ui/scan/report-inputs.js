@@ -146,7 +146,7 @@ export class ReportInputs extends LitElement {
     if (!this._sources || restore?.mode !== this.mode || !restore.source) return
     const kind = this.mode === 'merge' ? 'bundle' : restore.source.kind
     if (this.mode === 'link' && (kind === 'workspace' ? !Array.isArray(this._sources.link?.workspaces) : kind !== 'repository')) return
-    const ids = this.mode === 'link' && kind === 'repository' ? restore.source.ids ?? [restore.source.id] : [restore.source.id]
+    const ids = restore.source.ids ?? [restore.source.id]
     const sourceIds = [...new Set(ids)].filter(id => id != null)
     this._setCurrent({ kind, sourceIds: sourceIds.length > 0 ? sourceIds : [null], ids: new Set() })
     this._setCurrent({ ...this._current, ids: this._inputIds(input => restore.inputIds.includes(input.id)) })

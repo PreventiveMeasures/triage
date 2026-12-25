@@ -22,7 +22,6 @@ const MANAGED_HOST_CLASSES = ['finding', ...ROW_HOST_CLASSES, 'multi-case']
 class FindingCard extends NearViewport(StateElement) {
   static properties = {
     group: { attribute: false },
-    inGroup: { type: Boolean, attribute: 'in-group', reflect: true },
     context: { type: String, reflect: true },
     // Body rendered only near the viewport; eager on single-card surfaces.
     lazy: { type: Boolean },
@@ -33,7 +32,6 @@ class FindingCard extends NearViewport(StateElement) {
   constructor() {
     super()
     this.group = null
-    this.inGroup = false
     this.context = null
     this.lazy = false
   }

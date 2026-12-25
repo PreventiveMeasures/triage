@@ -307,7 +307,6 @@ function renderPackageRow({ kind, pkg, version, bucket, others, expanded }, sele
   const label = version === null ? pkg : `${pkg}@${version}`
   const classes = classMap({
     selected: pkg === selectedPkg && (kind === 'single' || version === selectedVer),
-    'packages-row-latest': kind === 'latest',
     'packages-row-other': kind === 'other',
   })
   return entityRow('package', { classes, key: pkg, version: version ?? '', label, bucket, name: html`<div class="packages-name-line">

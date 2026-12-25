@@ -238,7 +238,7 @@ function adopt(id, wire) {
 
 // Each id the server knows is adopted; each it has never seen is kept for the
 // follow-up push. True only where adopted and still the active view.
-export async function hydrateManagedReportTriage(reportId, { renderView = true, signal, readAnnotations, except } = {}) {
+export async function hydrateManagedReportTriage(reportId, { signal, readAnnotations, except } = {}) {
   const reports = state.reports, teamId = state.currentManagedTeam
   const role = state.managedSession?.role, userId = state.managedSession?.id
   const isCurrent = () => !signal?.aborted && state.serverMode === 'managed' && state.localMode !== true
@@ -258,7 +258,7 @@ export async function hydrateManagedReportTriage(reportId, { renderView = true, 
   let changed = false
   // Those `except` names were read before and kept since.
   const reportFindingIds = [...findingIdsForManagedReport(reportId)].filter(id => !except?.has(id))
-  const issuesChanged = annotations && applyManagedIssues(reportFindingIds, annotations.issues, previousIssues)
+  if (annotations) applyManagedIssues(reportFindingIds, annotations.issues, previousIssues)
   for (const id of reportFindingIds) {
     if (!Object.hasOwn(entries, id)) {
       // Never seen by the server: whatever the baseline remembered is stale.
@@ -269,13 +269,10 @@ export async function hydrateManagedReportTriage(reportId, { renderView = true, 
   }
   hydratedReports.add(scopeFor(reportId))
   if (annotations) refreshManagedIssueMetadata(teamId, reportFindingIds, previousIssues)
-  if (issuesChanged && !changed && renderView) render()
   if (changed) {
-    // Repaint the surfaces that don't observe state.triage; the save's
-    // notifier then pushes what the server hasn't seen.
+    // Its notifier pushes what the server hasn't seen.
     await saveTriage()
     if (!isCurrent()) return false
-    if (renderView) render()
   }
   // Catch edits made while GET was pending even when no server entries
   // changed. Team loading defers paint until every report has hydrated.

@@ -133,8 +133,8 @@ function fileSections(entry, incoming, linkOrText) {
   const sections = [['imports', entry.imports, linkOrText], ['imported by', incoming, linkOrText],
     ['exports', entry.exports, (ex) => html`<span class="name">${ex}</span>`]]
   return html`${(entry.fileHash || entry.treeHash) ? html`<div class="tree-hashes hashes">
-      ${entry.fileHash ? html`<div class="tree-hash">file: ${entry.fileHash}</div>` : nothing}
-      ${entry.treeHash ? html`<div class="tree-hash">tree: ${entry.treeHash}</div>` : nothing}
+      ${entry.fileHash ? html`<div>file: ${entry.fileHash}</div>` : nothing}
+      ${entry.treeHash ? html`<div>tree: ${entry.treeHash}</div>` : nothing}
     </div>` : nothing}${sections.map(([label, items, item]) => html`
     ${items?.length > 0 ? html`<div class="tree-section">
       <span class="tree-section-label">${label}</span>

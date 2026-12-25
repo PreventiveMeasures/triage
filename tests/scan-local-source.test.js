@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { storedScanBundle, storedScanSource } from '../ui/scan/bundle-source.js'
 
 test('local scan catalogue contains only saved bundle identities, without demo repositories', () => {
-  assert.deepEqual(storedScanSource([]), { repositories: [], bundles: [], reports: [], scans: [] })
+  assert.deepEqual(storedScanSource([]), { repositories: [], bundles: [], scans: [] })
   const source = storedScanSource([{ integrity: 'sha512-first', name: 'first.map' }, { integrity: 'sha512-second', name: 'second.stasis' }])
   assert.deepEqual(source.repositories, [{ id: 'unattached', label: 'Unattached' }])
   assert.deepEqual(source.bundles.map(bundle => [bundle.id, bundle.filename, bundle.files]), [['sha512-first', 'first.map', null], ['sha512-second', 'second.stasis', null]])

@@ -581,7 +581,7 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   // later edits route by the per-report ids stamped above.
   const hydrate = async (signal, readAnnotations = createManagedAnnotationRead(state.currentManagedTeam, signal), except = undefined) => {
     const results = await Promise.all(findings.flatMap(entry => [
-      hydrateManagedReportTriage(entry.id, { renderView: false, signal, readAnnotations, except }),
+      hydrateManagedReportTriage(entry.id, { signal, readAnnotations, except }),
       loadManagedReportComments(entry.id, { signal, readAnnotations, except }),
     ]))
     return results.every(Boolean) && !signal.aborted && !isStaleLoad(gen)

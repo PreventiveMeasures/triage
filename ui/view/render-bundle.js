@@ -675,7 +675,7 @@ export function renderBundleSourceModal() {
   const entry = state.bundles?.find(bundle => bundle.integrity === details?.integrity) ?? (details?.npm ? { npm: details.npm } : null)
   const viewed = loading || error ? null : viewedSource(details, entry, path, bundleSourcesAsMap(details).get(path))
   return html`<div class="bundle-source-overlay">
-    <div class=${classMap({ 'bundle-source-modal': true, 'with-panel': state.bundleSourceFindingIdx != null })}>
+    <div class="bundle-source-modal">
       ${renderBundleSourceBar(path, bundleFileHistory(state.bundleCodeHistory, details?.integrity ?? null, path), viewed?.toggle, bundleSourceCodeTab())}
       <div class="bundle-source-body" aria-busy=${String(loading)}>
         ${error ? html`<div class="bundles-slide-placeholder is-error" role="status">Failed to load source: ${error}</div>`
@@ -1121,7 +1121,7 @@ function renderBundleCodeView(details, entry = null) {
     <bundle-code-splitter role="separator" tabindex="0" aria-orientation="vertical"
       aria-label="Resize file tree" data-tooltip="Drag to resize · double-click to reset"
     ></bundle-code-splitter>
-    <div class=${classMap({ 'bundle-code-main': true, 'with-panel': state.bundleSourceFindingIdx != null })}>
+    <div class="bundle-code-main">
       ${path
         ? renderBundleCodeMain(details, path, sources.get(path), entry, issueIndex)
         : html`<div class="bundle-code-placeholder">Pick a file from the tree to view its source.</div>`}
