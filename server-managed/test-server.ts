@@ -1752,7 +1752,7 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
     sendJson(res, 200, { reports: Object.fromEntries(byReport), entries: Object.fromEntries([...triage].filter(([id]) => ids.has(id))), comments: comments.filter(comment => ids.has(comment.findingId)).map(namedComment) })
     return
   }
-  // Trees apart, as the managed server sends them (team-reports.ts withoutTree).
+  // Trees apart, as the managed server sends them (team-reports.ts takeTree).
   const read = await Promise.all(selected.map(async entry => {
     const { report, data: { tree, ...data } } = await readTeamReport(entry.id)
     return { report, tree, data: tree ? { ...data, treeFiles: Object.keys(tree).length } : data }

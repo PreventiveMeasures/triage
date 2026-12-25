@@ -160,10 +160,10 @@ export async function fetchReports(ids, { signal } = {}) {
 // Published report selections keep the full workspace for classification.
 // An authorized hidden report opens independently of the published workspace.
 // `lite`: its findings without their detail, for the board (common/managed/finding-detail.js).
-export async function fetchTeamReports(teamId, { signal, reportId = null, lite = false } = {}) {
+export async function fetchTeamReports(teamId, { signal, reportId = null, lite = false, priority } = {}) {
   const query = new URLSearchParams(reportId === null ? {} : { reportId })
   if (lite) query.set('lite', '1')
-  const body = await getJson(`/api/teams/${encodeURIComponent(teamId)}/reports${query.size > 0 ? `?${query}` : ''}`, null, { signal })
+  const body = await getJson(`/api/teams/${encodeURIComponent(teamId)}/reports${query.size > 0 ? `?${query}` : ''}`, null, { signal, ...priority ? { priority } : {} })
   if (!Array.isArray(body?.reports)) return null
   const reports = [], seen = new Set()
   for (const entry of body.reports) {

@@ -19,7 +19,7 @@ export interface BlobStore {
 export async function readBytes(stored: OpenedBlob): Promise<Buffer> {
   const parts: Buffer[] = []
   try {
-    for await (const part of stored.stream) parts.push(Buffer.from(part))
+    for await (const part of stored.stream) parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part))
     return Buffer.concat(parts)
   } finally { stored.stream.destroy() }
 }

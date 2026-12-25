@@ -9,6 +9,9 @@ import { encodeBrotli } from './brotli.ts'
 
 // Ids whose original copy is known gone, at most this many.
 const COMPRESSED_ONLY_MAX = 16_384
+// Decoded this much at a time: each part is a trip to zlib's thread, and a
+// report runs to megabytes.
+const DECODED_CHUNK_BYTES = 256 * 1024
 
 export function createReportStore(legacy: BlobStore, compressed: BlobStore,
   replaceLegacy: (id: string, bytes: Buffer) => Promise<unknown>): BlobStore {
@@ -22,7 +25,7 @@ export function createReportStore(legacy: BlobStore, compressed: BlobStore,
     compressedOnly.add(id)
   }
   function decoded(stored: OpenedBlob): OpenedBlob {
-    const stream = createBrotliDecompress()
+    const stream = createBrotliDecompress({ chunkSize: DECODED_CHUNK_BYTES })
     // pipeline carries storage/authentication errors into the decoded stream
     // and closes the stored source when a reader leaves before EOF.
     void pipeline(stored.stream, stream).catch(() => {})

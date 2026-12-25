@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { randomBytes } from 'node:crypto'
 import { Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { type StorageKey, decryptStorageStream, encryptStorageStream, wrapStorageValue } from '../server-common/storage-crypto.ts'
 import { ENCRYPTED_CACHE_PREFIX, type ObjectStorage, type RawObject, type RawObjectStorage, deleteObjects, objectPath, openObjectVersion } from './object-storage.ts'
 import { type StorageDb, type StorageEncryptionState, type StorageRow, type StorageRowKind, dataKeyIdentity, unwrapDataKey } from './storage-db.ts'
@@ -60,7 +61,32 @@ async function decryptOwned(stored: RawObject, key: StorageKey, type: StorageRow
   finally { dataKey?.fill(0) }
 }
 
-async function openEncrypted(raw: RawObjectStorage, db: StorageDb, key: StorageKey, identity: string, state: StorageEncryptionState): ReturnType<ObjectStorage['open']> {
+// Rows asked for in one turn of the event loop are read by one statement, as a
+// team's reports each ask for theirs, by both of a report's paths, and a
+// request's statements run one after another. It runs only after every ask it
+// answers, so each reads its row as fresh as by a statement of its own.
+type ReadRow = StorageDb['getStorageRow']
+function rowReader(db: StorageDb): ReadRow {
+  const batches = new Map<StorageRowKind, { ids: Set<string>; rows: Promise<Map<string, StorageRow>> }>()
+  async function read(type: StorageRowKind, ids: Set<string>): Promise<Map<string, StorageRow>> {
+    await setImmediate()
+    batches.delete(type)
+    const [first] = ids
+    const rows = ids.size > 1 ? await db.getStorageRows(type, [...ids]) : [await db.getStorageRow(type, first!)]
+    return new Map(rows.filter(row => row !== null).map(row => [row.id, row]))
+  }
+  return async (type, id) => {
+    let batch = batches.get(type)
+    if (!batch) {
+      const ids = new Set<string>()
+      batches.set(type, batch = { ids, rows: read(type, ids) })
+    }
+    batch.ids.add(id)
+    return (await batch.rows).get(id) ?? null
+  }
+}
+
+async function openEncrypted(raw: RawObjectStorage, db: StorageDb, readRow: ReadRow, key: StorageKey, identity: string, state: StorageEncryptionState): ReturnType<ObjectStorage['open']> {
   const owner = storageOwner(identity)
   if (!owner) {
     // A cache no row owns: its ciphertext alone, what was kept as plaintext
@@ -79,7 +105,7 @@ async function openEncrypted(raw: RawObjectStorage, db: StorageDb, key: StorageK
     throw new Error('Unexpected plaintext upload part')
   }
   for (let attempt = 0; attempt < 3; attempt++) {
-    const row = await db.getStorageRow(owner.type, owner.id)
+    const row = await readRow(owner.type, owner.id)
     if (!row) return null
     if (!owner.cache && !storageRowPaths(owner.type, row).includes(identity)) return null
     if (owner.cache && !row.dataKey) return null
@@ -200,12 +226,12 @@ async function storagePolicy(db: StorageDb, key: StorageKey | null, known: Stora
 
 export async function createEncryptedObjectStorage(raw: RawObjectStorage, db: StorageDb, key: StorageKey | null,
   known: StorageEncryptionState | null = null): Promise<ObjectStorage> {
-  const mode = await storagePolicy(db, key, known)
+  const mode = await storagePolicy(db, key, known), readRow = rowReader(db)
   async function open(identity: string): ReturnType<ObjectStorage['open']> {
     logicalKey(identity)
     const state = await mode()
     if (publicPath(identity)) return raw.open(identity)
-    if (state) return openEncrypted(raw, db, key!, identity, state)
+    if (state) return openEncrypted(raw, db, readRow, key!, identity, state)
     const stored = await raw.open(identity)
     if (!stored) return null
     const inspected = await inspectStorageObject(stored)
@@ -214,7 +240,7 @@ export async function createEncryptedObjectStorage(raw: RawObjectStorage, db: St
     if (inspected.encrypted) {
       let current: StorageEncryptionState | null
       try { current = await mode(true) } catch (err) { inspected.stream.destroy(); throw err }
-      if (current) { inspected.stream.destroy(); return openEncrypted(raw, db, key!, identity, current) }
+      if (current) { inspected.stream.destroy(); return openEncrypted(raw, db, readRow, key!, identity, current) }
     }
     return inspected
   }

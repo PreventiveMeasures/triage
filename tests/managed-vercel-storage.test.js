@@ -1,7 +1,7 @@
 // Async test doubles preserve the network API contract.
 /* eslint-disable require-await */
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { createServer, request as httpRequest } from 'node:http'
@@ -446,4 +446,38 @@ test('encrypted metadata hits need one row lookup and GET, without HEADs or an u
   sdk.get = () => { throw new Error('storage outage') }
   await assert.rejects(cache.open(record, 'metadata'), /storage outage/u)
   sdk.get = get
+})
+
+test('reports opened together read their rows by one statement, each as fresh as alone', async t => {
+  const { sdk } = sdkFixture()
+  const key = parseStorageKey(Buffer.alloc(32, 123).toString('base64'))
+  const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
+  t.after(() => db.close())
+  await db.enableStorageEncryption()
+  const raw = await openVercelObjectStorage('secret', sdk)
+  const seed = createManagedStores(await createEncryptedObjectStorage(raw, db, key), false)
+  const ids = Array.from({ length: 20 }, () => randomUUID())
+  for (const id of ids) {
+    const bytes = Buffer.from(`report ${id}`)
+    const dataKey = await seed.reportStore.put(id, bytes)
+    await db.insertReport({ id, filename: 'r.json', contentType: 'application/json', byteSize: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64url'),
+      uploadedBy: null, repoId: null, visible: true, dataKey }, 1)
+  }
+  // Another instance, which knows none of them.
+  const { reportStore } = createManagedStores(await createEncryptedObjectStorage(raw, db, key), false)
+  const asked = [], several = db.getStorageRows, single = db.getStorageRow
+  db.getStorageRow = (type, id) => { asked.push([id]); return single(type, id) }
+  db.getStorageRows = (type, wanted) => { asked.push(wanted); return several(type, wanted) }
+  const read = await Promise.all(ids.map(id => reportStore.get(id)))
+  assert.deepEqual(read.map(String), ids.map(id => `report ${id}`))
+  assert.deepEqual(asked, [ids], 'each asked for once, by both its paths')
+  asked.length = 0
+  await db.deleteReport(ids[0])
+  assert.deepEqual((await Promise.all(ids.slice(0, 2).map(id => reportStore.get(id)))).map(bytes => bytes && String(bytes)), [null, `report ${ids[1]}`], 'a row deleted since is read as gone')
+  assert.deepEqual(asked[0], ids.slice(0, 2))
+  // One statement failing fails those it was for, and none after.
+  db.getStorageRows = () => Promise.reject(new Error('database outage'))
+  await assert.rejects(Promise.all(ids.slice(1, 3).map(id => reportStore.get(id))), /database outage/u)
+  db.getStorageRows = several
+  assert.equal((await Promise.all(ids.slice(1).map(id => reportStore.get(id)))).length, ids.length - 1)
 })
