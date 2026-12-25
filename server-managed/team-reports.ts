@@ -35,8 +35,8 @@ const REPORT_CACHE_BYTES = 16 * 1024 * 1024
 type EncodedWorkspace = { reports: Buffer; lite: Buffer; trees: Buffer; summary: TeamWorkspaceSummary }
 type RetainedWorkspace = Omit<EncodedWorkspace, 'reports'> & { reports?: Buffer }
 export type TeamResponsePart = 'reports' | 'lite' | 'trees'
-export const teamResponsePart = (route: string, url: URL): TeamResponsePart =>
-  route === 'trees' ? 'trees' : url.searchParams.get('lite') === '1' ? 'lite' : 'reports'
+export const teamResponsePart = (route: string, query: URLSearchParams): TeamResponsePart =>
+  route === 'trees' ? 'trees' : query.get('lite') === '1' ? 'lite' : 'reports'
 const reportCaches = new WeakMap<ManagedDb, Map<string, RetainedWorkspace>>()
 const encodedBytes = ({ reports, lite, trees }: RetainedWorkspace) => (reports?.length ?? 0) + lite.length + trees.length
 // Sizes are bounded together before any read and each report is held parsed

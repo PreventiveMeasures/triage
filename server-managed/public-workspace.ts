@@ -102,7 +102,7 @@ export async function handlePublicWorkspace(req: IncomingMessage, res: ServerRes
       await send(unnamed(await loadTeamAnnotations(deps.db, deps.reportStore, snapshot, url.searchParams.get('reportId')))); return
     }
     if (teamRoute[2] === 'shared') { await sendTeam(); return }
-    const body = await loadTeamReportsResponse(deps.db, deps.reportStore, snapshot, teamResponsePart(teamRoute[2]!, url))
+    const body = await loadTeamReportsResponse(deps.db, deps.reportStore, snapshot, teamResponsePart(teamRoute[2]!, url.searchParams))
     await recheck()
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'private, no-store', 'referrer-policy': 'no-referrer' })
     writeResponse(res, body); return
