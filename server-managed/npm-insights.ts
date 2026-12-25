@@ -9,7 +9,6 @@ import { isExactVersion } from '@preventive/upstream/semver.js'
 import { GITHUB_API, USER_AGENT, repoApi } from './github-requests.ts'
 import { count } from './github-values.ts'
 import { kept } from './kept.ts'
-import { lru } from './lru.ts'
 import { type NpmProvenance, keptNpmProvenance } from './npm-provenance.ts'
 import { NpmPackageError, askUpstreamJson, readLimited } from './npm-packages.ts'
 
@@ -367,15 +366,18 @@ function mergedAdvisories(rows: Advisory[], versions: string[]): NpmAdvisory[] {
 
 const ADVISORY_LISTS = 100
 const advisoryLists = kept<NpmAdvisoryList>(ADVISORY_LISTS, list => list.repository && !list.keptAt)
-// What each package's list was last asked by, for npmKnown.
-const advisoryKeys = lru<string>(ADVISORY_LISTS)
+// What each package's list was last asked by, for npmKnown: no `lru`, as reading
+// one would keep it past its list, and drop another's whose list is kept.
+const advisoryKeys = new Map<string, string>()
 
 // The package's advisories, `versions` its published versions as the version
 // list has them; asked again once a version is published, and a list without
 // its repository's, next time.
 export function npmAdvisories(name: string, versions: string[], options: NpmAdvisoryOptions): Promise<NpmAdvisoryList> {
   const key = `${name}\0${versions.length}\0${versions[0] ?? ''}`
+  advisoryKeys.delete(name)
   advisoryKeys.set(name, key)
+  while (advisoryKeys.size > ADVISORY_LISTS) advisoryKeys.delete(advisoryKeys.keys().next().value!)
   return advisoryLists(key, () => askAdvisories(name, versions, options))
 }
 // The package's advisories as last asked for (npmAdvisories), where they are

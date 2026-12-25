@@ -15,7 +15,7 @@ import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPac
 import { npmManifest, npmVersionFields } from '../server-managed/npm-manifest.ts'
 import { npmPublishTimeStore, npmVersionStore, ownKeptPrunes, riskLineStore } from '../server-managed/npm-kept.ts'
 import { MAX_TAR_BYTES, loadNpmFiles, loadNpmPackageBody, loadNpmTarball, setNpmTarballCache } from '../server-managed/npm-loads.ts'
-import { npmCommitTags, npmGithubStats } from '../server-managed/npm-insights.ts'
+import { npmAdvisories, npmCommitTags, npmGithubStats, npmKnown } from '../server-managed/npm-insights.ts'
 import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskAsKept, npmRiskCache, npmRiskRemoved } from '../server-managed/npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec, normalizeNpmScope, npmPackageScope } from '../common/managed/npm-packages.js'
@@ -2232,4 +2232,13 @@ test('an author is named, with their npm account where the publisher or a mainta
   assert.deepEqual(people({ author: 'Someone Else', _npmUser: { name: 'maxogden', email: 'max@example.com' }, maintainers }),
     { author: 'Someone Else', authorAccount: undefined, publisher: 'maxogden' }, 'no account where none is theirs')
   assert.ok(!JSON.stringify(npmManifest({ author: 'A <a@example.com>', _npmUser: { name: 'a', email: 'a@example.com' }, maintainers })).includes('@example.com'))
+})
+
+test('a package\'s advisories kept are told with its version as long as their list is, whichever were read since', async () => {
+  // None of an exact version: answered without asking.
+  const ask = name => npmAdvisories(name, ['x'], {})
+  for (let at = 0; at < 100; at++) await ask(`kept-${at}`)
+  assert.ok(npmKnown('kept-0', 'x', false, null, null).advisories)
+  await ask('kept-100')
+  assert.deepEqual(['kept-0', 'kept-1', 'kept-100'].map(name => npmKnown(name, 'x', false, null, null).advisories?.name), [undefined, 'kept-1', 'kept-100'])
 })
