@@ -2,6 +2,7 @@
 // Security uses the same complete-row classification as the UI. Dependency
 // access is per finding: App, own source, and the own-source organizations stay.
 import { inheritReportMeta, isAppFinding, reportRepoGithub, stampSecurityGroups } from '@preventive/report'
+import { entriesKey, isObject } from './finding-values.js'
 import { readManagedReport } from './report-content.ts'
 import { revalidationLinks, securityLinks } from '../security-links.js'
 import { dropForeignRepo, withoutStrayRepos } from '../finding-repo.js'
@@ -12,9 +13,7 @@ export interface ViewerPermissions {
 }
 
 type Finding = Record<string, unknown>
-function object(value: unknown): Finding | null {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Finding : null
-}
+const object = (value: unknown): Finding | null => isObject(value) ? value : null
 function pathOf(finding: Finding): string {
   return typeof finding['file'] === 'string' ? finding['file'].replaceAll('\\', '/') : ''
 }
@@ -78,7 +77,7 @@ export function filterReportData(data: unknown, perms: ViewerPermissions, repo?:
   if (perms.dependencies && perms.security) return data
   const report = object(data)
   if (!report) return data
-  const key = Array.isArray(report['findings']) ? 'findings' : Array.isArray(report['groups']) ? 'groups' : null
+  const key = entriesKey(report)
   if (!key) return dependencyRows(report, perms)
   // A finding's `repo` naming the package its advisory is on is no
   // organization of ours (common/finding-repo.js), and vouches for nothing.

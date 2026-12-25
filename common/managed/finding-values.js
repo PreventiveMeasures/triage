@@ -6,8 +6,9 @@
 const STRUCTURE = new Set(['findings', 'groups', 'links'])
 const NOT_A_FINDING = -1
 
-const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-const entriesKey = data => Array.isArray(data?.findings) ? 'findings' : Array.isArray(data?.groups) ? 'groups' : null
+export const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+// The field a report's data holds its entries in; null for one of none.
+export const entriesKey = data => Array.isArray(data?.findings) ? 'findings' : Array.isArray(data?.groups) ? 'groups' : null
 const findingsOf = data => { const key = entriesKey(data); return key ? data[key].flat().filter(isObject) : [] }
 // A finding's fields as JSON writes them: those holding a value.
 const fieldsOf = finding => Object.keys(finding).filter(field => finding[field] !== undefined)

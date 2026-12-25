@@ -1,10 +1,12 @@
+import { isPositiveInteger } from './repository-routes.js'
+
 // Risk's pages by scope: `/manage/risk/all`, `/manage/risk/team[/<slug>]`,
 // `/manage/risk/repository[/<repo id>]`, each scanning one followed by its results'
 // view (riskViewPath). No `riskScope` means a team still to choose, as `/manage/risk`
 // and the old `/manage/repositories/risk` open.
 const RISK_SCOPES = Object.freeze({ all: 'all', team: 'team', repo: 'repository' })
 const isRiskTarget = (scope, target) => scope === 'team' ? typeof target === 'string' && /^[A-Za-z0-9_-]+$/u.test(target)
-  : scope === 'repo' && Number.isSafeInteger(target) && target > 0
+  : scope === 'repo' && isPositiveInteger(target)
 
 // Risk's results tab and the kind its toggle picks (repository-risk.js), `/<tab>[/<kind>]` past
 // any Risk page's own address: none for Advisories', nor for a tab's first kind.

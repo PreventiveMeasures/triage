@@ -11,7 +11,7 @@ import { advisoryLinks } from '../common/advisory-links.js'
 import { treeDependencyDirectory } from '../client/dependency-paths.js'
 import { liteWorkspace } from '../common/managed/finding-detail.js'
 import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
-import { packTeamReports, unpackTeamReport } from '../common/managed/finding-values.js'
+import { isObject, packTeamReports, unpackTeamReport } from '../common/managed/finding-values.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
@@ -85,9 +85,7 @@ export async function recheckTeam(db: ManagedDb, sessionId: string, snapshot: Te
   if (teamSnapshotKey(await teamSnapshot(db, sessionId, snapshot.teamId!, snapshot.reportId)) !== teamSnapshotKey(snapshot)) throw new TeamReportsError(404, 'workspace-changed')
 }
 function groupsOf(data: unknown): Finding[][] {
-  return (reportEntries(data) ?? []).map(entry => (Array.isArray(entry) ? entry : [entry]).filter(
-    (finding): finding is Finding => finding !== null && typeof finding === 'object' && !Array.isArray(finding),
-  ))
+  return (reportEntries(data) ?? []).map(entry => (Array.isArray(entry) ? entry : [entry]).filter(isObject))
 }
 // A links document counts by its links, every other report by its findings.
 function hasContent(data: unknown): boolean {
@@ -106,13 +104,13 @@ function linksOf(data: unknown): string[][] | null {
 // would (client/dependency-paths.js). No team view reads `treeHash`.
 function withoutTree(report: TeamReport): string | null {
   const tree = (report.data as { tree?: unknown } | null)?.tree
-  if (!tree || typeof tree !== 'object' || Array.isArray(tree)) return null
+  if (!isObject(tree)) return null
   const { tree: _tree, ...data } = report.data as Finding
   const named = treeDependencyDirectory(tree)
   report.data = { ...data, treeFiles: Object.keys(tree).length, ...(named ? { treeDependencies: named } : {}) }
   const files = Object.entries(tree).map(([file, entry]) => {
-    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return [file, entry]
-    const { treeHash: _treeHash, ...kept } = entry as Finding
+    if (!isObject(entry)) return [file, entry]
+    const { treeHash: _treeHash, ...kept } = entry
     return [file, kept]
   })
   return `${JSON.stringify(report.id)}:${JSON.stringify(Object.fromEntries(files))}`
@@ -193,10 +191,10 @@ async function buildTeamWorkspace(db: ManagedDb, store: BlobStore, snapshot: Tea
   const links = mergeLinkGroups(globalLinks, allIds)
   // Rows read once for both the catalog entry and the board's copy
   // (common/managed/finding-detail.js).
-  const view = managedTeamView(Object.assign(reports.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links }))
+  const view = managedTeamView(Object.assign([...reports], { links }))
   // As the reader's own grants leave each report, which they would open alone.
   view.opensAsApp.forEach((opens, index) => { if (opens) reports[index]!.opensAsApp = true })
-  const lite = liteWorkspace(reports, links, view)
+  const lite = liteWorkspace(reports, view)
   const restricted = snapshot.reports.some(report => !report.permissions.dependencies || !report.permissions.security)
   const encoded = {
     // Bounded together, as when the trees were sent with their reports.

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { createHash, randomUUID } from 'node:crypto'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createSession } from '../server-managed/session.ts'
-import { managedReportConfirmedDefaultOffered, managedTeamAppMetadata, managedTeamAppRows } from '../common/managed/team-app.js'
+import { managedReportConfirmedDefaultOffered, managedTeamView } from '../common/managed/team-app.js'
 import { confirmedCoverage, tabKey } from '../common/finding-filters.js'
 import { config, harness, memoryStore, setup } from './_managed-mutation-safety.js'
 import { checkReportOpenings } from './_managed-report-opening.js'
@@ -28,6 +28,12 @@ const belowFloor = severity => ({ findings: [
   source('BM', { severity, confidence: 6 }),
 ] })
 const report = (id, data, confirmedDefault) => ({ id, filename: `${id}.json`, data, ...confirmedDefault ? { confirmedDefault: true } : {} })
+
+// A team's App classification, without what one not App counts beside it.
+const teamApp = workspace => {
+  const told = managedTeamView(workspace).app
+  return told.appMode ? told : { appMode: false }
+}
 
 test('the switch is offered only for a report with Confirmed findings that is no App view on its own, by the stricter rule', () => {
   assert.equal(managedReportConfirmedDefaultOffered('uncovered.json', structuredClone(uncovered())), true)
@@ -55,21 +61,21 @@ test('a finding counts as covered where any copy of it is of a report that opens
 })
 
 test('a team whose only uncovered findings are in switched reports is an App team', () => {
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered())]), { appMode: false })
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true)]), { appMode: true, appFindings: 1 })
-  assert.deepEqual([...managedTeamAppRows([report('r', uncovered(), true)])], ['A'], 'its App view shows what Confirmed does')
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('c', covered)]), { appMode: true, appFindings: 2 })
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered('1'), true), report('s', uncovered('2'), true)]), { appMode: true, appFindings: 2 })
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered('1'), true), report('s', uncovered('2'))]), { appMode: false },
+  assert.deepEqual(teamApp([report('r', uncovered())]), { appMode: false })
+  assert.deepEqual(teamApp([report('r', uncovered(), true)]), { appMode: true, appFindings: 1 })
+  assert.deepEqual([...managedTeamView([report('r', uncovered(), true)]).rows], ['A'], 'its App view shows what Confirmed does')
+  assert.deepEqual(teamApp([report('r', uncovered(), true), report('c', covered)]), { appMode: true, appFindings: 2 })
+  assert.deepEqual(teamApp([report('r', uncovered('1'), true), report('s', uncovered('2'), true)]), { appMode: true, appFindings: 2 })
+  assert.deepEqual(teamApp([report('r', uncovered('1'), true), report('s', uncovered('2'))]), { appMode: false },
     'another report\'s violations keep the team out')
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('s', { findings: [source('U')] })]), { appMode: true, appFindings: 1 },
+  assert.deepEqual(teamApp([report('r', uncovered(), true), report('s', { findings: [source('U')] })]), { appMode: true, appFindings: 1 },
     'the same finding in a report nobody switched adds nothing to it')
-  assert.deepEqual(managedTeamAppMetadata([report('r', uncovered(), true), report('s', { findings: [source('U'), source('V')] })]), { appMode: false },
+  assert.deepEqual(teamApp([report('r', uncovered(), true), report('s', { findings: [source('U'), source('V')] })]), { appMode: false },
     'one it adds does')
-  assert.deepEqual(managedTeamAppMetadata([report('m', belowFloor('medium'))]), { appMode: false })
-  assert.deepEqual(managedTeamAppMetadata([report('m', belowFloor('medium'), true)]), { appMode: true, appFindings: 26 },
+  assert.deepEqual(teamApp([report('m', belowFloor('medium'))]), { appMode: false })
+  assert.deepEqual(teamApp([report('m', belowFloor('medium'), true)]), { appMode: true, appFindings: 26 },
     'nor does one it opens on Confirmed without, once switched')
-  assert.deepEqual(managedTeamAppMetadata([report('r', { findings: uncovered().findings.map(group => Array.isArray(group)
+  assert.deepEqual(teamApp([report('r', { findings: uncovered().findings.map(group => Array.isArray(group)
     ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) })]), { appMode: false },
   'a stamp a report wrote itself counts for nothing')
 })
@@ -79,17 +85,17 @@ test('a team whose only uncovered findings are in switched reports is an App tea
 const unscored = { findings: [[{ ...app('PA'), confidence: undefined }, source('PS', { revalidate: 'confirmed' })]] }
 
 test('a team of reports that each open as App views is an App team, whatever floor or range they give one another', () => {
-  for (const data of [belowFloor('low'), unscored]) assert.deepEqual(managedTeamAppMetadata([report('x', structuredClone(data))]).appMode, true)
-  assert.deepEqual(managedTeamAppMetadata([report('x', belowFloor('low')), report('p', unscored)]), { appMode: true, appFindings: 27 },
+  for (const data of [belowFloor('low'), unscored]) assert.deepEqual(teamApp([report('x', structuredClone(data))]).appMode, true)
+  assert.deepEqual(teamApp([report('x', belowFloor('low')), report('p', unscored)]), { appMode: true, appFindings: 27 },
     'the LOW finding below its own floor stays hidden, though the range is off beside the other')
   // A holds what B does, without its pass: alone not App, adding nothing to B.
   const B = belowFloor('low')
   const A = { findings: B.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) }
-  assert.deepEqual(managedTeamAppMetadata([report('a', structuredClone(A))]).appMode, false)
+  assert.deepEqual(teamApp([report('a', structuredClone(A))]).appMode, false)
   for (const others of [[], [report('p', unscored)]]) {
-    assert.deepEqual(managedTeamAppMetadata([report('a', structuredClone(A)), report('b', structuredClone(B)), ...others]).appMode, true)
+    assert.deepEqual(teamApp([report('a', structuredClone(A)), report('b', structuredClone(B)), ...others]).appMode, true)
   }
-  assert.deepEqual(managedTeamAppMetadata([report('a', { findings: [...structuredClone(A).findings, source('NEW')] }), report('b', B)]).appMode, false,
+  assert.deepEqual(teamApp([report('a', { findings: [...structuredClone(A).findings, source('NEW')] }), report('b', B)]).appMode, false,
     'one finding A adds holds the team off')
 })
 

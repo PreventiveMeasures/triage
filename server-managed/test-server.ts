@@ -1763,9 +1763,9 @@ async function sendTeamReports(url: URL, res: ServerResponse, route: string, rep
     id: report.id, filename: report.filename, data, repo: reportRepo(report),
     ...reportMetadata.find(entry => entry.id === report.id)?.confirmedDefault ? { confirmedDefault: true as const } : {} }))
   // Each that opens as an App view on its own, told beside it as the managed server tells it.
-  const view = managedTeamView(Object.assign(whole.map(({ filename, data, confirmedDefault }) => ({ filename, data, confirmedDefault })), { links: [] }))
+  const view = managedTeamView(whole)
   view.opensAsApp.forEach((opens, index) => { if (opens) whole[index]!.opensAsApp = true })
-  const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, [], view) : { reports: whole, folded: false, lens: null }
+  const lite = url.searchParams.get('lite') === '1' ? liteWorkspace(whole, view) : { reports: whole, folded: false, lens: null }
   // Its repeated values and field names sent once each, as the managed server sends them.
   const packed = packTeamReports(lite.reports)
   sendJson(res, 200, { reports: packed.reports, ...lite.folded ? { folded: lite.folded, lens: lite.lens } : {}, ...packed.values ? { values: packed.values } : {}, ...packed.keys ? { keys: packed.keys } : {} })

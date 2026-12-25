@@ -26,14 +26,7 @@ export function workspaceAppMetadata(reports, duplicatesOf = () => [], { countFi
   return metadataOf(appView(reports, duplicatesOf), countFindings)
 }
 
-// The IDs of the findings a workspace's basic App view can show: the App tabs of
-// each row its locked Confirmed shows. Null where it has no such view, or one
-// with no outcome to lock, which shows every row.
-export function workspaceAppRows(reports, duplicatesOf = () => []) {
-  return rowsOf(appView(reports, duplicatesOf))
-}
-
-// Both, of one merge of its rows.
+// That, and `rows`, of one merge of its rows.
 export function workspaceApp(reports, duplicatesOf = () => [], { countFindings = false } = {}) {
   const view = appView(reports, duplicatesOf)
   return { metadata: metadataOf(view, countFindings), rows: rowsOf(view) }
@@ -52,6 +45,9 @@ function metadataOf({ linked, app }, countFindings) {
   }
 }
 
+// The IDs of the findings a workspace's basic App view can show: the App tabs of
+// each row its locked Confirmed shows. Null where it has no such view, or one
+// with no outcome to lock, which shows every row.
 function rowsOf({ linked, app }) {
   if (!app || onlyUnjudgedImports(linked)) return null
   const kinds = activeRevalidateKinds('confirmed', '')

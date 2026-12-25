@@ -4,7 +4,8 @@
 import { isPatchPath } from './npm-packages.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'
 
-export const isRepoId = value => Number.isSafeInteger(value) && value > 0
+// A repository's id, a pull request's number, a file's or a line's.
+export const isPositiveInteger = value => Number.isSafeInteger(value) && value > 0
 
 // The Activity views' sub-tabs past their first: Issues' and Pull requests'
 // closed ones (open, the first), Pulse's periods (a month, the first),
@@ -30,10 +31,10 @@ export function isRepositoryDirectory(path) {
 // diff is drawn, as a review's URL names it (review-view-routes.js). Its
 // number as GitHub's GraphQL takes one, as the server does
 // (server-managed/http.ts itemNumber): at most 2³¹ − 1.
-const isPullNumber = value => Number.isSafeInteger(value) && value > 0 && value <= 2 ** 31 - 1
+const isPullNumber = value => isPositiveInteger(value) && value <= 2 ** 31 - 1
 
 export function repositoryPullPath(route) {
-  if (!isRepoId(route.repoId) || !isPullNumber(route.number)) return null
+  if (!isPositiveInteger(route.repoId) || !isPullNumber(route.number)) return null
   const query = reviewViewQuery(route).join('&')
   return `/repo/${route.repoId}/pull/${route.number}${query ? `?${query}` : ''}`
 }
@@ -43,5 +44,5 @@ export function parseRepositoryPullRoute(url) {
   const match = /^\/repo\/([1-9]\d*)\/pull\/([1-9]\d{0,9})$/u.exec(url.pathname.replace(/\/$/u, ''))
   if (!match) return undefined
   const route = { view: 'repository-pull', repoId: Number(match[1]), number: Number(match[2]) }
-  return isRepoId(route.repoId) && isPullNumber(route.number) ? { ...route, ...reviewViewOf(url.searchParams) } : null
+  return isPositiveInteger(route.repoId) && isPullNumber(route.number) ? { ...route, ...reviewViewOf(url.searchParams) } : null
 }

@@ -15,7 +15,6 @@ export const MAX_SCHEDULE_PROMPT = 4000
 export const SCHEDULE_SCAN_MODES = ['code', 'dependencies', 'agentic'] as const
 export const SCHEDULE_ANALYZERS = ['generic', 'security', 'correctness', 'advanced'] as const
 export const SCAN_REGIME_MODES = ['security', 'generic', 'correctness'] as const
-export type ScheduleScanMode = typeof SCHEDULE_SCAN_MODES[number]
 export type ScheduleAnalyzer = typeof SCHEDULE_ANALYZERS[number]
 export type ScanRegimeMode = typeof SCAN_REGIME_MODES[number]
 
