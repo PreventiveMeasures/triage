@@ -1,0 +1,20 @@
+/* `<origin-migration-dialog>`, over dialog-base.css and dialog-list.css; wider
+   for its instructions, its long buttons wrapping on a phone. */
+dialog { max-width: 560px; width: min(94vw, 560px); }
+
+code,
+.om-link {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .82em;
+  padding: 1px .3rem;
+  background: rgb(from var(--text) r g b / .06);
+  border-radius: var(--ui-radius, 3px);
+  word-break: break-all;
+}
+.om-link {
+  background: rgb(from var(--accent) r g b / .1);
+  color: var(--accent);
+
+  &:hover { filter: brightness(1.15); }
+}
+.nwd-actions { flex-wrap: wrap; justify-content: flex-end; }
