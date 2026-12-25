@@ -187,19 +187,34 @@ export function npmCommandEvaluated(command) {
 
 // What runs the file named after it: node, as JavaScript, or a shell.
 const NODE = /^(?:.*[/\\])?(?:node(?:js)?|bun|tsx|ts-node)(?:\.exe)?$/iu
-const SHELL = /^(?:(?:.*[/\\])?(?:ba|z|da|k|a)?sh(?:\.exe)?|\.|source)$/iu
+const SHELL = /^(?:.*[/\\])?(?:ba|z|da|k|a)?sh(?:\.exe)?$/iu
+// A shell's own, so by a command's name alone: `.` elsewhere is a directory.
+const SOURCE = /^(?:\.|source)$/u
+// What a command's name can follow: a shell's keywords, variables set for it,
+// and commands that run the one named next.
+const BEFORE_NAME = /^(?:!|\{|if|then|elif|else|do|while|until|time|exec|command|builtin|eval|env|cross-env(?:-shell)?|nohup|sudo|[a-z_]\w*=[\s\S]*)$/iu
+// Commands that print the words after them, or take them as text or paths,
+// running none. Any other's are read on, as a wrapper runs a command (`xvfb-run node x`).
+const RUNS_NONE = /^(?:echo|printf|cat|cp|mv|rm|mkdir|touch|chmod|ln|ls|grep|test|\[|which|type)$/u
+// A pipe, or a file written, which may run what is printed all the same (`| sh`).
+const HANDED_ON = /(?<!\|)\|(?!\|)|(?<!>)>(?!>?\s*(?:&\s*\d|\/dev\/(?:null|stdout|stderr|tty)(?![^\s;|&])|nul(?![^\s;|&])))/iu
 // A shell's `-c`, before the command it is handed.
 const COMMAND_NEXT = /^-[a-z]*c$/u
 const SPACES = /[^\S\n]+/uy
+const CD = /^cd$/u
+
+// What takes the words after a command's name `word`, neither node nor a shell.
+const namedBy = (word, handed) => SOURCE.test(word) ? SHELL : CD.test(word) ? CD : RUNS_NONE.test(word) && !handed ? RUNS_NONE : null
 
 // The files a command runs by path (`node ./lib/data.txt`, `sh setup`), `{ path,
 // shell }`, past a `cd`. The word after an option may be its value or the file
 // to run (`-r ./hook`, `-C dev`), so each word is told up to the first that
-// can only be that file.
-export function npmCommandFiles(command) {
+// can only be that file. `handed`: what it prints is handed on.
+export function npmCommandFiles(command, handed = HANDED_ON.test(command)) {
   const files = []
-  // The word before, the directory a `cd` left, and what runs the next file.
-  let before = '', dir = '', runs = null
+  // The word before, the directory a `cd` left, what takes the next words
+  // (NODE or SHELL their file), and whether the command's name is yet to come.
+  let before = '', dir = '', naming = true, runs = null
   const add = (path, shell) => { if (path !== '') files.push({ path: `${dir}${path}`, shell }) }
   for (let at = 0; at < command.length;) {
     SPACES.lastIndex = at
@@ -207,17 +222,26 @@ export function npmCommandFiles(command) {
     const next = wordAt(command, at)
     at = next?.end ?? at + 1
     // Not a word: `&&`, `|`, `;` or a line's end, which end the command.
-    if (next === null) runs = null
+    if (next === null) [runs, naming] = [null, true]
     const word = next?.word ?? ''
-    if (before === 'cd' && word !== '') dir = `${dir}${word}/`
-    else if (runs === SHELL && COMMAND_NEXT.test(before)) {
-      for (const { path, shell } of npmCommandFiles(word)) add(path, shell)
+    if (word === '' || runs === RUNS_NONE) {
+      before = word
+      continue
+    }
+    if (runs === CD) {
+      dir = `${dir}${word}/`
+      runs = RUNS_NONE
+    } else if (runs === SHELL && COMMAND_NEXT.test(before)) {
+      for (const { path, shell } of npmCommandFiles(word, handed || HANDED_ON.test(word))) add(path, shell)
       runs = null
-    } else if (runs !== null && word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
-    else if (runs !== null && word !== '') {
+    } else if (runs === null) {
+      runs = [NODE, SHELL].find(of => of.test(word)) ?? (naming ? namedBy(word, handed) : null)
+      naming &&= BEFORE_NAME.test(word)
+    } else if (word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
+    else {
       add(word.replace(/^</u, ''), runs === SHELL)
       if (word !== '<' && word !== 'run' && (!before.startsWith('-') || before.includes('='))) runs = null
-    } else runs = [NODE, SHELL].find(of => of.test(word)) ?? null
+    }
     before = word
   }
   return files

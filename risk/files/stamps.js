@@ -28,7 +28,7 @@ function npmStampsOf({ path, bytes, readability, runsCode, exfiltration, script 
 }
 
 // `text` is null for a binary file; `script` means node runs it whatever its
-// name, `shell` a shell (npm/files.js npmLoadedScripts).
+// name, `shell` a shell (npm/files.js npmLoadedScripts, npmShelledScripts).
 export function npmFileRisk(path, text, bytes, script = false, shell = false) {
   const readability = npmFileReadability(path, text, script)
   // Read once for both: what an install runs of the file.
