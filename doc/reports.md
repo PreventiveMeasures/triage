@@ -68,7 +68,13 @@ Even admins and managers must be members of the team to open it.
 Ordinary users see findings filtered by that team's Security and Dependencies grants, and grants in other teams do not widen them.
 Admins and managers bypass these filters.
 `triage`, `manage` and `admin` users can triage findings in reports they can read, and `view` users only read.
-Triage and comments are shared by finding ID across reports and teams, and the team only decides who may read and write them.
+Triage and comments belong to the place a report sits in, which is its repository and directory, and are shared by finding ID across the reports there and the teams that can read it.
+The same finding ID in another repository or directory has its own triage and comments, so a report that names another team's finding reaches nothing that team wrote.
+A report in no repository keeps its annotations to itself, and they move with it when it is first assigned to a repository; where that place already has a finding's triage, the place's stays.
+Deleting a report in no repository deletes its annotations with it.
+A report moved from one place to another leaves the annotations where they were written.
+A team workspace that holds the same finding ID in two places shows the triage written last.
+A manager's own upload that sits where they cannot read still opens for them, without that place's annotations.
 
 Unpublished reports never appear in team views, annotations, Fix lists or feeds, for any role.
 An admin or manager who is a team member can open one inside the team's scope as an isolated preview of that report alone.
@@ -167,7 +173,7 @@ A [public link](./navigation.md) shows authors by login only, since a chosen nam
 Comment text must be nonempty and at most 10,000 characters.
 Editing or deleting a comment that changed since it was read fails with `409`, instead of overwriting newer text.
 Imported comments, and comments carried over from older triage rows, have no author.
-Removing a repository's annotations also deletes their comments, except on findings that other repositories share.
+Removing a repository's annotations also deletes their comments.
 
 ## Fix pull requests and issues
 
@@ -273,7 +279,7 @@ The import grants the team access through the content's active repository and di
 Links files become deduplication reports instead.
 Reports with embedded repository metadata need that repository to be active.
 Other content goes to the repository typed for it in local mode, else the one its findings name, through the current aliases, else the repository selected for the import.
-Triage merges by finding ID through the usual import conflict dialog.
+Triage merges by finding ID through the usual import conflict dialog, once in each repository and directory whose reports hold the finding.
 A comment whose text the finding already has is skipped, and history records the admin as the actor without claiming they wrote the text.
 
 ## Activity history

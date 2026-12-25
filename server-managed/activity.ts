@@ -45,8 +45,9 @@ export interface ActivityQuery {
   repo?: string
   actor?: string
   // null = admin; [] = no accessible findings. Context is supplied by the
-  // server, never by the client. It also replaces potentially private context
-  // from an old report carrying the same globally shared finding.
+  // server, never by the client, with each `finding` an annotation key
+  // (annotation-scope.ts). It also replaces potentially private context from an
+  // old report of the same place.
   contexts: ActivityContext[] | null
   userId?: string
 }
@@ -59,7 +60,8 @@ export interface ActivityFilters {
 
 export interface ActivityStore {
   recordActivity(entry: ActivityInput, at: number): Promise<void>
-  listActivityReports(userId: string): Promise<Omit<ActivityContext, 'finding'>[]>
+  // With where each sits, which its findings' trails are kept under (annotation-scope.ts).
+  listActivityReports(userId: string): Promise<(Omit<ActivityContext, 'finding'> & { repoId: number; repoDirectory: string })[]>
   listActivity(query: ActivityQuery): Promise<{ history: ActivityEntry[]; total: number; page: number; limit: number; filters: ActivityFilters }>
 }
 
@@ -168,7 +170,7 @@ export function activityMethods(db: ManagedSql): ActivityStore {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
   const admin = activityStatements(db, adminSource)
   const manager = activityStatements(db, managerSource)
-  const reports = db.prepare(`SELECT r.id AS reportId, r.filename AS report, p.full_name AS repo
+  const reports = db.prepare(`SELECT r.id AS reportId, r.filename AS report, p.full_name AS repo, r.repo_id AS repoId, r.repo_directory AS repoDirectory
     FROM managed_report r JOIN managed_selected_repo p ON p.repo_id = r.repo_id
     WHERE ${inUserTeamScope('?', 'r')}
     ORDER BY r.uploaded_at DESC, r.id`)
@@ -178,7 +180,8 @@ export function activityMethods(db: ManagedSql): ActivityStore {
         entry.bundleId ?? null, entry.repoId ?? null, entry.repoDirectory ?? null, entry.actorId ?? null)
     },
     async listActivityReports(userId) {
-      return (await reports.all(userId)) as Omit<ActivityContext, 'finding'>[]
+      return ((await reports.all(userId)) as (Omit<ActivityContext, 'finding'> & { repoId: number | string; repoDirectory: string })[])
+        .map(row => ({ ...row, repoId: Number(row.repoId) }))
     },
     async listActivity({ page, limit, kind, query, repo = '', actor = '', contexts, userId }) {
       const stmts = contexts == null ? admin : manager
@@ -210,9 +213,11 @@ export function activityMethods(db: ManagedSql): ActivityStore {
 // login-only actors separate: a historical login is not proof of user identity.
 // A user shows by their login and name as they are now, as in the selector.
 function activityStatements(db: ManagedSql, source: string) {
+  // A trail is kept under its finding's annotation key (annotation-scope.ts);
+  // a reader is told, and searches by, the finding ID after the key's scope.
   const activity = `WITH events AS (${source}), activity AS (
     SELECT e.id, e.kind, COALESCE(u.login, e.actor) AS actor, e.actorId, u.name AS actorName, e.action,
-      e.repo, e.reportId, e.report, e.finding, e.at, COALESCE('user:' || e.actorId, 'legacy:' || e.actor) AS actorKey
+      e.repo, e.reportId, e.report, substr(e.finding, instr(e.finding, ':') + 1) AS finding, e.at, COALESCE('user:' || e.actorId, 'legacy:' || e.actor) AS actorKey
     FROM events e LEFT JOIN managed_user u ON u.id = e.actorId
   )`
   const filtered = `${activity} SELECT id, kind, actor, actorId, actorName, action, repo, reportId, report, finding, at FROM activity

@@ -9,6 +9,7 @@ import { withReap } from '../server-common/reap.ts'
 import { createHttpServer } from '../server-e2e/http.ts'
 import { OSV, osvNone } from './_managed-npm.js'
 import { readTeamResponse } from './_team-response.js'
+import { at } from './_managed-annotation-keys.js'
 
 async function fixture(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -210,8 +211,8 @@ test('an anonymous token sees one published workspace, its annotations and no gl
   assert.deepEqual(bootstrap.body.team.bundles, [])
   assert.deepEqual(bootstrap.body.team.repos, [{ repoId: 1, fullName: 'org/repo1', path: 'app' }], 'the shared team names its repositories alone')
   assert.deepEqual((await h.request('/api/teams/team/reports', { token })).body.reports.map(r => r.id), ['child', 'visible'])
-  await h.db.setTriage('visible-finding', { color: 'red' }, null, 'manager', Date.now())
-  await h.db.setTriage('foreign-finding', { color: 'blue' }, null, 'manager', Date.now())
+  await h.db.setTriage(at(1, 'visible-finding', 'app'), { color: 'red' }, null, 'manager', Date.now())
+  await h.db.setTriage(at(2, 'foreign-finding', 'app'), { color: 'blue' }, null, 'manager', Date.now())
   assert.deepEqual((await h.request('/api/reports/visible/triage', { token })).body.entries, { 'visible-finding': { color: 'red' } })
   for (const finding of ['foreign-finding', 'visible-finding']) {
     for (const role of [undefined, 'triage', 'admin']) {
@@ -220,7 +221,7 @@ test('an anonymous token sees one published workspace, its annotations and no gl
       }
     }
   }
-  await h.db.createComment({ findingId: 'visible-finding', body: 'Shared comment', authorId: h.sessions.manage.userId, authorLogin: 'manage', reportId: 'visible' }, Date.now())
+  await h.db.createComment({ findingId: at(1, 'visible-finding', 'app'), body: 'Shared comment', authorId: h.sessions.manage.userId, authorLogin: 'manage', reportId: 'visible' }, Date.now())
   assert.equal((await h.request('/api/reports/visible/comments', { token })).body.comments[0].body, 'Shared comment')
   // A link's readers have a comment's author by login alone, the app's users by the name they chose too.
   await h.db.upsertUser({ githubUserId: 2, login: 'manage', name: 'Manager Example', avatarUrl: null }, Date.now())
@@ -319,8 +320,8 @@ test('link permissions are independent opt-ins and edits filter cached findings,
   ]
   await h.seed('mixed', { findings })
   for (const finding of findings) {
-    await h.db.setTriage(finding.id, { color: 'red' }, null, 'manager', Date.now())
-    await h.db.createComment({ findingId: finding.id, body: finding.id, authorId: h.sessions.manage.userId, authorLogin: 'manage', reportId: 'mixed' }, Date.now())
+    await h.db.setTriage(at(1, finding.id, 'app'), { color: 'red' }, null, 'manager', Date.now())
+    await h.db.createComment({ findingId: at(1, finding.id, 'app'), body: finding.id, authorId: h.sessions.manage.userId, authorLogin: 'manage', reportId: 'mixed' }, Date.now())
   }
   const token = await h.mint()
   const id = hashToken(token), separate = await h.mint()
@@ -450,8 +451,8 @@ test('public repository rechecks retain skipped dependencies and enforce securit
 for (const focused of [false, true]) {
   test(`shared ${focused ? 'focused' : 'team'} annotation batches retain capability filtering and recheck revocation`, async t => {
     const h = await fixture(t), token = await h.mint()
-    await h.db.setTriage('visible-finding', { color: 'blue' }, null, null, 1)
-    await h.db.createComment({ findingId: 'child-finding', body: 'unrelated', authorId: null, authorLogin: null }, 1)
+    await h.db.setTriage(at(1, 'visible-finding', 'app'), { color: 'blue' }, null, null, 1)
+    await h.db.createComment({ findingId: at(1, 'child-finding', 'app/child'), body: 'unrelated', authorId: null, authorLogin: null }, 1)
     const path = `/api/teams/team/annotations${focused ? '?reportId=visible' : ''}`
     const batch = await h.request(path, { token })
     assert.equal(batch.status, 200)
@@ -470,8 +471,8 @@ for (const focused of [false, true]) {
       assert.equal((await h.request(`/api/teams/team/annotations?reportId=${report}`, { token })).status, 404)
     }
     const original = h.db.getAnnotations
-    h.db.getAnnotations = async ids => {
-      const data = await original(ids)
+    h.db.getAnnotations = async (keys, ids) => {
+      const data = await original(keys, ids)
       h.config.allowShare = false
       return data
     }

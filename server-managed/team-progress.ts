@@ -10,7 +10,8 @@ import { visibleManagedIssues } from './managed-issues.ts'
 import { eachOf } from './queue.ts'
 import type { RepositoryAlias } from './repository-aliases.ts'
 import { CLASSIFY_CONCURRENCY, teamAppKey } from './team-app.ts'
-import { TeamReportsError, recheckTeam, teamSnapshot, teamWorkspaceRows } from './team-reports.ts'
+import { TeamReportsError, recheckTeam, teamSnapshot, teamWorkspaceAnnotationKeys, teamWorkspaceRows } from './team-reports.ts'
+import { workspaceTriage } from './annotation-scope.ts'
 
 export interface TeamProgress {
   inprogress: number
@@ -33,8 +34,9 @@ async function tallyTeam(db: ManagedDb, store: BlobStore, sessionId: string, tea
   try {
     const snapshot = await teamSnapshot(db, sessionId, teamId)
     const workspace = await teamWorkspaceRows(db, store, snapshot)
-    const ids = [...workspace.ids]
-    const [entries, issues] = await Promise.all([db.listTriage(ids), db.listManagedIssues(ids)])
+    const wanted = await teamWorkspaceAnnotationKeys(db, store, snapshot)
+    const [stored, issues] = await Promise.all([db.listTriage(wanted.keys), db.listManagedIssues(wanted.ids)])
+    const entries = workspaceTriage(stored)
     const triage: Tally['triage'] = new Map(entries.filter(entry => entry.triage !== null || entry.color !== null)
       .map(entry => [entry.findingId, { triage: entry.triage, color: entry.color }]))
     const urls = workspaceFixUrls(entries.map(entry => entry.fix), visibleManagedIssues(issues, snapshot, aliases))

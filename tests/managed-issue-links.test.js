@@ -11,10 +11,13 @@ import { visibleManagedIssues } from '../server-managed/managed-issues.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { config, harness, memoryStore, seedReport, setup } from './_managed-mutation-safety.js'
 import { checkManagedIssueFixes } from './_managed-issue-fixes.js'
+import { at } from './_managed-annotation-keys.js'
 
 const issueUrl = 'https://github.com/org/repo1/issues/1'
 const pullUrl = number => `https://github.com/org/repo1/pull/${number}`
 const repository = { databaseId: 1, nameWithOwner: 'org/repo1' }
+// The finding's triage, kept where its report sits: the root of repository 1 (seedReport), which the team holds.
+const triaged = at(1, 'shared-finding')
 const pull = (number, extra = {}) => ({ number, title: `PR ${number}`, body: 'Details', state: 'OPEN', isDraft: false,
   createdAt: `2026-09-${String(number).padStart(2, '0')}T00:00:00Z`, repository, ...extra })
 const issue = (nodes, extra = {}) => ({ number: 1, title: 'Issue', body: 'Description', state: 'OPEN', stateReason: null,
@@ -83,15 +86,15 @@ test('what a lookup reads is kept in the shared cache, a private repository reco
 
 test('complete reads always follow the newest eligible PR, replace old automatic values and clear absent links', async t => {
   const f = await fixture(t)
-  await f.db.setTriage('shared-finding', { fix: pullUrl(2) }, f.session.userId, 'admin', 1)
-  const manual = await f.db.listTriage(['shared-finding'])
+  await f.db.setTriage(triaged, { fix: pullUrl(2) }, f.session.userId, 'admin', 1)
+  const manual = await f.db.listTriage([triaged])
   for (const [nodes, next] of [[ [pull(3)], pullUrl(3) ], [ [pull(9, { state: 'MERGED' }), pull(10, { state: 'CLOSED' })], pullUrl(9) ], [ [pull(11, { state: 'CLOSED' })], null ], [ [], null ]]) {
     const result = await f.lookup(() => response(issue(nodes)))
     const previous = (await f.db.getManagedIssue('shared-finding')).autoFixUrl
     assert.deepEqual(result.updates.map(update => update.next.autoFix), previous === next ? [] : [next], 'an unchanged Fix is not written')
     assert.equal(await f.db.applyManagedIssueFixes(f.sessionId, f.snapshot, result.updates), true)
     assert.equal((await f.db.getManagedIssue('shared-finding')).autoFixUrl, next)
-    assert.deepEqual(await f.db.listTriage(['shared-finding']), manual)
+    assert.deepEqual(await f.db.listTriage([triaged]), manual)
   }
 })
 
@@ -168,7 +171,7 @@ test('workspace refresh saves the derived Fix and exposes both links through sco
   const f = await fixture(t), store = memoryStore()
   const reportId = await seedReport(f.db, store, f.session.userId)
   await f.db.setReportVisible(reportId, true)
-  await f.db.setTriage('shared-finding', { fix: pullUrl(2) }, f.session.userId, 'admin', 1)
+  await f.db.setTriage(triaged, { fix: pullUrl(2) }, f.session.userId, 'admin', 1)
   const request = harness(f.db, store)
   let calls = 0
   t.mock.method(globalThis, 'fetch', (url, init) => {
@@ -222,7 +225,7 @@ test('the landing counts a team\'s saved issues and its Fix links as its fixes w
   const f = await fixture(t), store = memoryStore()
   const reportId = await seedReport(f.db, store, f.session.userId)
   await f.db.setReportVisible(reportId, true)
-  await f.db.setTriage('shared-finding', { triage: 'inprogress', fix: pullUrl(2) }, f.session.userId, 'admin', 1)
+  await f.db.setTriage(triaged, { triage: 'inprogress', fix: pullUrl(2) }, f.session.userId, 'admin', 1)
   const request = harness(f.db, store)
   t.mock.method(globalThis, 'fetch', (url, init) => Response.json({ data: Object.fromEntries([...JSON.parse(init.body).query.matchAll(/(r\d+): .*?item: (issue|pullRequest)\(number: (\d+)\)/gu)]
     .map(([, alias, kind, number]) => [alias, { ...repository, visibility: 'PRIVATE', item: kind === 'issue' ? issue([pull(3)]) : pull(Number(number), Number(number) === 2 ? { state: 'MERGED' } : {}) }])) }))

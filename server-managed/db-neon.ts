@@ -18,6 +18,7 @@ import { UPSTREAM_CACHE_SCHEMA } from './upstream-cache.ts'
 import { TEAM_APP_SUMMARY_SCHEMA } from './team-app-summaries.ts'
 import { TEAM_PROGRESS_SCHEMA } from './team-progress-store.ts'
 import { COMMENT_SCHEMA } from './comments.ts'
+import { SCOPE_ANNOTATIONS_SQL } from './annotation-scope.ts'
 import { ACTIVITY_SCHEMA, uploadAction } from './activity.ts'
 import { type ManagedSqlDriver, scopeManagedMethods } from './sql.ts'
 import { countStatement, timed } from './request-timing.ts'
@@ -42,7 +43,7 @@ const LOCK = 'SELECT pg_advisory_xact_lock(1937006964, 1835101793)'
 // Whether every version up to the latest is recorded, in one round trip at
 // a cold start: a database with no versions table yet (undefined_table) has
 // none. Outside a transaction, so the failed read aborts nothing.
-const SCHEMA_VERSIONS = 43
+const SCHEMA_VERSIONS = 44
 async function currentSchema(db: PgConnection): Promise<boolean> {
   try {
     const { rows } = await db.query(`SELECT count(*) AS n FROM managed_schema_version WHERE version BETWEEN 1 AND ${SCHEMA_VERSIONS}`)
@@ -151,6 +152,8 @@ async function migrateFrom12(db: PgConnection): Promise<void> {
   await migration(db, 41, postgresSchema(TEAM_PROGRESS_SCHEMA))
   await migration(db, 42, postgresSchema(SCAN_SCHEDULE_SCHEMA))
   await migration(db, 43, postgresSchema(SCAN_SCHEDULE_RESULT_SCHEMA))
+  // Annotations move under the scope of the report each was written through (annotation-scope.ts).
+  await migration(db, 44, ...SCOPE_ANNOTATIONS_SQL)
 }
 
 async function initialize(db: PgConnection): Promise<void> {

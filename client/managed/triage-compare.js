@@ -1,6 +1,7 @@
 import { normalizeEntry } from '../triage-entry.ts'
 import { loadManagedFindings, readManagedReport } from '../../common/managed/report-content.ts'
 import { MAX_FINDING_ID, MAX_TRIAGE_ENTRIES } from '../../common/managed/triage.ts'
+import { inPlace } from './triage-import.js'
 
 const kind = (local, managed) => local === undefined ? 'managed-only' : managed === undefined ? 'local-only' : 'mismatch'
 
@@ -37,8 +38,11 @@ export function compareTriageEntries(raw, snapshot) {
   return differences
 }
 
-async function compareReport(report, { lookup, triage, matched, findings, api, signal }) {
-  const ids = [...new Set(report.findingIds)].filter(id => lookup.has(id) && !matched.has(id))
+// Managed triage belongs to the place a report sits in: a finding is compared
+// once with each place that holds it, and counted once.
+async function compareReport(report, { lookup, triage, matched, comparedIn, findings, api, signal }) {
+  const compared = inPlace(comparedIn, report.place)
+  const ids = [...new Set(report.findingIds)].filter(id => lookup.has(id) && !compared.has(id))
   for (let start = 0; start < ids.length; start += MAX_TRIAGE_ENTRIES) {
     const batch = ids.slice(start, start + MAX_TRIAGE_ENTRIES)
     if (batch.some(id => id.length > MAX_FINDING_ID)) throw new Error('A shared finding ID exceeds the managed triage limit.')
@@ -49,6 +53,7 @@ async function compareReport(report, { lookup, triage, matched, findings, api, s
       if (!snapshots?.[id]) throw new Error('The server did not return the requested triage snapshot.')
       const differences = compareTriageEntries(triage[id], snapshots[id])
       if (differences.length > 0) findings.push({ id, finding: lookup.get(id), differences })
+      compared.add(id)
       matched.add(id)
     }
   }
@@ -80,7 +85,7 @@ export async function prepareLocalTriageComparison({ source, readTriage, api, si
   const triage = await readTriage() ?? {}
   signal.throwIfAborted()
   if (typeof triage !== 'object' || Array.isArray(triage)) throw new TypeError('Invalid local triage.')
-  const findings = [], matched = new Set()
+  const comparedIn = new Map(), findings = [], matched = new Set()
   if (lookup.size === 0) return { matched: 0, localFindings: 0, findings, skipped }
   let cursor
   do {
@@ -90,7 +95,7 @@ export async function prepareLocalTriageComparison({ source, readTriage, api, si
     // annotations stay in the browser; only shared IDs request read snapshots.
     const catalog = await api.send('/api/admin/reports/finding-ids' + (cursor ? `?after=${encodeURIComponent(cursor)}` : ''))
     signal.throwIfAborted()
-    for (const report of catalog.reports) await compareReport(report, { lookup, triage, matched, findings, api, signal })
+    for (const report of catalog.reports) await compareReport(report, { lookup, triage, matched, comparedIn, findings, api, signal })
     cursor = catalog.nextCursor
   } while (cursor)
   signal.throwIfAborted()

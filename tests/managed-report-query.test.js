@@ -8,6 +8,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import * as reportQueryLimits from '../server-managed/report-query.ts'
 import { managedCsv, managedCsvIds } from './_managed-csv.js'
 import { readTeamResponse } from './_team-response.js'
+import { at } from './_managed-annotation-keys.js'
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } = reportQueryLimits
@@ -460,7 +461,8 @@ test('report and triage responses intersect row security with individual depende
   h.blobs.set('a', Buffer.from(JSON.stringify({ type: 'security', repo: { github: 'wrong/app' }, findings })))
   const allowed = ['own', 'app', 'same-github', 'same-npm']
   const all = findings.flat().map(f => f.id)
-  for (const id of all) await h.db.setTriage(id, { color: 'red' }, h.users.admin.userId, 'admin', Date.now())
+  // Report `a` sits in repository 7 at packages/app, where its triage is kept.
+  for (const id of all) await h.db.setTriage(at(7, id, 'packages/app'), { color: 'red' }, h.users.admin.userId, 'admin', Date.now())
   for (const role of ['view', 'manage', 'admin']) {
     const expected = role === 'view' ? allowed : all
     const batch = role === 'view' ? await h.workspace() : await h.request({ ids: ['a'] }, { role })
@@ -479,6 +481,11 @@ test('report and triage responses intersect row security with individual depende
   await h.db.setTeamRepo('team', 9, null)
   await h.db.selectRepo({ ...(await h.db.listAllRepos()).find(repo => repo.repoId === 9), fullName: 'other/app' }, Date.now())
   await h.db.setReportRepo('a', 9, '')
+  // Triage stays in the place it was written in: a report moved to another
+  // repository shows none of it there, only what that place holds itself.
+  assert.deepEqual((await h.request({}, { role: 'admin', method: 'GET', path: '/api/reports/a/triage' })).body.entries, {})
+  for (const id of all) await h.db.setTriage(at(9, id), { color: 'blue' }, h.users.admin.userId, 'admin', Date.now())
   const reassigned = await h.request({}, { role: 'view', method: 'GET', path: '/api/reports/a/triage?team=team' })
   assert.deepEqual(Object.keys(reassigned.body.entries).toSorted(), allowed.filter(id => id !== 'same-github').toSorted())
+  assert.deepEqual(Object.values(reassigned.body.entries), Object.keys(reassigned.body.entries).map(() => ({ color: 'blue' })))
 })

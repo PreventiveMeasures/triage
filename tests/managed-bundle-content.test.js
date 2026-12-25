@@ -19,6 +19,7 @@ import { hashToken } from '../server-managed/crypto.ts'
 import { parseBundleMetadata } from '../common/bundle-metadata.js'
 import { OSV, osvNone } from './_managed-npm.js'
 import { stasisTgz } from './_stasis-tgz.js'
+import { at } from './_managed-annotation-keys.js'
 
 const config = {
   port: 0, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -830,7 +831,9 @@ test('repository removal completes triage and blob cleanup when a bundle cache d
   }), { 'x-repo-id': '1', 'x-filename': 'scan.json' })
   assert.equal(uploaded.status, 201)
   const reportId = uploaded.json().id
-  await h.db.setTriage(findingId, { comment: 'Private discussion' }, h.users.admin.userId, 'admin', Date.now())
+  // The report sits at the root of repository 1, where its triage is kept.
+  const triageKey = at(1, findingId)
+  await h.db.setTriage(triageKey, { comment: 'Private discussion' }, h.users.admin.userId, 'admin', Date.now())
   const deleteCache = h.cache.delete, deletedCaches = []
   h.cache.delete = id => {
     deletedCaches.push(id)
@@ -853,8 +856,8 @@ test('repository removal completes triage and blob cleanup when a bundle cache d
     assert.equal((await h.send(`/api/bundles/${record.id}/metadata`)).status, 404, 'orphaned cache cannot be served')
   }
   await assert.rejects(readdir(join(h.cacheDir, records[1].id)), { code: 'ENOENT' })
-  assert.deepEqual(await h.db.listTriage([findingId]), [])
-  assert.deepEqual(await h.db.listTriageHistory(findingId, 10), [])
+  assert.deepEqual(await h.db.listTriage([triageKey]), [])
+  assert.deepEqual(await h.db.listTriageHistory(triageKey, 10), [])
   assert.deepEqual((await h.db.listAllRepos()).map(repo => repo.repoId), [2])
 })
 

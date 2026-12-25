@@ -28,6 +28,10 @@ import { type ManagementCatalogStore, managementCatalogMethods } from './managem
 import { type StorageKey } from '../server-common/storage-crypto.ts'
 import { type StorageDb, type StoredTokens, decodeStorageTokens, encodeStorageTokens, storageMethods, storageState, storageStateColumns, storageStateOf, validateStorageUpload } from './storage-db.ts'
 import { inUserTeamScope, withinTeamPath } from './db-schema.ts'
+import { locationScope, unassignedScope } from './annotation-scope.ts'
+
+// Every table keyed by annotation key; triage, the only one with one row per key, first.
+const ANNOTATION_TABLES = ['managed_finding_triage', 'managed_finding_triage_event', 'managed_finding_comment', 'managed_finding_comment_event'] as const
 
 // The subset of GitHub's `GET /user` we keep. `githubUserId` is the provider
 // lookup key, never exposed to clients.
@@ -461,7 +465,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   insertOrReuseReport(report: ReportRecordInput, now: number, sessionId?: string): Promise<ReportRecord>
   getReportByHash(sha256: string, analyzer: string | null): Promise<ReportRecord | null>
   listReports(userId?: string): Promise<AdminReport[]>
-  listFindingCatalogReports(after: string, limit: number): Promise<Pick<ReportRecord, 'id' | 'byteSize'>[]>
+  listFindingCatalogReports(after: string, limit: number): Promise<Pick<ReportRecord, 'id' | 'byteSize' | 'repoId' | 'repoDirectory'>[]>
   getReport(id: string): Promise<ReportRecord | null>
   // Writer-locked reconciliation waits for an uncertain earlier insert.
   resolveReportUpload(id: string): Promise<ReportRecord | null>
@@ -481,16 +485,18 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   // those another read already recorded.
   setReportConfirmedDefault(id: string, on: boolean): Promise<boolean>
   setReportsConfirmedOffered(read: readonly { id: string; offered: boolean }[]): Promise<void>
-  // Triage is keyed by finding id alone, shared by every report carrying it. A
+  // Triage is kept by annotation key (annotation-scope.ts), which `findingId` is
+  // in these methods and their rows: shared by the reports of one place. A
   // null/empty entry writes a tombstone (every field null) rather than deleting;
   // a write leaving the entry as it is changes neither the writer stamp nor the trail.
   listTriage(findingIds: readonly string[]): Promise<TriageRow[]>
   // The distinct Fix links of those, without the rest of their entries.
   listTriageFixes(findingIds: readonly string[]): Promise<string[]>
-  getAnnotations(findingIds: readonly string[]): Promise<{ triage: TriageRow[]; comments: Awaited<ReturnType<CommentStore['listComments']>>; issues: Awaited<ReturnType<ManagedIssueStore['listManagedIssues']>> }>
+  // Triage and comments by annotation key (annotation-scope.ts); issues by finding ID.
+  getAnnotations(keys: readonly string[], findingIds: readonly string[]): Promise<{ triage: TriageRow[]; comments: Awaited<ReturnType<CommentStore['listComments']>>; issues: Awaited<ReturnType<ManagedIssueStore['listManagedIssues']>> }>
   applyManagedIssueFixes(sessionId: string, snapshot: TeamReportAccessSnapshot, updates: IssueFixUpdate[]): Promise<boolean>
   // A content-free fingerprint of current annotations, read in one snapshot.
-  getAnnotationRevision(findingIds: readonly string[]): Promise<string>
+  getAnnotationRevision(keys: readonly string[], findingIds: readonly string[]): Promise<string>
   setTriage(findingId: string, entry: TriageEntryPatch | null, updatedBy: string | null, updatedByLogin: string | null, now: number): Promise<void>
   setTriageEntries(entries: readonly (readonly [string, TriageEntryPatch | null])[], updatedBy: string | null, updatedByLogin: string | null, now: number, reportId?: string): Promise<void>
   listTriageHistory(findingId: string, limit: number): Promise<TriageEventRow[]>
@@ -545,7 +551,7 @@ export interface ManagedDb extends DependencyReviewStore, RepositoryDependencyRe
   userCanReadReport(userId: string, reportId: string): Promise<boolean>
   // What viewing `reportId` turns on, in one read: who uploaded it, whether it
   // is published, and whether userCanReadReport; null where there is none.
-  getReportView(userId: string, reportId: string): Promise<{ uploadedBy: string | null; visible: boolean; readable: boolean } | null>
+  getReportView(userId: string, reportId: string): Promise<{ uploadedBy: string | null; visible: boolean; readable: boolean; repoId: number | null; repoDirectory: string } | null>
   // OR'd across the user's teams holding the report; drives the content filter
   // that strips findings a viewer may not see.
   reportPermissionsFor(userId: string, reportId: string): Promise<TeamUserPermissions>
@@ -860,7 +866,8 @@ function prepareStatements(db: ManagedSql) {
         WHERE ${managerReads('r')}
         ORDER BY r.uploaded_at DESC, r.filename ASC`,
     ),
-    findingCatalogReportsStmt: db.prepare(`SELECT id, byte_size AS byteSize FROM managed_report WHERE id > ? ORDER BY id LIMIT ?`),
+    findingCatalogReportsStmt: db.prepare(`SELECT id, byte_size AS byteSize, repo_id AS repoId, repo_directory AS repoDirectory
+      FROM managed_report WHERE id > ? ORDER BY id LIMIT ?`),
     selectReportStmt: db.prepare(
       `SELECT id, slug, filename, content_type AS contentType, byte_size AS byteSize,
               sha256, uploaded_by AS uploadedBy, uploaded_at AS uploadedAt,
@@ -982,11 +989,12 @@ function prepareStatements(db: ManagedSql) {
         WHERE t.finding_id IN (SELECT value FROM json_each(?))
         ORDER BY t.finding_id ASC`,
     ),
-    // A set of findings' triage (selectTriageStmt), comments (comments.ts
-    // listComments) and issues (managed-issues.ts listManagedIssues), each
-    // a JSON array of the rows those read, in their order, from one snapshot.
+    // A set of annotation keys' triage (selectTriageStmt) and comments (comments.ts
+    // listComments), and a set of findings' issues (managed-issues.ts
+    // listManagedIssues), which are kept by finding ID: each a JSON array of the
+    // rows those read, in their order, from one snapshot.
     selectAnnotationsStmt: db.prepare(
-      `WITH requested AS (SELECT value AS id FROM json_each(?))
+      `WITH requested AS (SELECT value AS id FROM json_each(?)), issue_findings AS (SELECT value AS id FROM json_each(?))
        SELECT (SELECT json_group_array(json_object('findingId', t.finding_id, 'color', t.color, 'triage', t.triage, 'comment', t.comment,
                         'fix', t.fix, 'flagged', t.flagged, 'updatedByLogin', COALESCE(u.login, t.updated_by_login), 'updatedAt', t.updated_at)
                         ORDER BY t.finding_id ASC)
@@ -1001,14 +1009,14 @@ function prepareStatements(db: ManagedSql) {
               (SELECT json_group_array(json_object('findingId', i.finding_id, 'repoId', i.repo_id, 'repository', i.repository, 'requestId', i.request_id,
                         'issueUrl', i.issue_url, 'autoFixUrl', i.auto_fix_url, 'autoFixCheckedAt', i.auto_fix_checked_at,
                         'duplicateOfUrl', i.duplicate_of_url, 'createdBy', i.created_by, 'createdAt', i.created_at) ORDER BY i.finding_id)
-                 FROM managed_finding_issue i WHERE i.finding_id IN (SELECT id FROM requested)) AS issues`,
+                 FROM managed_finding_issue i WHERE i.finding_id IN (SELECT id FROM issue_findings)) AS issues`,
     ),
     selectTriageFixesStmt: db.prepare(`SELECT DISTINCT fix FROM managed_finding_triage
       WHERE finding_id IN (SELECT value FROM json_each(?)) AND fix IS NOT NULL ORDER BY fix`),
     // Each finding's latest triage batch, comment versions and linked issues,
     // in one statement.
     annotationRevisionStmt: db.prepare(
-      `WITH requested AS (SELECT value AS id FROM json_each(?))
+      `WITH requested AS (SELECT value AS id FROM json_each(?)), issue_findings AS (SELECT value AS id FROM json_each(?))
        SELECT (SELECT json_group_array(json_object('id', t.finding_id, 'revision', (SELECT e.batch_id FROM managed_finding_triage_event e
                         WHERE e.finding_id = t.finding_id ORDER BY e.seq DESC LIMIT 1)) ORDER BY t.finding_id)
                  FROM managed_finding_triage t WHERE t.finding_id IN (SELECT id FROM requested)) AS triage,
@@ -1016,7 +1024,7 @@ function prepareStatements(db: ManagedSql) {
                  FROM managed_finding_comment c WHERE c.finding_id IN (SELECT id FROM requested)) AS comments,
               (SELECT json_group_array(json_object('findingId', i.finding_id, 'issueUrl', i.issue_url, 'autoFixUrl', i.auto_fix_url,
                         'duplicateOfUrl', i.duplicate_of_url) ORDER BY i.finding_id)
-                 FROM managed_finding_issue i WHERE i.finding_id IN (SELECT id FROM requested) AND i.issue_url IS NOT NULL) AS issues`,
+                 FROM managed_finding_issue i WHERE i.finding_id IN (SELECT id FROM issue_findings) AND i.issue_url IS NOT NULL) AS issues`,
     ),
     insertBundleStmt: db.prepare(
       `WITH candidate(id, slug) AS (VALUES (?, ?))
@@ -1133,7 +1141,8 @@ function prepareStatements(db: ManagedSql) {
     // A report is readable iff one of the user's team scopes contains it.
     selectReportReadableStmt: db.prepare(`SELECT 1 FROM managed_report r WHERE r.id = ? AND ${inUserTeamScope('?', 'r')}`),
     selectReportViewStmt: db.prepare(
-      `SELECT r.uploaded_by AS uploadedBy, r.visible AS visible, ${inUserTeamScope('?', 'r')} AS readable
+      `SELECT r.uploaded_by AS uploadedBy, r.visible AS visible, ${inUserTeamScope('?', 'r')} AS readable,
+              r.repo_id AS repoId, r.repo_directory AS repoDirectory
          FROM managed_report r WHERE r.id = ?`,
     ),
     selectBundleSecurityStmt: db.prepare(`SELECT 1 FROM managed_bundle b WHERE b.id = ? AND ${bundleAdvisories('?')}`),
@@ -1306,6 +1315,8 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
     if (row == null) return null
     return { ...row, repoEmbedded: row.repoEmbedded === 1, visible: row.visible === 1, ...reportOpening(row) }
   }
+  // Whether a report sits in no repository: only then are annotations kept under its own scope.
+  const unfiled = async (id: string): Promise<boolean> => (await getReport(id))?.repoId === null
   async function getReportByHash(sha256: string, analyzer: string | null): Promise<ReportRecord | null> {
     const row = await stmts.selectReportByHashStmt.get(sha256, analyzer) as { id: string } | undefined
     return row ? getReport(row.id) : null
@@ -1338,8 +1349,9 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       const rows = (await selectReportsStmt.all(...asManager(userId))) as ReportListRow[]
       return rows.map(r => ({ ...r, repoEmbedded: r.repoEmbedded === 1, visible: r.visible === 1, ...reportOpening(r) }))
     },
-    async listFindingCatalogReports(after: string, limit: number): Promise<Pick<ReportRecord, 'id' | 'byteSize'>[]> {
-      return await stmts.findingCatalogReportsStmt.all(after, limit) as Pick<ReportRecord, 'id' | 'byteSize'>[]
+    async listFindingCatalogReports(after: string, limit: number): Promise<Pick<ReportRecord, 'id' | 'byteSize' | 'repoId' | 'repoDirectory'>[]> {
+      const rows = await stmts.findingCatalogReportsStmt.all(after, limit) as { id: string; byteSize: number; repoId: number | string | null; repoDirectory: string }[]
+      return rows.map(row => ({ ...row, repoId: row.repoId == null ? null : Number(row.repoId) }))
     },
     async getTeamReportAccessSnapshot(sessionId: string, now: number, teamId: string, reportId: string | null = null): Promise<TeamReportAccessSnapshot | null> {
       const session = await stmts.selectTeamSnapshotStmt.get(sessionId, now, teamId, teamId, reportId, teamId) as
@@ -1380,10 +1392,32 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       return rows.map(row => ({ id: row.id, filename: row.filename, bundleId: row.bundleId, readable: Boolean(row.readable) }))
     },
     async deleteReport(id: string): Promise<boolean> {
+      // What was written on a report in no repository is reachable through it alone.
+      if (await unfiled(id)) {
+        const prefix = `${unassignedScope(id)}:`
+        for (const table of ANNOTATION_TABLES) await db.prepare(`DELETE FROM ${table} WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?`).run(prefix.length, prefix)
+      }
       return anyChanged(await deleteReportStmt.run(id))
     },
     async setReportRepo(id: string, repoId: number | null, repoDirectory = ''): Promise<boolean> {
-      return anyChanged(await setReportRepoStmt.run(repoId, repoId == null ? '' : repoDirectory, id))
+      const directory = repoId == null ? '' : repoDirectory
+      // A report placed in a repository brings what was written on it while it
+      // had none. Where that place already has a finding's triage, its own stays.
+      // A report moved between places leaves annotations where they were written.
+      const from = `${unassignedScope(id)}:`, to = repoId == null ? from : `${locationScope(repoId, directory)}:`
+      if (to !== from && await unfiled(id)) {
+        const scoped = [from.length, from]
+        const moved = [to, from.length + 1, ...scoped]
+        await db.prepare(`INSERT INTO managed_finding_triage (finding_id, color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at)
+          SELECT CAST(? AS TEXT) || substr(finding_id, CAST(? AS INTEGER)), color, triage, comment, fix, flagged, updated_by, updated_by_login, updated_at
+          FROM managed_finding_triage WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ? ON CONFLICT(finding_id) DO NOTHING`).run(...moved)
+        await db.prepare('DELETE FROM managed_finding_triage WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?').run(...scoped)
+        for (const table of ANNOTATION_TABLES.slice(1)) {
+          await db.prepare(`UPDATE ${table} SET finding_id = CAST(? AS TEXT) || substr(finding_id, CAST(? AS INTEGER))
+            WHERE substr(finding_id, 1, CAST(? AS INTEGER)) = ?`).run(...moved)
+        }
+      }
+      return anyChanged(await setReportRepoStmt.run(repoId, directory, id))
     },
     async setReportVisible(id: string, visible: boolean): Promise<boolean> {
       return anyChanged(await setReportVisibleStmt.run(visible ? 1 : 0, id))
@@ -1435,11 +1469,11 @@ function triageMethods(stmts: ReturnType<typeof prepareStatements>, historyLimit
     if (historyLimit > 0) await trimTriageEventsStmt.run(findingId, findingId, historyLimit)
   }
   return {
-    async getAnnotationRevision(findingIds: readonly string[]): Promise<string> {
-      if (findingIds.length === 0) return '[]'
+    async getAnnotationRevision(keys: readonly string[], findingIds: readonly string[]): Promise<string> {
+      if (keys.length === 0 && findingIds.length === 0) return '[]'
       // Batch UUIDs survive history trimming and distinguish same-timestamp
       // writes, even if SQLite reuses a sequence after an annotation purge.
-      const row = await stmts.annotationRevisionStmt.get(JSON.stringify(findingIds)) as { triage: unknown; comments: unknown; issues: unknown }
+      const row = await stmts.annotationRevisionStmt.get(JSON.stringify(keys), JSON.stringify(findingIds)) as { triage: unknown; comments: unknown; issues: unknown }
       return JSON.stringify([jsonRows(row.triage), jsonRows(row.comments), jsonRows(row.issues)])
     },
     async deleteTriage(findingIds: readonly string[]): Promise<number> {
@@ -1683,8 +1717,9 @@ function teamMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql
       return (await selectReportReadableStmt.get(reportId, userId)) != null
     },
     async getReportView(userId: string, reportId: string) {
-      const row = await stmts.selectReportViewStmt.get(userId, reportId) as { uploadedBy: string | null; visible: number; readable: unknown } | undefined
-      return row ? { uploadedBy: row.uploadedBy, visible: row.visible === 1, readable: Boolean(row.readable) } : null
+      const row = await stmts.selectReportViewStmt.get(userId, reportId) as { uploadedBy: string | null; visible: number; readable: unknown; repoId: number | string | null; repoDirectory: string } | undefined
+      return row ? { uploadedBy: row.uploadedBy, visible: row.visible === 1, readable: Boolean(row.readable),
+        repoId: row.repoId == null ? null : Number(row.repoId), repoDirectory: row.repoDirectory } : null
     },
     async userCanReadBundleAdvisories(userId: string, bundleId: string, teamId: string | null): Promise<boolean> {
       return (await stmts.selectBundleSecurityStmt.get(bundleId, userId, teamId, teamId)) != null
@@ -1859,10 +1894,10 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
     ...selectedRepoMethods(stmts),
     ...activity,
     ...comments,
-    async getAnnotations(ids) {
+    async getAnnotations(keys, findingIds) {
       // listTriage, listComments and listManagedIssues in one statement.
-      const row = await stmts.selectAnnotationsStmt.get(JSON.stringify(ids)) as { triage: unknown; comments: unknown; issues: unknown }
-      return { triage: ids.length > 0 ? jsonRows<TriageDbRow>(row.triage).map(triageRow) : [], comments: ids.length > 0 ? jsonRows<Awaited<ReturnType<CommentStore['listComments']>>[number]>(row.comments) : [],
+      const row = await stmts.selectAnnotationsStmt.get(JSON.stringify(keys), JSON.stringify(findingIds)) as { triage: unknown; comments: unknown; issues: unknown }
+      return { triage: keys.length > 0 ? jsonRows<TriageDbRow>(row.triage).map(triageRow) : [], comments: keys.length > 0 ? jsonRows<Awaited<ReturnType<CommentStore['listComments']>>[number]>(row.comments) : [],
         issues: jsonRows<ManagedIssue>(row.issues) }
     },
     async applyManagedIssueFixes(sessionId, snapshot, updates) {

@@ -9,6 +9,7 @@ import type { ManagedComment } from '../common/managed/comments.ts'
 import { sendJson, sendLines, writeResponse } from './http-response.ts'
 import { hashToken } from './crypto.ts'
 import { TeamReportsError, loadTeamAnnotations, loadTeamReportsResponse, teamReportVisibility, teamResponsePart } from './team-reports.ts'
+import { keyFinding, teamReportKeys, unscoped } from './annotation-scope.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { MAX_PACKAGE_INVENTORY_BYTES } from './bundle-cache.ts'
 import { backfillBundleSummaries, bundleSummaries } from './bundle-catalog.ts'
@@ -113,8 +114,9 @@ export async function handlePublicWorkspace(req: IncomingMessage, res: ServerRes
     const visible = await teamReportVisibility(deps.db, deps.reportStore, snapshot, id)
     await recheck()
     if (part === 'sources') { await sources(res, deps, snapshot, id, visible.sourcePaths, recheck, stream); return }
-    if (part === 'comments') { await send(unnamed({ comments: await deps.db.listComments([...visible.ids]) })); return }
-    const entries = Object.fromEntries((await deps.db.listTriage([...visible.ids])).map(row => [row.findingId, triageWireEntry(row)]))
+    // Annotations are kept where the report sits (annotation-scope.ts).
+    if (part === 'comments') { await send(unnamed({ comments: (await deps.db.listComments(teamReportKeys(snapshot, id, visible.ids))).map(unscoped) })); return }
+    const entries = Object.fromEntries((await deps.db.listTriage(teamReportKeys(snapshot, id, visible.ids))).map(row => [keyFinding(row.findingId), triageWireEntry(row)]))
     await send({ entries }); return
   }
   const id = bundleRoute![1]!, part = bundleRoute![2]!

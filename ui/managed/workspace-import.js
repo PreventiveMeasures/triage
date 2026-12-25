@@ -285,7 +285,7 @@ export function registerWorkspaceImport(ManagedPage, request) {
           ${triageCount ? html`<fieldset ?disabled=${this._busy || !!plan.team}><legend>Import triage?</legend>
             <label><input type="radio" name="import-triage" value="include" ?checked=${this._triage === 'include'} @change=${() => { this._triage = 'include' }}> Include triage and comments</label>
             <label><input type="radio" name="import-triage" value="skip" ?checked=${this._triage === 'skip'} @change=${() => { this._triage = 'skip' }}> Skip triage</label>
-            <p>Conflicting values prompt for resolution. Triage stays shared by finding ID across teams. Per-report local ignores are not imported.</p></fieldset>` : nothing}
+            <p>Conflicting values prompt for resolution. Triage is shared by finding ID among the reports of one repository and directory. Per-report local ignores are not imported.</p></fieldset>` : nothing}
           <button type="button" class="btn primary" ?disabled=${this._busy || !this._triage || !this._csrf} @click=${() => this._import()}>${this._busy ? 'Importing…' : plan.team ? 'Retry remaining import' : 'Import workspace'}</button>
         </section>` : nothing}
         ${this._message ? html`<p role="status">${this._message}</p>` : nothing}

@@ -1,12 +1,14 @@
 // Reads folded into one statement answer as the reads they fold did, on
-// either database: getAnnotations as listTriage, listComments and
-// listManagedIssues; getReportView as getReport and userCanReadReport;
+// either database: getAnnotations as listTriage and listComments, by annotation
+// key, and listManagedIssues, by finding ID; getReportView as getReport and
+// userCanReadReport;
 // getUserTokens as the tokens set; sessionWithUser as getSessionWithUser,
 // recording presence; getUserTeamFeedSnapshot as getFeedState and
 // listTeamsForUser; getBundleAccessSnapshot as the session, getBundle and the
 // grants its role asks for (userCanReadBundle, userCanReadRepoPath and
 // userCanReadBundleAdvisories).
 import assert from 'node:assert/strict'
+import { at } from './_managed-annotation-keys.js'
 
 // SQLite rows have no prototype; rows read out of JSON have the plain one.
 const plain = value => structuredClone(value)
@@ -27,30 +29,35 @@ export async function checkFoldedReads(db) {
   }
 
   // Annotations: rows with every kind of value, read for ids with and without rows.
-  await db.setTriage('a', { color: 'red', flagged: true }, member, 'user2', 5)
-  await db.setTriage('b', { triage: 'done', flagged: false, fix: 'https://github.com/org/repo/pull/1' }, null, 'gone', 6)
-  await db.setTriage('c', { comment: 'note' }, admin, 'user1', 7)
-  await db.createComment({ findingId: 'b', body: 'second', authorId: member, authorLogin: 'user2', reportId: 'published' }, 9)
-  await db.createComment({ findingId: 'a', body: 'first', authorId: admin, authorLogin: 'user1', reportId: 'published' }, 8)
-  await db.createComment({ findingId: 'a', body: 'third', authorId: null, authorLogin: 'bot', reportId: 'published' }, 10)
+  // Triage and comments are kept where `published` sits; issues by finding ID.
+  const keyOf = id => at(7, id, 'app'), keysOf = findings => findings.map(keyOf)
+  await db.setTriage(keyOf('a'), { color: 'red', flagged: true }, member, 'user2', 5)
+  await db.setTriage(keyOf('b'), { triage: 'done', flagged: false, fix: 'https://github.com/org/repo/pull/1' }, null, 'gone', 6)
+  await db.setTriage(keyOf('c'), { comment: 'note' }, admin, 'user1', 7)
+  await db.createComment({ findingId: keyOf('b'), body: 'second', authorId: member, authorLogin: 'user2', reportId: 'published' }, 9)
+  await db.createComment({ findingId: keyOf('a'), body: 'first', authorId: admin, authorLogin: 'user1', reportId: 'published' }, 8)
+  await db.createComment({ findingId: keyOf('a'), body: 'third', authorId: null, authorLogin: 'bot', reportId: 'published' }, 10)
   assert.equal(await db.claimManagedIssue({ findingId: 'b', repoId: 7, repository: 'org/repo', requestId: 'request', createdBy: member, createdAt: 11 }), true)
   assert.equal(await db.finishManagedIssue('b', 'request', 'https://github.com/org/repo/issues/2'), true)
   assert.equal(await db.claimManagedIssue({ findingId: 'a', repoId: 7, repository: 'org/repo', requestId: 'pending', createdBy: admin, createdAt: 12 }), true)
-  for (const ids of [['a', 'b', 'c', 'missing'], ['c', 'a'], ['missing'], []]) {
-    assert.deepEqual(plain(await db.getAnnotations(ids)),
-      plain({ triage: await db.listTriage(ids), comments: await db.listComments(ids), issues: await db.listManagedIssues(ids) }), JSON.stringify(ids))
+  // The last two ask for triage and comments of some findings and issues of others.
+  for (const [annotated, ids] of [...[['a', 'b', 'c', 'missing'], ['c', 'a'], ['missing'], []].map(both => [both, both]), [['a', 'c'], ['b']], [[], ['a', 'b']]]) {
+    const keys = keysOf(annotated)
+    assert.deepEqual(plain(await db.getAnnotations(keys, ids)),
+      plain({ triage: await db.listTriage(keys), comments: await db.listComments(keys), issues: await db.listManagedIssues(ids) }), JSON.stringify([annotated, ids]))
   }
-  assert.deepEqual((await db.getAnnotations(['a'])).comments.map(comment => comment.body), ['first', 'third'])
-  assert.deepEqual((await db.getAnnotations(['a', 'b'])).comments.map(comment => [comment.authorLogin, comment.authorName]),
+  assert.deepEqual((await db.getAnnotations(keysOf(['a']), ['a'])).comments.map(comment => comment.body), ['first', 'third'])
+  assert.deepEqual((await db.getAnnotations(keysOf(['a', 'b']), ['a', 'b'])).comments.map(comment => [comment.authorLogin, comment.authorName]),
     [['user1', null], ['user2', 'User 2'], ['bot', null]], 'each author by their login and the name they chose')
-  assert.deepEqual((await db.getAnnotations(['a', 'b'])).triage.map(row => row.flagged), [true, false])
+  assert.deepEqual((await db.getAnnotations(keysOf(['a', 'b']), ['a', 'b'])).triage.map(row => row.flagged), [true, false])
 
   // Report views, for each user and report, a missing one included.
   for (const user of [admin, member, outsider, 'nobody']) {
     for (const id of ['published', 'draft', 'outside', 'missing']) {
       const report = await db.getReport(id)
       assert.deepEqual(await db.getReportView(user, id),
-        report && { uploadedBy: report.uploadedBy, visible: report.visible, readable: await db.userCanReadReport(user, id) }, `${user} ${id}`)
+        report && { uploadedBy: report.uploadedBy, visible: report.visible, readable: await db.userCanReadReport(user, id),
+          repoId: report.repoId, repoDirectory: report.repoDirectory }, `${user} ${id}`)
     }
   }
 

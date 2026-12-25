@@ -5,6 +5,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { lookupFixes } from '../server-managed/github-pulls.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession, endSession, readSession } from '../server-managed/session.ts'
+import { at } from './_managed-annotation-keys.js'
 
 const config = {
   port: 8765, host: '127.0.0.1', dbPath: ':memory:', debug: false,
@@ -14,6 +15,8 @@ const config = {
   maxReportBytes: 10_485_760, maxBundleBytes: 104_857_600,
 }
 const link = number => `https://github.com/exampleorg/eXamplerEpo/pull/${number}`
+// A finding's Fix is saved where its report sits: repository 7, in `src` unless a report is seeded elsewhere.
+const saved = (id, directory = 'src') => at(7, id, directory)
 const payload = (number, extra = {}) => ({ number, title: `Fix ${number}`, body: `Description ${number}`, state: 'open', merged: false, draft: false, base: { repo: { full_name: 'ExampleOrg/ExampleRepo' } }, ...extra })
 
 const issuePayload = (number, extra = {}) => ({ number, title: `Issue ${number}`, body: `Issue description ${number}`, state: 'open', repository_url: 'https://api.github.com/repos/ExampleOrg/ExampleRepo', ...extra })
@@ -175,8 +178,9 @@ async function workspaceFixture(t) {
   await seed('links', [[{ id: 'linked' }, { id: 'secret' }]])
   await seed('draft', { findings: [{ id: 'draft' }] }, { visible: false })
   await seed('outside', { findings: [{ id: 'outside' }] }, { directory: 'other' })
-  const entries = ['own', 'dependency', 'row', 'linked', 'secret', 'downgraded', 'draft', 'outside'].map((id, i) => [id, { fix: link(i + 1) }])
-  entries.push(['foreign-repo', { fix: 'https://github.com/OtherOrg/OtherRepo/pull/1' }], ['issue', { fix: 'https://github.com/ExampleOrg/ExampleRepo/issues/1' }], ['malformed', { fix: 'not a URL' }])
+  const entries = ['own', 'dependency', 'row', 'linked', 'secret', 'downgraded', 'draft'].map((id, i) => [saved(id), { fix: link(i + 1) }])
+  entries.push([saved('outside', 'other'), { fix: link(8) }])
+  entries.push([saved('foreign-repo'), { fix: 'https://github.com/OtherOrg/OtherRepo/pull/1' }], [saved('issue'), { fix: 'https://github.com/ExampleOrg/ExampleRepo/issues/1' }], [saved('malformed'), { fix: 'not a URL' }])
   await f.db.setTriageEntries(entries, f.session.userId, 'alice', Date.now())
   await f.db.createTeam('broad', 'Broad', Date.now())
   await f.db.setTeamRepo('broad', 7, 'src')
@@ -259,7 +263,7 @@ for (const change of ['membership', 'repository', 'repository-without-reports', 
         if (change === 'security') await f.db.setTeamMember('team', f.session.userId, { dependencies: true, security: false })
         if (change === 'links') await f.seed('new-links', [[{ id: 'own' }, { id: 'secret' }]])
         if (change === 'publication') await f.db.setReportVisible('main', false)
-        if (change === 'fix') await f.db.setTriageEntries([['own', { fix: link(999) }]], f.session.userId, 'alice', Date.now())
+        if (change === 'fix') await f.db.setTriageEntries([[saved('own'), { fix: link(999) }]], f.session.userId, 'alice', Date.now())
         if (change === 'role') await f.db.setUserRole(f.session.userId, 'none')
       }
       return url.includes('/oauth/') ? Response.json({ access_token: 'refreshed', expires_in: 3600 }) : responseFor(url)
@@ -273,7 +277,7 @@ for (const change of ['membership', 'repository', 'repository-without-reports', 
 
 test('a workspace with no eligible Fix PRs does not read credentials or contact GitHub', async t => {
   const f = await workspaceFixture(t)
-  await f.db.setTriageEntries(['own', 'downgraded', 'foreign-repo', 'issue'].map(id => [id, null]), f.session.userId, 'alice', Date.now())
+  await f.db.setTriageEntries(['own', 'downgraded', 'foreign-repo', 'issue'].map(id => [saved(id), null]), f.session.userId, 'alice', Date.now())
   t.mock.method(f.db, 'getUserTokens', () => assert.fail('hidden Fix links must not access credentials'))
   t.mock.method(globalThis, 'fetch', () => assert.fail('hidden Fix links must not reach GitHub'))
   const response = await f.send()
@@ -285,7 +289,7 @@ test('a whole workspace keeps all Fix URLs but caps the derived upstream lookup 
   const f = await workspaceFixture(t)
   const findings = Array.from({ length: 256 }, (_, i) => ({ id: `extra-${i}`, file: 'src/many.js' }))
   await f.seed('many', { findings })
-  await f.db.setTriageEntries(findings.map((finding, i) => [finding.id, { fix: link(100 + i) }]), f.session.userId, 'alice', Date.now())
+  await f.db.setTriageEntries(findings.map((finding, i) => [saved(finding.id), { fix: link(100 + i) }]), f.session.userId, 'alice', Date.now())
   let requests = 0
   t.mock.method(globalThis, 'fetch', url => { requests++; return responseFor(url) })
   const response = await f.send()

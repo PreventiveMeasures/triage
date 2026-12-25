@@ -30,6 +30,7 @@ import { createGithubIssue, parseIssueContext, prepareGithubIssue } from '../ser
 import { isIssueOAuthCallback, issueLoginRedirect, issueOAuthCallback } from '../server-managed/github-issue-oauth.ts'
 import { sealUpload } from '../common/managed/upload-seal.ts'
 import { readTeamResponse } from './_team-response.js'
+import { at } from './_managed-annotation-keys.js'
 
 // Authentication scenarios need real RSA signatures, but not a new key pair
 // for every request fixture. The key-rotation cache tests use distinct keys in
@@ -1374,8 +1375,9 @@ test('report uploads reuse identical content, preserving stored metadata and tri
   assert.equal(first.statusCode, 201)
   const { id } = JSON.parse(first.body)
   await f.db.setReportVisible(id, true)
-  await f.db.setTriage('imported-finding', { color: 'red' }, f.admin.id, f.admin.login, Date.now())
-  const triage = await f.db.listTriage(['imported-finding'])
+  const finding = at(7, 'imported-finding', 'src')
+  await f.db.setTriage(finding, { color: 'red' }, f.admin.id, f.admin.login, Date.now())
+  const triage = await f.db.listTriage([finding])
   const stored = await f.db.getReport(id)
   const count = f.reportStore.map.size
   for (const headers of [{}, { 'x-report-filename': 'renamed.json', 'x-repo-id': '8', 'x-repo-directory': 'elsewhere' }]) {
@@ -1387,7 +1389,7 @@ test('report uploads reuse identical content, preserving stored metadata and tri
     })
     assert.deepEqual(await f.db.getReport(id), stored)
     assert.equal(f.reportStore.map.size, count)
-    assert.deepEqual(await f.db.listTriage(['imported-finding']), triage)
+    assert.deepEqual(await f.db.listTriage([finding]), triage)
   }
   assert.equal((await upload(bytes.replace('a.js', 'b.js'))).statusCode, 201, 'changed report content gets a new identity')
   assert.equal((await upload(managedCsv, { 'x-report-filename': 'raw.txt' })).statusCode, 400)
@@ -1462,7 +1464,8 @@ test('reimporting a workspace reuses reports and bundles, including renamed copi
   assert.equal(sourcemapStore.map.size, 1)
   assert.equal(archiveStore.map.size, 0)
   assert.equal((await f.db.getBundle(firstBundle)).filename, 'renamed-1.map', 'the latest upload names an uploaded bundle')
-  assert.deepEqual((await f.db.listTriage(['workspace-finding'])).map(row => [row.findingId, row.color]), [['workspace-finding', 'red']])
+  const finding = at(7, 'workspace-finding', 'src')
+  assert.deepEqual((await f.db.listTriage([finding])).map(row => [row.findingId, row.color]), [[finding, 'red']])
   const catalog = await f.db.listTeamsForUser(f.admin.id)
   for (const team of teams) {
     const imported = catalog.find(row => row.id === team.id)
@@ -1491,8 +1494,9 @@ for (const withBundleBytes of [true, false]) {
       { 'x-bundle-filename': 'source.map', 'x-repo-id': '7', 'x-repo-directory': 'old/path' })
     const report = await api.send('/api/admin/reports', new File([content], 'report.json'),
       { 'x-report-filename': 'report.json', 'x-repo-id': '7', 'x-repo-directory': 'old/path' })
-    await f.db.setTriage('reassigned-finding', { color: 'red' }, f.admin.id, f.admin.login, Date.now())
-    const triage = await f.db.listTriage(['reassigned-finding'])
+    const finding = at(7, 'reassigned-finding', 'old/path')
+    await f.db.setTriage(finding, { color: 'red' }, f.admin.id, f.admin.login, Date.now())
+    const triage = await f.db.listTriage([finding])
     const before = f.reportStore.map.size
     await f.db.deactivateRepo(7)
     const plan = await prepareWorkspaceImport({ workspace: { name: 'Import inactive content' }, reports: [{ name: 'renamed.json', content }],
@@ -1506,7 +1510,7 @@ for (const withBundleBytes of [true, false]) {
     assert.equal(f.reportStore.map.size, before)
     assert.equal((await f.db.listBundles()).length, 1)
     assert.equal(sourcemaps.map.size, 1)
-    assert.deepEqual(await f.db.listTriage(['reassigned-finding']), triage)
+    assert.deepEqual(await f.db.listTriage([finding]), triage)
     assert.equal((await f.db.listAllRepos()).find(repo => repo.repoId === 7).active, false, 'import does not reactivate the old repository')
     const imported = (await f.db.listTeamsForUser(f.admin.id)).find(row => row.id === team.id)
     assert.equal(imported.reports.filter(row => row.id === report.id).length, 1)
@@ -2082,7 +2086,7 @@ test('managers cannot bypass admin-only repository and team routes with direct r
   }
 })
 
-test('repository removal skips report parsing when keeping triage and preserves shared annotations', async (t) => {
+test('repository removal skips report parsing when keeping triage and leaves another repository\'s annotations', async (t) => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const now = Date.now()
@@ -2105,43 +2109,46 @@ test('repository removal skips report parsing when keeping triage and preserves 
     reports.push(JSON.parse(response.body).id)
   }
   reads.length = 0
-  const empty = await send('GET', '/api/admin/repositories/impact?repoId=7', cookie)
-  assert.equal(JSON.parse(empty.body).triageCount, 0)
-  assert.deepEqual(reads, [reports[0]], 'unannotated findings need no other-report overlap scan')
-  for (const id of [shared, exclusive]) await db.setTriage(id, { color: 'red' }, session.userId, 'admin', now)
-  const impact = await send('GET', '/api/admin/repositories/impact?repoId=7', cookie)
-  assert.equal(JSON.parse(impact.body).triageCount, 1, 'a shared annotation is not exclusive')
+  const impact = (repoId) => send('GET', `/api/admin/repositories/impact?repoId=${repoId}`, cookie)
+  assert.equal(JSON.parse((await impact(7)).body).triageCount, 0)
+  assert.deepEqual(reads, [reports[0]], 'only the repository\'s own reports are read')
+  // Each repository annotates its own findings: the ID both reports carry has an entry in each.
+  const other = at(8, shared), own = [at(7, shared), at(7, exclusive)].toSorted()
+  for (const key of [...own, other]) await db.setTriage(key, { color: 'red' }, session.userId, 'admin', now)
+  assert.equal(JSON.parse((await impact(7)).body).triageCount, 2, 'the other repository\'s annotation of the same finding ID is not counted')
+  assert.equal(JSON.parse((await impact(8)).body).triageCount, 1)
   reads.length = 0
   const remove = (repoId, deleteTriage) => upload('/api/admin/repositories/remove', cookie, session.csrfToken,
     JSON.stringify({ repoId, fullName: `o/r${repoId}`, acknowledge: true, deleteTriage }))
-  for (const id of reports) {
+  // A repository's annotations are found through its own reports alone.
+  for (const [repoId, id, otherRepoId, otherCount] of [[7, reports[0], 8, 1], [8, reports[1], 7, 2]]) {
     const bytes = await get(id)
     for (const unavailable of [null, Buffer.from('not a report')]) {
       store.map.set(id, unavailable)
-      assert.equal((await send('GET', '/api/admin/repositories/impact?repoId=7', cookie)).statusCode, 500)
-      assert.equal((await remove(7, true)).statusCode, 500)
-      assert.equal((await db.listReports()).length, 2, 'failed overlap checks preserve report rows')
-      assert.equal((await db.listAllRepos()).length, 2, 'failed overlap checks preserve repositories')
-      assert.equal((await db.listTriage([shared, exclusive])).length, 2, 'failed overlap checks preserve all annotations')
-      assert.equal(store.map.size, 2, 'no blobs are deleted before overlap is established')
+      assert.equal((await impact(repoId)).statusCode, 500)
+      assert.equal((await remove(repoId, true)).statusCode, 500)
+      assert.equal(JSON.parse((await impact(otherRepoId)).body).triageCount, otherCount, 'another repository\'s report is not read')
+      assert.equal((await db.listReports()).length, 2, 'failed report scans preserve report rows')
+      assert.equal((await db.listAllRepos()).length, 2, 'failed report scans preserve repositories')
+      assert.equal((await db.listTriage([...own, other])).length, 3, 'failed report scans preserve all annotations')
+      assert.equal(store.map.size, 2, 'no blobs are deleted before the repository\'s findings are established')
     }
     store.map.set(id, bytes)
   }
-  assert.equal(JSON.parse((await send('GET', '/api/admin/repositories/impact?repoId=7', cookie)).body).triageCount, 1, 'repairing the blobs allows retry')
+  assert.equal(JSON.parse((await impact(7)).body).triageCount, 2, 'repairing the blobs allows retry')
   reads.length = 0
   const kept = await remove(7, false)
   assert.equal(kept.statusCode, 200)
   assert.equal(JSON.parse(kept.body).deletedTriage, 0)
   assert.deepEqual(reads, [], 'keeping triage never reads report blobs')
-  assert.equal((await db.listTriage([shared, exclusive])).length, 2)
-  assert.equal((await db.listTriageHistory(shared, 10)).length, 1, 'keeping triage also keeps history')
-  assert.equal((await db.listTriageHistory(exclusive, 10)).length, 1)
+  assert.equal((await db.listTriage([...own, other])).length, 3)
+  for (const key of [...own, other]) assert.equal((await db.listTriageHistory(key, 10)).length, 1, 'keeping triage also keeps history')
   const deleted = await remove(8, true)
   assert.equal(deleted.statusCode, 200)
   assert.equal(JSON.parse(deleted.body).deletedTriage, 1)
-  assert.deepEqual((await db.listTriage([shared, exclusive])).map((entry) => entry.findingId), [exclusive])
-  assert.deepEqual(await db.listTriageHistory(shared, 10), [], 'permanent deletion removes the trail')
-  assert.equal((await db.listTriageHistory(exclusive, 10)).length, 1, 'unrelated history remains')
+  assert.deepEqual((await db.listTriage([...own, other])).map((entry) => entry.findingId), own, 'the removed repository\'s annotations alone are deleted')
+  assert.deepEqual(await db.listTriageHistory(other, 10), [], 'permanent deletion removes the trail')
+  for (const key of own) assert.equal((await db.listTriageHistory(key, 10)).length, 1, 'another repository\'s history of the same finding ID remains')
 })
 
 test('repository paths: invalid team scopes, embedded headers, upload headers, and location edits are rejected', async (t) => {
@@ -2175,7 +2182,7 @@ test('repository paths: invalid team scopes, embedded headers, upload headers, a
   assert.equal((await db.listTeams())[0].repos[0].path, boundary, 'invalid scope edits preserve the original team scope')
 })
 
-test('repository removal deletes exclusive triage history and keeps shared history across rescans', async (t) => {
+test('repository removal deletes its triage history and keeps another repository\'s across rescans', async (t) => {
   const db = openSqliteManagedDb(':memory:')
   t.after(() => db.close())
   const now = Date.now()
@@ -2190,26 +2197,28 @@ test('repository removal deletes exclusive triage history and keeps shared histo
     JSON.stringify({ findings: ids.map((id) => ({ id, file: 'a.js', description: 'Finding' })) }), { 'x-repo-id': String(repoId) })
   await uploadReport(7, [exclusive, shared])
   const retained = JSON.parse((await uploadReport(8, [shared])).body).id
-  for (const id of [exclusive, shared]) {
-    await db.setTriage(id, { comment: 'Private discussion', fix: 'PR-1' }, session.userId, 'admin', now)
-    await db.setTriage(id, null, session.userId, 'admin', now + 1)
+  // Each repository has its own trail of the finding ID both reports carry.
+  const removed = [at(7, exclusive), at(7, shared)]
+  for (const key of [...removed, at(8, shared)]) {
+    await db.setTriage(key, { comment: 'Private discussion', fix: 'PR-1' }, session.userId, 'admin', now)
+    await db.setTriage(key, null, session.userId, 'admin', now + 1)
   }
   const response = await upload('/api/admin/repositories/remove', cookie, session.csrfToken,
     JSON.stringify({ repoId: 7, fullName: 'o/r7', acknowledge: true, deleteTriage: true }))
   assert.equal(response.statusCode, 200)
-  assert.equal(JSON.parse(response.body).deletedTriage, 1)
-  assert.deepEqual(await db.listTriageHistory(exclusive, 10), [], 'history is deleted even if the latest annotation was cleared')
+  assert.equal(JSON.parse(response.body).deletedTriage, 2)
+  for (const key of removed) assert.deepEqual(await db.listTriageHistory(key, 10), [], 'history is deleted even if the latest annotation was cleared')
   const history = async (reportId, finding) => {
     const result = await send('GET', `/api/reports/${reportId}/triage/history?finding=${finding}`, cookie)
     assert.equal(result.statusCode, 200)
     return JSON.parse(result.body).events
   }
-  const sharedHistory = await history(retained, shared)
-  assert.equal(sharedHistory.length, 2, 'retained reports keep their shared history')
+  const retainedHistory = await history(retained, shared)
+  assert.equal(retainedHistory.length, 2, 'the other repository keeps its history of the same finding ID')
   await db.selectRepo(repo(7), now + 2)
   const rescan = JSON.parse((await uploadReport(7, [exclusive, shared])).body).id
-  assert.deepEqual(await history(rescan, exclusive), [], 'a future report cannot expose deleted comments or actors')
-  assert.deepEqual(await history(rescan, shared), sharedHistory)
+  for (const id of [exclusive, shared]) assert.deepEqual(await history(rescan, id), [], 'a future report cannot expose deleted comments or actors, nor the other repository\'s')
+  assert.deepEqual(await history(retained, shared), retainedHistory)
 })
 
 test('teams API: admin gating, create (409 dup), repo/member links + perms, CSRF', async () => {
@@ -2529,9 +2538,10 @@ for (const permission of ['dependencies', 'security']) {
       const team = (await db.listTeams()).find(item => item.name === 'Blue')
       await db.setTeamMember(team.id, userId, { dependencies: true, security: true })
       const hidden = permission === 'dependencies' ? 'dep' : 'sec'
-      for (const id of ['own', hidden]) await db.setTriage(id, { fix: `before ${id}` }, fx.admin.id, 'alice', fx.now)
-      const before = await db.listTriage(['own', hidden])
-      const beforeHistory = await db.listTriageHistory(hidden, 20)
+      const keys = ['own', hidden].map(id => at(7, id))
+      for (const id of ['own', hidden]) await db.setTriage(at(7, id), { fix: `before ${id}` }, fx.admin.id, 'alice', fx.now)
+      const before = await db.listTriage(keys)
+      const beforeHistory = await db.listTriageHistory(at(7, hidden), 20)
       const gate = Promise.withResolvers(), started = Promise.withResolvers()
       const get = store.get
       let reads = 0
@@ -2550,8 +2560,8 @@ for (const permission of ['dependencies', 'security']) {
       const res = await response
       assert.equal(res.statusCode, 404)
       assert.deepEqual(JSON.parse(res.body), { error: 'workspace-changed' })
-      assert.deepEqual(await db.listTriage(['own', hidden]), before)
-      assert.deepEqual(await db.listTriageHistory(hidden, 20), beforeHistory)
+      assert.deepEqual(await db.listTriage(keys), before)
+      assert.deepEqual(await db.listTriageHistory(at(7, hidden), 20), beforeHistory)
       // The still-visible finding remains usable, including through the cache.
       assert.equal((await upload(path, cookie, fx.bobSess.csrfToken, JSON.stringify({ entries: { own: { fix: 'allowed' } } }))).statusCode, 200)
     })
@@ -2575,8 +2585,9 @@ test('workspace history enforces roles and current report access before search, 
   for (const query of ['page=0', 'page=Infinity', 'limit=0', 'limit=101', 'limit=1.5', 'kind=unknown', `q=${'a'.repeat(501)}`, `repo=${'r'.repeat(501)}`, `actor=${'a'.repeat(501)}`]) {
     assert.equal((await send('GET', `${path}?${query}`, adminCookie)).statusCode, 400)
   }
-  await db.setTriage('own', { color: 'red' }, fx.admin.id, 'alice', fx.now)
-  await db.setTriage('foreign', { color: 'blue' }, fx.daveSess.userId, 'private-user', fx.now + 1)
+  // Where the team's report sits, the root of repository 7: a finding it carries, and one it does not.
+  await db.setTriage(at(7, 'own'), { color: 'red' }, fx.admin.id, 'alice', fx.now)
+  await db.setTriage(at(7, 'foreign'), { color: 'blue' }, fx.daveSess.userId, 'private-user', fx.now + 1)
   const read = async (cookie, query = '') => {
     const res = await send('GET', path + query, cookie)
     assert.equal(res.statusCode, 200)
@@ -2588,10 +2599,15 @@ test('workspace history enforces roles and current report access before search, 
   const team = (await db.listTeams()).find(row => row.name === 'Blue')
   await db.setTeamMember(team.id, fx.frankSess.userId, { dependencies: false, security: false })
 
-  // A private report carries the same globally shared finding. Its name and
-  // repository must not leak through the event, its search fields, or totals.
+  // A private report in another repository carries a finding of the same ID. A
+  // change there is that repository's own, and the manager is told nothing of it.
+  // One kept where the team's report sits that names the private report (as one
+  // whose report has since moved away does) is told under the report the manager
+  // can read. The private report's name and repository must not leak through the
+  // events, their search fields, or totals.
   await db.insertReport({ id: 'private-report', filename: 'confidential.json', contentType: 'application/json', byteSize: 2, sha256: 'secret', uploadedBy: fx.admin.id, repoId: 8, visible: false, bundleId: null, bundleIntegrity: null }, fx.now)
-  await db.setTriageEntries([['own', { triage: 'fixed' }]], fx.admin.id, 'alice', fx.now + 2, 'private-report')
+  await db.setTriageEntries([[at(8, 'own'), { triage: 'invalid' }]], fx.admin.id, 'alice', fx.now + 2, 'private-report')
+  await db.setTriageEntries([[at(7, 'own'), { triage: 'fixed' }]], fx.admin.id, 'alice', fx.now + 2, 'private-report')
   const manager = await read(managerCookie, '?limit=1')
   assert.equal(manager.total, 3)
   assert.equal(manager.history.length, 1)
@@ -2604,10 +2620,10 @@ test('workspace history enforces roles and current report access before search, 
   assert.equal((await read(managerCookie, `?actor=user:${fx.daveSess.userId}`)).total, 0)
   assert.equal(manager.filters.users.some(user => user.id === `user:${fx.daveSess.userId}`), false)
   assert.equal((await read(managerCookie, `?repo=o%2Fr&actor=user:${fx.admin.id}&kind=triage&limit=1&page=2`)).total, 2)
-  assert.equal((await read(adminCookie, `?repo=o%2Fother&actor=user:${fx.admin.id}&kind=triage`)).total, 1)
+  assert.equal((await read(adminCookie, `?repo=o%2Fother&actor=user:${fx.admin.id}&kind=triage`)).total, 2)
   assert.deepEqual(manager.filters, { repos: ['o/r'], users: [{ id: `user:${fx.admin.id}`, userId: fx.admin.id, login: 'alice', name: null, detail: null }] })
   assert.equal((await read(managerCookie, '?kind=upload')).total, 1)
-  assert.equal((await read(adminCookie, '?q=confidential&kind=triage')).total, 1)
+  assert.equal((await read(adminCookie, '?q=confidential&kind=triage')).total, 2)
 
   const write = await upload(`/api/reports/${fx.reportId}/triage`, adminCookie, fx.adminSess.csrfToken, JSON.stringify({ entries: { dep: { fix: 'private annotation body' } } }))
   assert.equal(write.statusCode, 200)
@@ -2621,8 +2637,13 @@ test('workspace history enforces roles and current report access before search, 
   await db.removeTeamRepo(team.id, 7)
   await db.setTeamRepo(team.id, 7, 'allowed')
   assert.equal((await read(managerCookie)).total, 0, 'team repository paths are enforced')
+  // The report is the manager's again where it sits now. What was written where
+  // it sat before stays there; what is written here is told.
   await db.setReportRepo(fx.reportId, 7, 'allowed/subdir')
-  assert.equal((await read(managerCookie)).total, 4)
+  assert.equal((await read(managerCookie)).total, 1)
+  assert.equal((await read(managerCookie, '?kind=triage')).total, 0)
+  assert.equal((await upload(`/api/reports/${fx.reportId}/triage`, adminCookie, fx.adminSess.csrfToken, JSON.stringify({ entries: { own: { color: 'blue' } } }))).statusCode, 200)
+  assert.equal((await read(managerCookie)).total, 2)
   await db.removeTeamMember(team.id, fx.frankSess.userId)
   assert.equal((await read(managerCookie)).total, 0, 'membership revocation applies without restarting')
 })
@@ -2708,14 +2729,15 @@ test('GET /api/reports/<id>/triage: view-gated (401/404), entries filtered to th
   const reportStore = fakeBlobStore()
   const fx = await reportTriageFixture(db, reportStore)
   const { send } = bundleHarness(db, config, reportStore)
-  // Seed one entry per finding straight through the db — the endpoint's READ
-  // side (gating + per-viewer filtering) is what's under test here.
-  await db.setTriage('own', { color: 'red' }, fx.admin.id, 'alice', fx.now)
-  await db.setTriage('dep', { triage: 'invalid' }, fx.admin.id, 'alice', fx.now)
-  await db.setTriage('sec', { fix: 'urgent', flagged: false }, fx.admin.id, 'alice', fx.now)
+  // Seed one entry per finding straight through the db, where the report sits
+  // (the root of repository 7) — the endpoint's READ side (gating + per-viewer
+  // filtering) is what's under test here.
+  await db.setTriage(at(7, 'own'), { color: 'red' }, fx.admin.id, 'alice', fx.now)
+  await db.setTriage(at(7, 'dep'), { triage: 'invalid' }, fx.admin.id, 'alice', fx.now)
+  await db.setTriage(at(7, 'sec'), { fix: 'urgent', flagged: false }, fx.admin.id, 'alice', fx.now)
   // An entry on a finding no report carries, and one the report carries but
   // nobody annotated: neither shows up.
-  await db.setTriage('elsewhere', { color: 'blue' }, fx.admin.id, 'alice', fx.now)
+  await db.setTriage(at(7, 'elsewhere'), { color: 'blue' }, fx.admin.id, 'alice', fx.now)
 
   const T = (id) => `/api/reports/${id}/triage`
   assert.equal((await send('GET', T(fx.reportId), null)).statusCode, 401) // unauthenticated
@@ -2742,14 +2764,14 @@ test('GET /api/reports/<id>/triage: view-gated (401/404), entries filtered to th
   const carolRes = await send('GET', T(fx.reportId), cookiePair(fx.carolSess.setCookie))
   assert.deepEqual(Object.keys(JSON.parse(carolRes.body).entries).toSorted(), ['dep', 'own'])
 
-  // Entries are per finding id, shared by every report carrying the finding:
-  // a re-scan (same repo, 'own' again plus a new finding) reads 'own' as is,
+  // Entries are per finding id, shared by every report carrying the finding
+  // in the same place: a re-scan (same repo, 'own' again plus a new finding) reads 'own' as is,
   // and a cleared entry arrives as null — the tombstone, unlike 'new', which
   // the server has never seen.
   const rescanId = randomUUID()
   await db.insertReport({ id: rescanId, filename: 'scan2.json', contentType: 'application/json', byteSize: 5, sha256: 'y', uploadedBy: fx.admin.id, uploadedByLogin: 'alice', repoId: 7, bundleId: null, bundleIntegrity: null, visible: true }, fx.now)
   await reportStore.put(rescanId, Buffer.from(JSON.stringify({ source: 'native', findings: [{ id: 'own', file: 'src/a.js' }, { id: 'new', file: 'src/c.js' }] })))
-  await db.setTriage('sec', null, fx.admin.id, 'alice', fx.now + 1)
+  await db.setTriage(at(7, 'sec'), null, fx.admin.id, 'alice', fx.now + 1)
   assert.deepEqual(JSON.parse((await send('GET', T(rescanId), cookiePair(fx.bobSess.setCookie))).body), { entries: { own: { color: 'red' } } })
   assert.deepEqual(JSON.parse((await send('GET', T(fx.reportId), cookiePair(fx.bobSess.setCookie))).body), { entries: { own: { color: 'red' }, sec: null } })
 
@@ -2814,7 +2836,7 @@ test('POST /api/reports/<id>/triage: CSRF + role/membership gating, validation, 
     sec: { triage: 'fixed', fix: 'patched upstream' },
   })
   // The write is attributed to bob.
-  const [ownRow] = await db.listTriage(['own'])
+  const [ownRow] = await db.listTriage([at(7, 'own')])
   assert.equal(ownRow.updatedByLogin, 'bob')
 
   // End-to-end read plane: carol (view role, dependencies-only) sees bob's
@@ -3623,8 +3645,8 @@ test('managed issue references are permanent, shared by finding ID, and prevent 
   assert.equal(stored.issueUrl, 'https://github.com/o/r/issues/90')
   assert.equal(await db.finishManagedIssue('own', stored.requestId, 'https://github.com/o/r/issues/91'), false)
   await db.releaseManagedIssue('own', stored.requestId)
-  await db.setTriage('own', { fix: 'some other editable fix' }, fx.admin.id, 'alice', Date.now())
-  await db.setTriage('own', null, fx.admin.id, 'alice', Date.now())
+  await db.setTriage(at(7, 'own'), { fix: 'some other editable fix' }, fx.admin.id, 'alice', Date.now())
+  await db.setTriage(at(7, 'own'), null, fx.admin.id, 'alice', Date.now())
   assert.equal((await db.getManagedIssue('own')).issueUrl, stored.issueUrl)
   const otherTeam = randomUUID()
   await db.createTeam(otherTeam, 'Same finding, another team', Date.now())
