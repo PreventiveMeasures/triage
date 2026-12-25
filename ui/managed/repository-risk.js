@@ -10,6 +10,7 @@ import { store } from '@rray/frontend/state-management'
 import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { riskViewFields } from '../../common/managed/risk-routes.js'
+import { riskLineReader } from '../../common/managed/risk-lines.js'
 import { ManagedPage } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
@@ -281,9 +282,12 @@ export function ago(at, now = Date.now()) {
 const MAX_PARTS = 100
 const MAX_IDLE_PARTS = 3
 // Rows drawn at most, the riskiest first; lines come faster than such a
-// table redraws, so it draws at most every DRAW_MS.
+// table redraws, so it draws at most every DRAW_MS, or DRAW_SPARE times what
+// the last took, its first packages sooner.
 const MAX_ROWS = 5000
 const DRAW_MS = 250
+const DRAW_SPARE = 4
+const FIRST_DRAW_MS = 50
 
 const formatCount = new Intl.NumberFormat()
 
@@ -477,9 +481,11 @@ function usedInCell(lockfiles, links, alerts, noun, chains, owner, folds, key, p
     open ? html`<ul class="risk-used-lines">${lines()}</ul>` : nothing}</details>`
 }
 
-// A scan's lines (repository-risk.ts RepositoryRiskLine) as they come.
-const streamRisk = (params, signal, onLine, errors = START_ERRORS) => request(`/api/admin/repositories/risk${params.size > 0 ? `?${params}` : ''}`, errors, async response => {
-  for await (const line of responseLines(response)) onLine(line)
+// A scan's lines (repository-risk-lines.ts RepositoryRiskLine) as they come,
+// asked for packed (risk-lines.js).
+const streamRisk = (params, signal, onLine, errors = START_ERRORS) => request(`/api/admin/repositories/risk?${params}`, errors, async response => {
+  const read = riskLineReader()
+  for await (const line of responseLines(response)) onLine(read(line))
 }, signal)
 
 // npm's by name and version (a mirror's with its integrity), as risk lines
@@ -576,10 +582,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     return value
   }
 
-  // What lines told changed: of risks alone (`risks`), or of anything.
-  _changed(risks = false) {
+  // What lines told changed: of risks alone (`risk`), of advisories too, which
+  // leave what Stasis reaches as it was, or of anything.
+  _changed(of = null) {
     this._memo.clear()
-    if (!risks) this._steady.clear()
+    if (of === 'risk') return
+    const reach = of === 'advisories' ? this._steady.get('reach') : undefined
+    this._steady.clear()
+    if (reach) this._steady.set('reach', reach)
   }
 
   // The scopes to choose among, but on a team's or a repository's Risk tab,
@@ -602,6 +612,12 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     } else if (this.repo) {
       if (changed.has('repo')) this._followTab('repo', String(this.repo))
     } else if (changed.has('selection') || changed.has('_choices') && this._awaiting) this._follow()
+  }
+
+  update(changed) {
+    const from = performance.now()
+    super.update(changed)
+    if (this._packagesTold.size > 0) this._drew = performance.now() - from
   }
 
   // A team's or a repository's Risk tab scans as it shows, and again once
@@ -685,14 +701,19 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     // By packageKey: { name, version, source, from, integrity, usedIn,
     // neededIn (those of usedIn needing it beyond devDependencies), dev (none
     // does), risk, wasStale (told stale this scan), malware (advisory ids) }.
-    this._packages = new Map()
+    // Read as _packages, its malware marked.
+    this._packagesTold = new Map()
     // Each risk told, `{ risk, wasStale }` by riskKey, whatever lists its
     // package: a row forgotten as its repository moved on, or listed only
     // after its risk was told, has it again, as a scan tells each once.
     this._risks = new Map()
     // By id and package: an advisory, its versions and where (Sets), and
-    // Dependabot's alerts of it by where (_alert).
-    this._advisories = new Map()
+    // Dependabot's alerts of it by where (_alert). Read as _advisories,
+    // rebuilt first where lines told otherwise since (_readvise).
+    this._advisoriesTold = new Map()
+    this._unsettled = false
+    // How long the last draw of any took, in milliseconds (_draw).
+    this._drew = null
     // The package rows of npm's registry or a mirror, by `name@version`
     // (versionKey), a set each, as advisories name versions.
     this._versions = new Map()
@@ -756,7 +777,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (this._state === 'running' || (this._scope !== 'all' && !this._target)) return
     // The scan's id lets later parts skip what earlier ones told whole
     // (repository-risk.ts ScanProgress).
-    const params = new URLSearchParams({ ...this._scope === 'all' ? {} : { [this._scope]: this._target }, scan: crypto.randomUUID() })
+    const params = new URLSearchParams({ ...this._scope === 'all' ? {} : { [this._scope]: this._target }, packed: '1', scan: crypto.randomUUID() })
     this._reset()
     this._error = null
     this._state = 'running'
@@ -814,7 +835,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       this.requestUpdate()
       return
     }
-    this._drawTimer ??= setTimeout(() => { this._drawTimer = null; this.requestUpdate() }, DRAW_MS)
+    this._drawTimer ??= setTimeout(() => { this._drawTimer = null; this.requestUpdate() }, this._drew === null ? FIRST_DRAW_MS : Math.max(DRAW_MS, this._drew * DRAW_SPARE))
   }
 
   // How much is told: repositories, lockfiles, advisories and alerts read or
@@ -830,7 +851,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         told += Number(lockfileRead(lockfile)) + Number(Boolean(lockfile.advisories || lockfile.advisoriesError) && lockfile.advisoriesKept === undefined)
       }
     }
-    for (const row of this._packages.values()) if (row.risk && !row.risk.stale) told++
+    for (const row of this._packagesTold.values()) if (row.risk && !row.risk.stale) told++
     return told + this._actions.told()
   }
 
@@ -838,7 +859,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // told is kept until told otherwise.
   _apply(line) {
     if (line.type === 'done' || line.type === 'continue') return
-    this._changed(line.type === 'risk')
+    const again = this._again(line)
+    this._changed(again ? 'risk' : line.type === 'dependabot' ? 'advisories' : line.type)
+    if (again) return
     if (line.type === 'repos') {
       // Those no longer listed (disconnected, no longer the team's) or
       // renamed are forgotten.
@@ -894,14 +917,14 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (!lockfile) return
       lockfile.kept = line.kept
       if (line.error) { Object.assign(lockfile, { error: line.error, detail: line.detail ?? null }); return }
-      Object.assign(lockfile, { packages: line.packages.length, error: null, detail: null })
+      Object.assign(lockfile, { packages: line.packages.length, listed: line.packages, error: null, detail: null })
       const usedIn = `${repo.fullName}/${line.path}`
       for (const pkg of line.packages) {
         const key = packageKey(pkg)
-        let row = this._packages.get(key)
+        let row = this._packagesTold.get(key)
         if (!row) {
           // Its risk as told, where it was (no other source's key is a risk's).
-          this._packages.set(key, row = { ...pkg, usedIn: new Set(), neededIn: new Set(), risk: null, ...this._risks.get(key) })
+          this._packagesTold.set(key, row = { ...pkg, usedIn: new Set(), neededIn: new Set(), risk: null, ...this._risks.get(key) })
           const version = versionKey(row)
           if (assessable(row.source)) (this._versions.get(version) ?? this._versions.set(version, new Set()).get(version)).add(row)
         }
@@ -914,7 +937,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       // Told stale stays marked for the scan (_metrics), assessed again or not.
       const risk = riskOf(line, was?.risk), told = { risk, wasStale: Boolean(was?.wasStale || risk.stale) }
       this._risks.set(key, told)
-      const row = this._packages.get(key)
+      const row = this._packagesTold.get(key)
       if (row) Object.assign(row, told)
     } else if (line.type === 'advisories') {
       this._applyAdvisories(line)
@@ -927,13 +950,25 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (!repo) return
       const advised = configsAdvised(repo)
       repo.stasis = { ...line.error ? { error: line.error, detail: line.detail ?? null, configs: new Map() }
-        : { error: null, detail: null, configs: new Map(line.configs.map(config => [config.path, stasisConfigOf(config)])) }, kept: line.kept }
+        : { error: null, detail: null, configs: new Map(line.configs.map(config => [config.path, stasisConfigOf(config)])), listed: line.configs }, kept: line.kept }
       // Its configs' advisories, told after it, replace those told before.
       if (advised) this._readvise()
       this._askStasis()
     } else if (line.type === 'action' || ((line.type === 'workflows' || line.type === 'workflow') && this._repos.has(line.repo))) {
       this._actions.apply(line)
     }
+  }
+
+  // Whether a line tells anew the very lists kept of its place, as risk-lines.js reads
+  // one told `again`: nothing else changes but that they are as kept no more.
+  _again({ type, repo: id, path, kept, packages, advisories, configs }) {
+    const repo = this._repos.get(id)
+    const lockfile = repo?.lockfiles?.get(path) ?? repo?.stasis?.configs.get(path)
+    if (type === 'lockfile' && packages && lockfile?.listed === packages && !lockfile.error) lockfile.kept = kept
+    else if (type === 'advisories' && advisories && lockfile?.advisories === advisories && !lockfile.advisoriesError) lockfile.advisoriesKept = kept
+    else if (type === 'stasis' && configs && repo?.stasis?.listed === configs) repo.stasis.kept = kept
+    else return false
+    return true
   }
 
   // What lockfiles no longer listed told (`usedIn`): packages no other one
@@ -944,10 +979,10 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (alerted) this._readvise()
       return
     }
-    for (const [key, row] of this._packages) {
+    for (const [key, row] of this._packagesTold) {
       for (const used of usedIn) { row.usedIn.delete(used); row.neededIn.delete(used) }
       if (row.usedIn.size === 0) {
-        this._packages.delete(key)
+        this._packagesTold.delete(key)
         const rows = this._versions.get(versionKey(row))
         rows?.delete(row)
         if (rows?.size === 0) this._versions.delete(versionKey(row))
@@ -957,10 +992,17 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     this._readvise()
   }
 
+  // The advisories to be rebuilt once next read, however many lines tell otherwise before.
+  _readvise() { this._unsettled = true }
+  get _advisories() { this._settle(); return this._advisoriesTold }
+  get _packages() { this._settle(); return this._packagesTold }
+
   // The advisories rebuilt from each lockfile's last, with the alerts blended in.
-  _readvise() {
-    this._advisories = new Map()
-    for (const row of this._packages.values()) row.malware = undefined
+  _settle() {
+    if (!this._unsettled) return
+    this._unsettled = false
+    this._advisoriesTold = new Map()
+    for (const row of this._packagesTold.values()) row.malware = undefined
     for (const repo of this._repos.values()) {
       for (const [path, lockfile] of repo.lockfiles ?? []) if (lockfile.advisories) this._advise(`${repo.fullName}/${path}`, lockfile.advisories)
       for (const [path, config] of repo.stasis?.configs ?? []) if (config.advisories) this._advise(`${repo.fullName}/${path}`, config.advisories)
@@ -984,6 +1026,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     if (line.error) { Object.assign(lockfile, { advisoriesError: line.error, advisoriesDetail: typeof line.detail === 'string' ? line.detail : null }); return }
     const before = lockfile.advisories
     Object.assign(lockfile, { advisories: line.advisories, advisoriesError: null, advisoriesDetail: null })
+    if (this._unsettled) return
     if (!before && !this._alerted()) this._advise(`${repo.fullName}/${line.path}`, line.advisories)
     else if (JSON.stringify(before) !== JSON.stringify(line.advisories)) this._readvise()
   }
@@ -1007,7 +1050,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       { id: alert.ghsa, ghsa: alert.ghsa, aliases: alert.aliases, name: alert.name }, false)?.(usedIn))
     const byGhsa = new Map()
     const keyOf = (ghsa, name) => `${ghsa.toUpperCase()}\0${name}`
-    for (const row of this._advisories.values()) {
+    for (const row of this._advisoriesTold.values()) {
       if (isOther(row)) continue
       for (const id of [row.id, row.ghsa, ...row.aliases ?? []]) if (isGhsa(id) && !byGhsa.has(keyOf(id, row.name))) byGhsa.set(keyOf(id, row.name), row)
     }
@@ -1020,7 +1063,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (!row) {
         row = { id: alert.ghsa, ghsa: alert.ghsa, name: alert.name, title: alert.title, severity: alert.severity, url: `https://github.com/advisories/${alert.ghsa}`,
           aliases: alert.aliases, cwe: alert.cwe, malware: false, dependabot: true, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() }
-        this._advisories.set(`${alert.ghsa}\0${alert.name}`, row)
+        this._advisoriesTold.set(`${alert.ghsa}\0${alert.name}`, row)
         byGhsa.set(keyOf(alert.ghsa, alert.name), row)
       }
       if (row.dependabot && alert.range) row.ranges.add(alert.range)
@@ -1038,8 +1081,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   _advise(usedIn, advisories) {
     for (const { range, versions, ...advisory } of advisories) {
       const key = advisoryKey(advisory)
-      let row = this._advisories.get(key)
-      if (!row) this._advisories.set(key, row = { ...advisory, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() })
+      let row = this._advisoriesTold.get(key)
+      if (!row) this._advisoriesTold.set(key, row = { ...advisory, ranges: new Set(), versions: new Set(), usedIn: new Set(), versionsIn: new Map() })
       if (range) row.ranges.add(range)
       row.malware ||= advisory.malware
       // Upstream's stamp, as any audit gives it: of denial of service alone only where none says otherwise.
