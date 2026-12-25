@@ -8,6 +8,7 @@ import { type Yarn4Lockfile, type Yarn4Package, type Yarn4Source, parseYarn4Lock
 import { parseYaml } from '@preventive/lockfile/yaml.js'
 import type { LockfileFormat } from '@preventive/upstream/github.js'
 import { isPatchHash } from '../common/managed/npm-packages.js'
+import { directoryOf } from './repo-path.ts'
 import type { ReviewedLockfile } from './reviewed-dependencies.ts'
 
 export interface LockedPackage {
@@ -93,7 +94,7 @@ const strings = (value: unknown): value is Record<string, string> => Boolean(val
   && Object.values(value as object).every(each => typeof each === 'string')
 // Null where missing or unparsable; not asked for where a non-empty `files` lacks it.
 export async function yarnConfig(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnConfig | null> {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const dir = directoryOf(path)
   const at = dir ? `${dir}/.yarnrc.yml` : '.yarnrc.yml'
   try {
     const listed = files ? await files() : []
@@ -226,7 +227,7 @@ function workspaceGlob(glob: string) {
 // The package.json beside it plus the workspaces its globs find among `files`,
 // outside node_modules. Null where any is missing, not JSON or unreadable.
 export async function yarnManifests(path: string, file: (path: string) => Promise<string>, files?: () => Promise<string[]>): Promise<YarnManifests | null> {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0)), from = (at: string) => dir ? `${dir}/${at}` : at
+  const dir = directoryOf(path), from = (at: string) => dir ? `${dir}/${at}` : at
   const json = (text: string) => { try { const value: unknown = JSON.parse(text); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null } catch { return null } }
   try {
     const root = json(await file(from('package.json')))
@@ -258,7 +259,7 @@ export function pathFrom(dir: string, path: string): string | null {
 export function patchedIn<T extends LockedPackage>(path: string, pkg: T): T {
   if (pkg.patchHash === undefined) return pkg
   const { patchPath, ...rest } = pkg
-  const patchDir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const patchDir = directoryOf(path)
   const file = patchPath === undefined ? null : pathFrom(patchDir, patchPath)
   return { ...rest, patchDir, ...file === null ? {} : { patchPath: file } } as T
 }

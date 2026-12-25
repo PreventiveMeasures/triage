@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { GithubApiError, githubUnreachable, throwGithubResponseError } from './github-errors.ts'
+import { lru } from './lru.ts'
 import { timed } from './request-timing.ts'
 import { perOwner } from './queue.ts'
 
@@ -58,7 +59,8 @@ const MAX_TAGGED_BYTES = 32 * 1024 * 1024
 const MAX_TAGGED_READ_BYTES = 1024 * 1024
 const MAX_STORED_READ_BYTES = 256 * 1024
 export type TaggedRead = { etag: string; text: string }
-const taggedOf = perOwner(() => ({ reads: new Map<string, TaggedRead>(), bytes: 0 }))
+// An answer past MAX_TAGGED_READ_BYTES weighs too much to be held.
+const taggedOf = perOwner(() => lru<TaggedRead>(MAX_TAGGED_BYTES, ({ text }) => text.length > MAX_TAGGED_READ_BYTES ? Infinity : text.length, MAX_TAGGED_READS))
 // Installation tokens share one key since the App mints them anew every few
 // minutes; GitHub still checks access.
 const taggedRequest = (url: string, token: string | null) => JSON.stringify([url, token?.startsWith('ghs_') ? { installation: true } : token])
@@ -69,36 +71,22 @@ let taggedStore: TaggedStore | null = null
 export function keepTaggedReadsIn(store: TaggedStore | null): void { taggedStore = store }
 
 function taggedRead(fetchImpl: typeof fetch, request: string): TaggedRead | undefined | Promise<TaggedRead | undefined> {
-  const { reads } = taggedOf(fetchImpl)
   const key = requestKey(request)
-  const read = reads.get(key)
-  if (read) { reads.delete(key); reads.set(key, read); return read }
+  const read = taggedOf(fetchImpl).get(key)
+  if (read) return read
   return taggedStore ? storedTaggedRead(fetchImpl, key, taggedStore) : undefined
 }
 async function storedTaggedRead(fetchImpl: typeof fetch, key: string, store: TaggedStore) {
   const stored = await store.read(key).catch(() => null)
   if (!stored || typeof stored.etag !== 'string' || typeof stored.text !== 'string') return undefined
-  holdTaggedRead(fetchImpl, key, stored)
+  taggedOf(fetchImpl).set(key, stored)
   return stored
 }
 
 async function keepTaggedRead(fetchImpl: typeof fetch, request: string, etag: string, text: string): Promise<void> {
   const key = requestKey(request)
-  holdTaggedRead(fetchImpl, key, { etag, text })
+  taggedOf(fetchImpl).set(key, { etag, text })
   if (text.length <= MAX_STORED_READ_BYTES) await taggedStore?.write(key, { etag, text }).catch(() => {})
-}
-function holdTaggedRead(fetchImpl: typeof fetch, key: string, read: TaggedRead) {
-  const tagged = taggedOf(fetchImpl)
-  const before = tagged.reads.get(key)
-  if (before) { tagged.reads.delete(key); tagged.bytes -= before.text.length }
-  if (read.text.length > MAX_TAGGED_READ_BYTES) return
-  tagged.reads.set(key, read)
-  tagged.bytes += read.text.length
-  for (const [oldest, held] of tagged.reads) {
-    if (tagged.reads.size <= MAX_TAGGED_READS && tagged.bytes <= MAX_TAGGED_BYTES) break
-    tagged.reads.delete(oldest)
-    tagged.bytes -= held.text.length
-  }
 }
 
 export const encodedPath = (path: string) => path.split('/').map(encodeURIComponent).join('/')

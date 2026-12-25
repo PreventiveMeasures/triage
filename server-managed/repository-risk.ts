@@ -7,7 +7,7 @@ import { isNpmPackageName, isNpmPackageSpec } from '../common/managed/npm-packag
 import { type RiskCaches, keptRiskLines, riskCaches } from './repository-risk-caches.ts'
 import type { KeptStore } from './npm-kept.ts'
 import type { LockedPackage } from './locked-packages.ts'
-import { type Queue, inTurns, queue } from './queue.ts'
+import { type Queue, alone, inTurns, queue } from './queue.ts'
 import type { DownloadsSource } from './scan-downloads.ts'
 import { type AssessedPackage, type AssessingSource, RISK_KEPT_MS, type RiskFailure, type ToldFinding, assessPackage, failureOf } from './repository-risk-assess.ts'
 import { type AdvisoryRow, type Audit, type AuditSource, type AuditTurns, type PathAudit, type PendingAudit, type ToldAudit, auditAgain, auditConfigs, auditLockfiles, auditTurns, pend, resumedAudit } from './repository-risk-audit.ts'
@@ -313,10 +313,7 @@ async function readRepositories(scan: Scan) {
   const read = (at: number) => {
     if (reads[at]) return reads[at]
     const repo = repos[at]!
-    const started = reads[at] = toldBefore(scan, repo).then(async told => (told ? null : audited(scan, await readRepository(scan, repo))))
-    // One read ahead and no longer waited on, as the scan stopped, fails alone.
-    started.catch(() => {})
-    return started
+    return reads[at] = alone(toldBefore(scan, repo).then(async told => (told ? null : audited(scan, await readRepository(scan, repo)))))
   }
   // The first read meanwhile, which tells nothing till its turn: what is
   // kept of those not told already, first, where asked.

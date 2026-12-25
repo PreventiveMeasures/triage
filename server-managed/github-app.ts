@@ -65,18 +65,12 @@ export function mergeRepos(...lists: ConnectedRepo[][]): ConnectedRepo[] {
 // archived ones: read-only history, not triage targets.
 function parseRepo(raw: unknown, installationId: number | null): ConnectedRepo | null {
   if (raw == null || typeof raw !== 'object') return null
-  if ((raw as { archived?: unknown }).archived === true) return null
-  const id = (raw as { id?: unknown }).id
-  const fullName = (raw as { full_name?: unknown }).full_name
-  if (!isId(id)) return null
-  if (typeof fullName !== 'string' || fullName === '') return null
-  const htmlUrl = (raw as { html_url?: unknown }).html_url
-  const branch = (raw as { default_branch?: unknown }).default_branch
-  const visibility = (raw as { visibility?: unknown }).visibility
+  const { archived, id, full_name: fullName, private: hidden, visibility, html_url: htmlUrl, default_branch: branch } = raw as Record<string, unknown>
+  if (archived === true || !isId(id) || typeof fullName !== 'string' || fullName === '') return null
   return {
     id,
     fullName,
-    private: (raw as { private?: unknown }).private === true,
+    private: hidden === true,
     visibility: visibility === 'public' || visibility === 'private' || visibility === 'internal' ? visibility : null,
     htmlUrl: typeof htmlUrl === 'string' ? htmlUrl : '',
     defaultBranch: typeof branch === 'string' ? branch : '',

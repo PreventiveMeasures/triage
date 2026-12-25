@@ -15,7 +15,7 @@ import type { LockedPackage } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import type { StasisRead } from './stasis-dependencies.ts'
-import { inTurns } from './queue.ts'
+import { alone, inTurns } from './queue.ts'
 import { RISK_KEPT_MS, type RiskFailure, failureOf } from './repository-risk-assess.ts'
 
 export type AdvisoryRow = Omit<Advisory, 'malware'> & { malware: boolean }
@@ -56,14 +56,11 @@ export const auditTurns = (atOnce: number): AuditTurns => ({ npm: inTurns(atOnce
 // caller's to tell once it may.
 export function auditLockfiles(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal,
   lockfiles: { path: string; key: string; packages: readonly LockedPackage[] | null }[], turns: AuditTurns): Promise<PathAudit | null>[] {
-  return lockfiles.map(({ path, key, packages }) => {
-    const audit = packages ? turns.npm(() => (signal.aborted ? Promise.resolve(null) : npmAudit(source, memory, signal, key, packages)))
+  return lockfiles.map(({ path, key, packages }) => packages
+    ? alone(turns.npm(() => (signal.aborted ? Promise.resolve(null) : npmAudit(source, memory, signal, key, packages)))
       .then(had => had && !signal.aborted ? turns.repositories(() => withRepositories(source, had.audit, had.asked, signal)) : null)
-      .then(told => told && { ...told, path, key }) : Promise.resolve(null)
-    // One no longer waited on, as the scan stopped, fails alone.
-    audit.catch(() => {})
-    return audit
-  })
+      .then(told => told && { ...told, path, key }))
+    : Promise.resolve(null))
 }
 
 async function auditLockfile(source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal, key: string,
@@ -128,10 +125,7 @@ export function auditAdvised(source: Pick<AuditSource, 'advised' | 'audits'>, me
   if (!ask || !advised || advised.length === 0) return Promise.resolve(null)
   const packages = auditedPackages(advised)
   const advising = { source, ask, memory, packages, key: `advised\0${createHash('sha256').update(JSON.stringify(packages)).digest('base64url')}` }
-  const audit = turn(() => (signal.aborted ? Promise.resolve(null) : advisedAudit(advising, signal))).then(told => told && { ...told, key: advising.key })
-  // One no longer waited on, as the scan stopped, fails alone.
-  audit.catch(() => {})
-  return audit
+  return alone(turn(() => (signal.aborted ? Promise.resolve(null) : advisedAudit(advising, signal))).then(told => told && { ...told, key: advising.key }))
 }
 
 // As kept, else asked; where its listings weren't all known fresh, had again
@@ -155,13 +149,8 @@ async function advisedAudit(advising: Advising, signal: AbortSignal, waits = 0):
 // build at the commit read, or the last built for one pending; null where it has none.
 export const auditConfigs = (source: AuditSource, memory: Lru<{ at: number; audit: Audit }>, signal: AbortSignal,
   { commit, stasis }: Pick<RepositoryRead, 'commit' | 'stasis'>, turns: AuditTurns): Promise<PathAudit | null>[] =>
-  stasis && 'configs' in stasis ? stasis.configs.map(config => {
-    const told = auditAdvised(source, memory, signal, 'advised' in config ? config.advised : undefined, turns.advised)
-      .then(audit => audit && { ...audit, path: config.path, commit: 'lastBuilt' in config ? config.lastBuilt : commit })
-    // One no longer waited on, as the scan stopped, fails alone.
-    told.catch(() => {})
-    return told
-  }) : []
+  stasis && 'configs' in stasis ? stasis.configs.map(config => alone(auditAdvised(source, memory, signal, 'advised' in config ? config.advised : undefined, turns.advised)
+    .then(audit => audit && { ...audit, path: config.path, commit: 'lastBuilt' in config ? config.lastBuilt : commit }))) : []
 
 const byName = (a: AdvisoryRow, b: AdvisoryRow) => Number(a.name > b.name) - Number(a.name < b.name)
 

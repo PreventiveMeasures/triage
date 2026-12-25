@@ -8,10 +8,11 @@ import { GithubApiError } from './github-errors.ts'
 import type { AlertsRead } from './dependabot-access.ts'
 import { type DependabotAlert, alertVersions } from './dependabot-alerts.ts'
 import { npmMalwareAdvisory } from '../risk/index.js'
-import { type LockedPackage, type YarnConfig, type YarnManifests, isTestFixture, lockedPackages, yarnConfig, yarnManifests } from './locked-packages.ts'
+import { type LockedPackage, type YarnConfig, type YarnManifests, isTestFixture, lockedPackages, pathFrom, yarnConfig, yarnManifests } from './locked-packages.ts'
 import type { Lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { inTurns } from './queue.ts'
+import { alone, eachOf } from './queue.ts'
+import { directoryOf } from './repo-path.ts'
 import { type WorkflowsRead, lastingRead, readActions } from './repository-actions.ts'
 import { type RiskFailure, failureOf } from './repository-risk-assess.ts'
 import type { LockfileLine, RepositoryRiskLine, RepositoryRiskRepo } from './repository-risk.ts'
@@ -114,7 +115,7 @@ export interface RepositoryRead {
 // Whether a lockfile at `path` is of `paths` (RepositoryRiskRepo), as a
 // stasis.config.json is.
 export function lockfileOf(path: string, paths: readonly string[] | undefined) {
-  const dir = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+  const dir = directoryOf(path)
   return !paths || paths.some(scope => dir === '' || dir === scope || dir.startsWith(`${scope}/`) || scope.startsWith(`${dir}/`))
 }
 
@@ -206,14 +207,8 @@ export const namedLockfiles = (path: string) => (text: string): string[] | null 
   let named: unknown
   try { named = (JSON.parse(text) as { lockfiles?: unknown } | null)?.lockfiles } catch { return null }
   if (!Array.isArray(named) || named.length === 0 || !named.every(each => typeof each === 'string' && each !== '')) return null
-  const resolved = (named as string[]).map(each => {
-    const parts = path.split('/').slice(0, -1)
-    for (const part of each.split('/')) {
-      if (part === '..') { if (parts.pop() === undefined) return null } else if (part !== '' && part !== '.') parts.push(part)
-    }
-    return parts.join('/')
-  })
-  return resolved.every(Boolean) ? resolved as string[] : null
+  const resolved = (named as string[]).map(each => pathFrom(directoryOf(path), each))
+  return resolved.every(each => each !== null) ? resolved : null
 }
 
 // A test fixture its reader refuses (isTestFixture) is left out, as a test may
@@ -225,11 +220,10 @@ export async function readRepository<R extends RepositoryRiskRepo>(reading: Repo
   const alerting = readDependabot(opened, repo.paths)
   const reaching = readStasis(opened, repo.paths)
   const { workflows } = opened
-  const acting = workflows ? keptRead(reading.caches.actionFiles, reading.source.actionFiles, `${repo.repoId}@${opened.commit}`,
-    () => readActions({ workflows, file: path => opened.file(path) }), lastingRead) : Promise.resolve(null)
-  acting.catch(() => {})
-  const inTurn = inTurns(LOCKFILES_AT_ONCE)
-  const lines = await Promise.all(listed.lockfiles.map(lockfile => inTurn(() => (reading.signal.aborted ? Promise.resolve(null) : readLockfile(reading, repo.repoId, opened, lockfile)))))
+  const acting = workflows ? alone(keptRead(reading.caches.actionFiles, reading.source.actionFiles, `${repo.repoId}@${opened.commit}`,
+    () => readActions({ workflows, file: path => opened.file(path) }), lastingRead)) : null
+  const lines = await eachOf(listed.lockfiles, LOCKFILES_AT_ONCE,
+    lockfile => reading.signal.aborted ? Promise.resolve(null) : readLockfile(reading, repo.repoId, opened, lockfile))
   const lockfiles: RepositoryRead['lockfiles'] = []
   for (const read of lines) {
     if (!read) return null

@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer'
 import { BundleBuildError, buildableEntry } from './bundle-build.ts'
 import { GithubApiError } from './github-errors.ts'
-import { normalizeTeamPath } from './repo-path.ts'
+import { directoryOf, normalizeTeamPath } from './repo-path.ts'
 import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.ts'
 
 export const MAX_PACKAGE_BYTES = 256 * 1024
@@ -66,7 +66,7 @@ function patternListings(directory: string, listing: unknown, read: (suffix: str
   const list = (path: string): Promise<ListedName[] | null> => {
     const known = listed.get(path)
     if (known) return known
-    const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
+    const parent = directoryOf(path)
     const name = path.slice(parent ? parent.length + 1 : 0)
     const reading = listed.size >= MAX_PATTERN_LISTINGS ? (strict ? Promise.reject(tooMany()) : Promise.resolve(null)) : list(parent).then(async names => {
       const tree = names?.find(entry => entry.name === name && entry.directory)?.sha
