@@ -200,12 +200,8 @@ async function initialize(db: PgConnection): Promise<void> {
       ...['managed_report', 'managed_bundle'].map(table => `ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS data_key TEXT, ADD COLUMN IF NOT EXISTS storage_encrypted INTEGER NOT NULL DEFAULT 0`),
       'ALTER TABLE managed_user ADD COLUMN IF NOT EXISTS gh_tokens_encrypted INTEGER NOT NULL DEFAULT 0')
     await db.query(postgresSchema(LINK_REPORT_SCHEMA))
-    if (!await recorded(db, 10)) {
-      await db.query(postgresSchema(revisionSchema(true)) + '; INSERT INTO managed_schema_version VALUES (10)')
-    }
-    if (!await recorded(db, 11)) {
-      await db.query(postgresSchema(revisionSchema(true)) + '; INSERT INTO managed_schema_version VALUES (11)')
-    }
+    await migration(db, 10, postgresSchema(revisionSchema(true)))
+    await migration(db, 11, postgresSchema(revisionSchema(true)))
     await migrateFrom12(db)
     await db.query('COMMIT')
   } catch (err) {

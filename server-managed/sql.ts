@@ -68,6 +68,15 @@ export function sqliteTransaction(db: DatabaseSync, begin: 'BEGIN' | 'BEGIN IMME
   }
 }
 
+// Add `column` to `table` if it's missing (a lightweight migration for DBs that
+// predate the column; `table`/`column` are code constants, never user input).
+export function ensureColumn(db: DatabaseSync, table: string, column: string, type: string): boolean {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]
+  if (cols.some((c) => c.name === column)) return false
+  db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+  return true
+}
+
 export function createSqliteDriver(db: DatabaseSync): ManagedSqlDriver {
   let queue = Promise.resolve()
   let closed = false
