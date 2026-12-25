@@ -12,6 +12,7 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { TEAM_FEED_LIFETIME_MS, serveTeamFeed, serveUserTeamFeed } from '../server-managed/team-feed.ts'
 import { TeamReportsError, recheckTeam, teamSnapshot } from '../server-managed/team-reports.ts'
 import { hashToken } from '../server-managed/crypto.ts'
+import { at } from './_managed-annotation-keys.js'
 
 // Node HTTP responses use EventEmitter.
 // eslint-disable-next-line unicorn/prefer-event-target
@@ -132,25 +133,25 @@ test('GET feed checks session, role, team and method before subscribing', async 
 
 test('another instance changes only the visible annotation revision, including clears, comments and purges', async t => {
   const h = await fixture(t), { res } = await h.feed()
-  await h.writer.setTriage('hidden', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'hidden'), { color: 'red' }, null, null, 1)
   await delay(40)
   assert.equal(res.frames.length, 1, 'hidden changes do not notify this viewer')
-  await h.writer.setTriage('visible', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'red' }, null, null, 1)
   await until(() => res.frames.length === 2)
-  await h.writer.setTriage('visible', null, null, null, 1)
+  await h.writer.setTriage(at(1, 'visible'), null, null, null, 1)
   await until(() => res.frames.length === 3)
-  await h.writer.setTriage('visible', null, null, null, 2)
+  await h.writer.setTriage(at(1, 'visible'), null, null, null, 2)
   await delay(40)
   assert.equal(res.frames.length, 3, 'unchanged writes do not notify')
-  const comment = await h.writer.createComment({ findingId: 'visible', body: 'hello', authorId: h.session.userId, authorLogin: 'viewer' }, 3)
+  const comment = await h.writer.createComment({ findingId: at(1, 'visible'), body: 'hello', authorId: h.session.userId, authorLogin: 'viewer' }, 3)
   await until(() => res.frames.length === 4)
   await h.writer.editComment(comment.id, h.session.userId, 'viewer', 'edited', 1, 'report', 3)
   await until(() => res.frames.length === 5)
   await h.writer.deleteComment(comment.id, h.session.userId, 'viewer', 2, 'report', 3)
   await until(() => res.frames.length === 6)
-  await h.writer.deleteTriage(['visible'])
+  await h.writer.deleteTriage([at(1, 'visible')])
   await until(() => res.frames.length === 7)
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 1)
   await until(() => res.frames.length === 8)
   assert.ok(res.frames.every(frame => frame === 'event: triage\ndata: {}\n\n'))
 })
@@ -183,12 +184,12 @@ test('bounded lifetime, shutdown and disconnect stop polling; slow consumers can
   const disconnected = await h.feed()
   disconnected.res.destroy(); await disconnected.done
   const count = disconnected.res.frames.length
-  await h.writer.setTriage('visible', { color: 'green' }, null, null, 5)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'green' }, null, null, 5)
   await delay(30)
   assert.equal(disconnected.res.frames.length, count)
   const slow = await h.feed()
   slow.res.slow = true
-  await h.writer.setTriage('visible', null, null, null, 6)
+  await h.writer.setTriage(at(1, 'visible'), null, null, null, 6)
   await slow.done
   assert.equal(slow.res.destroyed, true)
 })
@@ -211,8 +212,8 @@ test('public feeds use only the capability scope and stop when it is revoked', a
 test('revocation during a revision read closes before emitting an update', async t => {
   const h = await fixture(t)
   const original = h.db.getAnnotationRevision
-  h.db.getAnnotationRevision = async ids => {
-    const revision = await original(ids)
+  h.db.getAnnotationRevision = async (keys, ids) => {
+    const revision = await original(keys, ids)
     await h.writer.removeTeamMember('team', h.session.userId)
     return revision
   }
@@ -235,11 +236,11 @@ test('public feeds skip unchanged snapshots and ignore unrelated annotation chan
   await until(() => states.mock.callCount() >= 5)
   assert.equal(snapshots.mock.callCount(), 2, 'initial snapshot and first-poll fence only')
   assert.equal(revisions.mock.callCount(), 1)
-  await h.writer.setTriage('unrelated', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'unrelated'), { color: 'red' }, null, null, 1)
   await until(() => revisions.mock.callCount() === 2)
   assert.equal(snapshots.mock.callCount(), 2, 'annotation-only changes cannot alter visibility')
   assert.equal(triageEvents(res), 1)
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 2)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 2)
   await until(() => triageEvents(res) === 2)
   assert.ok(res.frames.every(frame => frame === 'event: triage\ndata: {}\n\n'), 'no grant or global counters reach the client')
 })
@@ -266,19 +267,19 @@ test('public feed fences revocation during a revision read and retries writes du
   const h = await fixture(t)
   const original = h.db.getAnnotationRevision
   let reads = 0
-  h.db.getAnnotationRevision = async ids => {
-    const revision = await original(ids)
-    if (++reads === 1) await h.writer.setTriage('visible', { color: 'red' }, null, null, 1)
+  h.db.getAnnotationRevision = async (keys, ids) => {
+    const revision = await original(keys, ids)
+    if (++reads === 1) await h.writer.setTriage(at(1, 'visible'), { color: 'red' }, null, null, 1)
     return revision
   }
   const { res, done } = await h.shareFeed()
   await until(() => triageEvents(res) === 2)
-  h.db.getAnnotationRevision = async ids => {
-    const revision = await original(ids)
+  h.db.getAnnotationRevision = async (keys, ids) => {
+    const revision = await original(keys, ids)
     await h.writer.revokeWorkspaceShares(h.session.id, Date.now(), 'team', 'share')
     return revision
   }
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 2)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 2)
   await done
   assert.equal(triageEvents(res), 2, 'a revoked share cannot receive the next revision')
   assert.equal(res.frames.at(-1), 'event: close\ndata: {}\n\n')
@@ -328,12 +329,12 @@ test('one feed covers own memberships and all member teams, but only focused tri
   await until(() => teamEvents(res) === 3)
   await writer.insertBundle({ id: 'bundle', filename: 'bundle.stasis', byteSize: 10, integrity: 'bundle-hash', uploadedBy: session.userId, repoId: 2, kind: 'stasis' }, 2)
   await until(() => teamEvents(res) === 4)
-  await writer.setTriage('other-finding', { color: 'red' }, null, null, 2)
-  await writer.createComment({ findingId: 'other-finding', body: 'Other team comment', authorId: session.userId, authorLogin: 'viewer' }, 2)
+  await writer.setTriage(at(2, 'other-finding'), { color: 'red' }, null, null, 2)
+  await writer.createComment({ findingId: at(2, 'other-finding'), body: 'Other team comment', authorId: session.userId, authorLogin: 'viewer' }, 2)
   await delay(40)
   assert.equal(teamEvents(res), 4, 'annotations do not invalidate the catalog')
   assert.equal(triageEvents(res), 1, 'unfocused annotations are not subscribed')
-  await writer.setTriage('visible', { color: 'green' }, null, null, 2)
+  await writer.setTriage(at(1, 'visible'), { color: 'green' }, null, null, 2)
   await until(() => triageEvents(res) === 2)
   await writer.deleteBundle('bundle')
   await until(() => teamEvents(res) === 5)
@@ -391,7 +392,7 @@ for (const change of ['hiding', 'losing membership in']) {
     else await h.writer.removeTeamMember('team', h.session.userId)
     await until(() => teamEvents(res) === 2)
     const triage = triageEvents(res)
-    await h.writer.setTriage('visible', { color: 'red' }, null, null, 2)
+    await h.writer.setTriage(at(1, 'visible'), { color: 'red' }, null, null, 2)
     await delay(40)
     assert.equal(triageEvents(res), triage)
     assert.equal(res.ended, undefined)
@@ -404,12 +405,12 @@ for (const change of ['hiding', 'losing membership in']) {
 test('revocation during an annotation read discards the poll, then reports membership loss only', async t => {
   const h = await fixture(t), { res } = await h.focusedFeed()
   const original = h.db.getAnnotationRevision
-  h.db.getAnnotationRevision = async ids => {
-    const revision = await original(ids)
+  h.db.getAnnotationRevision = async (keys, ids) => {
+    const revision = await original(keys, ids)
     await h.writer.removeTeamMember('team', h.session.userId)
     return revision
   }
-  await h.writer.setTriage('visible', { color: 'red' }, null, null, 2)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'red' }, null, null, 2)
   await until(() => teamEvents(res) === 2)
   assert.equal(triageEvents(res), 1)
 })
@@ -437,11 +438,11 @@ test('focused visibility is recomputed after grant and report publication change
   const h = await fixture(t), { res } = await h.focusedFeed()
   await h.writer.setTeamMember('team', h.session.userId, { security: true, dependencies: true })
   await until(() => teamEvents(res) === 2 && triageEvents(res) === 2)
-  await h.writer.setTriage('hidden', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'hidden'), { color: 'red' }, null, null, 1)
   await until(() => triageEvents(res) === 3)
   await h.writer.setReportVisible('report', false)
   await until(() => teamEvents(res) === 3 && triageEvents(res) === 4)
-  await h.writer.setTriage('hidden', { color: 'blue' }, null, null, 2)
+  await h.writer.setTriage(at(1, 'hidden'), { color: 'blue' }, null, null, 2)
   await delay(40)
   assert.equal(triageEvents(res), 4)
   assert.equal(res.ended, undefined)
@@ -517,7 +518,7 @@ test('unchanged user feeds validate sessions with compact revisions without relo
   await until(() => checks >= 5)
   assert.equal(catalogs, 1)
   assert.equal(annotations, 1)
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 20)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 20)
   await until(() => triageEvents(res) === 2)
   assert.equal(annotations, 2, 'another connection invalidates the next poll')
 })
@@ -528,13 +529,13 @@ test('unrelated annotations do not reload catalog or workspace snapshots', async
   const catalog = t.mock.method(h.db, 'getUserTeamFeedSnapshot')
   const workspace = t.mock.method(h.db, 'getTeamReportAccessSnapshot')
   const revisions = t.mock.method(h.db, 'getAnnotationRevision')
-  await h.writer.setTriage('unrelated', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'unrelated'), { color: 'red' }, null, null, 1)
   await until(() => revisions.mock.callCount() > 0)
   await delay(20)
   assert.equal(triageEvents(res), 1)
   assert.equal(catalog.mock.callCount(), 0)
   assert.equal(workspace.mock.callCount(), 0)
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 2)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 2)
   await until(() => triageEvents(res) === 2)
   assert.equal(catalog.mock.callCount(), 0)
   assert.equal(workspace.mock.callCount(), 0)
@@ -548,7 +549,7 @@ test('manager aggregate feeds exclude hidden findings while a focused hidden rep
   const focused = await h.userFeed('team', { reportId: 'report' })
   const triageFrames = res => res.frames.filter(frame => frame.startsWith('event: triage')).length
   await until(() => triageFrames(aggregate.res) === 1 && triageFrames(focused.res) === 1)
-  await h.writer.setTriage('visible', { color: 'blue' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'blue' }, null, null, 1)
   await until(() => triageFrames(focused.res) === 2)
   assert.equal(triageFrames(aggregate.res), 1)
 })
@@ -562,7 +563,7 @@ test('a focused team\'s triage events tell the revision its annotations answer a
   const told = () => res.frames.filter(frame => frame.startsWith('event: triage\n')).map(frame => JSON.parse(frame.slice(frame.indexOf('data: ') + 6)).revision)
   await until(() => told().length === 1)
   assert.deepEqual(told(), [read.revision], 'nothing changed since the annotations were read')
-  await h.writer.setTriage('visible', { color: 'red' }, null, null, 1)
+  await h.writer.setTriage(at(1, 'visible'), { color: 'red' }, null, null, 1)
   await until(() => told().length === 2)
   assert.notEqual(told()[1], read.revision, 'a write since tells another')
   assert.equal((await annotations()).revision, told()[1], 'as the annotations read since answer')

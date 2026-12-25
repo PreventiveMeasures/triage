@@ -8,6 +8,7 @@ import { startPglite } from './_pglite.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { openPostgresManagedDb } from '../server-managed/db-neon.ts'
 import { storageTestKey } from './_managed-storage-db.js'
+import { at } from './_managed-annotation-keys.js'
 
 // Explicit expected names, independent of the migration's rename map.
 const renamed = ['selected_repo', 'team_repo', 'team_user', 'finding_triage',
@@ -75,8 +76,10 @@ async function seed(db) {
   return { bundle, comment, report, user }
 }
 
+// A database from before table prefixes, which has not moved its annotations
+// under where their reports sit (version 44, annotation-scope.ts) either.
 async function makeLegacy(fixture, backend) {
-  await fixture.exec('DELETE FROM managed_schema_version WHERE version = 3')
+  await fixture.exec('DELETE FROM managed_schema_version WHERE version IN (3, 44)')
   for (const name of renamed) await fixture.exec(`ALTER TABLE managed_${name} RENAME TO ${name}`)
   if (backend === 'postgres') {
     const functions = await fixture.query("SELECT pg_get_functiondef(oid) AS sql FROM pg_proc WHERE proname IN ('managed_report_activity_insert', 'managed_bundle_activity_insert')")
@@ -163,6 +166,15 @@ for (const backend of ['sqlite', 'postgres']) {
     const snapshots = new Map()
     for (const table of tables) snapshots.set(table, await fixture.query(`SELECT * FROM ${table} ORDER BY 1`))
     await makeLegacy(fixture, backend)
+    // The seeded annotations are stored by finding ID alone, as such a database holds
+    // them. Opening it moves each under where its report sits, and changes nothing else.
+    const finding = at(7, 'finding', 'src')
+    for (const table of renamed.filter(name => name.startsWith('finding_')).map(name => `managed_${name}`)) {
+      snapshots.set(table, snapshots.get(table).map(row => ({ ...row, finding_id: at(7, row.finding_id, 'src') })))
+    }
+    // Each row the move writes is a change to annotations: the triage row leaves
+    // and arrives under its key, and its trail and the comment are renamed.
+    snapshots.set('managed_change_revision', snapshots.get('managed_change_revision').map(row => ({ ...row, annotations: row.annotations + 4 })))
     // PGlite leases serialize transactions; this checks repeated replica
     // initialization, not PostgreSQL's cross-connection locking implementation.
     const replicas = await Promise.all([fixture.open(), fixture.open()])
@@ -179,8 +191,8 @@ for (const backend of ['sqlite', 'postgres']) {
         assert.equal(await db.userCanReadRepoPath(user, 7, 'src/file'), true)
         assert.equal(await db.userCanReadRepoPath(user, 7, 'outside'), false)
         assert.equal((await db.getComment(comment.id)).body, 'comment')
-        assert.equal((await db.listTriageHistory('finding', 10)).length, 1)
-        assert.equal((await db.listTriage(['finding']))[0].color, 'red')
+        assert.equal((await db.listTriageHistory(finding, 10)).length, 1)
+        assert.equal((await db.listTriage([finding]))[0].color, 'red')
       } finally { await db.close() }
     }
     db = await fixture.open()

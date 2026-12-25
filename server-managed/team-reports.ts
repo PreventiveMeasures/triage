@@ -15,6 +15,7 @@ import { type FindingRow, managedTeamView } from '../common/managed/team-app.js'
 import { teamReportPacker, unpackTeamReport } from '../common/managed/finding-values.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
+import { type TeamAnnotationKeys, annotationKey, teamAnnotationKeys, teamReportScope, teamScopes, unscoped, workspaceTriage } from './annotation-scope.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
 import { type ReportVisibility, type Visibility, type WorkspaceBuild, keptVisibility, keptWorkspace, retainVisibility, retainWorkspace, storeWorkspace, storedBody, storedOpening } from './team-workspace-cache.ts'
 import { plainObject } from './npm-manifest.ts'
@@ -294,10 +295,14 @@ export async function teamWorkspaceRows(db: ManagedDb, store: BlobStore, snapsho
   return { ids: findingIdsOf(visible.reports), rows: visible.rows }
 }
 
+export async function teamWorkspaceAnnotationKeys(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamAnnotationKeys> {
+  return teamAnnotationKeys(snapshot, (await teamVisibility(db, store, snapshot)).reports)
+}
+
 // Shared by the team feed and loadTeamAnnotations, so a client holding one
 // answer knows the other tells nothing new.
-export async function teamAnnotationRevision(db: ManagedDb, snapshot: TeamReportAccessSnapshot, ids: readonly string[]): Promise<string> {
-  return JSON.stringify([teamSnapshotKey(snapshot), await db.getAnnotationRevision(ids)])
+export async function teamAnnotationRevision(db: ManagedDb, snapshot: TeamReportAccessSnapshot, wanted: TeamAnnotationKeys): Promise<string> {
+  return JSON.stringify([teamSnapshotKey(snapshot), await db.getAnnotationRevision(wanted.keys, wanted.ids)])
 }
 
 // A revision as the client is told it: a digest, telling only whether what it
@@ -310,16 +315,23 @@ export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snap
 }
 // A workspace built, waited for or read from storage here outlives the snapshot's read, so
 // access is read again after it; one kept in memory is answered with no read in between.
-async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility> {
+// `scope`: where the report's annotations are kept, as the same snapshot places it.
+async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility & { scope: string | null }> {
   const snapshot = await teamSnapshot(db, sessionId, teamId, reportId)
+  const scope = teamReportScope(snapshot, reportId)
   const kept = keptVisibility(db, workspaceKey(snapshot))?.reports.get(reportId)
-  if (kept) return kept
+  if (kept) return { ...kept, scope }
   const visible = await teamReportVisibility(db, store, snapshot, reportId)
   await recheckTeam(db, sessionId, snapshot)
-  return visible
+  return { ...visible, scope }
 }
 export async function teamFindingIds(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<Set<string>> {
   return (await sessionReportVisibility(db, store, sessionId, teamId, reportId)).ids
+}
+// A report's shown findings with the scope their annotations are kept in.
+export async function teamReportAnnotations(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<{ ids: Set<string>; scope: string | null }> {
+  const { ids, scope } = await sessionReportVisibility(db, store, sessionId, teamId, reportId)
+  return { ids, scope }
 }
 export async function teamSourcePaths(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<Set<string>> {
   return (await sessionReportVisibility(db, store, sessionId, teamId, reportId)).sourcePaths
@@ -334,16 +346,22 @@ export async function loadTeamAnnotations(db: ManagedDb, store: BlobStore, snaps
   if (reportId !== null && !snapshot.reports.some(r => r.id === reportId)) throw new TeamReportsError(404, 'no-report')
   const workspace = (await teamVisibility(db, store, snapshot)).reports
   const visible = reportId === null ? workspace : new Map([[reportId, workspace.get(reportId)!]])
-  const all = findingIdsOf(workspace), ids = findingIdsOf(visible)
-  const revision = await teamAnnotationRevision(db, snapshot, [...all])
-  const { triage, comments, issues: savedIssues } = await db.getAnnotations([...ids])
+  const wanted = teamAnnotationKeys(snapshot, visible)
+  const revision = await teamAnnotationRevision(db, snapshot, teamAnnotationKeys(snapshot, workspace))
+  const { triage, comments: stored, issues: savedIssues } = await db.getAnnotations(wanted.keys, wanted.ids)
   // A Fix or duplicate saved under a repository's name before GitHub renamed
   // it is the team's by its aliases, as its fixes are (handleWorkspaceFixes).
   const aliases = savedIssues.some(issue => issue.autoFixUrl || issue.duplicateOfUrl) ? await db.listRepositoryAliases() : []
   const issues = Object.fromEntries(visibleManagedIssues(savedIssues, snapshot, aliases)
     .map(issue => [issue.findingId, { url: issue.issueUrl!, autoFix: issue.autoFixUrl, duplicateOf: issue.duplicateOfUrl }]))
-  const entries = Object.fromEntries(triage.map(row => [row.findingId, triageWireEntry(row)]))
-  const annotated = new Set([...triage.map(row => row.findingId), ...comments.map(comment => comment.findingId), ...Object.keys(issues)])
-  const reports = Object.fromEntries([...visible].map(([id, report]) => [id, [...report.ids].filter(finding => annotated.has(finding))]))
+  const entries = Object.fromEntries(workspaceTriage(triage).map(row => [row.findingId, triageWireEntry(row)]))
+  const comments = stored.map(unscoped)
+  // A report's findings annotated where it sits: another place's triage of the same ID is not its own.
+  const annotated = new Set([...triage.map(row => row.findingId), ...stored.map(comment => comment.findingId)])
+  const scopes = teamScopes(snapshot)
+  const reports = Object.fromEntries([...visible].map(([id, report]) => {
+    const scope = scopes.get(id)
+    return [id, [...report.ids].filter(finding => (scope !== undefined && annotated.has(annotationKey(scope, finding))) || Object.hasOwn(issues, finding))]
+  }))
   return { reports, entries, comments, issues, revision: annotationRevisionDigest(revision) }
 }

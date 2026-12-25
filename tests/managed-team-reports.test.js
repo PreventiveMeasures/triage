@@ -6,6 +6,11 @@ import { createSession } from '../server-managed/session.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from '../server-managed/report-query.ts'
 import { readTeamResponse } from './_team-response.js'
+import { at } from './_managed-annotation-keys.js'
+
+// Where the fixture's reports sit unless a test says otherwise, and so where
+// their triage and comments are kept: repository 1, directory `app`.
+const app = id => at(1, id, 'app')
 
 async function fixture(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -70,7 +75,7 @@ test('finding history requires triage or higher and uses the selected team visib
     { id: 'dependency', file: 'node_modules/third/dep.js' },
     { id: 'both', file: 'node_modules/third/security.js', security: true },
   ] })
-  for (const id of ['plain', 'security', 'dependency', 'both']) await h.db.setTriage(id, { fix: `private ${id}` }, h.sessions.admin.userId, 'admin', Date.now())
+  for (const id of ['plain', 'security', 'dependency', 'both']) await h.db.setTriage(app(id), { fix: `private ${id}` }, h.sessions.admin.userId, 'admin', Date.now())
   const path = (team, id = 'plain') => `/api/reports/matrix/triage/history?team=${team}&finding=${id}`
   for (const role of ['none', 'view']) assert.notEqual((await h.request(path('broad'), role)).status, 200, role)
   for (const role of ['triage', 'manage', 'admin']) assert.equal((await h.request(path('broad'), role)).status, 200, role)
@@ -98,7 +103,7 @@ for (const change of ['security', 'dependencies', 'role', 'membership', 'links']
     const id = change === 'security' ? 'secret' : change === 'dependencies' ? 'dependent' : 'own'
     const report = change === 'security' ? 'b' : 'a'
     const team = change === 'links' ? 'restricted' : 'broad'
-    await h.db.setTriage(id, { fix: 'must not leak' }, h.sessions.admin.userId, 'admin', Date.now())
+    await h.db.setTriage(app(id), { fix: 'must not leak' }, h.sessions.admin.userId, 'admin', Date.now())
     const read = h.db.listTriageHistory.bind(h.db)
     t.mock.method(h.db, 'listTriageHistory', async (...args) => {
       const events = await read(...args)
@@ -207,7 +212,7 @@ test('membership, grants, links and report changes during storage reads reject t
 
 test('warm annotation authorization invalidates when team links change, without splitting triage state', async t => {
   const h = await fixture(t)
-  await h.db.setTriageEntries([['own', { color: 'red' }]], h.sessions.admin.userId, 'admin', Date.now(), 'a')
+  await h.db.setTriageEntries([[app('own'), { color: 'red' }]], h.sessions.admin.userId, 'admin', Date.now(), 'a')
   await workspace(h, 'restricted')
   h.reads.length = 0
   assert.deepEqual((await h.request('/api/reports/a/triage?team=restricted')).body.entries, { own: { color: 'red' } })
@@ -281,8 +286,8 @@ test('concurrent team opens share one load, and a failed load remains retryable'
 test('team annotation batches match report reads and preserve per-report permissions', async t => {
   const h = await fixture(t)
   for (const id of ['own', 'other', 'dependent', 'secret', 'linked', 'downgraded']) {
-    await h.db.setTriage(id, { color: 'red' }, h.sessions.admin.userId, 'admin', 1)
-    await h.db.createComment({ findingId: id, body: id, authorId: h.sessions.admin.userId, authorLogin: 'admin' }, 1)
+    await h.db.setTriage(app(id), { color: 'red' }, h.sessions.admin.userId, 'admin', 1)
+    await h.db.createComment({ findingId: app(id), body: id, authorId: h.sessions.admin.userId, authorLogin: 'admin' }, 1)
   }
   for (const role of ['view', 'triage', 'manage', 'admin']) {
     for (const team of ['restricted', 'broad']) {
@@ -320,10 +325,10 @@ for (const focused of [false, true]) {
   for (const change of ['role', 'membership', 'permission', 'publication']) {
     test(`${focused ? 'focused' : 'team'} annotations discard a batch after a concurrent ${change} change`, async t => {
       const h = await fixture(t)
-      await h.db.setTriage('own', { fix: 'private value' }, null, null, 1)
+      await h.db.setTriage(app('own'), { fix: 'private value' }, null, null, 1)
       const original = h.db.getAnnotations
-      h.db.getAnnotations = async findingIds => {
-        const result = await original(findingIds)
+      h.db.getAnnotations = async (keys, findingIds) => {
+        const result = await original(keys, findingIds)
         if (change === 'role') await h.db.setUserRole(h.sessions.triage.userId, 'none')
         if (change === 'membership') await h.db.removeTeamMember('broad', h.sessions.triage.userId)
         if (change === 'permission') await h.db.setTeamMember('broad', h.sessions.triage.userId, { dependencies: false, security: false })
@@ -339,15 +344,20 @@ for (const focused of [false, true]) {
 
 test('focused annotations query only findings visible in the selected report', async t => {
   const h = await fixture(t)
-  await h.db.setTriage('own', { color: 'blue' }, null, null, 1)
-  for (let i = 0; i < 100; i++) await h.db.createComment({ findingId: 'secret', body: 'unrelated', authorId: null, authorLogin: null }, i)
+  await h.db.setTriage(app('own'), { color: 'blue' }, null, null, 1)
+  for (let i = 0; i < 100; i++) await h.db.createComment({ findingId: app('secret'), body: 'unrelated', authorId: null, authorLogin: null }, i)
   const original = h.db.getAnnotations
+  // Triage and comments are asked for by key, saved issues by finding ID.
   let queried
-  h.db.getAnnotations = findingIds => { queried = findingIds; return original(findingIds) }
+  h.db.getAnnotations = (keys, findingIds) => { queried = { keys, findingIds }; return original(keys, findingIds) }
   const response = await h.request('/api/teams/restricted/annotations?reportId=a')
   assert.equal(response.status, 200)
-  assert.ok(queried.includes('own'))
-  for (const id of ['secret', 'downgraded', 'linked', 'transitive', 'dependent']) assert.equal(queried.includes(id), false, id)
+  assert.ok(queried.keys.includes(app('own')))
+  assert.ok(queried.findingIds.includes('own'))
+  for (const id of ['secret', 'downgraded', 'linked', 'transitive', 'dependent']) {
+    assert.equal(queried.keys.some(key => key === id || key.endsWith(`:${id}`)), false, id)
+    assert.equal(queried.findingIds.includes(id), false, id)
+  }
   assert.deepEqual(response.body, { reports: { a: ['own'] }, entries: { own: { color: 'blue' } }, comments: [], issues: {}, revision: response.body.revision })
 })
 
@@ -355,8 +365,8 @@ test('repeated scans serialize shared annotations once instead of once per repor
   const h = await fixture(t)
   const commentCount = 32, reportCount = 128
   for (let i = 0; i < reportCount; i++) await h.seed(`repeat-${i}`, { findings: [{ id: 'shared', file: 'src/shared.js' }] })
-  await h.db.setTriage('shared', { fix: 'x'.repeat(4096) }, null, null, 1)
-  for (let i = 0; i < commentCount; i++) await h.db.createComment({ findingId: 'shared', body: 'x'.repeat(1024), authorId: null, authorLogin: null }, i)
+  await h.db.setTriage(app('shared'), { fix: 'x'.repeat(4096) }, null, null, 1)
+  for (let i = 0; i < commentCount; i++) await h.db.createComment({ findingId: app('shared'), body: 'x'.repeat(1024), authorId: null, authorLogin: null }, i)
   const response = await h.request('/api/teams/broad/annotations')
   assert.equal(response.status, 200)
   assert.ok(Buffer.byteLength(JSON.stringify(response.body)) < 64 * 1024, 'annotation bodies must not grow with the number of repeated scans')
@@ -368,7 +378,7 @@ test('repeated scans serialize shared annotations once instead of once per repor
 test('hidden reports stay individually accessible without joining team findings, links or annotations', async t => {
   const h = await fixture(t)
   await h.seed('draft', { findings: [{ id: 'draft-finding', file: 'src/draft.js' }] }, { visible: false })
-  await h.db.setTriage('draft-finding', { color: 'red' }, null, 'admin', 1)
+  await h.db.setTriage(app('draft-finding'), { color: 'red' }, null, 'admin', 1)
   for (const role of ['admin', 'manage']) {
     const catalog = await h.request('/api/teams', role)
     assert.equal(catalog.body.teams.find(team => team.id === 'broad').reports.find(r => r.id === 'draft').visible, false)

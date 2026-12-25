@@ -81,7 +81,8 @@ import { runTimed } from './request-timing.ts'
 import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, runViewing, startViewSession, viewToken } from './view-as.ts'
 import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
-import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
+import { TeamReportsError, type TeamResponsePart, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamReportAnnotations, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceAnnotationKeys } from './team-reports.ts'
+import { annotationKey, annotationKeys, keyFinding, locationScope, reportScope, unscoped } from './annotation-scope.ts'
 import { shareTeamWorkspaces } from './team-workspace-cache.ts'
 import type { TeamWorkspaceStorage } from './team-workspace-storage.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
@@ -276,9 +277,9 @@ async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, 
   const s = await readWorkspaceSession(res, deps, cookie, { handed: true })
   if (!s) return
   const snapshot = await teamSnapshot(deps.db, s.session.id, teamId, reportId)
-  const ids = [...await teamWorkspaceFindingIds(deps.db, deps.reportStore, snapshot)]
-  const manualUrls = storedFixUrls(await deps.db.listTriageFixes(ids))
-  const [storedIssues, aliases] = await Promise.all([deps.db.listManagedIssues(ids), deps.db.listRepositoryAliases()])
+  const wanted = await teamWorkspaceAnnotationKeys(deps.db, deps.reportStore, snapshot)
+  const manualUrls = storedFixUrls(await deps.db.listTriageFixes(wanted.keys))
+  const [storedIssues, aliases] = await Promise.all([deps.db.listManagedIssues(wanted.ids), deps.db.listRepositoryAliases()])
   const issues = visibleManagedIssues(storedIssues, snapshot, aliases)
   const visibleIds = new Set(issues.map(issue => issue.findingId))
   // A saved issue's duplicate is read with it, as a kept redirect is followed:
@@ -290,7 +291,7 @@ async function handleWorkspaceFixes(res: ServerResponse, deps: ManagedHttpDeps, 
     : { fixes: await lookupFixes(deps.config, deps.db, snapshot, urls), updates: [] }
   // Cold report reads, token refresh and upstream batches can outlive changes
   // to security/links, team grants, publication, sessions or the Fix links.
-  const currentUrls = storedFixUrls(await deps.db.listTriageFixes(ids))
+  const currentUrls = storedFixUrls(await deps.db.listTriageFixes(wanted.keys))
   if (await readWorkspaceSession(res, deps, cookie) == null) return
   await recheckTeam(deps.db, s.session.id, snapshot)
   if (JSON.stringify(currentUrls) !== JSON.stringify(manualUrls)
@@ -359,8 +360,11 @@ async function handleHistory(res: ServerResponse, deps: ManagedHttpDeps, cookie:
     for (const report of reports) {
       const record = records.get(report.reportId)
       if (record == null) continue
-      for (const finding of await reportFindingIds(deps, record, record.repo.github)) {
-        if (!findings.has(finding)) findings.set(finding, { finding, ...report })
+      // A trail is kept where its report sits, so each finding is asked for there.
+      const { repoId, repoDirectory, ...context } = report, scope = locationScope(repoId, repoDirectory)
+      for (const id of await reportFindingIds(deps, record, record.repo.github)) {
+        const finding = annotationKey(scope, id)
+        if (!findings.has(finding)) findings.set(finding, { finding, ...context })
       }
     }
     contexts = [...findings.values()]
@@ -1016,7 +1020,7 @@ async function repositoryImpact(deps: ManagedHttpDeps, repoId: number) {
   const allReports = await deps.db.listReports()
   const reports = allReports.filter((report) => report.repoId === repoId)
   const bundles = await deps.db.listBundlesForRepo(repoId)
-  const triageIds = await repositoryExclusiveTriageIds(deps, reports, allReports.filter((report) => report.repoId !== repoId))
+  const triageIds = await repositoryAnnotationKeys(deps, reports)
   return {
     reports: reports.map((report) => ({ id: report.id, filename: report.filename, repoDirectory: report.repoDirectory })),
     bundles,
@@ -1024,18 +1028,18 @@ async function repositoryImpact(deps: ManagedHttpDeps, repoId: number) {
   }
 }
 
-async function repositoryExclusiveTriageIds(deps: ManagedHttpDeps, reports: { id: string, filename: string }[], otherReports: { id: string, filename: string }[], annotationsOnly = true): Promise<string[]> {
-  const targetIds = await repositoryFindingIds(deps, reports)
-  const triage = annotationsOnly ? await deps.db.listTriage([...targetIds]) : []
-  const commentIds = annotationsOnly ? await deps.db.listCommentedFindingIds([...targetIds]) : []
-  // Removal includes every exclusive finding, including annotations created
-  // during the blob scan; impact only needs the currently annotated subset.
-  const annotatedIds = annotationsOnly ? new Set([...triage.map(entry => entry.findingId), ...commentIds]) : targetIds
-  if (annotatedIds.size === 0) return []
-  // TODO(managed): index finding IDs per report at upload time, so overlap
-  // checks need not fetch and parse every other report blob.
-  const otherIds = await repositoryFindingIds(deps, otherReports)
-  return [...annotatedIds].filter((id) => !otherIds.has(id))
+// The annotation keys of a repository's reports: what was written where each
+// sits (annotation-scope.ts), which no other repository's reports reach. Removal
+// takes every one, including annotations created during the blob scan; impact
+// only needs the currently annotated subset.
+async function repositoryAnnotationKeys(deps: ManagedHttpDeps, reports: { id: string; filename: string; repoId: number | null; repoDirectory: string }[], annotatedOnly = true): Promise<string[]> {
+  const keys = new Set<string>()
+  for (const report of reports) {
+    for (const id of await repositoryFindingIds(deps, [report])) keys.add(annotationKey(reportScope(report), id))
+  }
+  if (!annotatedOnly || keys.size === 0) return [...keys]
+  const triage = await deps.db.listTriage([...keys])
+  return [...new Set([...triage.map(entry => entry.findingId), ...await deps.db.listCommentedFindingIds([...keys])])]
 }
 
 // What a permanent removal would destroy; separate from the repository list so
@@ -1065,9 +1069,7 @@ async function handleRemoveRepository(req: IncomingMessage, res: ServerResponse,
   if (repo == null) { sendJson(res, 404, { error: 'no-repo' }); return }
   if (repo.fullName !== fullName) { sendJson(res, 400, { error: 'repo-name-mismatch' }); return }
   const allReports = deleteTriage ? await deps.db.listReports() : []
-  const triageIds = deleteTriage
-    ? await repositoryExclusiveTriageIds(deps, allReports.filter(report => report.repoId === repoId), allReports.filter(report => report.repoId !== repoId), false)
-    : []
+  const triageIds = deleteTriage ? await repositoryAnnotationKeys(deps, allReports.filter(report => report.repoId === repoId), false) : []
   const { reports, bundles, deletedReports, deletedBundles, deletedTriage } = await deps.db.removeRepository(s.session.id, repo,
     deleteTriage ? { reports: reportReferenceSnapshot(allReports), ids: triageIds } : null)
   // Remove metadata first so a blob-store failure leaves an orphaned blob for
@@ -4500,7 +4502,7 @@ async function canTriageReport(deps: ManagedHttpDeps, user: StoredUser, reportId
 
 // Ordinary users authorize annotations through the complete team's filtered
 // workspace. Privileged users retain report-scoped access and the same stable
-// ID derivation. Both paths store/read annotations by finding ID alone.
+// ID derivation. Annotations are read and written through visibleAnnotations.
 const VISIBLE_IDS_CACHE_MAX = 256
 const visibleIdsCaches = new WeakMap<ManagedHttpDeps, Lru<Set<string>>>()
 async function visibleFindingIds(deps: ManagedHttpDeps, user: StoredUser, reportId: string, sessionId: string, teamId: string | null): Promise<Set<string>> {
@@ -4511,6 +4513,22 @@ async function visibleFindingIds(deps: ManagedHttpDeps, user: StoredUser, report
   const rec = await deps.db.getReport(reportId)
   if (rec == null) return new Set()
   return reportFindingIds(deps, rec, await repositoryName(deps, rec.repoId))
+}
+// The findings whose annotations a reader may reach through a report, and the
+// scope those are kept in: where the report sits (annotation-scope.ts). A
+// report states its own finding IDs, so only its place decides what is read.
+// A manager's own upload in a place they cannot read shows them the report,
+// and nothing that place's teams wrote. No scope: no findings.
+async function visibleAnnotations(deps: ManagedHttpDeps, user: StoredUser, reportId: string, sessionId: string, teamId: string | null): Promise<{ ids: Set<string>; scope: string }> {
+  const none = { ids: new Set<string>(), scope: '' }
+  if (!roleAtLeast(user.role, 'manage')) {
+    if (!teamId) throw new TeamReportsError(404, 'no-team')
+    const { ids, scope } = await teamReportAnnotations(deps.db, deps.reportStore, sessionId, teamId, reportId)
+    return scope === null ? none : { ids, scope }
+  }
+  const view = await deps.db.getReportView(user.id, reportId)
+  if (view == null || (user.role !== 'admin' && (view.repoId == null ? view.uploadedBy !== user.id : !view.readable))) return none
+  return { ids: await visibleFindingIds(deps, user, reportId, sessionId, teamId), scope: reportScope({ id: reportId, ...view }) }
 }
 async function reportFindingIds(deps: ManagedHttpDeps, rec: { id: string; sha256: string; filename: string }, github: string | null): Promise<Set<string>> {
   const key = JSON.stringify([rec.id, rec.sha256, rec.filename, { github }])
@@ -4529,8 +4547,8 @@ async function reportFindingIds(deps: ManagedHttpDeps, rec: { id: string; sha256
   return ids
 }
 
-// Entries are shared by finding id across reports, so only findings visible in
-// THIS report are sent: an entry must not leak a stripped finding's existence.
+// Entries are shared by finding id across the reports of one place, so only findings
+// visible in THIS report are sent: an entry must not leak a stripped finding's existence.
 // A cleared entry is sent as null, distinct from one never set.
 async function handleGetReportTriage(res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, teamId: string | null): Promise<void> {
   const s = await readSession(deps.config, deps.db, cookie, Date.now(), { handed: true })
@@ -4539,9 +4557,9 @@ async function handleGetReportTriage(res: ServerResponse, deps: ManagedHttpDeps,
   await visibleFindingIds(deps, s.user, id, s.session.id, teamId)
   const current = await readSession(deps.config, deps.db, cookie, Date.now())
   if (!current || !(await canViewReport(deps, current.user, id)) || current.user.role !== s.user.role) { sendJson(res, 404, { error: 'no-report' }); return }
-  const visible = await visibleFindingIds(deps, current.user, id, current.session.id, teamId)
+  const { ids: visible, scope } = await visibleAnnotations(deps, current.user, id, current.session.id, teamId)
   const entries: Record<string, TriageEntryPatch | null> = {}
-  for (const row of await deps.db.listTriage([...visible])) entries[row.findingId] = triageWireEntry(row)
+  for (const row of await deps.db.listTriage(annotationKeys(scope, visible))) entries[keyFinding(row.findingId)] = triageWireEntry(row)
   sendJson(res, 200, { entries })
 }
 
@@ -4556,21 +4574,22 @@ async function handleGetReportTriageHistory(res: ServerResponse, deps: ManagedHt
   await visibleFindingIds(deps, s.user, id, s.session.id, teamId)
   const current = await readSession(deps.config, deps.db, cookie, Date.now())
   if (!current || !(await canTriageReport(deps, current.user, id)) || current.user.role !== s.user.role) { sendJson(res, 404, { error: 'no-report' }); return }
-  const visible = await visibleFindingIds(deps, current.user, id, current.session.id, teamId)
+  const { ids: visible, scope } = await visibleAnnotations(deps, current.user, id, current.session.id, teamId)
   if (!visible.has(finding)) { sendJson(res, 404, { error: 'no-finding' }); return }
-  const events = (await deps.db.listTriageHistory(finding, MAX_TRIAGE_HISTORY)).map((row: TriageEventRow) => ({
+  const events = (await deps.db.listTriageHistory(annotationKey(scope, finding), MAX_TRIAGE_HISTORY)).map((row: TriageEventRow) => ({
     seq: row.seq, at: row.at, actorId: row.actorId, actorLogin: row.actorLogin, actorName: row.actorName,
     batchId: row.batchId, entry: triageWireEntry(row, true),
   }))
   // A database read can outlive a role, membership, or visibility change.
   const latest = await readSession(deps.config, deps.db, cookie, Date.now())
   if (!latest || latest.user.role !== current.user.role || !(await canTriageReport(deps, latest.user, id))) { sendJson(res, 404, { error: 'no-report' }); return }
-  if (!(await visibleFindingIds(deps, latest.user, id, latest.session.id, teamId)).has(finding)) { sendJson(res, 404, { error: 'no-finding' }); return }
+  const after = await visibleAnnotations(deps, latest.user, id, latest.session.id, teamId)
+  if (!after.ids.has(finding) || after.scope !== scope) { sendJson(res, 404, { error: 'no-finding' }); return }
   sendJson(res, 200, { finding, events })
 }
 
 // Whole-entry replace, last write wins; null leaves a tombstone so later readers
-// adopt the clear. The report is the authorization scope for per-finding rows:
+// adopt the clear. The report authorizes per-finding rows, and its place holds them:
 // a stripped or foreign finding id 404s without revealing whether it exists.
 async function handleSetReportTriage(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string, teamId: string | null): Promise<void> {
   const s = await checkMutation(req, res, deps, cookie, { handed: true })
@@ -4596,11 +4615,11 @@ async function handleSetReportTriage(req: IncomingMessage, res: ServerResponse, 
   await visibleFindingIds(deps, s.user, id, s.session.id, teamId)
   const current = await readSession(deps.config, deps.db, cookie, Date.now())
   if (!current || !(await canViewReport(deps, current.user, id)) || current.user.role !== s.user.role) { sendJson(res, 404, { error: 'no-report' }); return }
-  const visible = await visibleFindingIds(deps, current.user, id, current.session.id, teamId)
+  const { ids: visible, scope } = await visibleAnnotations(deps, current.user, id, current.session.id, teamId)
   if (parsed.some(([findingId]) => !visible.has(findingId))) {
     sendJson(res, 404, { error: 'no-finding' }); return
   }
-  await deps.db.setTriageEntries(parsed, s.user.id, s.user.login, Date.now(), id)
+  await deps.db.setTriageEntries(parsed.map(([findingId, patch]) => [annotationKey(scope, findingId), patch]), s.user.id, s.user.login, Date.now(), id)
   sendJson(res, 200, { ok: true })
 }
 
@@ -4620,14 +4639,16 @@ async function handleImportFindingIds(res: ServerResponse, deps: ManagedHttpDeps
     processed++
     cursor = report.id
     const findingIds = [...await visibleFindingIds(deps, s.user, report.id, s.session.id, null)]
-    if (findingIds.length > 0) reports.push({ id: report.id, findingIds })
+    // `place`: reports of one place share triage and comments (annotation-scope.ts),
+    // so an import writes an entry once for each place that holds its finding.
+    if (findingIds.length > 0) reports.push({ id: report.id, place: reportScope(report), findingIds })
   }
   if (await readAdminSession(res, deps, cookie) == null) return
   sendJson(res, 200, { reports, nextCursor: processed < stored.length ? cursor : null })
 }
 
 // Admin imports compare the exact snapshot shown by the conflict dialog before
-// writing. The store commits shared finding triage and imported comments together.
+// writing. The store commits the triage and imported comments of the report's place together.
 async function handleImportTriage(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, id: string): Promise<void> {
   const s = await adminMutation(req, res, deps, cookie, { handed: true })
   if (!s) return
@@ -4656,13 +4677,13 @@ async function handleImportTriage(req: IncomingMessage, res: ServerResponse, dep
   const visible = await visibleFindingIds(deps, s.user, id, s.session.id, null)
   if (await readAdminSession(res, deps, cookie) == null) return
   if (ids.some(findingId => !visible.has(findingId))) { sendJson(res, 404, { error: 'no-finding' }); return }
-  if (reading) { sendJson(res, 200, { snapshots: await deps.db.getImportTriage(ids) }); return }
+  if (reading) { sendJson(res, 200, { snapshots: await deps.db.getImportTriage(id, ids) }); return }
   const applied = await deps.db.importTriage(parsed, expected!, { id: s.user.id, login: s.user.login }, id, Date.now())
   sendJson(res, applied ? 200 : 409, { ok: applied })
 }
 
-// A report grants access to its visible findings; comments themselves are
-// shared by finding ID. Author IDs always come from the authenticated session.
+// A report grants access to its visible findings; comments themselves are shared
+// by finding ID where it sits. Author IDs always come from the authenticated session.
 async function handleReportComments(req: IncomingMessage, res: ServerResponse, deps: ManagedHttpDeps, cookie: string | undefined, reportId: string, commentId: string | null, teamId: string | null): Promise<void> {
   const method = req.method ?? 'GET'
   if (commentId == null ? method !== 'GET' && method !== 'POST' : method !== 'PATCH' && method !== 'DELETE') {
@@ -4684,19 +4705,21 @@ async function handleReportComments(req: IncomingMessage, res: ServerResponse, d
   if (!session || session.user.role !== s.user.role || !(await canViewReport(deps, session.user, reportId))) {
     sendJson(res, 404, { error: 'no-report' }); return
   }
-  const visible = await visibleFindingIds(deps, session.user, reportId, session.session.id, teamId)
+  const { ids: visible, scope } = await visibleAnnotations(deps, session.user, reportId, session.session.id, teamId)
   if (method === 'GET') {
-    sendJson(res, 200, { comments: await deps.db.listComments([...visible]) }); return
+    sendJson(res, 200, { comments: (await deps.db.listComments(annotationKeys(scope, visible))).map(unscoped) }); return
   }
   const body = parseCommentBody(raw?.body)
   if (body == null && method !== 'DELETE') { sendJson(res, 400, { error: 'bad-comment' }); return }
   if (commentId == null) {
     if (typeof raw?.findingId !== 'string' || !visible.has(raw.findingId)) { sendJson(res, 404, { error: 'no-finding' }); return }
-    const comment = await deps.db.createComment({ findingId: raw.findingId, body: body!, authorId: session.user.id, authorLogin: session.user.login, reportId }, Date.now())
-    sendJson(res, 201, { comment }); return
+    const comment = await deps.db.createComment({ findingId: annotationKey(scope, raw.findingId), body: body!, authorId: session.user.id, authorLogin: session.user.login, reportId }, Date.now())
+    sendJson(res, 201, { comment: unscoped(comment) }); return
   }
   const current = await deps.db.getComment(commentId)
-  if (current == null || !visible.has(current.findingId)) { sendJson(res, 404, { error: 'no-comment' }); return }
+  // One written in another place is not this report's, whatever finding ID it names.
+  const commented = current == null ? null : keyFinding(current.findingId)
+  if (current == null || !visible.has(commented!) || current.findingId !== annotationKey(scope, commented!)) { sendJson(res, 404, { error: 'no-comment' }); return }
   const allowedComment = method === 'DELETE' ? canDeleteComment(current, session.user) : current.authorId === session.user.id
   if (!allowedComment) { sendJson(res, 403, { error: 'not-comment-author' }); return }
   if (typeof raw?.version !== 'number' || !Number.isSafeInteger(raw.version) || raw.version < 1) {
@@ -4709,7 +4732,7 @@ async function handleReportComments(req: IncomingMessage, res: ServerResponse, d
   if (comment === 'forbidden') { sendJson(res, 403, { error: 'not-comment-author' }); return }
   if (comment == null) { sendJson(res, 404, { error: 'no-comment' }); return }
   if (comment === 'deleted') { res.writeHead(204, { 'cache-control': 'no-store' }); res.end(); return }
-  sendJson(res, 200, { comment })
+  sendJson(res, 200, { comment: unscoped(comment) })
 }
 
 // With the pickers the page needs: users, selected repos and permission keys.

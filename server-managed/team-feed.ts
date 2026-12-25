@@ -2,7 +2,8 @@ import type { ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { ManagedHttpDeps } from './http.ts'
 import type { StoredUser, TeamReportAccessSnapshot } from './db.ts'
-import { TeamReportsError, annotationRevisionDigest, teamAnnotationRevision, teamSnapshotKey, teamWorkspaceFindingIds } from './team-reports.ts'
+import { TeamReportsError, annotationRevisionDigest, teamAnnotationRevision, teamSnapshotKey, teamWorkspaceAnnotationKeys } from './team-reports.ts'
+import type { TeamAnnotationKeys } from './annotation-scope.ts'
 import type { WorkspaceShareFeedState } from './workspace-shares.ts'
 
 // Short database reads work across instances without pinning a Neon connection.
@@ -18,7 +19,7 @@ type Publish = (event: 'teams' | 'triage', revision: string | undefined) => bool
 export async function serveTeamFeed(res: ServerResponse, deps: ManagedHttpDeps,
   snapshot: TeamReportAccessSnapshot, recheck: () => Promise<void>,
   options: FeedOptions & { readState?: () => Promise<WorkspaceShareFeedState | null> } = {}): Promise<void> {
-  let ids: string[] | undefined
+  let wanted: TeamAnnotationKeys | undefined
   let previous: WorkspaceShareFeedState | undefined
   const sameAccess = (a: WorkspaceShareFeedState, b?: WorkspaceShareFeedState) => a.grant === b?.grant && a.catalog === b.catalog
   const readState = async () => {
@@ -33,8 +34,8 @@ export async function serveTeamFeed(res: ServerResponse, deps: ManagedHttpDeps,
     if (state && sameAccess(state, previous)) {
       if (state.annotations === previous!.annotations) return
     } else await recheck()
-    ids ??= [...await teamWorkspaceFindingIds(deps.db, deps.reportStore, snapshot)]
-    const triage = await deps.db.getAnnotationRevision(ids)
+    wanted ??= await teamWorkspaceAnnotationKeys(deps.db, deps.reportStore, snapshot)
+    const triage = await deps.db.getAnnotationRevision(wanted.keys, wanted.ids)
     const after = options.readState ? await readState() : undefined
     if (!after || !sameAccess(after, state)) await recheck()
     publish('triage', triage)
@@ -48,7 +49,7 @@ export async function serveTeamFeed(res: ServerResponse, deps: ManagedHttpDeps,
 // catalog-only subscription used on landing and management pages.
 export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDeps,
   sessionId: string, user: StoredUser, teamId: string | null, options: FeedOptions & { reportId?: string | null } = {}): Promise<void> {
-  let ids: string[] = [], visibilityKey: string | undefined
+  let visibilityKey: string | undefined, wanted: TeamAnnotationKeys = { keys: [], ids: [] }
   let focused: TeamReportAccessSnapshot | undefined
   let previousState: { catalog: number; annotations: number } | undefined
   const checkUser = (current: { user: Pick<StoredUser, 'id' | 'role'> } | null) => {
@@ -64,7 +65,7 @@ export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDe
     if (teamId && focused !== undefined && state!.catalog === previousState?.catalog) {
       // Annotation changes cannot change visibility. Read only this workspace's
       // IDs, then fence against concurrent access/content changes before sending.
-      const triage = await teamAnnotationRevision(deps.db, focused, ids)
+      const triage = await teamAnnotationRevision(deps.db, focused, wanted)
       const after = await deps.db.getFeedState(sessionId, Date.now())
       checkUser(after)
       if (after!.catalog !== state!.catalog) return
@@ -94,7 +95,7 @@ export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDe
     const key = teamSnapshotKey(snapshot)
     if (key !== visibilityKey) {
       try {
-        ids = snapshot.teamId ? [...await teamWorkspaceFindingIds(deps.db, deps.reportStore, snapshot)] : []
+        wanted = snapshot.teamId ? await teamWorkspaceAnnotationKeys(deps.db, deps.reportStore, snapshot) : { keys: [], ids: [] }
         visibilityKey = key
       } catch {
         // Missing, malformed or temporarily unavailable blobs only suspend
@@ -105,7 +106,7 @@ export async function serveUserTeamFeed(res: ServerResponse, deps: ManagedHttpDe
     }
     // As GET /api/teams/:id/annotations answers it, so that a client holding
     // that answer knows this tells nothing new.
-    if (snapshot.teamId) triage = await teamAnnotationRevision(deps.db, snapshot, ids)
+    if (snapshot.teamId) triage = await teamAnnotationRevision(deps.db, snapshot, wanted)
     const current = await deps.db.getTeamReportAccessSnapshot(sessionId, Date.now(), teamId, options.reportId)
     // A concurrent access/content change discards only the annotation read.
     checkUser(current)

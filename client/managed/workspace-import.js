@@ -5,7 +5,7 @@ import { findingsRepository, loadManagedFindings, ownFileDirectory, readManagedR
 import { reportRepoGithub } from '@preventive/report'
 import { normalizeEntry } from '../triage-entry.ts'
 import { MAX_FINDING_ID, parseTriageEntryPatch } from '../../common/managed/triage.ts'
-import { importTriageEntries } from './triage-import.js'
+import { importTriageEntries, inPlace } from './triage-import.js'
 import { RETRY_HINT, importFailure, stopsImport } from './import-failures.js'
 import { normalizeTeamPath } from '../../server-managed/repo-path.ts'
 import { matchRepositoryAlias } from '../../common/managed/repository-alias.ts'
@@ -63,7 +63,7 @@ export async function prepareWorkspaceImport(data, repos, aliases = []) {
     bundles.push({ name: blob.name, integrity: actual, bytes, uploaded: null })
   }
   return { name: data.workspace.name.slice(0, 100), reports, bundles, triage, lookup,
-    references: data.bundles ?? [], team: null, completed: new Set(), importedIds: new Set() }
+    references: data.bundles ?? [], team: null, completed: new Set(), importedIds: new Set(), importedIn: new Map() }
 }
 
 export function workspaceImportApi(request, session, signal) {
@@ -149,10 +149,17 @@ async function importWorkspaceReport(report, { plan, api, step, activeRepos, def
   const path = stored.repoDirectory ?? ''
   await step(`repo:${stored.repoId}:${path}`, () => api.send('/api/admin/teams/set-repo', { teamId: plan.team.id, repoId: stored.repoId, path }))
   if (includeTriage) {
-    await importTriageEntries(plan.triage, {
-      api, resolveConflicts, signal, ids: report.ids, importedIds: plan.importedIds, lookup: plan.lookup,
-      path: `/api/admin/reports/${encodeURIComponent(report.uploaded.id)}/import-triage`,
-    })
+    // Triage belongs to the place a report sits in: an entry is imported once
+    // into each repository and directory whose reports hold its finding.
+    const imported = inPlace(plan.importedIn, `${stored.repoId} ${path}`)
+    try {
+      await importTriageEntries(plan.triage, {
+        api, resolveConflicts, signal, ids: report.ids, importedIds: imported, lookup: plan.lookup,
+        path: `/api/admin/reports/${encodeURIComponent(report.uploaded.id)}/import-triage`,
+      })
+    } finally {
+      for (const id of imported) plan.importedIds.add(id)
+    }
   }
   await step(`publish:${report.uploaded.id}`, () => api.send('/api/admin/reports/set-visible', { reportId: report.uploaded.id, visible: true }))
 }

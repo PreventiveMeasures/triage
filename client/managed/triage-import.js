@@ -1,6 +1,11 @@
 import { normalizeEntry } from '../triage-entry.ts'
 import { MAX_FINDING_ID, MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, parseTriageEntryPatch } from '../../common/managed/triage.ts'
 
+// The findings handled in one place. Managed triage belongs to the place a
+// report sits in, its repository and directory, which the server names for each
+// report: an entry is imported once into each place that holds its finding.
+export const inPlace = (byPlace, place = '') => byPlace.get(place) ?? byPlace.set(place, new Set()).get(place)
+
 // Discover server-owned IDs first, then intersect locally. Unknown finding IDs
 // and their annotations never leave this browser; every write names a report.
 export async function runLocalTriageImport(raw, { session, confirmImport, ...options }) {
@@ -13,7 +18,7 @@ export async function runLocalTriageImport(raw, { session, confirmImport, ...opt
     triage[id] = entry
   }
   const available = Object.keys(triage).length
-  const matchedIds = new Set(), matches = []
+  const matchedIds = new Set(), matchedIn = new Map(), matches = []
   let cursor
   if (available > 0) {
     do {
@@ -22,9 +27,10 @@ export async function runLocalTriageImport(raw, { session, confirmImport, ...opt
       const { reports, nextCursor } = await options.api.send(path)
       options.signal?.throwIfAborted()
       for (const report of reports) {
-        const ids = report.findingIds.filter(id => Object.hasOwn(triage, id) && !matchedIds.has(id))
-        if (ids.length > 0) matches.push({ id: report.id, ids })
-        for (const id of ids) matchedIds.add(id)
+        const matched = inPlace(matchedIn, report.place)
+        const ids = report.findingIds.filter(id => Object.hasOwn(triage, id) && !matched.has(id))
+        if (ids.length > 0) matches.push({ id: report.id, place: report.place, ids })
+        for (const id of ids) { matched.add(id); matchedIds.add(id) }
       }
       cursor = nextCursor
     } while (cursor)
@@ -41,10 +47,16 @@ export async function runLocalTriageImport(raw, { session, confirmImport, ...opt
     options.signal?.throwIfAborted()
     if (!confirmed) return null
   }
-  const importedIds = options.importedIds ?? new Set()
+  // `importedIds` tells the caller which findings had anything written, in any place.
+  const importedIds = options.importedIds ?? new Set(), importedIn = new Map()
   for (const report of matches) {
-    await importTriageEntries(triage, { ...options, importedIds, ids: report.ids,
-      path: `/api/admin/reports/${encodeURIComponent(report.id)}/import-triage` })
+    const imported = inPlace(importedIn, report.place)
+    try {
+      await importTriageEntries(triage, { ...options, importedIds: imported, ids: report.ids,
+        path: `/api/admin/reports/${encodeURIComponent(report.id)}/import-triage` })
+    } finally {
+      for (const id of imported) importedIds.add(id)
+    }
   }
   return matchedIds.size
 }
@@ -79,7 +91,7 @@ async function resolveImportBatch(incoming, snapshots, lookup, resolveConflicts,
   if (conflicts.length === 0) return entries
   const decisions = await resolveConflicts(conflicts, lookup, {
     title: 'Triage conflicts on import', intro: 'disagree with stored triage on',
-    trailingNote: 'Imported comments are added alongside existing comments. Other choices apply to these finding IDs across all teams.',
+    trailingNote: 'Imported comments are added alongside existing comments. Other choices apply to these finding IDs in every report of the same repository and directory.',
     importedSideLabel: 'Apply imported',
   })
   signal?.throwIfAborted()
@@ -107,6 +119,7 @@ function writeBatches(entries, snapshots) {
   return batches
 }
 
+// `importedIds`: the findings already imported into the place of the report `path` names.
 export async function importTriageEntries(triage, { api, path, ids = Object.keys(triage), importedIds = new Set(), lookup = new Map(), resolveConflicts, signal }) {
   ids = ids.filter(id => Object.hasOwn(triage, id) && !importedIds.has(id))
   for (let start = 0; start < ids.length; start += MAX_TRIAGE_ENTRIES) {

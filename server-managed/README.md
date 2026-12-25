@@ -110,6 +110,8 @@ UPDATE managed_user SET role = 'admin' WHERE github_user_id = 123456;
 Check that exactly the intended row was updated.
 The administrator then approves other users in **Manage → Users** and assigns team access in **Manage → Teams**.
 Database upgrades keep existing roles.
+The upgrade that ties triage and comments to the place of their report ([reports](../doc/reports.md#team-workspaces)) moves each existing one to the place of the report it was written through: where that report sits now, or where it sat when it was deleted, as the activity history recorded it.
+One that names no report, or a report deleted in no repository or with no such record, stays in the database under a `legacy:` key and is shown nowhere.
 Combined managed + E2E deployments keep the E2E service's own authentication and permissions.
 
 # Documentation

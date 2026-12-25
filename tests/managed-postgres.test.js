@@ -3,6 +3,9 @@ import { checkRepositoryAliases, checkRepositoryRenames } from './_managed-repos
 import { checkManagedIssueFixes } from './_managed-issue-fixes.js'
 import { checkHiddenTeams } from './_managed-hidden-teams.js'
 import { checkTeamIcons } from './_managed-team-icons.js'
+import { BEFORE_SCOPES_SQL, checkScopedAnnotations, seedUnscopedAnnotations } from './_managed-annotation-migration.js'
+import { annotationPlaceChecks } from './_managed-annotation-places.js'
+import { at as keyAt, onReport } from './_managed-annotation-keys.js'
 import { checkReviewActivity } from './_managed-review-activity.js'
 import { checkViewSessions } from './_managed-view-sessions.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
@@ -166,6 +169,27 @@ test('Postgres migrates existing teams as visible and preserves hidden teams acr
   t.after(() => reopened.close())
   assert.equal((await reopened.getTeam('team')).hidden, true)
 })
+
+test('Postgres moves existing annotations under the place of the report each was written through, once', async t => {
+  const { db, connect } = await database(t)
+  const seeded = await seedUnscopedAnnotations(db)
+  const legacy = await connect()
+  try { await legacy.query(BEFORE_SCOPES_SQL) } finally { await legacy.release() }
+  await db.close()
+  const upgraded = await openPostgresManagedDb(connect)
+  await checkScopedAnnotations(upgraded, seeded)
+  await upgraded.close()
+  const reopened = await openPostgresManagedDb(connect)
+  t.after(() => reopened.close())
+  await checkScopedAnnotations(reopened, seeded)
+})
+
+for (const [name, check] of annotationPlaceChecks) {
+  test(`${name}, on Postgres`, async t => {
+    const { db } = await database(t)
+    await check(db)
+  })
+}
 
 test('team icons on Postgres', async t => {
   const { db } = await database(t)
@@ -711,24 +735,25 @@ test('Postgres repository removal compares report references and rolls back part
   const bundles = memoryStore(), reports = memoryStore(), send = harness(db, reports, bundles)
   const reportId = await seedReport(db, reports, session.userId)
   const bundleId = await seedBundle(db, bundles, session.userId)
-  await db.setTriage('shared-finding', { fix: 'PR-1' }, session.userId, 'admin', Date.now())
+  // The same finding ID in repository 2 has triage of its own (annotation-scope.ts).
+  for (const repoId of [1, 2]) await db.setTriage(keyAt(repoId, 'shared-finding'), { fix: `PR-${repoId}` }, session.userId, 'admin', Date.now())
   const snapshot = reportReferenceSnapshot(await db.listReports())
   const survivor = await seedReport(db, reports, session.userId, 2)
   const repo = (await db.listAllRepos()).find(row => row.repoId === 1)
   const sessionId = hashToken(session.setCookie.split(';')[0].slice('sid='.length))
-  await assert.rejects(db.removeRepository(sessionId, repo, { reports: snapshot, ids: ['shared-finding'] }), { message: 'repository-changed' })
+  await assert.rejects(db.removeRepository(sessionId, repo, { reports: snapshot, ids: [keyAt(1, 'shared-finding')] }), { message: 'repository-changed' })
   faults.deleteBundle = true
   t.mock.method(console, 'warn', () => {})
   assert.equal((await send('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })).status, 500)
   assert.ok(await db.getReport(reportId))
   assert.ok(await db.getBundle(bundleId))
   assert.equal((await db.listAllRepos()).length, 2)
-  assert.equal((await db.listTriage(['shared-finding'])).length, 1)
+  assert.equal((await db.listTriage([keyAt(1, 'shared-finding'), keyAt(2, 'shared-finding')])).length, 2)
   assert.ok(await reports.get(reportId))
   assert.ok(await bundles.get(bundleId))
   assert.equal((await send('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })).status, 200)
   assert.ok(await db.getReport(survivor))
-  assert.equal((await db.listTriage(['shared-finding'])).length, 1)
+  assert.deepEqual((await db.listTriage([keyAt(1, 'shared-finding'), keyAt(2, 'shared-finding')])).map(row => [row.findingId, row.fix]), [[keyAt(2, 'shared-finding'), 'PR-2']])
 })
 
 test('Postgres per-row encryption keys and migration progress are shared across instances', async t => {
@@ -1263,23 +1288,23 @@ test('Postgres annotation revisions track visible changes across connections, tr
   const { db, connect } = await database(t)
   const peer = await openPostgresManagedDb(connect, { triageHistoryLimit: 1 })
   t.after(() => peer.close())
-  const initial = await db.getAnnotationRevision(['finding'])
+  const initial = await db.getAnnotationRevision(['finding'], [])
   await peer.setTriage('hidden', { color: 'red' }, null, null, 1)
-  assert.equal(await db.getAnnotationRevision(['finding']), initial)
+  assert.equal(await db.getAnnotationRevision(['finding'], []), initial)
   await peer.setTriage('finding', { color: 'red' }, null, null, 1)
-  const red = await db.getAnnotationRevision(['finding'])
+  const red = await db.getAnnotationRevision(['finding'], [])
   assert.notEqual(red, initial)
   await peer.setTriage('finding', { color: 'blue' }, null, null, 1)
-  assert.notEqual(await db.getAnnotationRevision(['finding']), red)
-  const blue = await db.getAnnotationRevision(['finding'])
+  assert.notEqual(await db.getAnnotationRevision(['finding'], []), red)
+  const blue = await db.getAnnotationRevision(['finding'], [])
   await peer.setTriage('finding', { color: 'blue' }, null, null, 2)
-  assert.equal(await db.getAnnotationRevision(['finding']), blue)
+  assert.equal(await db.getAnnotationRevision(['finding'], []), blue)
   await peer.createComment({ findingId: 'finding', body: 'note', authorId: null, authorLogin: null }, 3)
-  assert.notEqual(await db.getAnnotationRevision(['finding']), blue)
+  assert.notEqual(await db.getAnnotationRevision(['finding'], []), blue)
   await peer.deleteTriage(['finding'])
-  assert.equal(await db.getAnnotationRevision(['finding']), initial)
+  assert.equal(await db.getAnnotationRevision(['finding'], []), initial)
   await peer.setTriage('finding', { color: 'red' }, null, null, 1)
-  assert.notEqual(await db.getAnnotationRevision(['finding']), red)
+  assert.notEqual(await db.getAnnotationRevision(['finding'], []), red)
 })
 
 test('Postgres finding catalog pages use stable IDs and continue after deleting the cursor report', async t => {
@@ -1303,26 +1328,30 @@ test('Postgres workspace triage imports compare and write atomically with other 
   const id = await db.upsertUser(identity(1), 1)
   const actor = { id, login: 'user1' }
   const reportId = await seedReport(db, memoryStore(), id, null)
-  const initial = await db.getImportTriage(['f'])
+  // Stored where the report sits: on the report itself, as it is in no repository.
+  const f = onReport(reportId, 'f')
+  const initial = await db.getImportTriage(reportId, ['f'])
   const expected = { f: initial.f.version }
   const results = await Promise.all([
     db.importTriage([['f', { color: 'red', comment: 'Imported' }]], expected, actor, reportId, 2),
     db.importTriage([['f', { color: 'blue', comment: 'Other import' }]], expected, actor, reportId, 3),
   ])
   assert.deepEqual(results, [true, false])
-  assert.equal((await db.listTriage(['f']))[0].color, 'red')
-  assert.equal((await db.listComments(['f'])).length, 1)
-  assert.equal((await db.listComments(['f']))[0].authorId, null)
+  assert.equal((await db.listTriage([f]))[0].color, 'red')
+  assert.equal((await db.listComments([f])).length, 1)
+  assert.equal((await db.listComments([f]))[0].authorId, null)
   assert.ok(queries.some(query => query.includes('pg_advisory_xact_lock')))
-  const snapshot = await db.getImportTriage(['f'])
-  await db.setTriage('f', { color: 'green' }, id, 'user1', 4)
+  const snapshot = await db.getImportTriage(reportId, ['f'])
+  await db.setTriage(f, { color: 'green' }, id, 'user1', 4)
   assert.equal(await db.importTriage([['f', { color: 'blue' }]], { f: snapshot.f.version }, actor, reportId, 5), false)
-  assert.equal((await db.listTriage(['f']))[0].color, 'green')
+  assert.equal((await db.listTriage([f]))[0].color, 'green')
+  const missing = await db.getImportTriage(reportId, ['new-finding'])
   await db.deleteReport(reportId)
-  const missing = await db.getImportTriage(['new-finding'])
+  assert.deepEqual(await db.getImportTriage(reportId, ['new-finding']), {}, 'a removed report has no place to read')
+  assert.deepEqual(await db.listTriage([f]), [], 'what was written on a report in no repository goes with it')
   assert.equal(await db.importTriage([['new-finding', { comment: 'No orphan comment' }]], { 'new-finding': missing['new-finding'].version }, actor, reportId, 6), false)
-  assert.equal((await db.listComments(['new-finding'])).length, 0)
-  assert.equal((await db.listTriage(['new-finding'])).length, 0)
+  assert.equal((await db.listComments([onReport(reportId, 'new-finding'), 'new-finding'])).length, 0)
+  assert.equal((await db.listTriage([onReport(reportId, 'new-finding'), 'new-finding'])).length, 0)
 })
 
 test('Postgres feed snapshots scope catalogs to the session and release read-only transactions', async t => {
@@ -1630,7 +1659,7 @@ test('Postgres team annotation batches have a constant query budget across repor
     reportIds.push(id)
     await db.setReportVisible(id, true)
   }
-  await db.setTriage('shared-finding', { color: 'red' }, null, null, 1)
+  await db.setTriage(keyAt(1, 'shared-finding'), { color: 'red' }, null, null, 1)
   queries.length = 0
   const response = await send('/api/teams/team/annotations', { session, method: 'GET' })
   assert.equal(response.status, 200)

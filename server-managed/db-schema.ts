@@ -153,8 +153,10 @@ CREATE INDEX IF NOT EXISTS managed_report_hash_idx ON managed_report(sha256, upl
 CREATE INDEX IF NOT EXISTS managed_report_bundle_integrity_idx ON managed_report(bundle_integrity);
 CREATE INDEX IF NOT EXISTS managed_report_bundle_hash_idx ON managed_report(bundle_id, sha256);
 
--- Keyed by finding id alone, shared by every report carrying it; access is decided
--- per report at the endpoint. A cleared entry keeps its row with every field NULL,
+-- finding_id here, and in the trail and comment tables, holds an annotation key
+-- (annotation-scope.ts): the place a report sits in, then the finding id. Shared
+-- by every report carrying the finding in that place; access is decided per
+-- report at the endpoint. A cleared entry keeps its row with every field NULL,
 -- so a stale client can't resurrect a teammate's clear; flagged 0 is an un-flag.
 CREATE TABLE IF NOT EXISTS managed_finding_triage (
   finding_id       TEXT PRIMARY KEY,

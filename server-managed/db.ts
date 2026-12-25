@@ -7,6 +7,7 @@ import { migrateReportLocations } from './report-migration.ts'
 import { initCommentMethods } from './comments.ts'
 import { initActivityMethods } from './activity.ts'
 import { revisionSchema } from './revisions.ts'
+import { SCOPE_ANNOTATIONS_SQL } from './annotation-scope.ts'
 import { MANAGED_SCHEMA, REPORT_OPENING_COLUMNS, REPO_UPLOAD_INDEXES, TEAM_ICON_COLUMNS, VIEW_SESSION_INDEX } from './db-schema.ts'
 import { GITHUB_LINK_USER_COLUMNS } from './github-links.ts'
 import { REPOSITORY_DEPENDENCY_REVIEW_COLUMNS } from './repository-dependency-reviews.ts'
@@ -132,6 +133,14 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     ensureColumn(db, 'managed_finding_triage_event', 'repo', 'TEXT')
     initCommentMethods(db)
     initActivityMethods(db)
+    // Annotations move under the scope of the report each was written through
+    // (annotation-scope.ts): once, as a second run would scope them twice.
+    if (!db.prepare('SELECT version FROM managed_schema_version WHERE version = 44').get()) {
+      sqliteTransaction(db, 'BEGIN IMMEDIATE', () => {
+        for (const statement of SCOPE_ANNOTATIONS_SQL) db.exec(statement)
+        db.exec('INSERT INTO managed_schema_version VALUES (44)')
+      })
+    }
     db.exec(revisionSchema())
     db.exec('PRAGMA synchronous = FULL;')
   } catch (err) {
