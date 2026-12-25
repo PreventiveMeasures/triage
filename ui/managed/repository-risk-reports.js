@@ -78,8 +78,15 @@ export async function readFindingTriage(proofs, signal) {
 // Whether a place's proofs (proofsOf) hold an open finding, which a Dependabot dismissal doesn't cross out.
 export const openFindingAt = proof => Boolean(proof?.findings.some(each => !each.resolved))
 
-const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+// A path's directory, '' the repository's root.
+export const dirOf = path => path.slice(0, Math.max(path.lastIndexOf('/'), 0))
 const within = (dir, parent) => parent === '' || dir === parent || dir.startsWith(`${parent}/`)
+
+// Of a repository's lockfiles (`paths`), those of the nearest directory at or above `directory` with any.
+export function nearestLockfiles(paths, directory) {
+  const above = paths.filter(path => within(directory, dirOf(path))), nearest = Math.max(...above.map(path => dirOf(path).length))
+  return above.filter(path => dirOf(path).length === nearest)
+}
 
 // The lockfiles a repository's directory installs from, as `usedIn` names
 // them: those a stasis.config.json there names, else the nearest at or above
@@ -87,8 +94,8 @@ const within = (dir, parent) => parent === '' || dir === parent || dir.startsWit
 export function lockfilesAt(repo, directory) {
   const paths = [...repo.lockfiles?.keys() ?? []]
   const named = [...repo.stasis?.configs?.values() ?? []].filter(config => config.lockfiles && dirOf(config.path) === directory).flatMap(config => config.lockfiles)
-  const above = paths.filter(path => within(directory, dirOf(path))), nearest = Math.max(...above.map(path => dirOf(path).length))
-  const at = named.length > 0 ? named : above.length > 0 ? above.filter(path => dirOf(path).length === nearest) : paths.filter(path => within(dirOf(path), directory))
+  const nearest = nearestLockfiles(paths, directory)
+  const at = named.length > 0 ? named : nearest.length > 0 ? nearest : paths.filter(path => within(dirOf(path), directory))
   return [...new Set(at)].map(path => `${repo.fullName}/${path}`)
 }
 

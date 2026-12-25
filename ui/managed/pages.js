@@ -275,8 +275,6 @@ function userTime(value) {
   return html`<time datetime=${date.toISOString()}>${date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</time><span>${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</span>`
 }
 
-const userActivityAt = user => user?.lastActivityAt ?? user?.lastActivity ?? user?.lastWriteAt ?? user?.lastActiveAt
-
 class ManagedAdminUsers extends ManagedPage {
   static view = 'admin-users'
   static properties = { _query: { state: true }, _users: { state: true }, _teams: { state: true } }
@@ -328,7 +326,7 @@ class ManagedAdminUsers extends ManagedPage {
   _row(u) {
     const isSelf = u.id === this._me
     const memberships = this._memberships(u)
-    const active = userDate(userActivityAt(u)), seen = userDate(u.lastSeenAt)
+    const active = userDate(u.lastActivityAt), seen = userDate(u.lastSeenAt)
     return html`<li>
       <span class="person">
         ${adminAvatar(u.id, u.login)}
@@ -343,7 +341,7 @@ class ManagedAdminUsers extends ManagedPage {
         })}
       </span>
       <span class="last-seen" aria-label=${seen ? `Last seen ${seen.toLocaleString()}` : 'Unknown'}>${userTime(u.lastSeenAt)}</span>
-      <button type="button" class="activity-link" aria-label=${`Show activity by ${u.login}`} @click=${() => openAdminPage('manage-history', { actor: `user:${u.id}` })}><span class="last-activity" aria-label=${`Last activity ${active ? active.toLocaleString() : 'Unknown'}`}>${userTime(userActivityAt(u))}</span></button>
+      <button type="button" class="activity-link" aria-label=${`Show activity by ${u.login}`} @click=${() => openAdminPage('manage-history', { actor: `user:${u.id}` })}><span class="last-activity" aria-label=${`Last activity ${active ? active.toLocaleString() : 'Unknown'}`}>${userTime(u.lastActivityAt)}</span></button>
       <span class="access">
       <select class="role" ?disabled=${isSelf}
         aria-label=${`Change ${u.login}’s role`}

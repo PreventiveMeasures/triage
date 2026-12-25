@@ -1,8 +1,9 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { ago, alertSaid, differs, findingsOf, malwareOf, malwareSaid, ownerOf, riskOf, scoreOf, shownUsed } from '../ui/managed/repository-risk.js'
+import { ago, alertSaid, differs, findingsOf, malwareOf, ownerOf, riskOf, scoreOf, shownUsed } from '../ui/managed/repository-risk.js'
 import { advisoryId, advisoryParts, shownIds } from '../ui/managed/repository-risk-advisory.js'
+import { packageFindingTip } from '../ui/managed/repository-risk-package-finding.js'
 import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
 import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
@@ -33,10 +34,11 @@ test('a package’s Malware is told once, of npm’s advisories and of its packa
   const row = (malware, risk) => ({ name: 'crossenv', version: '1.0.0', source: 'registry', malware, risk })
   const both = row(new Set(['GHSA-c2m4-w5hm-vqjw']), taken)
   assert.deepEqual(findingsOf(both).map(({ id }) => id), ['malware', 'too-new'], 'once')
-  assert.deepEqual(malwareSaid(both), ['GHSA-c2m4-w5hm-vqjw', 'Taken down by npm'])
+  const said = told => packageFindingTip(findingsOf(told)[0], told, 'Malware').text.split('\n').slice(2)
+  assert.deepEqual(said(both), ['Advisories: GHSA-c2m4-w5hm-vqjw', 'Taken down by npm'])
   assert.deepEqual(findingsOf(row(undefined, taken)).map(({ id }) => id), ['malware', 'too-new'], 'risk\'s alone')
-  assert.deepEqual(malwareSaid(row(undefined, taken)), ['Taken down by npm'])
-  assert.deepEqual(malwareSaid(row(new Set(['GHSA-2v46-p5h4-248w']), { error: 'package-not-found' })), ['GHSA-2v46-p5h4-248w'], 'the advisories\' alone')
+  assert.deepEqual(said(row(undefined, taken)), ['Taken down by npm'])
+  assert.deepEqual(said(row(new Set(['GHSA-2v46-p5h4-248w']), { error: 'package-not-found' })), ['Advisories: GHSA-2v46-p5h4-248w'], 'the advisories\' alone')
 })
 
 test('a package is told by its risk score, in its level’s color, and its findings; lockfiles a line a repository, all in the page’s scroll pane', () => {
@@ -1109,14 +1111,14 @@ test('the switches, Packages\' filter and search an address names are shown, as 
   assert.deepEqual(shown({ riskTab: 'packages', riskFilter: 'failed', riskDos: false, riskDismissed: true, riskSearch: 'deb' }), ['failed', false, true, 'deb'])
   assert.deepEqual(shown({ riskTab: 'packages' }), ['flagged', true, false, ''], 'as Risk opens')
   shown({ riskTab: 'advisories', riskDismissed: true })
-  // The handler `@<event>=` binds in the template whose own markup holds `marked`.
-  const handler = (value, event, marked) => {
-    const template = templates(value).find(each => each.strings.join('').includes(marked))
+  // The handler `@<event>=` binds in the template whose own markup holds `marked`, drawn as holding `said`.
+  const handler = (value, event, marked, said = '') => {
+    const template = templates(value).find(each => each.strings.join('').includes(marked) && templateText(each).includes(said))
     return template.values[template.strings.findIndex(part => part.endsWith(`@${event}=`))]
   }
   const shownPage = page.render()
-  handler(shownPage, 'change', 'DoS<span')({ target: { checked: false } })
-  handler(shownPage, 'change', 'Dismissed<span')({ target: { checked: false } })
+  handler(shownPage, 'change', 'class="switch"', '>DoS<span')({ target: { checked: false } })
+  handler(shownPage, 'change', 'class="switch"', '>Dismissed<span')({ target: { checked: false } })
   handler(shownPage, 'input', 'class="risk-search"')({ target: { value: 'deb' } })
   page._pickView({ _tab: 'packages' })
   const all = templates(page._filterToggle('all')).find(each => each.strings.join('').includes('aria-pressed=') && templateText(each).includes('>All<'))
@@ -1783,10 +1785,10 @@ test('an advisory of CVEs is named by them on the Advisories tab, its GHSA among
   assert.match(lines[1], /<span class="advisory-tip-label">Also<\/span><div><div class="advisory-tip-line">GHSA-35jh-r3h4-6jhm<\/div><div class="advisory-tip-line">CVE-2021-23337<\/div><\/div>/u,
     'its other ids a line each')
   assert.doesNotMatch(text, />GHSA-35jh-r3h4-6jhm<svg/u, 'its GHSA in its tooltip alone')
-  assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001'], 'malware named alike')
+  assert.deepEqual([...malwareOf(page._packages.get([...page._packages.keys()][0]))], ['CVE-2025-0001'], 'malware named alike')
   page._apply({ type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [{ ...advisory, id: 'GHSA-mal1-mal2-mal3', title: 'Malware in lodash',
     aliases: ['CVE-2025-0001', 'CVE-2025-0002'], cwe: ['CWE-506'], malware: true }] })
-  assert.deepEqual(malwareSaid(page._packages.get([...page._packages.keys()][0])), ['CVE-2025-0001', 'CVE-2025-0002'], 'a line each')
+  assert.deepEqual([...malwareOf(page._packages.get([...page._packages.keys()][0]))], ['CVE-2025-0001', 'CVE-2025-0002'], 'a line each')
 })
 
 test('an advisory OSV tells as one with another GHSA, each of a CVE of its own, links each CVE to GitHub\'s search for it, which tells them apart', () => {
