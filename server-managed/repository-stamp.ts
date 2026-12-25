@@ -2,7 +2,7 @@
 // anything its tabs read changes, except pull request checks. A kept answer is
 // refreshed only once its stamp moved (http.ts keptAnswer).
 import { GithubApiError } from './github-errors.ts'
-import { githubGraphql } from './github-graphql.ts'
+import { repositoryGraphql } from './github-graphql.ts'
 
 // Part of a stamp's key, so stamps read under other rules never match (http.ts stampOf).
 export const STAMP_READ = 2
@@ -18,12 +18,10 @@ const STAMP_QUERY = `query($owner: String!, $name: String!) {
   }
 }`
 type Counted = { totalCount?: unknown; nodes?: ({ updatedAt?: unknown } | null)[] | null } | null
-type Stamped = { repository?: { pushedAt?: unknown; defaultBranchRef?: { name?: unknown } | null; heads?: Counted; tags?: Counted; pullRequests?: Counted; issues?: Counted } | null }
-  | null
+type Stamped = { pushedAt?: unknown; defaultBranchRef?: { name?: unknown } | null; heads?: Counted; tags?: Counted; pullRequests?: Counted; issues?: Counted }
 
 export async function repositoryStamp(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<{ stamp: string }> {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const repository = (await githubGraphql(STAMP_QUERY, { owner, name }, token, fetchImpl) as Stamped)?.repository
+  const repository = await repositoryGraphql<Stamped>(fullName, STAMP_QUERY, {}, token, fetchImpl)
   if (!repository) throw new GithubApiError(404, 'github-not-found')
   // A stamp missing a count could stay unchanged while the repository moves.
   const { heads, tags, pullRequests, issues } = repository

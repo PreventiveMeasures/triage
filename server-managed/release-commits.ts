@@ -2,8 +2,8 @@
 // package.json files (at least one), the lockfiles beside them and Markdown changelogs or
 // changesets, as `npm version` and release tooling leave them.
 import { type ChangesStore, type CommitChanges, repositoryChanges } from './repository-changes.ts'
-import { githubGraphql } from './github-graphql.ts'
-import { SHA, timeOf } from './github-values.ts'
+import { repositoryGraphql } from './github-graphql.ts'
+import { isSha, timeOf } from './github-values.ts'
 import { type Connection, nextCursor } from './repository-history.ts'
 
 // The tags read, a page a query, the latest commits' first, as many pages as
@@ -29,25 +29,23 @@ const TAGS_QUERY = `query($owner: String!, $name: String!, $after: String) {
   }
 }`
 type TagTarget = { __typename?: unknown; oid?: unknown; committedDate?: unknown; target?: TagTarget | null } | null | undefined
-type TagsPage = { repository?: { refs?: Connection<{ target?: TagTarget }> | null } | null }
+type TagsPage = { refs?: Connection<{ target?: TagTarget }> | null }
 
 // The commit a tag names, through its annotated tags, and when it was
 // committed; null for one naming no commit (a tree, a blob).
 function taggedCommit(target: TagTarget, depth = TAG_DEPTH): { oid: string; at: number } | null {
   if (target?.__typename === 'Tag' && depth > 0) return taggedCommit(target.target, depth - 1)
   const at = timeOf(target?.committedDate)
-  return target?.__typename === 'Commit' && typeof target.oid === 'string' && SHA.test(target.oid) && at !== null ? { oid: target.oid, at } : null
+  return target?.__typename === 'Commit' && isSha(target.oid) && at !== null ? { oid: target.oid, at } : null
 }
 
 // The commits the repository's tags name committed since `since`, the
 // latest first, as many pages of them as TAG_PAGES.
 async function taggedCommits(fullName: string, token: string, since: number, fetchImpl: typeof fetch = globalThis.fetch): Promise<Set<string>> {
-  const [owner, name] = fullName.split('/') as [string, string]
   const tagged = new Set<string>()
   let after: string | null = null
   for (let pages = 0; pages < TAG_PAGES; pages++) {
-    const page = await githubGraphql(TAGS_QUERY, { owner, name, after }, token, fetchImpl) as TagsPage | null
-    const refs = page?.repository?.refs
+    const refs = (await repositoryGraphql<TagsPage>(fullName, TAGS_QUERY, { after }, token, fetchImpl))?.refs
     const commits = (refs?.nodes ?? []).flatMap(node => taggedCommit(node?.target) ?? [])
     for (const commit of commits) if (commit.at >= since) tagged.add(commit.oid)
     after = nextCursor(refs?.pageInfo)

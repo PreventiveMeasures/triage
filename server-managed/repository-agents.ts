@@ -5,11 +5,11 @@ import { type AgentAuthor, type AgentBranch, type AgentCommit, type AgentIssue, 
 import { GITHUB_AGENTS, type GithubAgentAccount, type GithubAgentId, githubAgent } from '../common/managed/github-agents.ts'
 import { AGENT_BRANCH_PREFIXES, APP_AGENTS } from './app-agents.ts'
 import { ACTOR, type GraphAccount, type GraphActor, type NamedAccount, actorOf, commitAccount, linkNoreplyUsers } from './github-accounts.ts'
-import { githubGraphql, notFound } from './github-graphql.ts'
-import { SHA, count, nameOf, timeOf } from './github-values.ts'
+import { githubGraphql, notFound, repositoryGraphql } from './github-graphql.ts'
+import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
 import { ALL_BRANCHES, type Connection, type HistoryCommit, type HistoryPages, commitIds, commitMarks, commitsQuery, historyFrom, historyMarks, inBatches, messageMarks,
   nextCursor } from './repository-history.ts'
-import type { IssueList, PullList } from './repository-pulls.ts'
+import type { IssueList, Listed, PullList } from './repository-pulls.ts'
 
 const AGENT_PULLS_PAGE = 50
 const AGENT_COMMITS_PAGE = 100
@@ -18,7 +18,6 @@ const AGENT_BRANCHES = 500
 const CLOSES = 5
 // A pull request's labels read, for one naming an agent: GitHub's most a page.
 const LABELS = 100
-const MAX_TITLE = 1000
 // Commits whether a pull request brought each is looked up of, in a query,
 // and queries at once.
 const PULLED_COMMITS = 100
@@ -85,28 +84,26 @@ type CommitNode = { oid?: unknown; messageHeadline?: unknown; message?: unknown;
 export type IssueNode = { number?: unknown; title?: unknown; state?: unknown; createdAt?: unknown; updatedAt?: unknown; author?: GraphAccount }
 // Whether a pull request brought each commit, `c<n>` the `n`th's.
 const pulledQuery = (size: number) => commitsQuery(size, 'c', 'associatedPullRequests(first: 1) { totalCount }')
-type Pulled = { repository?: Record<string, { associatedPullRequests?: { totalCount?: unknown } } | null> | null }
-type Authored = { repository?: { object?: { history?: Connection<CommitNode> } | null } | null }
-type Issues = { repository?: { issues?: Connection<IssueNode> } | null }
-type Tips = { repository?: Record<string, { message?: unknown; author?: GraphActor | null } | null> | null }
+type Pulled = Record<string, { associatedPullRequests?: { totalCount?: unknown } } | null>
+type Authored = { object?: { history?: Connection<CommitNode> } | null }
+type Issues = { issues?: Connection<IssueNode> }
+type Tips = Record<string, { message?: unknown; author?: GraphActor | null } | null>
 type RefNode = { prefix?: unknown; name?: unknown; target?: { oid?: unknown; committedDate?: unknown } | null }
-type RefsPage = { repository?: { refs?: Connection<RefNode> } | null }
+type RefsPage = { refs?: Connection<RefNode> }
 type Found = { search?: { pageInfo?: { endCursor?: unknown }; nodes?: (PullNode | null)[] } | null } | null
 
-const number = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 ? value as number : null
 const PULL_STATES: Record<string, AgentPull['state']> = { OPEN: 'open', MERGED: 'merged', CLOSED: 'closed' }
 
 // A pull request's row: what it is, and the marks an agent left on it.
 export function pull(node: PullNode | null): AgentPull | null {
-  const at = number(node?.number)
-  if (!node || !at) return null
+  if (!node || !isId(node.number)) return null
   const author = actorOf(node.author)
-  return { number: at, title: nameOf(node.title, MAX_TITLE) ?? '', state: PULL_STATES[String(node.state)] ?? 'closed', draft: node.isDraft === true,
+  return { number: node.number, title: titleOf(node.title), state: PULL_STATES[String(node.state)] ?? 'closed', draft: node.isDraft === true,
     author: author.login, authorId: author.id, createdAt: timeOf(node.createdAt), updatedAt: timeOf(node.updatedAt), head: nameOf(node.headRefName),
     // A fork's, its owner; one GitHub no longer names, a fork of its own.
-    fork: node.isCrossRepository === true ? actorOf(node.headRepositoryOwner).login ?? `pull-${at}` : null,
+    fork: node.isCrossRepository === true ? actorOf(node.headRepositoryOwner).login ?? `pull-${node.number}` : null,
     additions: count(node.additions), deletions: count(node.deletions), commits: count(node.commits?.totalCount),
-    closes: (node.closingIssuesReferences?.nodes ?? []).flatMap(closed => number(closed?.number) ?? []),
+    closes: (node.closingIssuesReferences?.nodes ?? []).flatMap(closed => isId(closed?.number) ? [closed.number] : []),
     signals: agentSignals([node.body, node.last?.nodes?.[0]?.commit?.message, node.mergeCommit?.message], APP_AGENTS, nameOf(node.headRefName),
       both(author), (node.labels?.nodes ?? []).map(label => label?.name)) }
 }
@@ -126,11 +123,11 @@ const authoredOf = ({ message, ...node }: CommitNode): AuthoredCommit => ({ ...n
 // A commit to the default branch no pull request merged, where an agent left
 // its marks on it, or Claude authored it (commitMarks).
 function directCommit(node: AuthoredCommit | null): AgentCommit | null {
-  if (!node || typeof node.oid !== 'string' || !SHA.test(node.oid) || count(node.associatedPullRequests?.totalCount) > 0) return null
+  if (!node || !isSha(node.oid) || count(node.associatedPullRequests?.totalCount) > 0) return null
   const author = authorOf(node.author)
   const signals = commitMarks(node.marks, { name: null, email: node.author?.email, account: commitAccount(node.author) })
   if (!signals) return null
-  return { oid: node.oid, title: nameOf(node.messageHeadline, MAX_TITLE) ?? '', at: timeOf(node.committedDate),
+  return { oid: node.oid, title: titleOf(node.messageHeadline), at: timeOf(node.committedDate),
     author: author?.login ?? actorOf(node.author?.user).login, authorId: author?.id ?? null,
     additions: count(node.additions), deletions: count(node.deletions), signals }
 }
@@ -149,12 +146,11 @@ export interface CommitPulls {
 // Those of `shas` a pull request brought: as kept (`kept`), the rest looked
 // up, PULLED_COMMITS a query, and kept; one GitHub has none of, none.
 async function pulledCommits(fullName: string, token: string, shas: string[], kept: CommitPulls, fetchImpl: typeof fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
   const known = await kept.read(shas)
   await inBatches(shas.filter(sha => !known.has(sha)), PULLED_COMMITS, PULLED_PARALLEL, async batch => {
-    const data = await githubGraphql(pulledQuery(batch.length), { owner, name, ...commitIds(batch) }, token, fetchImpl, notFound) as Pulled
+    const repository = await repositoryGraphql<Pulled>(fullName, pulledQuery(batch.length), commitIds(batch), token, fetchImpl, notFound)
     await Promise.all(batch.map((sha, at) => {
-      const node = data?.repository?.[`c${at}`]
+      const node = repository?.[`c${at}`]
       if (!node) return Promise.resolve()
       known.set(sha, count(node.associatedPullRequests?.totalCount) > 0)
       return kept.write(sha, known.get(sha)!)
@@ -179,10 +175,9 @@ function frontier(commits: HistoryCommit[], left: string[]) {
 
 // An issue's row: what it is, and who opened it.
 export function issue(node: IssueNode | null): AgentIssue | null {
-  const at = number(node?.number)
-  if (!node || !at) return null
+  if (!node || !isId(node.number)) return null
   const author = actorOf(node.author)
-  return { number: at, title: nameOf(node.title, MAX_TITLE) ?? '', state: node.state === 'OPEN' ? 'open' : 'closed', author: author.login,
+  return { number: node.number, title: titleOf(node.title), state: node.state === 'OPEN' ? 'open' : 'closed', author: author.login,
     authorId: author.id, createdAt: timeOf(node.createdAt), updatedAt: timeOf(node.updatedAt) }
 }
 
@@ -208,16 +203,16 @@ function agentBranch({ name, at }: { name: string; at: number | null }, tip: Bra
 
 // The branches under `prefix`, every one, as many as MAX_BRANCH_PAGES of
 // them list, named in full however GitHub splits its name from the prefix.
-async function prefixHeads(owner: string, name: string, prefix: string, token: string, fetchImpl: typeof fetch) {
+async function prefixHeads(fullName: string, prefix: string, token: string, fetchImpl: typeof fetch) {
   const found: Head[] = []
   let after: string | null = null
   for (let page = 0; page < MAX_BRANCH_PAGES; page++) {
-    const refs = (await githubGraphql(BRANCHES_QUERY, { owner, name, prefix: `refs/heads/${prefix}`, after }, token, fetchImpl) as RefsPage)?.repository?.refs
+    const refs = (await repositoryGraphql<RefsPage>(fullName, BRANCHES_QUERY, { prefix: `refs/heads/${prefix}`, after }, token, fetchImpl))?.refs
     for (const node of refs?.nodes ?? []) {
       const ref = typeof node?.prefix === 'string' && typeof node.name === 'string' ? `${node.prefix}${node.name}` : null
       const branch = ref?.startsWith('refs/heads/') ? nameOf(ref.slice('refs/heads/'.length)) : null
       const sha = node?.target?.oid
-      if (branch?.startsWith(prefix) && typeof sha === 'string' && SHA.test(sha)) found.push({ name: branch, sha, at: timeOf(node!.target!.committedDate) })
+      if (branch?.startsWith(prefix) && isSha(sha)) found.push({ name: branch, sha, at: timeOf(node!.target!.committedDate) })
     }
     after = nextCursor(refs?.pageInfo)
     if (after === null) break
@@ -229,18 +224,17 @@ async function prefixHeads(owner: string, name: string, prefix: string, token: s
 // kept (`heads`; where they stop short, `cut`, listed by each prefix), with their tips as kept, else
 // looked up, TIPS a query, and kept.
 async function agentBranches(fullName: string, token: string, { heads, cut }: { heads: Head[]; cut: boolean }, tips: BranchTips, fetchImpl: typeof fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const all = cut ? (await Promise.all(AGENT_BRANCH_PREFIXES.map(prefix => prefixHeads(owner, name, prefix, token, fetchImpl)))).flat() : heads
+  const all = cut ? (await Promise.all(AGENT_BRANCH_PREFIXES.map(prefix => prefixHeads(fullName, prefix, token, fetchImpl)))).flat() : heads
   const named = AGENT_BRANCH_PREFIXES.flatMap(prefix => all.filter(head => head.name.startsWith(prefix))
     .toSorted((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, AGENT_BRANCHES))
   const shown = named.filter((head, index) => named.findIndex(other => other.name === head.name) === index)
   const shas = [...new Set(shown.map(head => head.sha))]
   const known = await tips.read(shas)
   await inBatches(shas.filter(sha => !known.has(sha)), TIPS, TIPS_PARALLEL, async batch => {
-    const data = await githubGraphql(tipsQuery(batch.length), { owner, name, ...commitIds(batch) }, token, fetchImpl, notFound) as Tips
-    await linkNoreplyUsers(batch.map((_, at) => data?.repository?.[`c${at}`]?.author), token, fetchImpl)
+    const repository = await repositoryGraphql<Tips>(fullName, tipsQuery(batch.length), commitIds(batch), token, fetchImpl, notFound)
+    await linkNoreplyUsers(batch.map((_, at) => repository?.[`c${at}`]?.author), token, fetchImpl)
     await Promise.all(batch.map((sha, at) => {
-      const node = data?.repository?.[`c${at}`]
+      const node = repository?.[`c${at}`]
       if (!node) return Promise.resolve()
       known.set(sha, { marks: messageMarks(node.message), author: node.author ?? null })
       return tips.write(sha, known.get(sha)!)
@@ -252,12 +246,11 @@ async function agentBranches(fullName: string, token: string, { heads, cut }: { 
 // The commits from `head` the app agents' accounts authored (AUTHORED_QUERY),
 // as kept by it (`kept`), else read and kept.
 async function authoredCommits(fullName: string, token: string, head: string, kept: AuthoredCommits, fetchImpl: typeof fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
   const key = `${head}\0${AGENT_EMAILS.join(',')}`
   const known = await kept.read(key)
   if (known) return known
-  const data = await githubGraphql(AUTHORED_QUERY, { owner, name, head, emails: AGENT_EMAILS }, token, fetchImpl) as Authored
-  const nodes = (data?.repository?.object?.history?.nodes ?? []).flatMap(node => node ? [authoredOf(node)] : [])
+  const repository = await repositoryGraphql<Authored>(fullName, AUTHORED_QUERY, { head, emails: AGENT_EMAILS }, token, fetchImpl)
+  const nodes = (repository?.object?.history?.nodes ?? []).flatMap(node => node ? [authoredOf(node)] : [])
   await linkNoreplyUsers(nodes.map(node => node.author), token, fetchImpl)
   await kept.write(key, nodes)
   return nodes
@@ -272,7 +265,7 @@ export const AGENTS_READ_VERSION = 9
 // from its commit.
 const MAX_FRONTIER = 4 * ALL_BRANCHES
 export const COMMITS_CURSOR = new RegExp(`^(?:[\\da-f]{40}(?:,[\\da-f]{40}){0,${MAX_FRONTIER - 1}}|[\\da-f]{40} \\d{1,9})$`, 'u')
-const startsOf = (cursor: string) => cursor.split(/[ ,]/u).filter(part => SHA.test(part))
+const startsOf = (cursor: string) => cursor.split(/[ ,]/u).filter(isSha)
 
 // A cursor of the pull requests: the last listed, `<ms>.<number>` by when it was updated; of a search's
 // page all updated together, also `~<ms>~<cursor>`, the time searched by and where its page ended, to
@@ -298,6 +291,10 @@ export interface Kept { pulls(): Promise<PullList>; issues(): Promise<IssueList>
   tips: BranchTips
   authored: AuthoredCommits }
 
+// Since when every one updated is read: all of them since the year's
+// start, -∞; none yet, ∞.
+export const pullsReadTo = (list: Pick<Listed<unknown>, 'next' | 'reach'>) => list.next ? list.next.to ?? Number.POSITIVE_INFINITY : list.reach ?? Number.NEGATIVE_INFINITY
+
 // A page of the repository's pull requests, most recently updated first, below the one `cursor` names:
 // of those kept, as far back as every one is read; past them, as GitHub's search finds those updated
 // before. With where it reads on from, null where none are left.
@@ -306,10 +303,7 @@ async function agentPulls(fullName: string, token: string, cursor: string | null
   const [time, past] = at ? [Number(at[1]), Number(at[2])] : [Number.POSITIVE_INFINITY, 0]
   const below = (item: AgentPull) => (item.updatedAt ?? 0) < time || ((item.updatedAt ?? 0) === time && item.number < past)
   const list = await kept()
-  // Since when every one updated is read (as repository-pulls.ts pullsReadTo
-  // tells, which reads its pages by these fields): all since the year's
-  // start, -∞.
-  const read = list.next ? list.next.to ?? Number.POSITIVE_INFINITY : list.reach ?? Number.NEGATIVE_INFINITY
+  const read = pullsReadTo(list)
   // As far back as every one is read: the year's start, where all since are.
   const bottom = Math.max(read, list.since)
   const listed = list.rows.filter(item => below(item) && (item.updatedAt ?? 0) >= bottom)
@@ -339,9 +333,8 @@ async function agentPulls(fullName: string, token: string, cursor: string | null
 async function latestIssues(fullName: string, token: string, kept: Kept['issues'], fetchImpl: typeof fetch): Promise<AgentIssue[]> {
   const list = await kept()
   if (list.rows.length >= AGENT_ISSUES || list.all) return list.rows.slice(0, AGENT_ISSUES).map(({ bot: _bot, closedAt: _closedAt, reason: _reason, ...row }) => row)
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql(ISSUES_QUERY, { owner, name }, token, fetchImpl) as Issues
-  return (data?.repository?.issues?.nodes ?? []).flatMap(node => issue(node) ?? [])
+  const repository = await repositoryGraphql<Issues>(fullName, ISSUES_QUERY, {}, token, fetchImpl)
+  return (repository?.issues?.nodes ?? []).flatMap(node => issue(node) ?? [])
 }
 
 // A page of what the repository's agents left: its pull requests and default branch commits on from
@@ -355,10 +348,10 @@ export async function repositoryAgents(fullName: string, token: string, cursors:
     tip,
     first ? latestIssues(fullName, token, kept.issues, fetchImpl) : [],
     first ? kept.heads().then(heads => agentBranches(fullName, token, heads, kept.tips, fetchImpl)) : [],
-    tip.then(sha => typeof sha === 'string' && SHA.test(sha) ? authoredCommits(fullName, token, sha, kept.authored, fetchImpl) : []),
+    tip.then(sha => isSha(sha) ? authoredCommits(fullName, token, sha, kept.authored, fetchImpl) : []),
     first || cursors.pulls !== null ? agentPulls(fullName, token, cursors.pulls, kept.pulls, fetchImpl) : { pulls: [], after: null },
   ])
-  const named = cursors.commits === null ? first && typeof head === 'string' && SHA.test(head) ? [head] : [] : startsOf(cursors.commits)
+  const named = cursors.commits === null ? first && isSha(head) ? [head] : [] : startsOf(cursors.commits)
   const starts = named.slice(0, ALL_BRANCHES)
   const history = starts.length > 0 ? (await historyFrom(fullName, token, starts, pages, fetchImpl)).commits : []
   const marked = history.flatMap(commit => { const signals = historyMarks(commit); return signals ? [{ commit, signals }] : [] })

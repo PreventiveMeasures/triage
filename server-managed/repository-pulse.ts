@@ -4,9 +4,9 @@
 import { agentOperated, githubAgent } from '../common/managed/github-agents.ts'
 import { ACTOR, type GraphAccount, accountOf } from './github-accounts.ts'
 import { GithubApiError } from './github-errors.ts'
-import { githubGraphql } from './github-graphql.ts'
+import { githubGraphql, repositoryGraphql } from './github-graphql.ts'
 import { githubJson, repoApi, shareGithubRead } from './github-requests.ts'
-import { SHA, count, timeOf } from './github-values.ts'
+import { count, isSha, timeOf } from './github-values.ts'
 import { coauthorsOf } from './commit-coauthors.ts'
 import type { HistoryCommit } from './repository-history.ts'
 import { issueState, itemOf, pullState } from './repository-issues.ts'
@@ -17,8 +17,8 @@ export const PULSE_WEEKS = [1, 4, 13, 52]
 // What a year counted from its commits holds, its version: kept years of
 // another are counted again.
 export const PULSE_YEAR_VERSION = 12
-const WEEK_MS = 7 * 24 * 60 * 60_000
-const DAY_MS = 24 * 60 * 60_000
+export const WEEK_MS = 7 * 24 * 60 * 60_000
+export const DAY_MS = 24 * 60 * 60_000
 const MAX_CONTRIBUTORS = 100
 const DIRECT_LISTED = 500
 export const LISTED = 10
@@ -136,12 +136,11 @@ export async function repositoryLines(fullName: string, token: string | null, si
 
 // The default branch's head, null for a repository with none.
 export async function defaultHead(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<string | null> {
-  const [owner, name] = fullName.split('/') as [string, string]
-  const data = await githubGraphql('query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { target { oid } } } }',
-    { owner, name }, token, fetchImpl) as { repository?: { defaultBranchRef?: { target?: { oid?: unknown } | null } | null } | null } | null
-  if (!data?.repository) throw new GithubApiError(404, 'github-not-found')
-  const oid = data.repository.defaultBranchRef?.target?.oid
-  return typeof oid === 'string' && SHA.test(oid) ? oid : null
+  const repository = await repositoryGraphql<{ defaultBranchRef?: { target?: { oid?: unknown } | null } | null }>(fullName,
+    'query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { target { oid } } } }', {}, token, fetchImpl)
+  if (!repository) throw new GithubApiError(404, 'github-not-found')
+  const oid = repository.defaultBranchRef?.target?.oid
+  return isSha(oid) ? oid : null
 }
 
 // By login (`<app>[bot]`, github-accounts.ts commitAccount), else, with no

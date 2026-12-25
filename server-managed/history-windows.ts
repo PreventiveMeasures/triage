@@ -2,7 +2,8 @@
 // is read at once in windows of time (`history(since:, until:)`), not page after page. The
 // pages GitHub would list are kept by their tops, for later walks (a moved head, Commits tab).
 import { linkNoreplyUsers } from './github-accounts.ts'
-import { githubGraphql } from './github-graphql.ts'
+import { repositoryGraphql } from './github-graphql.ts'
+import { eachOf } from './queue.ts'
 import { COMMIT_FRAGMENT, type Connection, type GraphCommit, HISTORY_PAGE, type HistoryCommit, type HistoryPages, PAGES_PARALLEL, PAGES_PER_QUERY, commitActors, graphCommit,
   inBatches, nextCursor, variablesOf } from './repository-history.ts'
 
@@ -32,7 +33,7 @@ ${COMMIT_FRAGMENT}`
 
 type Window = { since: number | null; until: number; after: string | null; oldest?: number }
 type WindowPage = Connection<GraphCommit> | null
-type Windows = { repository?: { object?: Record<string, WindowPage> | null } | null } | null
+type Windows = { object?: Record<string, WindowPage> | null }
 // To the second: starts round down and ends up, so adjacent windows overlap rather than part.
 const stamp = (at: number, up: boolean) => new Date((up ? Math.ceil : Math.floor)(at / 1000) * 1000).toISOString()
 
@@ -40,7 +41,6 @@ const stamp = (at: number, up: boolean) => new Date((up ? Math.ceil : Math.floor
 // walk to go on from. `through`: every commit since then is read; a window not
 // read whole counts from just after the oldest commit it gave (GitHub lists newest first).
 async function readWindows(fullName: string, token: string, head: string, low: number, high: number, perMs: number, fetchImpl: typeof fetch) {
-  const [owner, name] = fullName.split('/') as [string, string]
   const bottom = Math.max(low, high - MAX_WINDOWS * WINDOW_COMMITS / perMs)
   const count = Math.min(MAX_WINDOWS, Math.max(1, Math.ceil((high - bottom) * perMs / WINDOW_COMMITS)))
   const width = (high - bottom) / count
@@ -53,9 +53,9 @@ async function readWindows(fullName: string, token: string, head: string, low: n
     const next: Window[] = []
     read += wave.length
     await inBatches(wave, PAGES_PER_QUERY, PAGES_PARALLEL, async batch => {
-      const data = await githubGraphql(windowsQuery(batch.length), { owner, name, head, ...Object.fromEntries(batch.flatMap((window, at) => [
-        [`s${at}`, window.since === null ? null : stamp(window.since, false)], [`u${at}`, stamp(window.until, true)], [`a${at}`, window.after]])) }, token, fetchImpl) as Windows
-      const pages = batch.map((_, at) => data?.repository?.object?.[`w${at}`] ?? null)
+      const repository = await repositoryGraphql<Windows>(fullName, windowsQuery(batch.length), { head, ...Object.fromEntries(batch.flatMap((window, at) => [
+        [`s${at}`, window.since === null ? null : stamp(window.since, false)], [`u${at}`, stamp(window.until, true)], [`a${at}`, window.after]])) }, token, fetchImpl)
+      const pages = batch.map((_, at) => repository?.object?.[`w${at}`] ?? null)
       await linkNoreplyUsers(pages.flatMap(page => page?.nodes ?? []).flatMap(commitActors), token, fetchImpl)
       for (const [at, window] of batch.entries()) {
         let oldest = window.oldest ?? Number.POSITIVE_INFINITY
@@ -113,7 +113,7 @@ async function keepPages(tops: string[], known: Map<string, HistoryCommit>, list
     for (const commit of page) covered.add(commit.sha)
     for (const commit of page) for (const parent of commit.parents) if (!covered.has(parent) && known.has(parent)) waiting.push(parent)
   }
-  for (let at = 0; at < kept.length; at += KEPT_AT_ONCE) await Promise.all(kept.slice(at, at + KEPT_AT_ONCE).map(([top, page]) => pages.write(top, page)))
+  await eachOf(kept, KEPT_AT_ONCE, ([top, page]) => pages.write(top, page))
 }
 
 // Pages on while any are kept, or for the first WINDOWS_AFTER queries (a moved

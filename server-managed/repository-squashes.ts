@@ -1,8 +1,8 @@
 // The pull requests squashed into a repository's commits, for the code viewer's
 // Commits tab (repository-history.ts), each looked up once and kept by commit.
 import { linkNoreplyUsers } from './github-accounts.ts'
-import { githubGraphql, notFound } from './github-graphql.ts'
-import { SHA } from './github-values.ts'
+import { notFound, repositoryGraphql } from './github-graphql.ts'
+import { isId, isSha } from './github-values.ts'
 import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, commitIds, commitsQuery, graphCommit, inBatches, variablesOf } from './repository-history.ts'
 
 // A pull request squashed into default-branch commit `merge`: `head` is GitHub's
@@ -41,8 +41,8 @@ const squashedQuery = (count: number) => `query($owner: String!, $name: String!,
 }
 ${COMMIT_FRAGMENT}`
 
-type MergedPulls = { repository?: Record<string, { associatedPullRequests?: { nodes?: ({ number?: unknown; mergeCommit?: { oid?: unknown } | null } | null)[] } } | null> | null }
-type SquashedPage = { repository?: Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: GraphCommit | null } | null)[] } } | null> | null }
+type MergedPulls = Record<string, { associatedPullRequests?: { nodes?: ({ number?: unknown; mergeCommit?: { oid?: unknown } | null } | null)[] } } | null>
+type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: GraphCommit | null } | null)[] } } | null>
 
 // One lookup per repository at a time: callers meanwhile wait on it, then look
 // up what it left.
@@ -90,7 +90,6 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
 // asked of GraphQL; each is kept as it is found.
 async function lookUpSquashes(fullName: string, token: string, unknown: HistoryCommit[], listed: Map<string, HistoryCommit>, squashes: Squashes,
   fetchImpl: typeof fetch, known: KnownMerges | null) {
-  const [owner, name] = fullName.split('/') as [string, string]
   const merged: { commit: HistoryCommit; number: number }[] = []
   const asked: HistoryCommit[] = []
   for (const commit of unknown) {
@@ -101,26 +100,25 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
     else merged.push({ commit, number })
   }
   await inBatches(asked, SQUASH_COMMITS, SQUASH_PARALLEL, async batch => {
-    const data = await githubGraphql(mergedPullsQuery(batch.length), { owner, name, ...commitIds(batch.map(commit => commit.sha)) }, token, fetchImpl,
-      notFound) as MergedPulls
+    const repository = await repositoryGraphql<MergedPulls>(fullName, mergedPullsQuery(batch.length), commitIds(batch.map(commit => commit.sha)), token, fetchImpl, notFound)
     for (const [at, commit] of batch.entries()) {
-      const node = data?.repository?.[`c${at}`]
+      const node = repository?.[`c${at}`]
       if (!node) continue
       const pull = node.associatedPullRequests?.nodes?.[0]
-      const number = pull?.mergeCommit?.oid === commit.sha && Number.isSafeInteger(pull.number) && (pull.number as number) > 0 ? pull.number as number : null
+      const number = pull?.mergeCommit?.oid === commit.sha && isId(pull.number) ? pull.number : null
       if (number === null) await squashes.write(commit.sha, null)
       else merged.push({ commit, number })
     }
   })
   await inBatches(merged, SQUASH_PULLS, SQUASH_PARALLEL, async batch => {
-    const data = await githubGraphql(squashedQuery(batch.length), { owner, name, ...Object.fromEntries(batch.map(({ number }, at) => [`n${at}`, number])) },
-      token, fetchImpl, notFound) as SquashedPage
-    await linkNoreplyUsers(Object.values(data?.repository ?? {}).flatMap(pull => (pull?.commits?.nodes ?? []).flatMap(item => commitActors(item?.commit))), token, fetchImpl)
+    const repository = await repositoryGraphql<SquashedPage>(fullName, squashedQuery(batch.length), Object.fromEntries(batch.map(({ number }, at) => [`n${at}`, number])),
+      token, fetchImpl, notFound)
+    await linkNoreplyUsers(Object.values(repository ?? {}).flatMap(pull => (pull?.commits?.nodes ?? []).flatMap(item => commitActors(item?.commit))), token, fetchImpl)
     for (const [at, { commit, number }] of batch.entries()) {
-      const node = data?.repository?.[`p${at}`]
+      const node = repository?.[`p${at}`]
       if (!node) continue
       const own = (node.commits?.nodes ?? []).flatMap(item => graphCommit(item?.commit) ?? [])
-      const head = typeof node.headRefOid === 'string' && SHA.test(node.headRefOid) ? node.headRefOid : own.at(-1)?.sha
+      const head = isSha(node.headRefOid) ? node.headRefOid : own.at(-1)?.sha
       // Fast-forwarded (its last commit the merge's own) or rebased (its commits
       // copied onto the branch, matched by subject along first parents).
       const below = [commit]
