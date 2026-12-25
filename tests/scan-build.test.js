@@ -52,10 +52,11 @@ test('Scans is a bundle of its own, without managed pages or transport', async (
   for (const outputs of [main, managed]) {
     assert.equal(Object.hasOwn(outputs, 'ui/scan/page.js'), false)
     assert.equal(Object.hasOwn(outputs, 'ui/view/local-scan-page.js'), false)
-    assert.equal(Object.hasOwn(outputs, 'common/default-scan-models.ts'), false)
   }
   assert.ok(scan['ui/scan/page.js'])
   assert.ok(scan['ui/view/local-scan-page.js'])
+  // The managed bundle has it with its own transport's catalogue.
+  assert.equal(Object.hasOwn(main, 'common/default-scan-models.ts'), false)
   assert.ok(scan['common/default-scan-models.ts'])
   for (const outputs of [main, scan]) {
     assert.equal(Object.hasOwn(outputs, 'ui/managed/pages.js'), false)
