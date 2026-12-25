@@ -1,4 +1,4 @@
-import { condense } from './matrix-model.js'
+import { condense } from './strong-components.js'
 
 // Preserve one real entry-point path to every retained file/package. Grouped
 // parent links can form cycles, so maxima propagate through the condensed DAG,

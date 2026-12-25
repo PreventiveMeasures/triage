@@ -1,6 +1,7 @@
 // A lockfile's text read by @preventive/lockfile into the viewer's shape: `importers` by dir
 // (`.` the project) and `packages` by key, each { name (packages only), version?, dependencies };
 // a dependency is a key of `packages`, or `link:` and an importer's dir.
+import { condense } from './graph/strong-components.js'
 
 const mapValues = (record, map) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
 const targets = (...lists) => lists.flatMap(list => Object.values(list))
@@ -30,36 +31,12 @@ function manifestObject(manifest) {
 
 // The project, where a lockfile names nothing it asks for: it asks for what
 // nothing else does, and for each package of a cycle nothing outside asks for,
-// so every package is reached. Cycles are found by Kosaraju's algorithm.
+// so every package is reached.
 function inferredProject(packages) {
   const keys = Object.keys(packages)
-  const depsOf = key => packages[key].dependencies.filter(dep => dep !== key && Object.hasOwn(packages, dep))
-  const finished = [], seen = new Set()
-  for (const start of keys) {
-    if (seen.has(start)) continue
-    seen.add(start)
-    const stack = [[start, depsOf(start).values()]]
-    while (stack.length > 0) {
-      const [key, deps] = stack.at(-1), step = deps.next()
-      if (step.done) { finished.push(key); stack.pop() } else if (!seen.has(step.value)) {
-        seen.add(step.value)
-        stack.push([step.value, depsOf(step.value).values()])
-      }
-    }
-  }
-  const askedBy = new Map(keys.map(key => [key, []]))
-  for (const key of keys) for (const dep of depsOf(key)) askedBy.get(dep).push(key)
-  const component = new Map()
-  for (const start of finished.toReversed()) {
-    if (component.has(start)) continue
-    component.set(start, start)
-    for (const stack = [start]; stack.length > 0;) {
-      for (const from of askedBy.get(stack.pop())) if (!component.has(from)) { component.set(from, start); stack.push(from) }
-    }
-  }
-  const asked = new Set()
-  for (const key of keys) for (const dep of depsOf(key)) if (component.get(dep) !== component.get(key)) asked.add(component.get(dep))
-  return { '.': { dependencies: keys.filter(key => !asked.has(component.get(key))) } }
+  const links = new Map(keys.map(key => [key, packages[key].dependencies.filter(dep => Object.hasOwn(packages, dep))]))
+  const { componentOf, incoming } = condense(keys, links)
+  return { '.': { dependencies: keys.filter(key => incoming[componentOf.get(key)] === 0) } }
 }
 
 // What each package depends on where extras turn on more of it, settled to a

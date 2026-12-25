@@ -1,6 +1,6 @@
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { countsTowardsCycles } from './cycle-imports.js'
-import { condense } from './matrix-model.js'
+import { condense } from './strong-components.js'
 import { removalSizes } from './size-flow-removal.js'
 import { packageCounts } from './count-flow.js'
 import { filterSizes } from './size-flow-filter.js'

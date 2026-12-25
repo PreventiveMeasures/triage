@@ -1,41 +1,23 @@
 // Package topology, independent of file counts and source sizes. Start with a
 // dependency ordering, then relax it into a compact graph: ranks guide direction
 // but do not reserve slots or bands. A spatial grid bounds local repulsion work.
-import { stronglyConnected } from './matrix-model.js'
+import { condense } from './strong-components.js'
 
 export function layoutPackageDependencies(ids, importsOf, roots = [], { width = 1200, height = 800, cycleImportsOf = importsOf } = {}) {
   ids = [...new Set(ids)].toSorted()
   const known = new Set(ids)
   const links = new Map(ids.map((id) => [id, [...new Set(importsOf.get(id) ?? [])].filter((to) => to !== id && known.has(to)).toSorted()]))
-  const cycleLinks = new Map(ids.map(id => [id, new Set(cycleImportsOf.get(id) ?? [])]))
+  const cycleLinks = new Map(ids.map(id => [id, new Set([...(cycleImportsOf.get(id) ?? [])].filter((to) => known.has(to)))]))
   const incoming = new Map(ids.map((id) => [id, []]))
   for (const [from, targets] of links) for (const to of targets) incoming.get(to).push(from)
-  const { groups, componentOf } = stronglyConnected(ids, cycleLinks)
+  const { groups, componentOf, next, order } = condense(ids, cycleLinks)
   const cycles = groups.filter((g) => g.length > 1)
   const cycleIds = new Set(cycles.flat())
-  const targets = groups.map(() => new Set())
-  const indegree = groups.map(() => 0)
-  for (const [from, deps] of links) {for (const to of deps) {
-    if (!cycleLinks.get(from).has(to)) continue
-    const a = componentOf.get(from), b = componentOf.get(to)
-    if (a !== b && !targets[a].has(b)) { targets[a].add(b); indegree[b]++ }
-  }}
   // Longest path on the condensed DAG keeps dependencies below importers;
   // members of a cycle share a depth. No recursion, even for long chains.
   const rootComponents = new Set(roots.map((id) => componentOf.get(id)).filter((id) => id !== undefined))
   const ranks = groups.map(() => 0)
-  const queue = []
-  const queued = new Set()
-  const enqueue = (id) => { if (!queued.has(id)) { queued.add(id); queue.push(id) } }
-  rootComponents.forEach(enqueue)
-  indegree.forEach((count, i) => { if (!count) enqueue(i) })
-  for (let i = 0; i < queue.length; i++) {
-    const a = queue[i]
-    for (const b of targets[a]) {
-      if (!rootComponents.has(b)) ranks[b] = Math.max(ranks[b], ranks[a] + 1)
-      if (--indegree[b] === 0) enqueue(b)
-    }
-  }
+  for (const a of order) for (const b of next[a]) if (!rootComponents.has(b)) ranks[b] = Math.max(ranks[b], ranks[a] + 1)
   const depth = new Map(ids.map((id) => [id, ranks[componentOf.get(id)]]))
   const bands = Map.groupBy(ids, (id) => depth.get(id))
   const levels = [...bands.keys()].toSorted((a, b) => a - b)
