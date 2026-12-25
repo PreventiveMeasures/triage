@@ -1,6 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { autorun } from '@rray/frontend/state-management'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { openAppDialog } from './app-dialog.js'
+import { ScopedDialog } from './scoped-dialog.js'
 import { severityBadge } from './shared.js'
 import { flowText } from '../format.js'
 import { renderHighlighted } from '../render-finding.js'
@@ -10,20 +10,12 @@ import codeTokensCSS from '../../styles/code-tokens.css'
 import severityCSS from './dialog-severity.css'
 import styles from './dialog-advisory-details.css'
 
-class AdvisoryDetailsDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(severityCSS), unsafeCSS(styles)]
+class AdvisoryDetailsDialog extends ScopedDialog {
+  static styles = [...ScopedDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(severityCSS), unsafeCSS(styles)]
   static properties = { heading: { attribute: false }, severity: { attribute: false }, _body: { state: true } }
 
-  connectedCallback() {
-    super.connectedCallback()
-    // Reuse finding code highlighting, and discard the popup if its advisory
-    // cache loses the current session/team scope while it is open.
-    this._dispose = autorun(() => {
-      if (!this.isCurrent()) { this._body = nothing; queueMicrotask(this._onClose); return }
-      this._body = renderHighlighted(flowText(this.markdown))
-    })
-  }
-  disconnectedCallback() { this._dispose?.(); super.disconnectedCallback() }
+  // Reuses finding code highlighting.
+  track() { this._body = this._current ? renderHighlighted(flowText(this.markdown)) : nothing }
 
   render() {
     return html`<dialog aria-labelledby="advisory-title" @close=${this._onClose}>

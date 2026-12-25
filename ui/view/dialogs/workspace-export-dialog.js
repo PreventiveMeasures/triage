@@ -4,10 +4,11 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { buildRawReportsExportGzip, buildWorkspaceExportBundle } from '#client/index.js'
 import { downloadBlob } from '../dom.js'
-import { dialogTabs } from '../header-tabs.js'
+import { dialogTabs, tabPanel } from '../header-tabs.js'
+import { actions, button } from './actions.js'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
-import { PasswordDialog, onEnter } from './shared.js'
-import shareCSS from './dialog-share.css'
+import { onEnter } from './shared.js'
+import { PasswordDialog, alertLine } from './workspace-dialog.js'
 import tabsCSS from './dialog-tabs.css'
 
 const TABS = [
@@ -18,7 +19,7 @@ const TABS = [
 const count = (list) => (Array.isArray(list) ? list.length : 0)
 
 class WorkspaceExportDialog extends PasswordDialog {
-  static styles = [...PasswordDialog.styles, unsafeCSS(shareCSS), unsafeCSS(tabsCSS)]
+  static styles = [...PasswordDialog.styles, unsafeCSS(tabsCSS)]
 
   static properties = { _tab: { state: true }, _noPassword: { state: true }, _includeBundleBytes: { state: true } }
 
@@ -59,7 +60,7 @@ class WorkspaceExportDialog extends PasswordDialog {
   _canExport() {
     if (this._busy) return false
     if (this._tab === 'raw') return count(this.workspace?.reports) > 0
-    return this._noPassword || (this._password.length > 0 && this._password === this._confirm)
+    return this._noPassword || this._passwordsMatch()
   }
 
   // Once cancelled, nothing downloads.
@@ -85,7 +86,6 @@ class WorkspaceExportDialog extends PasswordDialog {
   _onKeydown = onEnter(this._onExport)
 
   _workspacePanel() {
-    const mismatch = this._password && this._confirm && this._password !== this._confirm
     const bundleCount = count(this.workspace?.bundles)
     return html`
       <p class="nwd-note ui-hint">
@@ -121,9 +121,7 @@ class WorkspaceExportDialog extends PasswordDialog {
           Only opt out when you control where the file goes.
         </p>
       ` : nothing}
-      ${!this._noPassword && mismatch
-        ? html`<p class="wsl-error" role="alert">Passwords don't match.</p>`
-        : nothing}
+      ${this._mismatchLine()}
     `
   }
 
@@ -146,9 +144,7 @@ class WorkspaceExportDialog extends PasswordDialog {
           read every report in it.
         </p>
       </div>
-      ${count(this.workspace?.reports) === 0
-        ? html`<p class="wsl-error" role="alert">This workspace has no reports to export.</p>`
-        : nothing}
+      ${alertLine(count(this.workspace?.reports) === 0 ? 'This workspace has no reports to export.' : '')}
     `
   }
 
@@ -159,22 +155,10 @@ class WorkspaceExportDialog extends PasswordDialog {
     // two actions writing an unencrypted file wear the critical colour.
     return html`<dialog @close=${this._onClose}>
       <header>${dialogTabs({ tabs: TABS, current: this._tab, prefix: 'wsl', disabled: this._busy, select: (id) => this._selectTab(id) })}</header>
-      <div
-        role="tabpanel"
-        id=${`wsl-panel-${this._tab}`}
-        aria-labelledby=${`wsl-tab-${this._tab}`}
-      >${raw ? this._rawPanel() : this._workspacePanel()}</div>
-      ${this._error ? html`<p class="wsl-error" role="alert">${this._error}</p>` : nothing}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" @click=${this._onCancel}>Cancel</button>
-        <button
-          type="button"
-          class=${raw || this._noPassword ? 'primary danger' : 'primary'}
-          ?disabled=${!this._canExport()}
-          @click=${this._onExport}
-        >${label}</button>
-      </footer>
+      ${tabPanel('wsl', this._tab, raw ? this._rawPanel() : this._workspacePanel())}
+      ${alertLine(this._error)}
+      ${actions(html`${button('Cancel', this._onCancel)}
+        ${button(label, this._onExport, { kind: raw || this._noPassword ? 'primary danger' : 'primary', disabled: !this._canExport() })}`)}
     </dialog>`
   }
 }

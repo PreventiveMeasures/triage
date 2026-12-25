@@ -3,18 +3,19 @@
 // sweep is passkey-vault's enableEncryption, inside the vault's Web Lock.
 import { html, nothing, unsafeCSS } from 'lit'
 import { enableEncryption, hasOrphanedUserId, isEncryptionEnabled, isPasskeyEnvironmentSupported, migrateOpfsBundlesEncrypt, migrateOpfsFilesEncrypt, migrateSecureStorageToEncrypted, migrateTriageToEncrypted, onVaultStateChange, wipeAllVaultData } from '#client/index.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { actions, button } from './actions.js'
+import { openAppDialog } from './app-dialog.js'
+import { AttemptDialog } from './shared.js'
+import { field } from './workspace-dialog.js'
 import shareCSS from './dialog-share.css'
 
 const ENABLED_ELSEWHERE = 'Encryption was just enabled in another tab.'
 
-class PasskeySetupDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(shareCSS)]
+class PasskeySetupDialog extends AttemptDialog {
+  static styles = [...AttemptDialog.styles, unsafeCSS(shareCSS)]
 
   static properties = {
     _userName: { state: true },
-    _busy: { state: true },
-    _error: { state: true },
     _phase: { state: true },
     _success: { state: true },
     _orphan: { state: true },
@@ -25,8 +26,6 @@ class PasskeySetupDialog extends AppDialog {
   constructor() {
     super()
     this._userName = ''
-    this._busy = false
-    this._error = ''
     this._phase = ''
     this._success = false
     // A user id left from a vault whose metadata is gone (devtools wipe,
@@ -38,7 +37,6 @@ class PasskeySetupDialog extends AppDialog {
     // Cancel works while registering (its AbortController unwinds it), not
     // while migrating or wiping, which take no abort and would be stranded.
     this._canCancel = true
-    this._abortController = null
   }
 
   // On success the Enable button is gone; give its focus to Close.
@@ -75,14 +73,6 @@ class PasskeySetupDialog extends AppDialog {
     super.disconnectedCallback()
     try { this._vaultStateUnsub?.() } catch {}
     this._vaultStateUnsub = null
-  }
-
-  // Aborts a ceremony in flight, so the OS prompt goes; enableEncryption
-  // retracts the credential it created (signalUnknownCredential).
-  _finish(success) {
-    if (this._settled) return
-    try { this._abortController?.abort() } catch {}
-    super._finish(Boolean(success))
   }
 
   _onClose = () => this._finish(this._success)
@@ -163,7 +153,6 @@ class PasskeySetupDialog extends AppDialog {
     } finally {
       this._busy = false
       this._canCancel = true
-      this._abortController = null
     }
   }
 
@@ -173,16 +162,8 @@ class PasskeySetupDialog extends AppDialog {
   }
 
   _footer(label, disabled, action) {
-    return html`<footer class="nwd-actions">
-      <span class="nwd-spacer"></span>
-      <button type="button" ?disabled=${this._busy && !this._canCancel} @click=${this._onCancel}>Cancel</button>
-      <button
-        type="button"
-        class="primary"
-        ?disabled=${disabled}
-        @click=${action}
-      >${this._busy ? 'Working…' : label}</button>
-    </footer>`
+    return actions(html`${button('Cancel', this._onCancel, { disabled: this._busy && !this._canCancel })}
+      ${button(this._busy ? 'Working…' : label, action, { kind: 'primary', disabled })}`)
   }
 
   _orphanBody() {
@@ -244,18 +225,15 @@ class PasskeySetupDialog extends AppDialog {
           Chrome, Safari, Edge, or Firefox in a recent version on a
           device with a platform authenticator.
         </p>`}
-      <label class="wsl-field">
-        <span>Passkey label</span>
-        <input
-          type="text"
-          class="nwd-input"
-          data-role="name"
-          placeholder="DeepView"
-          maxlength="200"
-          .value=${this._userName}
-          @input=${this._onNameInput}
-        >
-      </label>
+      ${field('Passkey label', html`<input
+        type="text"
+        class="nwd-input"
+        data-role="name"
+        placeholder="DeepView"
+        maxlength="200"
+        .value=${this._userName}
+        @input=${this._onNameInput}
+      >`)}
       ${this._status()}
       ${this._footer('Enable encryption', !supported || this._busy, this._onEnable)}
     `
@@ -268,10 +246,7 @@ class PasskeySetupDialog extends AppDialog {
         files are now sealed under your passkey. You'll be asked to
         unlock with the passkey on every fresh load.
       </p>
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" class="primary" @click=${() => this._finish(true)}>Close</button>
-      </footer>
+      ${actions(button('Close', () => this._finish(true), { kind: 'primary' }))}
     `
   }
 

@@ -1,17 +1,16 @@
 // Receiver side of a `#share=…` link, in two stages: the password decrypts the
 // payload, then a name (the sender's, editable, not colliding with a local
 // workspace's) attaches it. Attaching is the boot handler's (view.js).
-import { html, nothing, unsafeCSS } from 'lit'
+import { html } from 'lit'
 import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName } from '#client/index.js'
+import { actions, button } from './actions.js'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
-import { PasswordDialog, field, onEnter } from './shared.js'
-import shareCSS from './dialog-share.css'
+import { onEnter } from './shared.js'
+import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
 const workspaceWithId = (id) => listWorkspaces().find((w) => w.id === id) ?? null
 
 class WorkspaceUnlockLinkDialog extends PasswordDialog {
-  static styles = [...PasswordDialog.styles, unsafeCSS(shareCSS)]
-
   static properties = {
     encoded: { type: String },
     _stage: { state: true },
@@ -87,10 +86,7 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
           This workspace is already attached as
           <strong>"${this._existingById.name ?? ''}"</strong>. Open it from the sidebar.
         </p>
-        <footer class="nwd-actions">
-          <span class="nwd-spacer"></span>
-          <button type="button" class="primary" @click=${this._onCancel}>Close</button>
-        </footer>
+        ${actions(button('Close', this._onCancel, { kind: 'primary' }))}
       `
     }
     const sanitised = sanitizeWorkspaceName(this._name)
@@ -101,29 +97,10 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
         identity is preserved either way — only the visible label
         changes.
       </p>
-      ${field('Workspace name', html`<input
-        type="text"
-        class="nwd-input"
-        data-role="name"
-        placeholder="Workspace name"
-        maxlength="200"
-        .value=${this._name}
-        @input=${this._onNameInput}
-        @keydown=${this._onKeydown}
-      >`)}
-      ${collision
-        ? html`<p class="wsl-error" role="alert">A workspace named "${sanitised}" already exists on this device. Pick a different name.</p>`
-        : nothing}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" @click=${this._onCancel}>Cancel</button>
-        <button
-          type="button"
-          class="primary"
-          ?disabled=${!sanitised || Boolean(collision)}
-          @click=${this._onAttach}
-        >Attach</button>
-      </footer>
+      ${field('Workspace name', workspaceNameInput(this._name, this._onNameInput, this._onKeydown))}
+      ${alertLine(collision ? `A workspace named "${sanitised}" already exists on this device. Pick a different name.` : '')}
+      ${actions(html`${button('Cancel', this._onCancel)}
+        ${button('Attach', this._onAttach, { kind: 'primary', disabled: !sanitised || Boolean(collision) })}`)}
     `
   }
 

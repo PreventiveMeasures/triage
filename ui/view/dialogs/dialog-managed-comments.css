@@ -61,7 +61,7 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; bo
 .composer { padding: 1rem 1.25rem; border-top: 1px solid var(--border); }
 .composer-label { display: flex; align-items: center; gap: .45rem; margin-bottom: .6rem; font-size: .78rem; }
 .composer-label strong { font-weight: 600; }
-textarea { min-height: 4.5rem; max-height: 25dvh; font-size: .84rem; }
+.dlg-field { min-height: 4.5rem; max-height: 25dvh; font-size: .84rem; }
 .nwd-actions { border: 0; padding-top: 0; margin-top: .65rem; }
 .shortcut { color: var(--muted); font-size: .7rem; }
 .error { padding: .65rem 1.25rem; color: #c44; font-size: .8rem; }

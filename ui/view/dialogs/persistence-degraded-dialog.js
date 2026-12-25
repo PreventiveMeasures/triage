@@ -2,6 +2,7 @@
 // triage-session-store.ts): triage can't be written to this browser, which the
 // producer only warns of in the console.
 import { html } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 
 class PersistenceDegradedDialog extends AppDialog {
@@ -27,10 +28,7 @@ class PersistenceDegradedDialog extends AppDialog {
         this app to the same version. This notice clears on its own once
         saving works again.
       </p>
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" class="primary" @click=${this._onClose}>Got it</button>
-      </footer>
+      ${actions(button('Got it', this._onClose, { kind: 'primary' }))}
     </dialog>`
   }
 }

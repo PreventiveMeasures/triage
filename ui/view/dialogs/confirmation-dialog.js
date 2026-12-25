@@ -1,4 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog } from './app-dialog.js'
 import listCSS from './dialog-list.css'
 
@@ -42,11 +43,7 @@ export class ConfirmationDialog extends AppDialog {
       <header><h3 id=${titleId ?? nothing}>${title}</h3></header>
       <p class="lwd-body">${body}</p>
       ${notes}
-      <footer class="nwd-actions">
-        ${status}<span class="nwd-spacer"></span>
-        <button type="button" data-role="cancel" @click=${this._onCancel}>${cancel}</button>
-        ${action ? html`<button type="button" class=${kind} ?disabled=${disabled} @click=${this._onConfirm}>${action}</button>` : nothing}
-      </footer>
+      ${actions(html`${button(cancel, this._onCancel, { role: 'cancel' })}${action ? button(action, this._onConfirm, { kind, disabled }) : nothing}`, status)}
     </dialog>`
   }
 }

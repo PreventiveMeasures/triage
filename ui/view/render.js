@@ -750,7 +750,7 @@ function tableBody(filtered, selectedGroup) {
   return html`<div class=${selectedGroup ? 'findings-table-layout open' : 'findings-table-layout'}>
       <div class="findings-table-list"><div class="finding-table-slot"></div></div>
       ${selectedGroup ? html`<aside class="findings-table-details" id="findings-table-details" aria-label="Finding details">
-        <button type="button" class="findings-table-details-close" data-table-deselect aria-label="Close details">×</button>
+        <button type="button" class="findings-table-details-close detail-action" data-table-deselect aria-label="Close details">×</button>
         <div class="findings-table-details-body">${findingCardPlaceholder(selectedGroup)}</div>
       </aside>` : nothing}
     </div>`

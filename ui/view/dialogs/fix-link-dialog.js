@@ -2,22 +2,15 @@
 // fronting .mark-fix, with the finding annotated shown above it.
 import { html, nothing, unsafeCSS } from 'lit'
 import { isHttpUrl } from '../format.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { actions, button } from './actions.js'
+import { openAppDialog } from './app-dialog.js'
 import severityCSS from './dialog-severity.css'
+import findingCSS from './dialog-finding.css'
 import fixLinkCSS from './dialog-fix-link.css'
-import { findingContext, onEnter } from './shared.js'
+import { FieldDialog, findingContext, onEnter } from './shared.js'
 
-class FixLinkDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(fixLinkCSS)]
-
-  static properties = { _value: { state: true } }
-
-  constructor() {
-    super()
-    this._value = ''
-  }
-
-  beforeOpen() { this._value = this.initial }
+class FixLinkDialog extends FieldDialog {
+  static styles = [...FieldDialog.styles, unsafeCSS(severityCSS), unsafeCSS(findingCSS), unsafeCSS(fixLinkCSS)]
 
   // Select all: the common edit of a URL is pasting a new one over it.
   focusInitial() {
@@ -26,8 +19,6 @@ class FixLinkDialog extends AppDialog {
     input.focus()
     try { input.select() } catch {}
   }
-
-  _onInput = (e) => { this._value = e.target.value }
 
   get _trimmed() { return this._value.trim() }
 
@@ -54,6 +45,7 @@ class FixLinkDialog extends AppDialog {
       <div class="input-row">
         <input
           type="url"
+          class="dlg-field"
           inputmode="url"
           autocomplete="off"
           spellcheck="false"
@@ -65,16 +57,12 @@ class FixLinkDialog extends AppDialog {
         ${isHttpUrl(trimmed) ? html`<a class="open" href=${trimmed} target="_blank" rel="noopener noreferrer">Open ↗</a>` : nothing}
       </div>
       <p class="hint">PR URL, issue link, commit, or any free-form reference. Enter to save, Esc to cancel.</p>
-      <footer class="nwd-actions">
-        ${hasInitial ? html`<button type="button" class="danger" @click=${() => this._finish({ value: '', scope: 'finding' })}>Clear</button>` : nothing}
-        <span class="nwd-spacer"></span>
+      ${actions(html`
         ${this.canApplyToGroup
-          ? html`<button type="button" class="quiet" ?disabled=${!trimmed} @click=${this._onApplyToGroup}>Apply to whole group</button>
-        <span class="nwd-spacer"></span>`
-          : nothing}
-        <button type="button" @click=${this._onCancel}>Cancel</button>
-        <button type="button" class="primary" @click=${this._onSave}>Save</button>
-      </footer>
+          ? html`${button('Apply to whole group', this._onApplyToGroup, { kind: 'quiet', disabled: !trimmed })}<span class="nwd-spacer"></span>` : nothing}
+        ${button('Cancel', this._onCancel)}
+        ${button('Save', this._onSave, { kind: 'primary' })}
+      `, hasInitial ? button('Clear', () => this._finish({ value: '', scope: 'finding' }), { kind: 'danger' }) : nothing)}
     </dialog>`
   }
 }

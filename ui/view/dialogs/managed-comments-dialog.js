@@ -7,6 +7,7 @@ import { renderCommentText } from '../render-finding.js'
 import { managedCommentAvatar, managedCommentTemplate } from '../managed-comment.js'
 import { DELETE_ICON_SVG, EDIT_ICON_SVG } from '../icons.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
+import findingCSS from './dialog-finding.css'
 import commentCSS from './dialog-comment.css'
 import managedCommentCSS from '../managed-comment.css'
 import threadCSS from './dialog-managed-comments.css'
@@ -15,7 +16,7 @@ import threadCSS from './dialog-managed-comments.css'
 const sessionName = () => state.managedSession.name?.trim() || state.managedSession.login
 
 class ManagedCommentsDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(commentCSS), unsafeCSS(managedCommentCSS), unsafeCSS(threadCSS)]
+  static styles = [...AppDialog.styles, unsafeCSS(findingCSS), unsafeCSS(commentCSS), unsafeCSS(managedCommentCSS), unsafeCSS(threadCSS)]
   static properties = {
     finding: { attribute: false }, changed: { attribute: false },
     _comments: { state: true }, _value: { state: true }, _editing: { state: true },
@@ -195,7 +196,7 @@ class ManagedCommentsDialog extends AppDialog {
       ${canWrite ? html`<form class="composer" @submit=${event => { event.preventDefault(); void this._save() }}>
         <label class="composer-label" for="comment-body">${managedCommentAvatar(state.managedSession.id, sessionName())}
           ${this._editing ? 'Edit your comment' : html`Reply as <strong>${sessionName()}</strong>`}</label>
-        <textarea id="comment-body" rows="3" maxlength=${MAX_COMMENT_TEXT} .value=${this._value} placeholder="Write a comment…"
+        <textarea id="comment-body" class="dlg-field" rows="3" maxlength=${MAX_COMMENT_TEXT} .value=${this._value} placeholder="Write a comment…"
           aria-describedby="comment-shortcut" ?disabled=${this._busy} @input=${event => { this._value = event.target.value }} @keydown=${this._keydown}></textarea>
         <footer class="nwd-actions">
           <span id="comment-shortcut" class="shortcut">Ctrl / ⌘ + Enter to send</span><span class="nwd-spacer"></span>

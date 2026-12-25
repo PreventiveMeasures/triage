@@ -32,3 +32,7 @@ export function dialogTabs({ tabs, current, prefix, select, disabled = false }) 
     </div>
   `
 }
+
+// The open tab's panel, `current` its id.
+export const tabPanel = (prefix, current, content, className = nothing) =>
+  html`<div class=${className} role="tabpanel" id=${`${prefix}-panel-${current}`} aria-labelledby=${`${prefix}-tab-${current}`}>${content}</div>`

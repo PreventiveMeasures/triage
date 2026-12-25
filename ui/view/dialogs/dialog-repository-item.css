@@ -3,23 +3,14 @@
    its facts, what it names, and its description, scrolling, over its links. */
 dialog {
   --issue-open: var(--green); --issue-merged: #a371f7; --issue-closed: var(--critical); --issue-quiet: var(--muted); --claude: #d97757;
-  width: min(94vw, 52rem); max-width: none; max-height: calc(100dvh - 7rem); padding: 0; overflow: hidden;
+  width: min(94vw, 52rem); max-width: none; max-height: calc(100dvh - 7rem);
 }
-dialog[open] { display: flex; flex-direction: column; }
-header {
-  display: flex; align-items: start; gap: .6rem; flex-shrink: 0;
-  padding: .8rem 1rem; border-bottom: 1px solid var(--border);
-}
+header { gap: .6rem; }
 header h3 {
   display: flex; align-items: baseline; gap: .5rem; flex: 1; min-width: 0; margin: 0;
   font-size: 1rem; line-height: 1.35; overflow-wrap: anywhere;
 }
-header button {
-  flex-shrink: 0; border: 0; background: transparent; color: var(--muted);
-  font-family: inherit; font-size: 1.4rem; line-height: 1; padding: 0 .25rem;
-  &:hover { color: var(--text); }
-  &.back { font-size: 1.1rem; }
-}
+header .back { font-size: 1.1rem; }
 .repo-item-body {
   display: flex; flex-direction: column; gap: .75rem; min-height: 0; padding: .9rem 1rem 1rem;
   overflow: auto; overscroll-behavior: contain; font-size: .85rem;

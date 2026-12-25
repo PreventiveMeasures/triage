@@ -2,25 +2,16 @@
 // npmCompareBadges), `groups` of `{ status, heading, rows }`. Discarded if the
 // session they were read in changes while it is open (`isCurrent`).
 import { html, nothing, unsafeCSS } from 'lit'
-import { autorun } from '@rray/frontend/state-management'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { openAppDialog } from './app-dialog.js'
+import { ScopedDialog } from './scoped-dialog.js'
 import severityCSS from '../../styles/severity.css'
 import advisoryRowsCSS from '../../styles/advisory-rows.css'
 import detailsCSS from './dialog-advisory-details.css'
 import styles from './dialog-compare-advisories.css'
 
-class NpmCompareAdvisoriesDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
-  static properties = { heading: { attribute: false }, groups: { attribute: false }, _current: { state: true } }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._dispose = autorun(() => {
-      this._current = this.isCurrent()
-      if (!this._current) queueMicrotask(this._onClose)
-    })
-  }
-  disconnectedCallback() { this._dispose?.(); super.disconnectedCallback() }
+class NpmCompareAdvisoriesDialog extends ScopedDialog {
+  static styles = [...ScopedDialog.styles, unsafeCSS(severityCSS), unsafeCSS(advisoryRowsCSS), unsafeCSS(detailsCSS), unsafeCSS(styles)]
+  static properties = { heading: { attribute: false }, groups: { attribute: false } }
 
   render() {
     return html`<dialog aria-labelledby="compare-advisories-title" @close=${this._onClose}>

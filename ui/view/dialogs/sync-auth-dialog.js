@@ -2,20 +2,13 @@
 // workspace tag it hasn't seen (client/sync/triage-sync.ts `runAuthFlow`).
 // `retry`: the last password was wrong.
 import { html } from 'lit'
-import { AppDialog, openAppDialog } from './app-dialog.js'
-import { onEnter, secretInput } from './shared.js'
+import { actions, button } from './actions.js'
+import { openAppDialog } from './app-dialog.js'
+import { FieldDialog, onEnter, secretInput } from './shared.js'
 
-class SyncAuthDialog extends AppDialog {
-  static properties = { _value: { state: true } }
-
+class SyncAuthDialog extends FieldDialog {
   static secrets = { _value: '' }
 
-  constructor() {
-    super()
-    this._value = ''
-  }
-
-  _onInput = (e) => { this._value = e.target.value }
   _onSubmit = () => {
     if (this._value) this._finish(this._value)
   }
@@ -32,16 +25,8 @@ class SyncAuthDialog extends AppDialog {
       ${secretInput({
         name: 'dv-sync-auth', maxlength: 4096, placeholder: 'Password', value: this._value, input: this._onInput, keydown: this._onKeydown,
       })}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" @click=${this._onCancel}>Cancel</button>
-        <button
-          type="button"
-          class="primary"
-          ?disabled=${!this._value}
-          @click=${this._onSubmit}
-        >${this.retry ? 'Retry' : 'Authenticate'}</button>
-      </footer>
+      ${actions(html`${button('Cancel', this._onCancel)}
+        ${button(this.retry ? 'Retry' : 'Authenticate', this._onSubmit, { kind: 'primary', disabled: !this._value })}`)}
     </dialog>`
   }
 }

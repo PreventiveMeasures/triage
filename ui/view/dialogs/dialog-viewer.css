@@ -1,0 +1,13 @@
+/* A dialog showing a document or graph: a header with the title and its ×,
+   over a body scrolling by itself, both edge to edge. */
+dialog { padding: 0; overflow: hidden; }
+dialog[open] { display: flex; flex-direction: column; }
+header {
+  display: flex; align-items: start; justify-content: space-between; gap: 1rem;
+  flex-shrink: 0; padding: .8rem 1rem; border-bottom: 1px solid var(--border);
+}
+header button {
+  flex-shrink: 0; border: 0; background: transparent; color: var(--muted);
+  font-family: inherit; font-size: 1.4rem; line-height: 1; padding: 0 .25rem;
+}
+header button:hover { color: var(--text); }

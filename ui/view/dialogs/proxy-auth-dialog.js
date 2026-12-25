@@ -2,6 +2,7 @@
 // (client/sync/proxy-auth-detect.ts), as an expired Cloudflare Access session
 // does: only a reload, which is the caller's, re-runs its login.
 import { html } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 
 class ProxyAuthDialog extends AppDialog {
@@ -22,11 +23,7 @@ class ProxyAuthDialog extends AppDialog {
         Reload the page to sign in again. Your triage is saved on this device, so
         reloading won't lose anything — or keep working offline and reload later.
       </p>
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" @click=${this._onClose}>Not now</button>
-        <button type="button" class="primary" @click=${this._onReload}>Reload page</button>
-      </footer>
+      ${actions(html`${button('Not now', this._onClose)}${button('Reload page', this._onReload, { kind: 'primary' })}`)}
     </dialog>`
   }
 }

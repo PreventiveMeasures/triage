@@ -20,6 +20,7 @@ import { knowItems, knownChanges, knownItem, readAtOf } from '../repository-item
 import proseCSS from '../../styles/prose.css'
 import quoteCSS from '../../styles/md-quote.css'
 import codeTokensCSS from '../../styles/code-tokens.css'
+import viewerCSS from './dialog-viewer.css'
 import styles from './dialog-repository-item.css'
 import appUserCSS from '../../styles/app-user.css'
 import { grouped, plural } from '../count.js'
@@ -41,7 +42,7 @@ const readItems = new Map()
 const itemKey = (repoId, number) => `${clientState.managedSession?.id}\0${clientState.managedSession?.role}\0${repoId}\0${number}`
 
 class RepositoryItemDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(appUserCSS), unsafeCSS(styles)]
+  static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(appUserCSS), unsafeCSS(viewerCSS), unsafeCSS(styles)]
   static properties = { repository: { attribute: false }, target: { attribute: false }, _trail: { state: true }, _items: { state: true } }
 
   constructor() {

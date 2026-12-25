@@ -1,5 +1,5 @@
-/* Sync suggestion, over dialog-base.css and dialog-list.css: the corner ×
-   (detail-action.css's look) placed as in the re-check dialog. */
-.ssd-close { position: absolute; top: 6px; right: 6px; z-index: 1; }
+/* Sync suggestion, over dialog-base.css and dialog-list.css. */
+
+/* The corner ×'s berth. */
 header { padding-right: 1.5rem; }
 .lwd-list { margin: .5rem 0 0; }

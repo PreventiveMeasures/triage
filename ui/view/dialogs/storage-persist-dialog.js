@@ -2,6 +2,7 @@
 // `persist()` is denied: Chromium grants silently to sites it ranks important;
 // Firefox remembers a dismissed prompt; WebKit exempts only installed apps.
 import { html, nothing, unsafeCSS } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { requestPersistentStorage } from '#client/index.js'
 import { persistGrantFlavor } from '../storage-status.js'
@@ -100,16 +101,10 @@ class StoragePersistDialog extends AppDialog {
         would prevent this was just declined.
       </p>
       ${body}
-      <footer class="nwd-actions">
-        ${this._retryDenied
-          ? html`<span class="spd-denied" role="status">Still not granted.</span>`
-          : nothing}
-        <span class="nwd-spacer"></span>
-        ${flavor === 'webkit'
-          ? nothing
-          : html`<button type="button" @click=${this._onRetry}>Try again</button>`}
-        <button type="button" class="primary" @click=${this._onClose}>Got it</button>
-      </footer>
+      ${actions(
+        html`${flavor === 'webkit' ? nothing : button('Try again', this._onRetry)}${button('Got it', this._onClose, { kind: 'primary' })}`,
+        this._retryDenied ? html`<span class="spd-denied" role="status">Still not granted.</span>` : nothing,
+      )}
     </dialog>`
   }
 }

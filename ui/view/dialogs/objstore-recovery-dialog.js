@@ -3,6 +3,7 @@
 // "differs" and the user keeps one. Resolves null if closed before any re-check.
 import { html, nothing, unsafeCSS } from 'lit'
 import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { openSyncDownloadDialog } from './sync-download-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
@@ -176,7 +177,7 @@ class ObjstoreRecoveryDialog extends AppDialog {
     const useCloud = this._differingRows().length > 1 || this._bulk
     // The pinned corner × leads the source, where a reader tabbing in meets it.
     return html`<dialog @close=${this._onClose}>
-      <button type="button" class="detail-action rec-close" data-role="close" aria-label="Close" @click=${this._onCancel}>×</button>
+      <button type="button" class="detail-action corner-close" data-role="close" aria-label="Close" @click=${this._onCancel}>×</button>
       <header><h3>Re-check cloud storage</h3></header>
       ${this._ran ? nothing
         : html`<p class="lwd-body">Re-check ${objects} object${plural} for this workspace. Each is re-fetched from the relay and compared with your copy. When one copy is provably newer, the other is updated to match; when it isn't clear, you choose which to keep. Any whose bytes are missing are re-uploaded from a matching local copy.</p>`}
@@ -184,23 +185,17 @@ class ObjstoreRecoveryDialog extends AppDialog {
       ${this._ran && this._rows.length === 0 && !this._error ? html`<p class="lwd-empty">No remote objects to check.</p>` : nothing}
       ${this._summarySection()}
       ${this._error ? html`<p class="rec-error" role="alert">${this._error}</p>` : nothing}
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
+      ${actions(html`
         ${useCloud ? html`<button type="button" data-role="use-cloud-all"
           data-tooltip="Replace your copy of every report that differs with its cloud copy"
           @click=${this._onUseCloudForAll} ?disabled=${this._running || this._bulk}>
           ${this._bulk ? 'Using cloud copies…' : `Use cloud for all ${this._differingRows().length} conflicts`}
-        </button>` : nothing}
-        ${!useCloud && downloadable > 0 ? html`<button type="button" data-role="download" @click=${this._onDownload} ?disabled=${this._running}>
-          Download ${downloadable} not stored locally
-        </button>` : nothing}
-        ${useCloud ? nothing : html`<button type="button" data-role="cancel" @click=${this._onCancel} ?disabled=${this._running}>
-          ${this._ran ? 'Close' : 'Cancel'}
-        </button>`}
-        <button type="button" data-role="recheck" @click=${this._onRecheck} ?disabled=${this._running || this._bulk || this._resolving.size > 0}>
-          ${this._running ? 'Re-checking…' : (this._ran ? 'Re-check again' : 'Re-check')}
-        </button>
-      </footer>
+        </button>` : html`
+          ${downloadable > 0 ? button(`Download ${downloadable} not stored locally`, this._onDownload, { role: 'download', disabled: this._running }) : nothing}
+          ${button(this._ran ? 'Close' : 'Cancel', this._onCancel, { role: 'cancel', disabled: this._running })}`}
+        ${button(this._running ? 'Re-checking…' : (this._ran ? 'Re-check again' : 'Re-check'), this._onRecheck,
+          { role: 'recheck', disabled: this._running || this._bulk || this._resolving.size > 0 })}
+      `)}
     </dialog>`
   }
 }

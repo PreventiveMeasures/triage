@@ -121,23 +121,7 @@
   flex-direction: column;
 }
 
-.findings-table-details-close {
-  position: absolute;
-  top: .25rem; right: .25rem;
-  z-index: 1;
-  width: 22px;
-  height: 22px;
-  display: grid;
-  place-items: center;
-  background: transparent;
-  border: 0;
-  border-radius: var(--ui-radius, 4px);
-  color: var(--muted);
-  font: 500 16px/1 ui-monospace, monospace;
-
-  &:hover { color: var(--accent); background: var(--surface-active); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-}
+.findings-table-details-close { position: absolute; top: .25rem; right: .25rem; z-index: 1; }
 
 .findings-table-details-body { flex: 1 1 auto; min-height: 0; }
 :is(.findings-table-details-body, .kanban-board, .kanban-column-body, .kanban-detail-body, .kanban-detail-side-body,

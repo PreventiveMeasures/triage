@@ -1,13 +1,10 @@
 // The password of an encrypted bundle dropped in. Each attempt calls
 // `tryPassword`; a throw keeps the dialog open.
-import { html, unsafeCSS } from 'lit'
+import { html } from 'lit'
 import { openAppDialog, rejectStacked } from './app-dialog.js'
-import { PasswordDialog } from './shared.js'
-import shareCSS from './dialog-share.css'
+import { PasswordDialog } from './workspace-dialog.js'
 
 class WorkspaceUnlockBundleDialog extends PasswordDialog {
-  static styles = [...PasswordDialog.styles, unsafeCSS(shareCSS)]
-
   // `_tryPassword` holds the file bytes, set by the open helper.
   static secrets = { _password: '', _tryPassword: null }
 

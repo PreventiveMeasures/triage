@@ -1,0 +1,22 @@
+/* The finding a dialog is about, under its title (shared.js findingContext);
+   `.card-head` in the triage conflict dialog's cards. */
+header h3 { margin: 0 0 .4rem; }
+.finding,
+.card-head {
+  display: flex; align-items: center; gap: .5rem;
+  flex-wrap: wrap;
+  margin-bottom: .35rem;
+}
+.loc {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: .76rem; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  min-width: 0; flex: 1;
+}
+.finding + .desc {
+  font-size: .78rem; color: var(--muted);
+  margin: 0 0 .7rem;
+  display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden;
+}

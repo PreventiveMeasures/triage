@@ -2,39 +2,8 @@
    editor, over dialog-base.css; roomier for the textarea. */
 dialog { max-width: 640px; width: min(94vw, 640px); }
 
-header h3 { margin: 0 0 .4rem; }
-.finding {
-  display: flex; align-items: center; gap: .5rem;
-  flex-wrap: wrap;
-  margin-bottom: .35rem;
-}
-.loc {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: .76rem; color: var(--text);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  min-width: 0; flex: 1;
-}
-.desc {
-  font-size: .78rem; color: var(--muted);
-  margin: 0 0 .7rem;
-  display: -webkit-box;
-  -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-textarea {
-  display: block; width: 100%;
+.dlg-field {
   min-height: 9rem; max-height: 50vh; resize: vertical;
   padding: .55rem .65rem;
-  border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
-  background: var(--bg);
-  color: var(--text);
-  font: inherit; font-size: .88rem; line-height: 1.4;
-
-  &:focus {
-    outline: none;
-    border-color: var(--accent);
-    box-shadow: 0 0 0 3px rgb(from var(--accent) r g b / .18);
-  }
-  &::placeholder { color: var(--muted); }
+  line-height: 1.4;
 }

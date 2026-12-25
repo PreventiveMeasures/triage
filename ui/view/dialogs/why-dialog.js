@@ -1,8 +1,8 @@
 import { html, nothing, svg, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
 import { repeat } from 'lit/directives/repeat.js'
-import { autorun } from '@rray/frontend/state-management'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { openAppDialog } from './app-dialog.js'
+import { ScopedDialog } from './scoped-dialog.js'
 import { bundleWhy, layoutWhy, traceWhy } from '../bundle-why.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { scopeLabel } from '../../../common/bundle-reasons.js'
@@ -13,9 +13,9 @@ import styles from './dialog-why.css'
 const packageColor = node => pkgColor(node.own ? '__own__' : node.name)
 const graphViewportWidth = () => Math.floor(Math.min(document.documentElement.clientWidth * .94, 80 * Number.parseFloat(getComputedStyle(document.documentElement).fontSize)))
 
-class WhyDialog extends AppDialog {
-  static styles = [...AppDialog.styles, unsafeCSS(styles)]
-  static properties = { _active: { state: true }, _current: { state: true }, _hovered: { state: true }, _focused: { state: true }, _error: { state: true },
+class WhyDialog extends ScopedDialog {
+  static styles = [...ScopedDialog.styles, unsafeCSS(styles)]
+  static properties = { _active: { state: true }, _hovered: { state: true }, _focused: { state: true }, _error: { state: true },
     layout: { state: true } }
   constructor() { super(); this._active = null; this._hovered = null; this._focused = null }
   _expandedCycles = new Set()
@@ -52,10 +52,6 @@ class WhyDialog extends AppDialog {
     this.graph = this.load ? null : bundleWhy(this.details, this)
     if (this.graph) this.layoutForViewport()
     else this.load.then(graph => { if (this.isConnected) Object.assign(this, { graph }).layoutForViewport(); return graph }, error => { this._error = error.message })
-    this._dispose = autorun(() => {
-      this._current = this.isCurrent()
-      if (!this._current) queueMicrotask(this._onClose)
-    })
   }
   // Once its chains show, at first or once read, and only while it is open.
   updated() {
@@ -73,7 +69,7 @@ class WhyDialog extends AppDialog {
     this._resize.observe(scroller)
     this._resize.observe(document.documentElement)
   }
-  disconnectedCallback() { this._dispose?.(); this._resize?.disconnect(); super.disconnectedCallback() }
+  disconnectedCallback() { this._resize?.disconnect(); super.disconnectedCallback() }
 
   renderNode({ id, x, y }, neighbors) {
     const node = this.graph.nodes.get(id)

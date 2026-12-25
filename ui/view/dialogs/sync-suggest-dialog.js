@@ -2,6 +2,7 @@
 // way sync can't settle, so the badge's quiet "N differ" isn't missed (when:
 // view/sync-suggest.js). "Sync" hands over to the re-check dialog.
 import { html, nothing, unsafeCSS } from 'lit'
+import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
 import listCSS from './dialog-list.css'
@@ -32,16 +33,12 @@ class SyncSuggestDialog extends AppDialog {
       ? html`Your copy of <strong>"${this.names[0]}"</strong> no longer matches its cloud copy, so other members may be seeing a different version.`
       : html`<strong>${this.names.length}</strong> reports no longer match their cloud copies, so other members may be seeing different versions.`
     return html`<dialog @close=${this._onClose}>
-      <button type="button" class="detail-action ssd-close" data-role="close" aria-label="Close" @click=${this._onClose}>×</button>
+      <button type="button" class="detail-action corner-close" data-role="close" aria-label="Close" @click=${this._onClose}>×</button>
       <header><h3>Reports out of sync</h3></header>
       <p class="lwd-body">${intro}</p>
       ${this._list()}
       <p class="nwd-note ui-hint">Sync compares ${one ? 'it' : 'each one'} with the cloud. Where it's clear which copy is newer, the other is updated; otherwise you choose which to keep.</p>
-      <footer class="nwd-actions">
-        <span class="nwd-spacer"></span>
-        <button type="button" data-role="dismiss" @click=${this._onClose}>Not now</button>
-        <button type="button" class="primary" data-role="sync" @click=${this._onSync}>Sync</button>
-      </footer>
+      ${actions(html`${button('Not now', this._onClose, { role: 'dismiss' })}${button('Sync', this._onSync, { kind: 'primary', role: 'sync' })}`)}
     </dialog>`
   }
 }

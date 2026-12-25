@@ -11,7 +11,7 @@ import { UNREACHED_SAID, UNSUPPORTED_WHY, addedVersions, checked, depsCount, hel
 import { openRepositoryItemDialog } from './lazy-dialogs.js'
 import { CHEVRON, disclosureButton } from './repository-tiles.js'
 import { sourcePackageIcon } from './source-file-icon.js'
-import { dialogTabs } from './header-tabs.js'
+import { dialogTabs, tabPanel } from './header-tabs.js'
 import { yoursMark, yoursSaid } from './npm-review-presentation.js'
 import { withCompare } from './compare-load.js'
 import { npmDeltaTip, reviewBase, seedNpmDeltas } from './npm-delta.js'
@@ -700,8 +700,7 @@ class TeamDependencies extends StateElement {
     return html`<div class="team-deps">
       ${dialogTabs({ tabs: tabs.map(([id, label]) => ({ id, label: html`${label}${counts[id] == null || busy && counts[id] === 0 ? nothing
         : html`<span class="team-deps-tab-n">${grouped(counts[id])}</span>`}` })), current: tab, prefix: 'team-deps', select: kind => this.pick(kind) })}
-      <div class="team-deps-panel" role="tabpanel" id=${`team-deps-panel-${tab}`} aria-labelledby=${`team-deps-tab-${tab}`}>
-      ${tab === 'reviews' ? withCompare(() => html`<dependency-review-list .session=${state.managedSession} .team=${this.team}></dependency-review-list>`) : html`
+      ${tabPanel('team-deps', tab, tab === 'reviews' ? withCompare(() => html`<dependency-review-list .session=${state.managedSession} .team=${this.team}></dependency-review-list>`) : html`
       <div class="team-deps-bar">
         ${status}
         ${failed.length === 1 ? html`<p class="team-deps-quiet" data-tooltip=${failed[0]} role="alert">${failed[0]}</p>` : failed.length > 1
@@ -725,8 +724,7 @@ class TeamDependencies extends StateElement {
         updated latest are checked; its others aren’t.</p>`)}
       ${reviewed.length === 0 ? nothing : tab === 'pulls' ? this.renderPulls(cards, adding, busy || building, unchecked.length + unread.length > 0, naming,
         { others: !every && intoOthers > 0, drafts: !drafts && draftCount > 0 })
-        : tab === 'versions' ? this.renderVersions(adding, busy || building, naming) : branches.map(({ repo, read }) => this.renderBranch(repo, read, naming))}`}
-      </div>
+        : tab === 'versions' ? this.renderVersions(adding, busy || building, naming) : branches.map(({ repo, read }) => this.renderBranch(repo, read, naming))}`, 'team-deps-panel')}
     </div>`
   }
 

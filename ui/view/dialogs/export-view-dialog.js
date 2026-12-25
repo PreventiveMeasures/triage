@@ -9,6 +9,7 @@ import { unwatchNearViewport, watchNearViewport } from '../lazy-render.js'
 import { chunkLines, escapeHtml, tableLead } from '../export-view-chunks.js'
 import { trustedHTML } from '../trusted-types.js'
 import codeTokensCSS from '../../styles/code-tokens.css'
+import detailActionCSS from '../../styles/detail-action.css'
 import exportViewCSS from './dialog-export-view.css'
 import { copyIcon } from '../lit-icons.js'
 
@@ -26,7 +27,7 @@ function rowsHtml(lines, start, end, rows = null) {
 
 class ExportViewDialog extends AppDialog {
   // The palette `<finding-card>` adopts, so a snippet reads the same here.
-  static styles = [...AppDialog.styles, unsafeCSS(codeTokensCSS), unsafeCSS(exportViewCSS)]
+  static styles = [...AppDialog.styles, unsafeCSS(codeTokensCSS), unsafeCSS(detailActionCSS), unsafeCSS(exportViewCSS)]
 
   static properties = {
     markdown: { attribute: false },
@@ -71,7 +72,7 @@ class ExportViewDialog extends AppDialog {
     return html`<dialog @close=${this._onClose}>
       <button
         type="button"
-        class="evd-close"
+        class="detail-action corner-close"
         data-role="cancel"
         aria-label="Close"
         @click=${this._onClose}

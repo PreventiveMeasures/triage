@@ -4,13 +4,27 @@ import { mock, test } from 'node:test'
 // Keep the real modal completion logic; only stub its document-level imports.
 mock.module('../ui/view/dom.js', { namedExports: { makeStackedModalError: cause => new Error('Modal conflict', { cause }) } })
 mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListener() {} } })
-for (const name of ['delete-report', 'delete-bundle', 'detach-report', 'detach-bundle', 'discard-review', 'local-triage-import', 'local-content-import', 'triage-comparison']) {
+for (const name of ['delete-report', 'local-content-import', 'triage-comparison']) {
   await import(`../ui/view/dialogs/${name}-dialog.js`)
 }
+const prompts = await import('../ui/view/dialogs/confirm-prompts-dialog.js')
+// The prompts that share one element, by what opens each.
+const OPENERS = {
+  'delete-bundle': prompts.openDeleteBundleDialog, 'detach-report': prompts.openDetachReportDialog, 'detach-bundle': prompts.openDetachBundleDialog,
+  'discard-review': prompts.openDiscardReviewDialog, 'local-triage-import': prompts.openLocalTriageImportDialog,
+}
 
-function createDialog(name) {
+// The element `open(props)` appends to the page.
+function opened(open, props) {
+  let dialog
+  globalThis.document = { createElement: tag => new (customElements.get(tag))(), body: { append(element) { dialog = element } } }
+  open(props)
+  return dialog
+}
+
+function createDialog(name, props = {}) {
   const Dialog = customElements.get(`${name}-dialog`)
-  const dialog = new Dialog()
+  const dialog = Dialog ? Object.assign(new Dialog(), props) : opened(OPENERS[name], props)
   const results = []
   let focused = false
   let closes = 0
@@ -57,9 +71,7 @@ test('report deletion preserves the orphaned-triage choice on confirm and cancel
 test('local triage confirmation focuses Cancel, cancels on close, and cannot approve zero matches', () => {
   for (const matched of [0, 2]) {
     for (const action of ['_onConfirm', '_onCancel', '_onClose']) {
-      const view = createDialog('local-triage-import')
-      view.dialog.matched = matched
-      view.dialog.available = 3
+      const view = createDialog('local-triage-import', { matched, available: 3 })
       view.dialog.focusInitial()
       assert.equal(view.focused(), true)
       view.dialog[action]()
@@ -73,11 +85,9 @@ test('local triage confirmation focuses Cancel, cancels on close, and cannot app
 test('confirmations cannot approve after their session is cancelled, before or after opening', () => {
   for (const name of ['local-triage-import', 'local-content-import', 'triage-comparison', 'discard-review']) {
     for (const beforeOpen of [false, true]) {
-      const view = createDialog(name)
       const controller = new AbortController()
-      view.dialog.matched = 2
+      const view = createDialog(name, { matched: 2, signal: controller.signal })
       if (name === 'local-content-import') view.dialog.plan = { items: [{ value: 'bundle', synced: true }] }
-      view.dialog.signal = controller.signal
       if (beforeOpen) controller.abort()
       view.dialog.firstUpdated()
       if (!beforeOpen) controller.abort()
