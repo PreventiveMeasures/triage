@@ -301,8 +301,7 @@ class SizeFlow extends LitElement {
     const followed = counts ? 'dependencies' : 'imports'
     if (!node) {
       const { total } = model, omitted = counts ? model.omittedPackages : model.omittedFiles
-      return html`<h3>${counts ? 'Package flow' : 'Size flow'}</h3>
-        ${metrics([[this.amount(total.size), counts ? `${packages(total.size)} reachable` : 'unique reachable source']])}
+      return html`<h3>${counts ? 'Package flow' : 'Size flow'}</h3>${metrics([[this.amount(total.size), counts ? `${packages(total.size)} reachable` : 'unique reachable source']])}
         <p>${counts ? 'Bar width shows how many packages leave the graph when a package is removed: the package itself and every dependency nothing else still needs.'
           : 'Bar width shows how much source leaves the bundle when a file or package is removed.'}</p>
         <p>Select a bar or ribbon for details.<br>Double-click a bar to follow its ${followed}.</p>
