@@ -3,6 +3,7 @@
 // expired rows as it writes (pruneKept). An optimization: a failure reads as a miss, and writes nothing.
 import { createHash } from 'node:crypto'
 import { isObject } from '../common/managed/finding-values.js'
+import { databaseOf } from './batched-cache.ts'
 import { type NpmPublishTimeStore, type NpmVersionStore, VERSION_KEPT_MS } from './npm-packages.ts'
 import type { KeptPatch } from './npm-patch.ts'
 import { perOwner } from './queue.ts'
@@ -28,17 +29,17 @@ const pruned = perOwner(() => new Map<string, number>())
 // serverless keeps its invocation alive till they settle), as a write doesn't wait for one.
 const pruneOwners = new WeakMap<UpstreamCacheStore, (prune: Promise<unknown>) => void>()
 export function ownKeptPrunes(db: UpstreamCacheStore, own: (prune: Promise<unknown>) => void) {
-  pruneOwners.set(db, own)
+  pruneOwners.set(databaseOf(db), own)
 }
 
 // Removes the rows under `prefix` kept `keptMs` before `at`, at most once an hour a database, each
 // run handed to the database's owner. A failure is `warn`ed of, and removes nothing.
 export function pruneKept(db: UpstreamCacheStore, prefix: string, keptMs: number, at: number, warn: (error: unknown) => void): Promise<void> {
-  const times = pruned(db)
+  const database = databaseOf(db), times = pruned(database)
   if (at - (times.get(prefix) ?? -Infinity) < PRUNE_EVERY_MS) return Promise.resolve()
   times.set(prefix, at)
   const prune = (async () => { try { await db.deleteUpstreamCacheEntries(prefix, at - keptMs) } catch (error) { warn(error) } })()
-  pruneOwners.get(db)?.(prune)
+  pruneOwners.get(database)?.(prune)
   return prune
 }
 
@@ -78,7 +79,7 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
       void prune(at)
     },
     async remove(key) {
-      try { await db.deleteUpstreamCacheEntries(keyOf(key), Number.MAX_SAFE_INTEGER) } catch (error) { warn('remove', error) }
+      try { await db.deleteUpstreamCacheEntry(keyOf(key)) } catch (error) { warn('remove', error) }
     },
   }
 }
@@ -147,16 +148,21 @@ export function npmPublishTimeStore(db: UpstreamCacheStore, debug = false): NpmP
 // Risk lines, each kept `keptMs`, for good where Infinity, a scan telling one
 // past RISK_KEPT_MS as stale (repository-risk.ts).
 export const riskLineStore = <T>(db: UpstreamCacheStore, keptMs: number, debug = false): KeptStore<T> => keptStore<T>(db, 'repository-risk/lines', keptMs, debug)
-// What a scan read: of GitHub, lockfile listings at a commit and a lockfile's packages by its blob;
+// What a scan read: of GitHub, lockfile listings and the lockfiles a stasis.config.json names at a commit, and a lockfile's packages by its blob;
 // of npm, a lockfile's advisories by its blob; the repositories a scan in parts told whole; Actions'
 // files by commit, and others' actions they name, resolved (public repositories alone).
-export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
+export const scanReadStore = <T>(db: UpstreamCacheStore, type: 'listings' | 'lockfiles' | 'lockfile-keys' | 'config-lockfiles' | 'advisories' | 'progress' | 'action-files' | 'actions', keptMs: number, debug = false): KeptStore<T> =>
   keptStore<T>(db, `repository-risk/${type}`, keptMs, debug)
 // What the code viewer read of a repository (http.ts keptAnswer), by its id
 // and what was asked, each kept REPOSITORY_READ_KEPT_MS.
 export const REPOSITORY_READ_KEPT_MS = 24 * 60 * 60_000
 export const repositoryReadStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
   keptStore<object>(db, 'repository/reads', REPOSITORY_READ_KEPT_MS, debug)
+// What each Activity view opens with (http.ts keptAnswer `view`): a few rows a repository, each written
+// over as it is read again. Kept as its history's pages are, for a view opened after days away to show at once.
+export const REPOSITORY_VIEW_KEPT_MS = 30 * 24 * 60 * 60_000
+export const repositoryViewStore = (db: UpstreamCacheStore, debug = false): KeptStore<object> =>
+  keptStore<object>(db, 'repository/views', REPOSITORY_VIEW_KEPT_MS, debug)
 // GitHub's answers to GETs that came with an ETag (github-requests.ts
 // taggedRead), by their request's key, for any instance to ask again
 // If-None-Match, kept as long as what was read of a repository is.

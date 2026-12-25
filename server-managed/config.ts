@@ -20,6 +20,9 @@ export interface ManagedConfig {
   storageEncryptionMigrateMaxMs?: number
   vercelPreview?: boolean
   serverless?: boolean
+  // Vercel's name for the code running, by which what its instances share is kept
+  // (team-workspace-storage.ts); null elsewhere.
+  deploymentId?: string | null
   // Upstream's disk cache (setCacheDir) for audits and bundle builds: its default
   // location, or null for none, as on Vercel; the database keeps listings either way.
   upstreamCacheDir?: string | null
@@ -119,6 +122,7 @@ export function loadManagedConfig({ combined = false } = {}): ManagedConfig {
     neonUrl, blobToken, serverless, storageEncryptionKey, storageEncryptionMigrate,
     storageEncryptionMigrateMaxMs: intEnv('MANAGED_STORAGE_ENCRYPTION_MIGRATE_MAX_MS', 150_000, 1, serverless ? 240_000 : 3_600_000),
     vercelPreview: env['VERCEL_ENV'] === 'preview',
+    deploymentId: serverless ? env['VERCEL_DEPLOYMENT_ID'] || null : null,
     upstreamCacheDir: serverless ? null : defaultCacheDir ?? null,
     port: intEnv('PORT', 8765, 0, 65535),
     host,

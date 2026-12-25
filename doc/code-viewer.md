@@ -141,6 +141,11 @@ It opens on the view last shown, or on Pulse.
 A view's pick other than its default is part of the route too, as in `pulse/year`, and switching views, directories or repositories keeps each view's last pick.
 None of these views reads the directory's files, so they work where the directory is too large to open.
 
+The server keeps what each view opens with for 30 days, and shares it with everyone whose grants reach the whole repository.
+A view opened within two minutes of the last read shows what was read, asking GitHub nothing.
+Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again (after a second, then twice as long each time, for about a minute) and shows what changed in place, keeping any older pages already loaded.
+Where what it shows is over an hour old, the bar says **Updating…** (in Agents, on its ring), or **As of** its time where GitHub could not be read again.
+
 ## Commits
 
 **Commits** lists commits like `git log --oneline --decorate --graph`: short id, branches and tags, subject, authors and time, beside a lane graph.
@@ -234,7 +239,11 @@ Privacy and spoofing rules:
 - Only what the texts tell (sessions, marks, fingerprints) is answered, never the texts.
 - The server serves avatars only for the known agents' own GitHub Apps and accounts, which the browser keeps a day.
 
-Loading stops after a page that adds no session; **More** then reads on.
+Pull requests, commits, branches and issues are read apart, and sessions show as each arrives.
+The last year loads by itself, with nothing to press: the first time a repository's agents are opened its pull requests are read a hundred at a time, and the ring in the bar fills as they are.
+They are the ones [Pulse](#pulse) reads, kept for both.
+Older work loads as the scroll nears the end, and stops after ten pages in a row that add no session; **Read older** then goes on.
+If one of the four cannot be read, the rest still show, and **Retry** asks for that one alone.
 
 ## Pulse
 

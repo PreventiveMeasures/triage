@@ -4,16 +4,17 @@ import { type Lru, lru } from './lru.ts'
 import type { KeptStore } from './npm-kept.ts'
 import { type ActionAnswers, type ActionLine, type WorkflowsRead, answerWeight } from './repository-actions.ts'
 import type { Audit } from './repository-risk-audit.ts'
-import type { ListedLockfile, LockfileRead } from './repository-risk-read.ts'
-import type { RiskLine } from './repository-risk.ts'
+import type { ConfigLockfiles, ListedLockfile, LockfileRead } from './repository-risk-read.ts'
+import type { RiskLine } from './repository-risk-lines.ts'
 
-// Listings and lockfiles' keys by commit, and lockfile packages by blob, never change; advisories and
+// Listings, lockfiles' keys and the lockfiles configs name by commit, and lockfile packages by blob, never change; advisories and
 // risk lines go stale after RISK_KEPT_MS. A lockfile's lines are told only once
 // its repository's access is checked as when it was read.
 export interface RiskCaches {
   listings: Lru<ListedLockfile[]>
   lockfiles: Lru<LockfileRead>
   lockfileKeys: Lru<string>
+  configLockfiles: Lru<ConfigLockfiles>
   risks: Lru<{ at: number; line: RiskLine }>
   advisories: Lru<{ at: number; audit: Audit }>
   actionFiles: Lru<WorkflowsRead>
@@ -25,6 +26,7 @@ export const riskCaches = (): RiskCaches => ({
   // By the packages they hold, a few hundred bytes each.
   lockfiles: lru(200_000, read => 'packages' in read ? read.packages.length + 1 : 1),
   lockfileKeys: lru(10_000),
+  configLockfiles: lru(10_000),
   risks: lru(50_000),
   advisories: lru(50_000, kept => Array.isArray(kept.audit) ? kept.audit.length + 1 : 1),
   // By their text, a kilobyte at a time.

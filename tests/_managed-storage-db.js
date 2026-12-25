@@ -26,6 +26,8 @@ export async function checkStorageDb(db, other = db) {
   await other.markStorageEncrypted('bundle', id, rows[0].dataKey)
   await db.markStorageEncrypted('bundle', id, rows[0].dataKey)
   assert.equal((await db.getStorageRow('bundle', id)).encrypted, 1)
+  assert.deepEqual((await db.getStorageRows('bundle', [id, randomUUID()])).map(row => ({ ...row })), [{ ...await db.getStorageRow('bundle', id) }], 'rows read together as each alone, a missing one left out')
+  assert.deepEqual(await db.getStorageRows('report', [id]), [])
   await db.advanceStorageMigration(null, null)
   assert.equal((await db.getStorageEncryption()).complete, 1)
   assert.equal((await db.getStorageEncryption()).migrated, 1, 'concurrent completion counts once')

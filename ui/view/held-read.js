@@ -1,7 +1,8 @@
 // `data` entries are `{ status, until }`. A 'ready' entry gone stale is shown
 // while read again, never blanked: a failure keeps it, read again `retryMs`
-// after. One made fresh meanwhile (by reading its next page) keeps what it holds.
-export function heldRead(data, key, ask, { ready, failed, settled = () => {}, retryMs, repaint }) {
+// after. One made fresh meanwhile (by reading its next page) keeps what it holds,
+// unless `renews`: `ready(answer, held)` then adds the answer to what is held.
+export function heldRead(data, key, ask, { ready, failed, settled = () => {}, retryMs, renews = false, repaint }) {
   const held = data.get(key)
   if (held && Date.now() < held.until) return held
   const shown = held?.status === 'ready' ? held : null
@@ -10,8 +11,8 @@ export function heldRead(data, key, ask, { ready, failed, settled = () => {}, re
   if (shown) shown.rereading = true
   else data.set(key, pending)
   ask().then(answer => {
-    if (data.get(key) !== pending || (shown && Date.now() < shown.until)) return null
-    const entry = ready(answer)
+    if (data.get(key) !== pending || (shown && !renews && Date.now() < shown.until)) return null
+    const entry = ready(answer, shown)
     data.set(key, entry)
     settled(entry)
     return null

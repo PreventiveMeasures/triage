@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { NpmRiskError, SEVERITIES, type Severity } from '../risk/index.js'
 import { GithubApiError } from './github-errors.ts'
 import { NpmPackageError, type NpmVersionDocument } from './npm-packages.ts'
-import type { RiskLine } from './repository-risk.ts'
+import type { RiskLine } from './repository-risk-lines.ts'
 
 // Retries for an assessment refused as busy (`npm-busy`), or that npm asked to
 // ask later (risk's `upstream-busy`, as its downloads API does past a burst).
@@ -105,6 +105,16 @@ export interface AssessingSource {
   // malware alone, its package taken down by npm; an NpmRiskError where
   // nothing tells of it (npm-risk.ts npmRiskRemoved).
   removed(name: string, version: string, teamScoped: boolean, signal: AbortSignal): Promise<Assessment>
+  // A package as it would be assessed again, of what is kept alone, npm saying it is
+  // unchanged: null where it has to be assessed anew. Throws where npm doesn't answer
+  // (npm-risk.ts npmRiskAsKept).
+  asKept?(pkg: AssessedPackage, teamScoped: boolean, signal: AbortSignal): Promise<Assessment | null>
+}
+
+// A package's line as assessed.
+export function riskLine(pkg: AssessedPackage, { published, findings, score }: Assessment): RiskLine {
+  const told = findings.map(toldFinding)
+  return { type: 'risk', ...pkg, published, severity: highestSeverity(told), score: score.score, findings: told }
 }
 
 // Retried while busy, the version's document read once; null once the scan stops.
@@ -115,9 +125,7 @@ export async function assessPackage(source: AssessingSource, signal: AbortSignal
     return await notBusy(async (): Promise<RiskLine> => {
       const read = doc ??= await documentOf(source, pkg, signal)
       if (!(read instanceof NpmPackageError) && pkg.integrity !== undefined && !pkg.integrity.split(/\s+/u).includes(read.dist.integrity)) return { ...at, error: 'integrity-mismatch' }
-      const { published, findings, score } = read instanceof NpmPackageError ? await removedOf(source, pkg, teamScoped, signal, read) : await assessedOf(source, pkg, teamScoped, signal, read)
-      const told = findings.map(toldFinding)
-      return { ...at, published, severity: highestSeverity(told), score: score.score, findings: told }
+      return riskLine(pkg, read instanceof NpmPackageError ? await removedOf(source, pkg, teamScoped, signal, read) : await assessedOf(source, pkg, teamScoped, signal, read))
     }, signal)
   } catch (error) { return signal.aborted ? null : { ...at, ...failureOf(error) } }
 }

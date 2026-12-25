@@ -1,7 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
 import { pipeline } from 'node:stream/promises'
-import { createBrotliCompress, constants as zlibConstants } from 'node:zlib'
+import { setImmediate } from 'node:timers/promises'
+import { promisify } from 'node:util'
+import { brotliCompress, createBrotliCompress, constants as zlibConstants } from 'node:zlib'
+import { acceptsEncoding } from '../server-common/accept-encoding.ts'
 import type { OpenedBlob } from './blob-store.ts'
 import { UPLOAD_CHUNK_BYTES } from './uploads.ts'
 
@@ -46,14 +49,52 @@ export async function sendBlob(req: IncomingMessage, res: ServerResponse, { size
 export const sendEncoded = (req: IncomingMessage, res: ServerResponse, blob: OpenedBlob, headers: Record<string, string> = {}) =>
   sendBlob(req, res, blob, { ...BROTLI_JSON, ...headers })
 
+// As sendJson, a body worth it sent Brotli-encoded where the client takes it:
+// a year of the Pulse is hundreds of kilobytes of mostly digits.
+const PACKED_BYTES = 8 * 1024
+const packed = promisify(brotliCompress)
+export async function sendPackedJson(res: ServerResponse, status: number, body: unknown): Promise<void> {
+  const bytes = Buffer.from(JSON.stringify(body))
+  const accepted = acceptsEncoding(String(res.req?.headers['accept-encoding'] ?? ''), 'br')
+  const encoded = accepted && bytes.length >= PACKED_BYTES
+    ? await packed(bytes, { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4, [zlibConstants.BROTLI_PARAM_SIZE_HINT]: bytes.length } }) : null
+  res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...encoded ? { 'content-encoding': 'br' } : {} })
+  writeResponse(res, encoded ?? bytes)
+}
+
+// Lines ready at once are sent together, up to this much text.
+const TEXT_TOGETHER = 64 * 1024
+const lineText = (line: unknown) => `${JSON.stringify(line)}\n`
+
+// The text of each run of `lines` ready at once, that before one that fails told before it does.
+async function* together(lines: AsyncIterable<unknown>): AsyncGenerator<string> {
+  const from = lines[Symbol.asyncIterator]()
+  const ask = () => from.next().then(result => ({ result }), (error: unknown) => ({ error }))
+  let next: ReturnType<typeof ask> | undefined, text = ''
+  try {
+    for (;;) {
+      next ??= ask()
+      const ready = text === '' ? await next : text.length < TEXT_TOGETHER ? await Promise.race([next, setImmediate(null)]) : null
+      if (ready && 'result' in ready && !ready.result.done) { text += lineText(ready.result.value); next = undefined; continue }
+      if (text !== '') yield text
+      text = ''
+      if (ready && 'error' in ready) throw ready.error
+      if (ready) return
+    }
+  } finally {
+    // Not waited for: one asked of may be long to come, once its reader is gone.
+    Promise.resolve(from.return?.()).catch(() => {})
+  }
+}
+
 // A reader gone or no longer `allowed`, or a failing line, cuts the response
 // short: only a response that ends has every line.
 export async function sendLines(res: ServerResponse, lines: AsyncIterable<unknown>, allowed: () => Promise<boolean>) {
   const out = openLines(res)
   try {
-    for await (const line of lines) {
+    for await (const text of together(lines)) {
       if (res.destroyed || !await allowed()) { out.cut(); return }
-      await out.write(line)
+      await out.send(text)
     }
   } catch (err) {
     console.warn('managed: a streamed response failed:', err)
@@ -63,20 +104,22 @@ export async function sendLines(res: ServerResponse, lines: AsyncIterable<unknow
   await out.end()
 }
 
-// Brotli-encoded ndjson, each line flushed as written. `write` is false once
-// the reader is gone; `cut` ends the response short.
+// Brotli-encoded ndjson, each line written, or text of lines sent, flushed as it is. Both
+// are false once the reader is gone; `cut` ends the response short.
 export function openLines(res: ServerResponse) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson', 'content-encoding': 'br', 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' })
   const encoder = createBrotliCompress({ params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 4 } })
   const sent = pipeline(encoder, res).catch(() => {})
   const closed = new Promise(resolve => { res.once('close', resolve) })
+  const send = async (text: string): Promise<boolean> => {
+    if (res.destroyed) return false
+    encoder.write(text)
+    await Promise.race([new Promise<void>(resolve => { encoder.flush(() => { resolve() }) }), closed])
+    return !res.destroyed
+  }
   return {
-    async write(line: unknown): Promise<boolean> {
-      if (res.destroyed) return false
-      encoder.write(`${JSON.stringify(line)}\n`)
-      await Promise.race([new Promise<void>(resolve => { encoder.flush(() => { resolve() }) }), closed])
-      return !res.destroyed
-    },
+    send,
+    write: (line: unknown) => send(lineText(line)),
     async end() {
       encoder.end()
       await sent

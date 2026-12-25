@@ -238,13 +238,15 @@ test('a team\'s trees are kept with its reports: a catalog refresh leaving the t
 
 test('a team\'s board reports and its whole ones are asked for and kept apart, under the team', async t => {
   setManagedReportCatalog([{ id: 'team', reports: [{ id: 'report', cacheKey: 'v1' }] }])
-  const urls = []
-  t.mock.method(globalThis, 'fetch', url => {
+  const priorities = [], urls = []
+  t.mock.method(globalThis, 'fetch', (url, { priority }) => {
     urls.push(url)
+    priorities.push(priority)
     return Promise.resolve(Response.json({ reports: [{ id: 'report', filename: 'r.json', ...content(url.includes('lite') ? 'lite' : 'whole') }] }))
   })
-  const [lite, whole] = await Promise.all([fetchTeamReports('team', { lite: true }), fetchTeamReports('team')])
-  assert.deepEqual(urls.toSorted(), ['/api/teams/team/reports', '/api/teams/team/reports?lite=1'])
+  const [lite, whole] = await Promise.all([fetchTeamReports('team', { lite: true }), fetchTeamReports('team', { priority: 'low' })])
+  assert.deepEqual(urls, ['/api/teams/team/reports?lite=1', '/api/teams/team/reports'])
+  assert.deepEqual(priorities, [undefined, 'low'], 'the whole ones give way where asked to')
   assert.deepEqual([lite[0].data.findings[0].id, whole[0].data.findings[0].id], ['lite', 'whole'])
   assert.strictEqual(await fetchTeamReports('team', { lite: true }), lite)
   await fetchTeamReports('team', { reportId: 'report', lite: true })

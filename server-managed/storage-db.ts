@@ -27,6 +27,7 @@ export interface StorageDb {
   enableStorageEncryption(): Promise<StorageEncryptionState>
   getStorageEncryption(): Promise<StorageEncryptionState | null>
   getStorageRow(type: StorageRowKind, id: string): Promise<StorageRow | null>
+  getStorageRows(type: StorageRowKind, ids: readonly string[]): Promise<StorageRow[]>
   ensureStorageDataKey(type: StorageRowKind, id: string): Promise<StorageRow | null>
   markStorageEncrypted(type: StorageRowKind, id: string, dataKey: string): Promise<void>
   listStorageMigrationRows(after: string | null, limit: number): Promise<StorageMigrationRow[]>
@@ -110,12 +111,16 @@ export function storageMethods(db: ManagedSql, key: StorageKey | null): StorageD
     if (!state) throw new Error('Storage encryption is not enabled; configure MANAGED_STORAGE_ENCRYPTION_KEY')
     return state
   }
-  async function getRow(type: StorageRowKind, id: string): Promise<StorageRow | null> {
-    const row = await db.prepare(`SELECT id, data_key AS dataKey, storage_encrypted AS encrypted,
-      ${type === 'report' ? 'sha256 AS hash, NULL AS kind' : 'integrity AS hash, kind'} FROM ${table(type)} WHERE id = ?`).get(id) as StorageRow | undefined ?? null
-    if (row && row.encrypted !== 0 && row.encrypted !== 1) throw new Error('Invalid storage encryption state')
-    if (row?.encrypted && !row.dataKey) throw new Error('Encrypted storage row is missing its data key')
+  const selectRows = (type: StorageRowKind) => `SELECT id, data_key AS dataKey, storage_encrypted AS encrypted,
+    ${type === 'report' ? 'sha256 AS hash, NULL AS kind' : 'integrity AS hash, kind'} FROM ${table(type)}`
+  function checked(row: StorageRow): StorageRow {
+    if (row.encrypted !== 0 && row.encrypted !== 1) throw new Error('Invalid storage encryption state')
+    if (row.encrypted && !row.dataKey) throw new Error('Encrypted storage row is missing its data key')
     return row
+  }
+  async function getRow(type: StorageRowKind, id: string): Promise<StorageRow | null> {
+    const row = await db.prepare(`${selectRows(type)} WHERE id = ?`).get(id) as StorageRow | undefined
+    return row ? checked(row) : null
   }
   return {
     async enableStorageEncryption() {
@@ -130,6 +135,10 @@ export function storageMethods(db: ManagedSql, key: StorageKey | null): StorageD
     },
     getStorageEncryption: () => storageState(db, key),
     getStorageRow: getRow,
+    async getStorageRows(type, ids) {
+      const rows = await db.prepare(`${selectRows(type)} WHERE id IN (SELECT value FROM json_each(?))`).all(JSON.stringify(ids)) as StorageRow[]
+      return rows.map(checked)
+    },
     async ensureStorageDataKey(type, id) {
       await requireEnabled()
       const current = await getRow(type, id)

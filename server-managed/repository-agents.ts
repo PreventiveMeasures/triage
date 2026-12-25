@@ -10,7 +10,7 @@ import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
 import type { KeptBy, KeptEach } from './npm-kept.ts'
 import { ALL_BRANCHES, type Connection, type HistoryCommit, type HistoryPages, commitIds, commitMarks, commitsQuery, historyFrom, historyMarks, inBatches, messageMarks,
   nextCursor } from './repository-history.ts'
-import type { IssueList, Listed, PullList } from './repository-pulls.ts'
+import type { IssueList, KeptPull, Listed, PullList } from './repository-pulls.ts'
 
 const AGENT_PULLS_PAGE = 50
 const AGENT_COMMITS_PAGE = 100
@@ -160,7 +160,7 @@ async function pulledCommits(fullName: string, token: string, shas: string[], ke
 // Where commits listed stop, as the Commits tab reads on from: those the cursor named but left unread
 // (`left`), then the unlisted parents of those listed, newest first by their child's time, as many as
 // MAX_FRONTIER (a cursor's length is bounded, a URL's); null where none are.
-function frontier(commits: HistoryCommit[], left: string[]) {
+export function frontier(commits: HistoryCommit[], left: string[]) {
   const listed = new Set(commits.map(commit => commit.sha))
   const at = new Map<string, number>()
   for (const commit of commits) {
@@ -218,7 +218,7 @@ async function prefixHeads(fullName: string, prefix: string, token: string, fetc
 // The newest of the agents' branches, AGENT_BRANCHES of each prefix, of the repository's branches as
 // kept (`heads`; where they stop short, `cut`, listed by each prefix), with their tips as kept, else
 // looked up, TIPS a query, and kept.
-async function agentBranches(fullName: string, token: string, { heads, cut }: { heads: Head[]; cut: boolean }, tips: BranchTips, fetchImpl: typeof fetch) {
+export async function agentBranches(fullName: string, token: string, { heads, cut }: { heads: Head[]; cut: boolean }, tips: BranchTips, fetchImpl: typeof fetch = globalThis.fetch) {
   const all = cut ? (await Promise.all(AGENT_BRANCH_PREFIXES.map(prefix => prefixHeads(fullName, prefix, token, fetchImpl)))).flat() : heads
   const named = AGENT_BRANCH_PREFIXES.flatMap(prefix => all.filter(head => head.name.startsWith(prefix))
     .toSorted((a, b) => (b.at ?? 0) - (a.at ?? 0)).slice(0, AGENT_BRANCHES))
@@ -240,7 +240,7 @@ async function agentBranches(fullName: string, token: string, { heads, cut }: { 
 
 // The commits from `head` the app agents' accounts authored (AUTHORED_QUERY),
 // as kept by it (`kept`), else read and kept.
-async function authoredCommits(fullName: string, token: string, head: string, kept: AuthoredCommits, fetchImpl: typeof fetch) {
+export async function authoredCommits(fullName: string, token: string, head: string, kept: AuthoredCommits, fetchImpl: typeof fetch) {
   const key = `${head}\0${AGENT_EMAILS.join(',')}`
   const known = await kept.read(key)
   if (known) return known
@@ -266,7 +266,7 @@ const startsOf = (cursor: string) => cursor.split(/[ ,]/u).filter(isSha)
 // page all updated together, also `~<ms>~<cursor>`, the time searched by and where its page ended, to
 // read on through the same search. Any other, as an older server gave, reads from the newest again.
 const POSITION = /^(\d{1,15})\.(\d{1,10})(?:~(\d{1,15})~([\w+/=-]{1,200}))?$/u
-const positionOf = (item: AgentPull) => `${item.updatedAt ?? 0}.${item.number}`
+export const positionOf = (item: AgentPull) => `${item.updatedAt ?? 0}.${item.number}`
 // Those updated by a time, as GitHub's search takes it, to the second; any
 // where it names none.
 const updatedBy = (at: number) => Number.isFinite(at) ? ` updated:<=${new Date(at).toISOString().replace(/\.\d{3}Z$/u, '+00:00')}` : ''
@@ -275,7 +275,7 @@ const updatedBy = (at: number) => Number.isFinite(at) ? ` updated:<=${new Date(a
 type Head = { name: string; sha: string; at: number | null }
 // The commits the app agents' accounts authored from a head (AUTHORED_QUERY),
 // kept by it and the addresses they were asked by.
-type AuthoredCommits = KeptBy<AuthoredCommit[]>
+export type AuthoredCommits = KeptBy<AuthoredCommit[]>
 // What the repository's tabs read and keep together: its pull requests and issues, its default
 // branch's head, its branches as the Commits tab reads them (`heads`, `cut` where they stop short of
 // some), their tips, and the commits its app agents' accounts authored.
@@ -286,14 +286,14 @@ export interface Kept { pulls(): Promise<PullList>; issues(): Promise<IssueList>
 // Since when every one updated is read: all of them since the year's
 // start, -∞; none yet, ∞.
 export const pullsReadTo = (list: Pick<Listed<unknown>, 'next' | 'reach'>) => list.next ? list.next.to ?? Number.POSITIVE_INFINITY : list.reach ?? Number.NEGATIVE_INFINITY
+// Whether the year is yet to be read as far back as its start.
+export const yearUnread = (list: Listed<unknown>) => pullsReadTo(list) > list.since
 
 // A page of the repository's pull requests, most recently updated first, below the one `cursor` names:
 // of those kept, as far back as every one is read; past them, as GitHub's search finds those updated
 // before. With where it reads on from, null where none are left.
 async function agentPulls(fullName: string, token: string, cursor: string | null, kept: Kept['pulls'], fetchImpl: typeof fetch) {
-  const at = cursor === null ? null : POSITION.exec(cursor)
-  const [time, past] = at ? [Number(at[1]), Number(at[2])] : [Number.POSITIVE_INFINITY, 0]
-  const below = (item: AgentPull) => (item.updatedAt ?? 0) < time || ((item.updatedAt ?? 0) === time && item.number < past)
+  const { below } = readFrom(cursor)
   const list = await kept()
   const read = pullsReadTo(list)
   // As far back as every one is read: the year's start, where all since are.
@@ -305,6 +305,21 @@ async function agentPulls(fullName: string, token: string, cursor: string | null
     return { pulls: page, after: listed.length > page.length || !whole ? positionOf(page.at(-1)!) : null }
   }
   if (whole) return { pulls: [], after: null }
+  const { pulls, after } = await searchedPulls(fullName, token, cursor, bottom, fetchImpl)
+  return { pulls, after }
+}
+
+// Where a cursor of the pull requests reads on from.
+export function readFrom(cursor: string | null) {
+  const at = cursor === null ? null : POSITION.exec(cursor)
+  const [time, past] = at ? [Number(at[1]), Number(at[2])] : [Number.POSITIVE_INFINITY, 0]
+  return { at, time, past, below: (item: AgentPull) => (item.updatedAt ?? 0) < time || ((item.updatedAt ?? 0) === time && item.number < past) }
+}
+
+// The page below `cursor` GitHub's search finds past those kept (all updated since `bottom`), as many
+// as it looked through (`read`), and where it reads on from.
+export async function searchedPulls(fullName: string, token: string, cursor: string | null, bottom: number, fetchImpl: typeof fetch) {
+  const { at, time, past } = readFrom(cursor)
   // Those updated by when the last was, those updated with it again among
   // them (GitHub orders those by no number), the last itself left out; a
   // page all updated together read on through the same search, past them.
@@ -316,18 +331,34 @@ async function agentPulls(fullName: string, token: string, cursor: string | null
   const ended = found?.search?.pageInfo?.endCursor
   const together = Number.isFinite(by) && rows.every(item => item.updatedAt === last?.updatedAt) && typeof ended === 'string' && /^[\w+/=-]{1,200}$/u.test(ended)
   const after = nodes.length >= AGENT_PULLS_PAGE && last ? `${positionOf(last)}${together ? `~${by}~${ended}` : ''}` : null
-  return { pulls: rows.filter(item => item.updatedAt !== time || item.number !== past), after: after === cursor ? null : after }
+  const pulls = rows.filter(item => item.updatedAt !== time || item.number !== past)
+  return { pulls, read: pulls.length, after: after === cursor ? null : after }
 }
+
+export const shownPull = ({ bot: _bot, merged: _merged, ...row }: AgentPull & Partial<KeptPull>): AgentPull => row
 
 // The repository's latest issues, as many as AGENT_ISSUES: of those kept
 // (`kept`), where they hold as many, or every one the repository has; else
 // read, as those kept hold none updated before the year they are read for.
-async function latestIssues(fullName: string, token: string, kept: Kept['issues'], fetchImpl: typeof fetch): Promise<AgentIssue[]> {
+export async function latestIssues(fullName: string, token: string, kept: Kept['issues'], fetchImpl: typeof fetch = globalThis.fetch): Promise<AgentIssue[]> {
   const list = await kept()
   if (list.rows.length >= AGENT_ISSUES || list.all) return list.rows.slice(0, AGENT_ISSUES).map(({ bot: _bot, closedAt: _closedAt, reason: _reason, ...row }) => row)
   const repository = await repositoryGraphql<Issues>(fullName, ISSUES_QUERY, {}, token, fetchImpl)
   return (repository?.issues?.nodes ?? []).flatMap(node => issue(node) ?? [])
 }
+
+// The commits of `history` an agent marked that no pull request brought, as those kept (`merged`) or else
+// GitHub tell, then `authored` (authoredCommits), each once.
+export async function directCommits(fullName: string, token: string, history: HistoryCommit[], authored: AuthoredCommit[], pulled: CommitPulls, fetchImpl: typeof fetch,
+  merged: ReadonlySet<string> = new Set()) {
+  const marked = history.flatMap(commit => { const signals = merged.has(commit.sha) ? null : historyMarks(commit); return signals ? [{ commit, signals }] : [] })
+  const brought = await pulledCommits(fullName, token, marked.map(({ commit }) => commit.sha), pulled, fetchImpl)
+  const commits = [...marked.flatMap(({ commit, signals }) => brought.has(commit.sha) ? [] : [keptCommit(commit, signals)]), ...authored.flatMap(node => directCommit(node) ?? [])]
+  return [...new Map(commits.toReversed().map(commit => [commit.oid, commit])).values()].toReversed()
+}
+
+// The agents an answer may name, by id.
+export const namedAgents = () => APP_AGENTS.map(({ id, name, avatar }): AppAgent => ({ id, name, ...avatar ? { avatar } : {} }))
 
 // A page of what the repository's agents left: its pull requests and default branch commits on from
 // `cursors`, and on the first page (neither named) its latest issues, agents' branches and the app
@@ -346,18 +377,11 @@ export async function repositoryAgents(fullName: string, token: string, cursors:
   const named = cursors.commits === null ? first && isSha(head) ? [head] : [] : startsOf(cursors.commits)
   const starts = named.slice(0, ALL_BRANCHES)
   const history = starts.length > 0 ? (await historyFrom(fullName, token, starts, pages, fetchImpl)).commits : []
-  const marked = history.flatMap(commit => { const signals = historyMarks(commit); return signals ? [{ commit, signals }] : [] })
-  const brought = await pulledCommits(fullName, token, marked.map(({ commit }) => commit.sha), pulled, fetchImpl)
-  const commits = [...marked.flatMap(({ commit, signals }) => brought.has(commit.sha) ? [] : [keptCommit(commit, signals)]), ...nodes.flatMap(node => directCommit(node) ?? [])]
   const after = { pulls: pulls.after, commits: frontier(history, named.slice(ALL_BRANCHES)) }
   return {
-    pulls: pulls.pulls.map(({ bot: _bot, merged: _merged, ...row }: AgentPull & { bot?: unknown; merged?: unknown }) => row),
-    commits: commits.filter((commit, index) => commits.findIndex(other => other.oid === commit.oid) === index),
-    ...first ? {
-      issues,
-      branches,
-      agents: APP_AGENTS.map(({ id, name: agent, avatar }): AppAgent => ({ id, name: agent, ...avatar ? { avatar } : {} })),
-    } : {},
+    pulls: pulls.pulls.map(shownPull),
+    commits: await directCommits(fullName, token, history, nodes, pulled, fetchImpl),
+    ...first ? { issues, branches, agents: namedAgents() } : {},
     more: after.pulls !== null || after.commits !== null, after,
   }
 }

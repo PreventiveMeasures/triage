@@ -5,7 +5,7 @@ import { COAUTHORS_READ, coauthorsOf } from '../server-managed/commit-coauthors.
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { historyPageStore, repositoryReadStore } from '../server-managed/npm-kept.ts'
+import { historyPageStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
 import { HISTORY_GLUED, historyFrom, inBatches, repositoryHistory } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
@@ -386,7 +386,7 @@ test('the history tells the pull requests squashed into it by those the Pulse la
   const request = await fixture(t, { tokens: userTokens })
   const asked = github(t, { graphql })
   // As the Pulse read them since: #2 squashed into main.
-  await repositoryReadStore(request.db).write(`1\0pulse-merges\0${PULSE_YEAR_VERSION}`, { merges: [], rebases: [], through: Date.now(), next: null,
+  await repositoryViewStore(request.db).write(`1\0pulse-merges\0${PULSE_YEAR_VERSION}`, { merges: [], rebases: [], through: Date.now(), next: null,
     pulls: [[squash, Date.parse(at), 2]], pullRebases: [] }, Date.now())
   const { body } = await request({ repoId: '1', all: 'true' })
   assert.deepEqual(body.pulls.map(pull => [pull.merge, pull.number, pull.head]), [[squash, 2, p1]])
@@ -408,7 +408,7 @@ test('what the Pulse read merged, where it can\'t be told, tells none: the pull 
   const request = await fixture(t, { tokens: userTokens })
   const asked = github(t, { graphql })
   // Kept as no server writes it: its merges none to read.
-  await repositoryReadStore(request.db).write(`1\0pulse-merges\0${PULSE_YEAR_VERSION}`, { merges: [], rebases: [], through: Date.now(), next: null, pulls: [null],
+  await repositoryViewStore(request.db).write(`1\0pulse-merges\0${PULSE_YEAR_VERSION}`, { merges: [], rebases: [], through: Date.now(), next: null, pulls: [null],
     pullRebases: [] }, Date.now())
   const { body } = await request({ repoId: '1', all: 'true' })
   assert.deepEqual(body.pulls.map(pull => [pull.merge, pull.number, pull.head]), [[squash, 2, p1]])

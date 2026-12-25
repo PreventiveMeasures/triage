@@ -8,6 +8,7 @@ import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
 import { templateText, templates } from './_lit.js'
+import { riskLinePacker } from '../common/managed/risk-lines.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
 
@@ -388,6 +389,32 @@ test('a scan\'s first part asks for what the server kept of the last, shown at o
   await scanning.start()
   assert.deepEqual(asked.map(url => url.searchParams.get('kept')), ['1', null], 'by the first part alone')
   assert.equal(scanning._state, 'done')
+})
+
+test('a scan is asked for packed (risk-lines.js); what it tells again just as it was kept is taken as read, its rows and advisories left as they were', async t => {
+  const at = Date.now() - 60 * 60_000, place = { repo: 1, path: 'package-lock.json' }
+  const told = [{ type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
+    { type: 'lockfile', ...place, format: 'npm', packages: [{ name: 'debug', version: '4.4.2', source: 'registry' }] },
+    { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'debug', version: '4.4.2' }] }] },
+    { type: 'advisories', ...place, advisories: [{ ecosystem: 'npm', name: 'debug', id: 'GHSA-debug', aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['4.4.2'] }] }]
+  const lines = [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...told.map(line => ({ ...line, kept: at })), ...structuredClone(told), { type: 'done' }]
+  const asked = [], pack = riskLinePacker()
+  t.mock.method(globalThis, 'fetch', url => {
+    const catalog = noReports(url)
+    if (catalog) return catalog
+    asked.push(new URL(String(url), 'http://localhost').searchParams.get('packed'))
+    return Promise.resolve(new Response(lines.map(line => `${JSON.stringify(pack(line))}\n`).join(''), { headers: { 'content-type': 'application/x-ndjson' } }))
+  })
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const apply = page._apply.bind(page), seen = []
+  page._apply = line => { apply(line); seen.push([line.type, page._told(), [...page._advisories.values()][0]]) }
+  // Its reports, once read, tell its advisories anew.
+  page._readReports = () => {}
+  await page.start()
+  assert.deepEqual([asked, page._state], [['1'], 'done'])
+  assert.deepEqual(seen.map(([type, count]) => [type, count]), [['repos', 0], ...told.map(line => [line.type, 0]), ['repo', 1], ['lockfile', 2], ['stasis', 3], ['advisories', 4], ['done', 4]], 'counted once told anew')
+  assert.ok(seen.slice(4).every(([, , row]) => row && row === seen[4][2]), 'the very advisory')
+  assert.deepEqual([...page._packages.values()].map(row => [row.name, [...row.malware]]), [['debug', ['GHSA-debug']]])
 })
 
 test('a package\'s risk told of what was kept is kept for it when its repository, read anew, moved on since: the scan tells each risk once', () => {

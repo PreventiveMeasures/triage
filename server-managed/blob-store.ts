@@ -25,7 +25,7 @@ export async function readCachedBytes(stored: OpenedBlob, max: number): Promise<
     for await (const part of stored.stream) {
       size += part.length
       if (size > max) return null
-      parts.push(Buffer.from(part))
+      parts.push(Buffer.isBuffer(part) ? part : Buffer.from(part))
     }
     return Buffer.concat(parts)
   } finally { stored.stream.destroy() }

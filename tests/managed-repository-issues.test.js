@@ -5,7 +5,7 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
 
-const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 2 * 24 * 60 * 60_000 }
+const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 24 * 60 * 60_000 }
 const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
@@ -239,10 +239,19 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   held = null
   await Promise.all(tracked)
   assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'Changed', 'the next to ask has what was read behind it')
-  // A day on, kept but not yet removed, it is read again before it is answered.
-  title = 'A day on'
-  t.mock.timers.setTime(Date.now() + 24 * 60 * 60_000 + 60_000)
-  assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'A day on')
+  // Days on, as kept at once too, so told, with when it was read, for the client to ask again shortly.
+  title = 'Days on'
+  const readAt = Date.now()
+  t.mock.timers.setTime(readAt + 3 * 24 * 60 * 60_000)
+  const { body } = await request({ repoId: '1', kind: 'issues' })
+  assert.deepEqual([body.items[0].title, body.stale, body.readAt], ['Changed', readAt, readAt])
+  await Promise.all(tracked)
+  const { body: latest } = await request({ repoId: '1', kind: 'issues' })
+  assert.deepEqual([latest.items[0].title, 'stale' in latest], ['Days on', false])
+  // Kept a month, no longer: read before it is answered.
+  title = 'A month on'
+  t.mock.timers.setTime(Date.now() + 31 * 24 * 60 * 60_000)
+  assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'A month on')
   // Serverless, the read behind it kept alive by the function's waitUntil.
   const retained = []
   const first = await fixture(t, { serverless: true, tracked, retained })
@@ -304,7 +313,8 @@ test('a page none kept asked for by several readers at once is read once, with t
   let held = Promise.withResolvers()
   const asked = github(t, () => held.promise.then(() => page([{ number: 2, title: 'Shared', state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null,
     author: null, comments: { totalCount: 0 }, labels: labels() }])))
-  const request = await fixture(t)
+  const tracked = []
+  const request = await fixture(t, { tracked })
   const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: 'other' }), request({ repoId: '1', kind: 'pulls' })])
   while (asked.length < 2) await setImmediate()
   for (let turn = 0; turn < 50; turn++) await setImmediate()
@@ -317,7 +327,8 @@ test('a page none kept asked for by several readers at once is read once, with t
   held.resolve()
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 60 * 60_000 })
   await request({ repoId: '1', kind: 'issues' })
-  assert.equal(asked.length, 3, 'a day on, read again')
+  await Promise.all(tracked)
+  assert.equal(asked.length, 4, 'a day on, its stamp and the page asked again behind it')
 })
 
 test('an item is one issue or pull request as its popup shows it: as its tile, with its description\'s Markdown and what it closes or what closes it', async t => {

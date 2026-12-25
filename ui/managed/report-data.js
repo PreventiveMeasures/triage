@@ -43,10 +43,11 @@ export async function fetchReports(ids) {
 
 // The same report may have different findings in different teams. Keep the
 // entire response together, including links, in a team-specific memory entry.
-export function fetchTeamReports(teamId, { reportId = null, lite = false } = {}) {
+// `priority` is fetch's, for a request others beside it matter more than.
+export function fetchTeamReports(teamId, { reportId = null, lite = false, priority } = {}) {
   const suffix = `${reportId === null ? '' : `:${reportId}`}${lite ? ':lite' : ''}`
   return cachedReport(`team:${teamId}${suffix}`, async signal => {
-    const reports = await requestTeamReports(teamId, { signal, reportId, lite })
+    const reports = await requestTeamReports(teamId, { signal, reportId, lite, priority })
     if (lite) for (const report of reports ?? []) readLiteReportData(report.data)
     return reports
   })

@@ -124,7 +124,8 @@
 /* Segments: read in the accent, production installs a brighter shade of it,
    devDependencies-only a darker one, malware red. */
 .risk-bar { display: flex; grid-column: 1 / -1; height: 3px; overflow: hidden; border-radius: 2px; background: var(--border); }
-.risk-bar > span { height: 100%; transition: width .25s; }
+/* No transition: a width's lays the page out each frame, all through a scan. */
+.risk-bar > span { height: 100%; }
 .risk-bar-read { background: var(--accent); }
 .risk-bar-prod { background: color-mix(in srgb, var(--accent) 70%, var(--text)); }
 .risk-bar-dev { background: color-mix(in srgb, var(--accent) 50%, var(--bg)); }

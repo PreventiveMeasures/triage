@@ -381,6 +381,52 @@ test('more read on from the cursor a page ended at, each once, as their button n
   assert.doesNotMatch(text, />More</u)
 })
 
+test('a list the server kept a while ago is said to be updating and asked for again a second later: what it is now shows in its place, those read past it kept', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const at = Date.now()
+  const old = at - 2 * 24 * 3_600_000
+  let first = { items: [issue(9, { updatedAt: old }), issue(8, { updatedAt: old - 1 }), issue(7, { updatedAt: old - 2 })], counts: { open: 4, closed: 0 }, more: true, after: 'p_1', stale: old, readAt: old }
+  answer = (repoId, kind, { after }) => Promise.resolve(after ? { items: [issue(3, { updatedAt: old - 9 })], counts: { open: 4, closed: 0 }, more: true, after: 'p_2', readAt: old } : first)
+  const view = shown()
+  view.render()
+  await setImmediate()
+  assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
+  view.list('open').more()
+  await setImmediate()
+  // Issue 8 closed since, 10 opened, 9 renamed.
+  first = { items: [issue(10, { updatedAt: at }), issue(9, { title: 'Renamed', updatedAt: at - 1 }), issue(7, { updatedAt: old - 2 })], counts: { open: 4, closed: 1 }, more: true, after: 'p_new', readAt: at }
+  // Not before the page read since was held its while.
+  t.mock.timers.tick(6 * 60_000)
+  view.render()
+  await setImmediate()
+  const text = templateText(view.render())
+  assert.equal(requests.length, 3)
+  assert.deepEqual(view.list('open').entry.items.map(item => item.number), [10, 9, 7, 3])
+  assert.match(text, /Renamed/u)
+  assert.doesNotMatch(text, /Updating…|Issue 8/u)
+  assert.match(text, /Closed<span class="n">1</u)
+  view.list('open').more()
+  await setImmediate()
+  assert.equal(requests.at(-1)[2].after, 'p_2', 'on from the last page read')
+})
+
+test('a list still kept from a while ago is asked for again a second after, twice as long each, six times, then said as of when it was', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const old = Date.now() - 2 * 24 * 3_600_000
+  answer = () => Promise.resolve({ items: [issue(1)], counts: { open: 1, closed: 0 }, more: false, stale: old, readAt: old })
+  const view = shown()
+  const asked = []
+  for (let second = 0; second < 120; second++) {
+    const before = requests.length
+    view.render()
+    await setImmediate()
+    if (requests.length > before) asked.push(second)
+    t.mock.timers.tick(1000)
+  }
+  assert.deepEqual(asked, [0, 1, 3, 7, 15, 31, 63])
+  assert.match(templateText(view.render()), /role="status">As of [^<]*\d[^<]*</u)
+})
+
 test('a list that fails says why, and reads again on Retry', async () => {
   answer = () => Promise.reject(new Error('Reading issues and pull requests needs your GitHub sign-in.'))
   const view = shown()

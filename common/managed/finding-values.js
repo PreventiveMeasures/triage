@@ -13,23 +13,24 @@ const findingsOf = data => { const key = entriesKey(data); return key ? data[key
 // A finding's fields as JSON writes them: those holding a value.
 const fieldsOf = finding => Object.keys(finding).filter(field => finding[field] !== undefined)
 
-// Values as they are counted, each kept by itself: a string as it is, and
-// anything else by its JSON. The most told first, then the first told.
+// Values as they are counted, each kept by itself: an object by its JSON, and
+// anything else as it is, a string's size the least its JSON takes. The most
+// told first, then the first told.
 function counter() {
-  const others = new Map(), strings = new Map()
+  const objects = new Map(), plain = new Map()
   let seen = 0
   const entryOf = (value, create) => {
-    const map = typeof value === 'string' ? strings : others
-    const key = typeof value === 'string' ? value : JSON.stringify(value)
+    const isPlain = typeof value !== 'object'
+    const key = isPlain ? value : JSON.stringify(value), map = isPlain ? plain : objects
     let entry = map.get(key)
-    if (!entry && create) map.set(key, entry = { value, count: 0, first: seen++, size: typeof value === 'string' ? JSON.stringify(value).length : key.length, index: -1 })
+    if (!entry && create) map.set(key, entry = { value, count: 0, first: seen++, size: typeof value === 'string' ? value.length + 2 : String(key).length, index: -1 })
     return entry
   }
   return {
     count(value) { entryOf(value, true).count++ },
     index: value => entryOf(value, false).index,
     ranked() {
-      const entries = [...strings.values(), ...others.values()].toSorted((a, b) => b.count - a.count || a.first - b.first)
+      const entries = [...plain.values(), ...objects.values()].toSorted((a, b) => b.count - a.count || a.first - b.first)
       for (const [index, entry] of entries.entries()) entry.index = index
       return entries
     },
@@ -42,9 +43,9 @@ function put(record, field, value) {
   else record[field] = value
 }
 
-// Copies of `reports` as a team response sends them; `values` and `keys` are
-// null where nothing is pooled or shaped. The reports themselves are left as they are.
-export function packTeamReports(reports) {
+// Packs a team's reports one at a time, so that a caller can do other work
+// between them: `count` each, ask for their `pools` once all are, then `pack` each.
+export function teamReportPacker() {
   const fields = new Map(), shapes = counter()
   const count = (field, value) => {
     if (value == null) return
@@ -52,25 +53,6 @@ export function packTeamReports(reports) {
     if (!values) fields.set(field, values = counter())
     values.count(value)
   }
-  for (const report of reports) {
-    count('repo', report.repo)
-    if (!isObject(report.data)) continue
-    for (const field in report.data) if (!STRUCTURE.has(field)) count(field, report.data[field])
-    for (const finding of findingsOf(report.data)) {
-      const named = fieldsOf(finding)
-      shapes.count(named)
-      for (const field of named) count(field, finding[field])
-    }
-  }
-  const values = {}
-  for (const [field, counted] of fields) {
-    const entries = counted.ranked()
-    let inline = 0, pooled = JSON.stringify(field).length + 3 + entries.length
-    for (const [index, entry] of entries.entries()) { inline += entry.count * entry.size; pooled += entry.size + entry.count * String(index).length }
-    if (pooled < inline) put(values, field, entries.map(entry => entry.value))
-    else fields.delete(field)
-  }
-  const keys = shapes.ranked().map(entry => entry.value)
   const sent = (field, value) => value != null && fields.has(field) ? fields.get(field).index(value) : value
   const finding = value => {
     const named = fieldsOf(value)
@@ -79,9 +61,31 @@ export function packTeamReports(reports) {
   const entry = value => Array.isArray(value) ? value.map(inGroup => isObject(inGroup) ? finding(inGroup) : [NOT_A_FINDING, inGroup])
     : isObject(value) ? finding(value) : value
   return {
-    values: fields.size > 0 ? values : null,
-    keys: keys.length > 0 ? keys : null,
-    reports: reports.map(report => {
+    count(report) {
+      count('repo', report.repo)
+      if (!isObject(report.data)) return
+      for (const field in report.data) if (!STRUCTURE.has(field)) count(field, report.data[field])
+      for (const each of findingsOf(report.data)) {
+        const named = fieldsOf(each)
+        shapes.count(named)
+        for (const field of named) count(field, each[field])
+      }
+    },
+    // `values` and `keys` are null where nothing is pooled or shaped.
+    pools() {
+      const values = {}
+      for (const [field, counted] of fields) {
+        const entries = counted.ranked()
+        let inline = 0, pooled = JSON.stringify(field).length + 3 + entries.length
+        for (const [index, { count: told, size }] of entries.entries()) { inline += told * size; pooled += size + told * String(index).length }
+        if (pooled < inline) put(values, field, entries.map(({ value }) => value))
+        else fields.delete(field)
+      }
+      const keys = shapes.ranked().map(({ value }) => value)
+      return { values: fields.size > 0 ? values : null, keys: keys.length > 0 ? keys : null }
+    },
+    // A copy, the report itself left as it is.
+    pack(report) {
       const copy = { ...report }
       if (report.repo != null) copy.repo = sent('repo', report.repo)
       if (!isObject(report.data)) return copy
@@ -90,8 +94,15 @@ export function packTeamReports(reports) {
       const key = entriesKey(report.data)
       if (key) copy.data[key] = report.data[key].map(entry)
       return copy
-    }),
+    },
   }
+}
+
+// Copies of `reports` as a team response sends them, with their pools.
+export function packTeamReports(reports) {
+  const packer = teamReportPacker()
+  for (const report of reports) packer.count(report)
+  return { ...packer.pools(), reports: reports.map(packer.pack) }
 }
 
 // A report of a team response, as read, given the response's `values` and

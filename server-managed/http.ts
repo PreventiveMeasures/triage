@@ -6,15 +6,16 @@ import { advisoryLinker } from '../common/advisory-links.js'
 import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
+import { type KeptStore, REPOSITORY_READ_KEPT_MS, REPOSITORY_VIEW_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
   issueListStore, keptEach, keptUnder, lockfileReadStore,
-  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
+  npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore, repositoryViewStore,
   reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore, toldRepositoryStore } from './npm-kept.ts'
 import { type NpmDelta, countedDeltas, npmDelta, versionDeltaKey } from './npm-delta.ts'
 import { ADVISORIES_TIMEOUT_MS, RECHECK_WAIT_MS, advisoriesTimeout, fetchBundleAdvisories, fetchKnownBundleAdvisories, fetchKnownRepositoryAdvisories, lazyGithubClient, versionsRepositories } from './bundle-advisories.ts'
 import { knownListings } from './known-listings.ts'
-import { auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
+import { type UpstreamCacheStore, auditCache, auditedKeys, lastListing } from './upstream-cache.ts'
+import { batchedCache } from './batched-cache.ts'
 import type { BundleAdvisoryInventory } from './bundle-advisory-inventory.ts'
 import { UPLOAD_CHUNK_BYTES, type UploadKind, deleteUpload, newUploadKey, openSessionUpload, putUploadPart, readUpload, uploadPublicKey, validUpload, validUploadPart } from './uploads.ts'
 import { UPLOAD_SEAL_HEADER, maxSealedBytes } from '../common/managed/upload-seal.ts'
@@ -52,7 +53,7 @@ import { isScheduleLockfile, lockfileDirectory, parseScheduleInput } from '../co
 import { CONFIG_PATH, type ManagedSessionInfo, type ServerInfo } from '../common/server-info.ts'
 import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
-import { type TaggedRead, keepTaggedReadsIn } from './github-requests.ts'
+import { type TaggedRead, type TaggedStore, keepTaggedReadsIn, withTaggedReadsIn } from './github-requests.ts'
 import { SHA, isId, isSha, timeOf } from './github-values.ts'
 import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, upstreamGithub } from './github-errors.ts'
@@ -61,7 +62,9 @@ import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
 import { canAddAnyPublicRepository, canAddRepositories, passesPublicRepositorySafeguard } from './repository-policy.ts'
 import { RepositoryDiscovery } from './repository-discovery.ts'
-import { RISK_KEPT_MS, type RepositoryRiskLine, SCAN_READ_KEPT_MS, type ScanProgress, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
+import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, repositoryRiskLines, sharedRiskCaches } from './repository-risk.ts'
+import type { RepositoryRiskLine, ScanProgress } from './repository-risk-lines.ts'
+import { riskLinePacker } from '../common/managed/risk-lines.js'
 import { keptRepositories } from './repository-risk-kept.ts'
 import { type RiskStasisRead, type StasisConfigRow, advisedOf, keptRead, lockfileOf, stasisConfigRow } from './repository-risk-read.ts'
 import { type Audit, auditAdvised } from './repository-risk-audit.ts'
@@ -78,6 +81,8 @@ import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, runView
 import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
+import { shareTeamWorkspaces } from './team-workspace-cache.ts'
+import type { TeamWorkspaceStorage } from './team-workspace-storage.ts'
 import { FINDING_CATALOG_PAGE_BYTES, FINDING_CATALOG_PAGE_COUNT, MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from './report-query.ts'
 import { lookupFixes, storedFixUrls, workspaceFixUrls } from './github-pulls.ts'
 import { countedTeams, keptProgress, keptProgressFor, teamProgress } from './team-progress.ts'
@@ -90,7 +95,7 @@ import type { ProfileChoice } from './github-links.ts'
 import { withAppUsers, withLineUsers } from './github-users.ts'
 import { COMMIT_WEEKS, type CommitWeeks, commitWeeks } from './commit-weeks.ts'
 import { isBlobId } from './object-storage.ts'
-import { BROTLI_JSON, attachmentDisposition, openLines, sendBlob, sendEncoded, sendJson, sendLines, writeResponse, writeResponseParts } from './http-response.ts'
+import { BROTLI_JSON, attachmentDisposition, openLines, sendBlob, sendEncoded, sendJson, sendLines, sendPackedJson, writeResponse, writeResponseParts } from './http-response.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { handlePublicWorkspace } from './public-workspace.ts'
 import { serveUserTeamFeed } from './team-feed.ts'
@@ -111,7 +116,9 @@ import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
 import { type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
-import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, pullsReadTo, repositoryAgents } from './repository-agents.ts'
+import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, latestIssues, namedAgents, pullsReadTo,
+  repositoryAgents } from './repository-agents.ts'
+import { AGENT_PARTS, type AgentPart, agentCommitsPart, agentPullsPart } from './agent-parts.ts'
 import { DEPENDENCIES_LABEL, ISSUES_CURSOR, ISSUES_READ_VERSION, OPEN_PULLS_READ, OPEN_PULLS_SIZES, repositoryIssues, repositoryItem, repositoryLabel, repositoryOpenPulls } from './repository-issues.ts'
 import { repositoryPull } from './repository-pull.ts'
 import { type DirectoryDependencies, type GithubAsked, type ListedLockfile, type LockfileRead, type LockfileStore, MAX_LOCKED, PULL_DEPENDENCIES_READ, type PullCommits,
@@ -142,7 +149,7 @@ import type { DependencyReview, ReviewChange, ReviewContext, ReviewInput, Review
 import { MAX_PUBLISHED_REVIEWS, REVIEW_VERDICTS, allowedReviewVerdicts, isReviewableFile, npmReviewVerdictLimit, npmTakenDown } from '../common/dependency-reviews.js'
 import { type NpmAdvisoryOptions, keptNpmAdvisories, npmAdvisories, npmCommitTags, npmDownloads, npmGithubStats, npmKnown, npmLatestRepo, npmSocketReport } from './npm-insights.ts'
 import { npmProvenance } from './npm-provenance.ts'
-import { npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
+import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskAsKept, npmRiskMalware, npmRiskRemoved } from './npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
 import { type PrettyCache, PrettyError, type PrettyRequest, compared, prettyRequest, prettyText } from './pretty-print.ts'
 import { npmCopies } from './pretty-copies.ts'
@@ -319,6 +326,8 @@ export interface ManagedHttpDeps {
   // Where the code viewer keeps the default branch's head's directories
   // (repository-code.ts repositoryCodeKept).
   repositoryCodeStorage?: CacheStorage
+  // Where a deployment's instances share the team workspaces they build.
+  teamWorkspaceStorage?: TeamWorkspaceStorage
   uploadStore?: BlobStore
   originGate: OriginGate
   isShuttingDown: () => boolean
@@ -1605,7 +1614,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
     // Open pull heads do not depend on the commit history. Start them with
     // it, handling failures immediately even if the history fails first.
     if (token && path === '' && page === 1) {
-      readingPulls = keptAnswer(deps, `${repoId}\0openPulls`, () => openPullHeads(repo, token), undefined, fresh, fresh ? null : stampOf(deps, repoId, repo, token))
+      readingPulls = keptAnswer(deps, `${repoId}\0openPulls`, () => openPullHeads(repo, token), { fresh, stamp: fresh ? null : stampOf(deps, repoId, repo, token), view: true })
         .then(answer => answer.value.pulls, quiet(null))
     }
     let body: object
@@ -1613,16 +1622,16 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       if (!token) { sendJson(res, 403, { error: 'github-token-required' }); return }
       // Heads asked for afresh but answered as kept tell the client when to
       // ask again (`retryIn`).
-      const heads = starts ? null : await keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), undefined, fresh,
-        fresh ? null : stampOf(deps, repoId, repo, token))
+      const heads = starts ? null : await keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token),
+        { fresh, stamp: fresh ? null : stampOf(deps, repoId, repo, token), view: true })
       const retryIn = heads && fresh && heads.kept ? heads.at + REPOSITORY_READ_FLOOR_MS - Date.now() : 0
       body = starts ? { all: true, page, commits: (await historyFrom(repo, token, starts, pages)).commits, more: page < MAX_HISTORY_PAGE }
-        : { all: true, ...await repositoryAllHistory(repo, token, heads!.value, pages), ...retryIn > 0 ? { retryIn } : {} }
+        : { all: true, ...await repositoryAllHistory(repo, token, heads!.value, pages), ...retryIn > 0 ? { retryIn } : {}, ...toldStale(heads!) }
     } else {
       const commit = await reader.commit(ref)
       // Without a token, only GitHub's first page of branches and of tags.
       const naming = () => token
-        ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), undefined, false, stampOf(deps, repoId, repo, token)).then(({ value }) => ({
+        ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), { stamp: stampOf(deps, repoId, repo, token), view: true }).then(({ value }) => ({
           branches: value.heads.map(({ name, sha }) => ({ name, sha })), tags: value.tags }))
         : keptAnswer(deps, `${repoId}\0refs`, () => repositoryRefTips(repo, token)).then(answer => answer.value)
       const tips = page === 1 ? naming() : null
@@ -1649,7 +1658,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
     // Lines, author times and co-author addresses are kept, not sent.
     const shown = (commit: HistoryCommit) => ({ sha: commit.sha, parents: commit.parents, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, coauthors: coauthorsOf(commit), committedAt: commit.committedAt })
-    sendJson(res, 200, await withAppUsers(deps.db, { ...body, commits: listed.map(shown),
+    await sendPackedJson(res, 200, await withAppUsers(deps.db, { ...body, commits: listed.map(shown),
       ...pulls.length > 0 ? { pulls: pulls.map(pull => ({ ...pull, commits: pull.commits.map(shown) })) } : {}, ...squashed.pending ? { pullsPending: true } : {},
       ...openPulls?.length ? { openPulls } : {} }))
   } catch (err) {
@@ -1673,7 +1682,7 @@ async function handleRepositoryLastCommit({ res, deps, cookie, query, s }: DataA
   const fresh = query.get('fresh') === 'true'
   await readForReplay(res, deps, cookie, s, query, async (fullName, token, repoId, path) => {
     const read = await keptAnswer(deps, `${repoId}\0last-commit\0${LAST_COMMIT_READ}\0${path}`, async () => ({ commit: await repositoryLastCommit(fullName, token, '', path) }),
-      undefined, fresh, token ? stampOf(deps, repoId, fullName, token) : null)
+      { fresh, stamp: token ? stampOf(deps, repoId, fullName, token) : null })
     const commit = read.value.commit
     return withAppUsers(deps.db, { path, kept: read.kept, at: read.at, commit: commit && { sha: commit.sha, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, committedAt: commit.committedAt } })
@@ -1689,7 +1698,7 @@ async function handleRepositoryCommitWeeks({ res, deps, cookie, query, s }: Data
     if (!token) return { path, kept: false, at: Date.now(), weeks: null }
     // The week in the stamp: a new week shifts every count even where nothing was pushed.
     const read = await keptAnswer(deps, `${repoId}\0commit-weeks\0${COMMIT_WEEKS_READ}\0${path}`, async () => ({ weeks: await commitWeeks(fullName, token, path) }),
-      undefined, fresh, stampOf(deps, repoId, fullName, token, `\0${pulseSince(COMMIT_WEEKS, Date.now())}`))
+      { fresh, stamp: stampOf(deps, repoId, fullName, token, `\0${pulseSince(COMMIT_WEEKS, Date.now())}`) })
     return { path, kept: read.kept, at: read.at, weeks: read.value.weeks }
   }, toldReader(deps, TOLD_WEEKS, body => ({ weeks: (body as ToldWeeks).weeks })))
 }
@@ -1704,10 +1713,10 @@ async function handleRepositoryStasisConfigs({ res, deps, cookie, query, s }: Da
     if (!token) return { path, kept: false, at: Date.now(), configs: [] }
     const read = await keptAnswer(deps, `${repoId}\0stasis-configs\0${STASIS_CONFIGS_READ}\0${path}`, async () => {
       // Current, not kept: rereading after a push must not list the previous head's files.
-      const head = (await defaultTip(deps, repoId, fullName, token, true)).sha
+      const head = (await defaultTip(deps, repoId, fullName, token, { current: true })).sha
       const tree = head ? await scopeFiles(fullName, token, head, path, commitTreeKept(deps, repoId)) : null
       return { configs: (tree?.files ?? []).filter(file => isStasisConfig(file) && lockfileOf(file, path ? [path] : undefined)) }
-    }, undefined, fresh, stampOf(deps, repoId, fullName, token))
+    }, { fresh, stamp: stampOf(deps, repoId, fullName, token) })
     return { path, kept: read.kept, at: read.at, configs: read.value.configs }
   }, toldReader(deps, TOLD_STASIS, body => ({ configs: (body as ToldStasis).configs })))
 }
@@ -1787,7 +1796,7 @@ async function handleRepositoryTree({ res, deps, cookie, query, s }: DataAsked):
   })
 }
 
-const commitTreeKept = (deps: ManagedHttpDeps, repoId: number) => keptUnder(historyTreeStore<CommitTree>(deps.db, deps.config.debug), `${repoId}\0${TREES_READ}\0`,
+const commitTreeKept = (deps: ManagedHttpDeps, repoId: number, db: UpstreamCacheStore = deps.db) => keptUnder(historyTreeStore<CommitTree>(db, deps.config.debug), `${repoId}\0${TREES_READ}\0`,
   tree => Array.isArray(tree?.files) && Array.isArray(tree.sizes) && tree.sizes.length === tree.files.length)
 
 // Like the history: the reader's own GitHub access, a directory the grants
@@ -1833,65 +1842,84 @@ const refusedRead = (err: unknown) => err instanceof GithubApiError
 // With `stamp`, a reread is skipped while the repository's change stamp hasn't
 // moved, for at most STAMP_TRUSTED_MS since the last whole read.
 const STAMP_TRUSTED_MS = 60 * 60_000
+interface KeptOptions<T> {
+  // A failure of a read the kept answer stands through.
+  keepThrough?: (err: unknown) => boolean
+  // Read now (unless read within the floor), falling back to the kept answer.
+  fresh?: boolean
+  stamp?: Stamp | null
+  // Kept with what the Activity views open with (repositoryViewStore), so shown however long since.
+  view?: boolean
+  // The oldest kept answer told, as long as its store keeps one unless named.
+  within?: number
+  // A part of a longer read, which its next reads on: kept as already stale.
+  unfinished?: (value: T) => boolean
+}
+// `stale`: told from before REPOSITORY_READ_FRESH_MS and being read again behind, so worth asking again shortly.
+interface KeptAnswer<T> { value: T; kept: boolean; at: number; stale: boolean }
 // A repository read shared by every reader (whose access is checked before):
-// stale-while-revalidate past REPOSITORY_READ_FRESH_MS. `fresh` reads now (unless
-// read within the floor), falling back to the kept answer.
+// stale-while-revalidate past REPOSITORY_READ_FRESH_MS.
 async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>,
-  keepThrough: (err: unknown) => boolean = () => false, fresh = false, stamp: Stamp | null = null): Promise<{ value: T; kept: boolean; at: number }> {
-  const store = repositoryReadStore(deps.db, deps.config.debug)
+  { keepThrough = () => false, fresh = false, stamp = null, view = false, within = view ? REPOSITORY_VIEW_KEPT_MS : REPOSITORY_READ_KEPT_MS,
+    unfinished = () => false }: KeptOptions<T> = {}): Promise<KeptAnswer<T>> {
+  const store = (view ? repositoryViewStore : repositoryReadStore)(deps.db, deps.config.debug)
   // Expired entries linger until pruned as others are written.
   const stored = await store.read(key)
-  const held = stored && Date.now() - stored.at < REPOSITORY_READ_KEPT_MS ? stored : null
+  const held = stored && Date.now() - stored.at < within ? stored : null
   const stampKey = `${key}\0stamp`
   // `began` is the stamp read before reading, kept with the value.
-  const readKept = async (began: string | null = null) => {
+  const readKept = async (began: string | null = null): Promise<KeptAnswer<T>> => {
     try {
       const value = await read()
-      const at = Date.now()
+      const stale = unfinished(value)
+      const at = stale ? Date.now() - REPOSITORY_READ_FRESH_MS : Date.now()
       await store.write(key, value, at)
-      if (began !== null) await store.write(stampKey, { stamp: began, read: at }, at)
-      return { value, at, kept: false }
+      if (began !== null && !stale) await store.write(stampKey, { stamp: began, read: at }, at)
+      return { value, at, kept: false, stale }
     } catch (err) {
       if (refusedRead(err)) await store.remove(key)
       throw err
     }
   }
-  const refresh = async () => {
+  const refresh = async (): Promise<KeptAnswer<T>> => {
     if (held && stamp) {
       const [told, current] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
       const was = told?.value as { stamp?: unknown; read?: unknown } | undefined
-      if (current !== null && was?.stamp === current && typeof was.read === 'number' && Date.now() - was.read < STAMP_TRUSTED_MS) {
+      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number' && Date.now() - was.read < STAMP_TRUSTED_MS) {
         const at = Date.now()
         await store.write(key, held.value, at)
-        return { value: held.value as T, at, kept: true }
+        return { value: held.value as T, at, kept: true, stale: false }
       }
       return readKept(current)
     }
     return readKept()
   }
-  const reread = () => sharedRead(repositoryRereads, key, refresh) as Promise<{ value: T; at: number; kept: boolean }>
+  const reread = () => sharedRead(repositoryRereads, key, refresh) as Promise<KeptAnswer<T>>
   const age = held ? Date.now() - held.at : Infinity
   const now = fresh && age >= REPOSITORY_READ_FLOOR_MS
   if (held && !now) {
-    if (age >= REPOSITORY_READ_FRESH_MS && !repositoryRereads.has(key)) {
+    const stale = age >= REPOSITORY_READ_FRESH_MS
+    if (stale && !repositoryRereads.has(key)) {
       // A failure leaves the kept answer served until it expires, so log it.
       trackBehind(deps, reread().catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
     }
-    return { value: held.value as T, kept: true, at: held.at }
+    return { value: held.value as T, kept: true, at: held.at, stale }
   }
   try {
     return await reread()
   } catch (err) {
-    if (held && ((now && !refusedRead(err)) || keepThrough(err))) return { value: held.value as T, kept: true, at: held.at }
+    if (held && ((now && !refusedRead(err)) || keepThrough(err))) return { value: held.value as T, kept: true, at: held.at, stale: false }
     throw err
   }
 }
+// Tells the client an answer is being read again behind it, by when it was read, for it to ask again shortly.
+const toldStale = ({ stale, at }: Pick<KeptAnswer<object>, 'stale' | 'at'>) => stale ? { stale: at } : {}
 
 // Read at most every REPOSITORY_READ_FLOOR_MS across readers. `also` is what
 // else an answer moves with, as a period's days do.
 type Stamp = () => Promise<string>
 const stampOf = (deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, also = ''): Stamp => async () =>
-  `${(await keptAnswer(deps, `${repoId}\0stamp\0${STAMP_READ}`, () => repositoryStamp(fullName, token), undefined, true)).value.stamp}${also}`
+  `${(await keptAnswer(deps, `${repoId}\0stamp\0${STAMP_READ}`, () => repositoryStamp(fullName, token), { fresh: true })).value.stamp}${also}`
 const today = () => `\0${Math.floor(Date.now() / (24 * 60 * 60_000))}`
 
 // History pages kept by their first commit. `graphql` takes only pages read
@@ -1933,15 +1961,16 @@ const listReads = new Map<string, Promise<unknown>>()
 // Read on when stale or not read as far back as `need` (null: as far as read
 // before, for the Agents tab). With `further` false a list is never read further
 // back, only updated.
-function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, read: (since: number, kept: L | null, need: number) => Promise<L>,
+function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, read: (since: number, kept: L | null, need: number, topped: boolean) => Promise<L>,
   need: number | null, further = true): Promise<L | null> {
   const reading = (listReads.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const kept = await store.read(key)
     const list = kept?.value ?? null
-    if (list && Date.now() - kept!.at < LIST_FRESH_MS && (need === null || pullsReadTo(list) <= need)) return list
+    const topped = list !== null && Date.now() - kept!.at < LIST_FRESH_MS
+    if (topped && (need === null || pullsReadTo(list) <= need)) return list
     if (!further && need !== null && (!list || list.next || pullsReadTo(list) > need)) return list
     const since = pulseSince(52, Date.now())
-    const listed = await read(since, list, need ?? (list ? list.next ? since : list.reach ?? since : Date.now()))
+    const listed = await read(since, list, need ?? (list ? list.next ? since : list.reach ?? since : Date.now()), topped)
     await store.write(key, listed, Date.now())
     return listed
   })
@@ -1949,41 +1978,48 @@ function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, r
   void reading.catch(() => {}).finally(() => { if (listReads.get(key) === reading) listReads.delete(key) })
   return reading
 }
+const pullLists = (deps: ManagedHttpDeps) => pullListStore<PullList>(deps.db, deps.config.debug)
+const pullListKey = (repoId: number) => `${repoId}\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null): Promise<PullList>
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number, further: false): Promise<PullList | null>
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null, further = true) {
-  return keptList(pullListStore<PullList>(deps.db, deps.config.debug), `${repoId}\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`,
-    (since, kept, asked) => readPulls(fullName, token, since, kept, globalThis.fetch, asked), need, further)
+  return keptList(pullLists(deps), pullListKey(repoId),
+    (since, kept, asked, topped) => readPulls(fullName, token, since, kept, globalThis.fetch, asked, topped), need, further)
 }
 const keptIssues = (deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null) =>
   keptList(issueListStore<IssueList>(deps.db, deps.config.debug), `${repoId}\0${ISSUES_LIST_READ_VERSION}`,
-    (since, kept, asked) => readIssues(fullName, token, since, kept, globalThis.fetch, asked), need) as Promise<IssueList>
+    (since, kept, asked, topped) => readIssues(fullName, token, since, kept, globalThis.fetch, asked, topped), need) as Promise<IssueList>
 
-// Like keptAnswer, but a stale answer is read again now rather than behind it.
+// Like keptAnswer of what the views keep, but a stale answer is read again now rather than behind it.
 async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>, stamp: Stamp) {
-  const stored = await repositoryReadStore(deps.db, deps.config.debug).read(key)
-  return keptAnswer(deps, key, read, undefined, !stored || Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS, stamp)
+  const stored = await repositoryViewStore(deps.db, deps.config.debug).read(key)
+  return keptAnswer(deps, key, read, { fresh: !stored || Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS, stamp, view: true })
 }
 
 // From the Commits tab's fresh branch heads where there are some, else read
-// alone and kept; `current` rereads a stale one now.
-async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, current = false): Promise<{ sha: string | null; kept: boolean }> {
-  const heads = await repositoryReadStore(deps.db, deps.config.debug).read(`${repoId}\0heads`)
+// alone and kept; `current` rereads a stale one now, else one kept `within` is told.
+async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, { current = false, within = REPOSITORY_READ_KEPT_MS } = {}) {
+  const heads = await repositoryViewStore(deps.db, deps.config.debug).read(`${repoId}\0heads`)
   const all = heads && Date.now() - heads.at < REPOSITORY_READ_FRESH_MS ? heads.value as AllHeads : null
   const tip = all?.heads.find(head => head.name === all.defaultBranch)?.sha
-  if (isSha(tip)) return { sha: tip, kept: true }
+  if (isSha(tip)) return { sha: tip, kept: true, stale: false, at: heads!.at }
   const head = async () => ({ sha: await defaultHead(fullName, token) })
   const stamp = stampOf(deps, repoId, fullName, token)
-  const read = await (current ? currentAnswer(deps, `${repoId}\0pulse-head`, head, stamp) : keptAnswer(deps, `${repoId}\0pulse-head`, head, undefined, false, stamp))
-  return { sha: read.value.sha, kept: read.kept }
+  const read = await (current ? currentAnswer(deps, `${repoId}\0pulse-head`, head, stamp) : keptAnswer(deps, `${repoId}\0pulse-head`, head, { stamp, view: true, within }))
+  return { ...read, sha: read.value.sha }
 }
 
 const pulseMergesKey = (repoId: number) => `${repoId}\0pulse-merges\0${PULSE_YEAR_VERSION}`
 
+// What walks of the default branch's year found, for the Pulse and the Agents
+// tab, which takes only pages with their commits' marks (`marks`).
+const keptYearWalk = (deps: ManagedHttpDeps, repoId: number, marks = false) => keptWalk(pulseWalkStore<KeptWalk>(deps.db, deps.config.debug),
+  `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`, historyPages(deps, repoId, true, marks))
+
 // The merges the Pulse last read through, for the Commits tab to tell squashed
 // pull requests by; null where none are kept or the read isn't finished.
 async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<KnownMerges | null> {
-  const kept = (await repositoryReadStore(deps.db, deps.config.debug).read(pulseMergesKey(repoId)))?.value as AgentMerges | undefined
+  const kept = (await repositoryViewStore(deps.db, deps.config.debug).read(pulseMergesKey(repoId)))?.value as AgentMerges | undefined
   if (!kept || kept.next || kept.through === null || !Array.isArray(kept.pulls)) return null
   return { numbers: new Map(kept.pulls.map(([sha, , number]) => [sha, number ?? null])), from: Math.max(kept.reach ?? Number.NEGATIVE_INFINITY, pulseSince(52, Date.now())),
     to: kept.through }
@@ -2011,7 +2047,7 @@ function wholeRead(read: (deps: ManagedHttpDeps, repoId: number, query: URLSearc
     if (told) { sendJson(res, 200, await withAppUsers(deps.db, told)); return }
     const answered = await readWholeRepositoryOf(deps, cookie, access, answer)
     if ('error' in answered) { sendRefusal(res, answered); return }
-    sendJson(res, 200, await withAppUsers(deps.db, answered.value))
+    await sendPackedJson(res, 200, await withAppUsers(deps.db, answered.value))
   }
 }
 
@@ -2098,12 +2134,12 @@ const handleRepositoryIssues = wholeRead((deps, repoId, query) => {
   const after = query.get('after')
   if ((kind !== 'issues' && kind !== 'pulls') || (state !== 'open' && state !== 'closed') || (after !== null && !ISSUES_CURSOR.test(after))) return null
   return async (fullName, token) => {
-    const { value: { commits: _commits, ...page }, kept, at } = await keptAnswer(deps, issuesKey(repoId, kind, state, after),
-      async () => ({ kind, state, ...await repositoryIssues(fullName, token, kind, state, after) }), undefined, false,
-      // A pull request's tile shows its checks, which move without its update
-      // time, so only issues trust the change stamp.
-      kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null)
-    return { value: { ...page, readAt: at }, kept }
+    // A pull request's tile shows its checks, which move without its update
+    // time, so only issues trust the change stamp.
+    const read = await keptAnswer(deps, issuesKey(repoId, kind, state, after), async () => ({ kind, state, ...await repositoryIssues(fullName, token, kind, state, after) }),
+      { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null })
+    const { commits: _commits, ...page } = read.value
+    return { value: { ...page, readAt: read.at, ...after === null ? toldStale(read) : {} }, kept: read.kept }
   }
 })
 const issuesKey = (repoId: number, kind: string, state: string, after: string | null) => `${repoId}\0issues\0${ISSUES_READ_VERSION}\0${kind}\0${state}\0${after ?? ''}`
@@ -2111,17 +2147,81 @@ const issuesKey = (repoId: number, kind: string, state: string, after: string | 
 const openPullsKey = (repoId: number, after: string | null, label: string | null) =>
   `${repoId}\0open-pulls\0${OPEN_PULLS_READ}\0${after ?? ''}${label === null ? '' : `\0label\0${label}`}`
 
+// A repository's pull requests as kept, however long since, topped up behind
+// them where no longer fresh; read on as asked for more of the year than kept.
+async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, cursor: string | null) {
+  const stored = await pullLists(deps).read(pullListKey(repoId))
+  const stale = stored !== null && cursor === null && Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS
+  if (stale) {
+    // A read not finished goes on by a page alone, for the client's own next to find its turn soon.
+    const to = pullsReadTo(stored.value)
+    trackBehind(deps, keptPulls(deps, repoId, fullName, token, Number.isFinite(to) ? to : null).catch(async (err: unknown) => {
+      if (refusedRead(err)) await pullLists(deps).remove(pullListKey(repoId))
+      console.warn('managed: repository read failed:', err)
+    }))
+  }
+  let kept = stored !== null
+  const { after, past, ...part } = await agentPullsPart(fullName, token, cursor, stored?.value ?? await keptPulls(deps, repoId, fullName, token, null), need => {
+    kept = false
+    return keptPulls(deps, repoId, fullName, token, need)
+  })
+  return { value: { ...part, ...past === undefined ? {} : { past }, more: after !== null, after, ...toldStale({ stale, at: stored?.at ?? 0 }) }, kept: kept && past === undefined }
+}
+
+// A part of the Agents tab from its start, as kept, however long since, while it is read again behind it.
+async function agentPartAnswer(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, part: Exclude<AgentPart, 'pulls'>) {
+  const stamp = stampOf(deps, repoId, fullName, token)
+  const key = `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${part}`
+  if (part === 'branches') {
+    const read = await keptAnswer(deps, key, async () => {
+      const heads = await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stamp)
+      return { branches: await agentBranches(fullName, token, heads.value, branchTips(deps, repoId)) }
+    }, { stamp, view: true })
+    return { value: { ...read.value, ...toldStale(read) }, kept: read.kept }
+  }
+  if (part === 'issues') {
+    const read = await keptAnswer(deps, key, async () => ({ issues: await latestIssues(fullName, token, () => keptIssues(deps, repoId, fullName, token, null)) }), { stamp, view: true })
+    return { value: { ...read.value, ...toldStale(read) }, kept: read.kept }
+  }
+  const read = await keptAnswer(deps, key, async () => {
+    const [{ sha: head }, pulls] = await Promise.all([defaultTip(deps, repoId, fullName, token, { current: true }), pullLists(deps).read(pullListKey(repoId))])
+    // Those the pull requests kept brought, GitHub not asked of them.
+    const merged = new Set((pulls?.value.rows ?? []).flatMap(row => row.merged ? [row.merged.sha, ...row.merged.own ?? []] : []))
+    const first = pulseSince(52, Date.now())
+    const walk = keptYearWalk(deps, repoId, true)
+    const known = await walk.read()
+    const year = head === null ? null : await yearCommits(fullName, token, head, first, walk.pages, globalThis.fetch, first, () => {}, known)
+    if (year) await walk.write(known, year.walked, first)
+    return agentCommitsPart(fullName, token, { head, walked: year?.walked ?? [], reading: year && !year.complete && !year.tooMany ? year.read : null, merged },
+      commitPulls(deps, repoId), authoredCommits(deps, repoId))
+  }, { stamp, view: true, unfinished: value => value.reading !== null })
+  return { value: { ...read.value, more: read.value.after !== null, ...toldStale(read) }, kept: read.kept }
+}
+
 // The pull requests come from those kept for the Pulse too (keptPulls).
 const handleRepositoryAgents = wholeRead((deps, repoId, query) => {
   const cursors = { pulls: query.get('pulls'), commits: query.get('commits') }
-  if ((cursors.pulls !== null && !ISSUES_CURSOR.test(cursors.pulls)) || (cursors.commits !== null && !COMMITS_CURSOR.test(cursors.commits))) return null
-  return (fullName, token) => keptAnswer(deps, `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${cursors.pulls ?? ''}\0${cursors.commits ?? ''}`,
-    () => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true), commitPulls(deps, repoId), {
-      pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
-      head: async () => (await defaultTip(deps, repoId, fullName, token, true)).sha,
-      heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stampOf(deps, repoId, fullName, token))).value,
-      tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
-    }), undefined, false, stampOf(deps, repoId, fullName, token))
+  const asked = query.get('part')
+  const part = AGENT_PARTS.find(name => name === asked) ?? null
+  // A part takes its own cursor alone.
+  const others = part === null ? asked !== null : (part !== 'pulls' && cursors.pulls !== null) || (part !== 'commits' && cursors.commits !== null)
+  if (others || (cursors.pulls !== null && !ISSUES_CURSOR.test(cursors.pulls)) || (cursors.commits !== null && !COMMITS_CURSOR.test(cursors.commits))) return null
+  return async (fullName, token) => {
+    const page = () => keptAnswer(deps, `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${cursors.pulls ?? ''}\0${cursors.commits ?? ''}`,
+      () => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true), commitPulls(deps, repoId), {
+        pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
+        head: async () => (await defaultTip(deps, repoId, fullName, token, { current: true })).sha,
+        heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stampOf(deps, repoId, fullName, token))).value,
+        tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
+      }), { stamp: stampOf(deps, repoId, fullName, token) })
+    if (part === null) return page()
+    if (cursors.commits !== null) {
+      const { value: { commits, after }, kept } = await page()
+      return { value: { commits, more: after.commits !== null, after: after.commits }, kept }
+    }
+    const { value, kept } = part === 'pulls' ? await agentPullsAnswer(deps, repoId, fullName, token, cursors.pulls) : await agentPartAnswer(deps, repoId, fullName, token, part)
+    return { value: { ...value, ...cursors.pulls === null ? { agents: namedAgents() } : {} }, kept }
+  }
 })
 
 // `readAt` lets a reader holding two reads of the same tell the later.
@@ -2204,7 +2304,7 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
       const { told, ...read } = await pullDependenciesAt(fullName, token, number, kept, undefined, undefined, into)
       reading.told = told
       return read
-    }, undefined, false, stampOf(deps, repoId, fullName, token))
+    }, { stamp: stampOf(deps, repoId, fullName, token) })
   const baseless = into !== null && answered.value.baseRef === into
   const held = reading.told ?? (typeof answered.value.commits === 'string' ? await kept.read(pullKey(answered.value.commits, baseless)) : null)
   const pulled = { number, ...held ?? (await pullDependenciesAt(fullName, token, number, kept, undefined, commits, into)).told }
@@ -2398,7 +2498,7 @@ export function scheduledTargetRunner(deps: ManagedHttpDeps): RunScheduledTarget
       const user = await repositoryBrowserUser(deps, target.owner.id)
       if (!user.token) return ended('skipped', 'github-token-required')
       const reader = await repositoryBrowser(deps, user).reader(access.repo)
-      commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, true)).sha
+      commit = (await defaultTip(deps, target.repoId, access.repo.fullName, reader.readToken() ?? user.token, { current: true })).sha
       if (!commit) return ended('failed', 'no-head')
       if (target.onlyChanged && commit === target.builtCommit) return ended('unchanged', null)
       // Strict, and not the browser's kept listing: the config's entries alone, all of them,
@@ -2678,10 +2778,10 @@ function pageCommits(page: OpenPullsPage, commits: Map<number, PullCommits>) {
 
 // From the Pull requests tab's kept pages only; GitHub is never asked.
 async function keptPullCommits(deps: ManagedHttpDeps, repoId: number, numbers: number[]) {
-  const store = repositoryReadStore(deps.db, deps.config.debug)
   const commits = new Map<number, PullCommits>()
   let after: string | null = null
   for (let page = 0; page < TEAM_PULL_PAGES && numbers.some(number => !commits.has(number)); page++) {
+    const store: KeptStore<object> = (after === null ? repositoryViewStore : repositoryReadStore)(deps.db, deps.config.debug)
     const stored = await store.read(issuesKey(repoId, 'pulls', 'open', after))
     if (!stored || Date.now() - stored.at >= REPOSITORY_READ_KEPT_MS) break
     const value = stored.value as OpenPullsPage
@@ -2724,21 +2824,23 @@ const handleRepositoryPulse = wholeRead((deps, repoId, query) => {
   if (!PULSE_WEEKS.includes(weeks)) return null
   return async (fullName, token) => {
     const year = pulseYearRead(deps, repoId, fullName, token, weeks)
+    const last = lastPulseYear(deps, repoId, pulseSince(52, Date.now()))
     const [period, counted] = await Promise.all([
-      keptAnswer(deps, `${repoId}\0pulse\0${weeks}`, () => pulseActivity(deps, repoId, fullName, token, weeks), undefined, false, stampOf(deps, repoId, fullName, token, today())),
-      Promise.race([year.reading, delay(PULSE_YEAR_WAIT_MS, null, { ref: false })]),
+      keptAnswer(deps, `${repoId}\0pulse\0${weeks}`, () => pulseActivity(deps, repoId, fullName, token, weeks), { stamp: stampOf(deps, repoId, fullName, token, today()), view: true }),
+      Promise.race([year.reading, last.then(kept => delay(kept ? PULSE_LAST_WAIT_MS : PULSE_YEAR_WAIT_MS, null, { ref: false }))]),
     ])
-    const told = counted ?? { stats: await lastPulseYear(deps, repoId, pulseSince(52, Date.now())), reading: year.progress.commits, pulls: null, pending: false,
-      kept: false }
+    const told = counted ?? { stats: (await last)?.stats ?? null, reading: year.progress.commits, pulls: null, pending: false, kept: false, stale: null }
+    const stale = [told.stale, period.stale ? period.at : null].filter(at => at !== null)
     return { value: { weeks, ...period.value, stats: told.stats && periodStats(told.stats, weeks), reading: told.reading, pulls: told.pulls,
-      pending: told.pending, ...counted ? {} : { behind: true } }, kept: period.kept && told.kept }
+      pending: told.pending, ...counted ? {} : { behind: true }, ...stale.length > 0 ? { stale: Math.min(...stale) } : {} }, kept: period.kept && told.kept }
   }
 })
 
-// After PULSE_YEAR_WAIT_MS an answer goes without its year (`behind`), which is
-// read on behind it; concurrent askers share that read unless its last part is
-// PULSE_YEAR_HELD_MS old.
+// After PULSE_YEAR_WAIT_MS an answer goes without its year (`behind`), or sooner
+// with the one last counted, and the year is read on behind it; concurrent
+// askers share that read unless its last part is PULSE_YEAR_HELD_MS old.
 const PULSE_YEAR_WAIT_MS = 1500
+const PULSE_LAST_WAIT_MS = 400
 const PULSE_YEAR_HELD_MS = 60_000
 const PULSE_YEAR_PARTS = 200
 type PulseYear = Awaited<ReturnType<typeof pulseCommits>>
@@ -2772,10 +2874,12 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   return year
 }
 
+// The year last counted whichever its head (`sha`), by the rules (`version`) and from the start (`first`) it was.
+interface LastYear { first: number; stats: PulseStats; sha?: string; version?: number }
 const pulseLastKey = (repoId: number) => `${repoId}\0pulse-year-last`
 async function lastPulseYear(deps: ManagedHttpDeps, repoId: number, first: number) {
-  const kept = (await repositoryReadStore(deps.db, deps.config.debug).read(pulseLastKey(repoId)))?.value as { first: number; stats: PulseStats } | undefined
-  return kept && first - kept.first <= PULSE_LAST_MS ? kept.stats : null
+  const kept = (await repositoryViewStore(deps.db, deps.config.debug).read(pulseLastKey(repoId)))?.value as LastYear | undefined
+  return kept && first - kept.first <= PULSE_LAST_MS ? kept : null
 }
 
 // How far behind a year last counted may be shown while it is counted again.
@@ -2791,9 +2895,11 @@ const pulseDay = (value: string | null) => value !== null && PULSE_DAY.test(valu
 async function pulseActivity(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, narrowing: PulseNarrowing | null = null) {
   const now = Date.now()
   const need = Math.min(pulseSince(2 * weeks, now), narrowing?.from ?? Number.POSITIVE_INFINITY)
-  if (need >= pulseSince(52, now)) {
+  const whole = (list: Listed<unknown> | null): list is Listed<unknown> => list !== null && !list.next && pullsReadTo(list) <= need
+  // Peeked at first: where they fall short GitHub's search tells at once, not
+  // after the year's read of them, or issues read for nothing.
+  if (need >= pulseSince(52, now) && whole((await pullLists(deps).read(pullListKey(repoId)))?.value ?? null)) {
     const [pulls, issues] = await Promise.all([keptPulls(deps, repoId, fullName, token, need, false), keptIssues(deps, repoId, fullName, token, need)])
-    const whole = (list: Listed<unknown> | null): list is Listed<unknown> => list !== null && !list.next && pullsReadTo(list) <= need
     if (whole(pulls) && whole(issues)) return listedActivity(pulls.rows, issues.rows, weeks, now, narrowing)
   }
   return repositoryActivity(fullName, token, weeks, now, globalThis.fetch, narrowing)
@@ -2810,7 +2916,7 @@ const handleRepositoryPulseItems = wholeRead((deps, repoId, query) => {
   return async (fullName, token) => {
     const narrowing = { from, to, authors }
     const items = await keptAnswer(deps, `${repoId}\0pulse-items\0${weeks}\0${from}\0${to ?? ''}\0${narrowing.authors.join(',')}`,
-      () => pulseActivity(deps, repoId, fullName, token, weeks, narrowing), undefined, false, stampOf(deps, repoId, fullName, token, today()))
+      () => pulseActivity(deps, repoId, fullName, token, weeks, narrowing), { stamp: stampOf(deps, repoId, fullName, token, today()) })
     return { value: { weeks, ...items.value }, kept: items.kept }
   }
 })
@@ -2823,17 +2929,18 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const first = pulseSince(52, now)
   // The period and as many weeks before it, which it is shown beside.
   const need = Math.max(first, pulseSince(2 * weeks, now))
-  const head = await defaultTip(deps, repoId, fullName, token)
-  if (!head.sha) return { stats: commitStats([], first), reading: null, pulls: null, pending: false, kept: head.kept }
+  const head = await defaultTip(deps, repoId, fullName, token, { within: REPOSITORY_VIEW_KEPT_MS })
+  const headStale = head.stale ? head.at : null
+  if (!head.sha) return { stats: commitStats([], first), reading: null, pulls: null, pending: false, kept: head.kept, stale: headStale }
   const store = repositoryReadStore(deps.db, deps.config.debug)
+  const views = repositoryViewStore(deps.db, deps.config.debug)
   const key = `${repoId}\0pulse-year\0${PULSE_YEAR_VERSION}\0${head.sha}\0${first}`
   const mergesKey = pulseMergesKey(repoId)
-  const last = () => lastPulseYear(deps, repoId, first)
+  const last = await lastPulseYear(deps, repoId, first)
   const sha = head.sha
   // A walk cut short goes on where it stopped; a head moved on is read only as
   // far as what is new.
-  const walk = keptWalk(pulseWalkStore<KeptWalk>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0${PULSE_YEAR_VERSION}`,
-    historyPages(deps, repoId, true))
+  const walk = keptYearWalk(deps, repoId)
   const walkTo = async (back: number, progressed: (read: number) => void = () => {}) => {
     const known = await walk.read()
     const year = await yearCommits(fullName, token, sha, first, walk.pages, globalThis.fetch, back, progressed, known)
@@ -2843,20 +2950,28 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   // Whose the commits are: agents' merged pull requests and release commits,
   // read only as far back as `whole`, not the whole year.
   type Attribution = AgentMerges & { releases?: string[] }
-  const keptAttribution = async () => ((await store.read(mergesKey))?.value as Attribution | undefined) ?? null
+  const keptAttribution = async () => ((await views.read(mergesKey))?.value as Attribution | undefined) ?? null
   const attribution = async (whole: number): Promise<Attribution> => {
     const [pulls, releases] = await Promise.all([keptPulls(deps, repoId, fullName, token, whole),
       releaseCommits(fullName, token, whole, historyChanges(deps, repoId))])
     return { ...agentMerges(pulls, first), releases }
   }
   // `from` is since when commits, merges and releases are all read (absent
-  // when all are); kept by its head and as the year last counted.
+  // when all are); kept by its head and as the year last counted, but where a
+  // longer period meanwhile counted the same head further back.
+  const furtherBack = (kept: PulseStats | { tooMany: true } | undefined, stats: PulseStats) => kept !== undefined && !('tooMany' in kept)
+    && (kept.from ?? Number.NEGATIVE_INFINITY) < (stats.from ?? Number.NEGATIVE_INFINITY)
   const count = async ({ commits, passed, from }: { commits: HistoryCommit[]; passed: HistoryCommit[]; from: number | null }, read: Attribution, since: number) => {
     const walked = [...commits, ...passed]
     const whole = Math.max(from ?? Number.NEGATIVE_INFINITY, pullsReadTo(read), since > first ? since : Number.NEGATIVE_INFINITY)
     const stats = { ...commitStats(commits, first, agentCommits(read, walked), new Set(read.releases), directCommits(read, walked, sha)),
       ...Number.isFinite(whole) ? { from: whole } : {} }
-    await Promise.all([store.write(key, stats, Date.now()), store.write(pulseLastKey(repoId), { first, stats }, Date.now())])
+    const [kept, latest] = await Promise.all([store.read(key), lastPulseYear(deps, repoId, first)])
+    await Promise.all([
+      furtherBack(kept?.value as PulseStats | undefined, stats) ? null : store.write(key, stats, Date.now()),
+      latest?.sha === sha && latest.first === first && furtherBack(latest.stats, stats) ? null
+        : views.write(pulseLastKey(repoId), { first, stats, sha, version: PULSE_YEAR_VERSION } satisfies LastYear, Date.now()),
+    ])
     return stats
   }
   // A label or tag can change whose the commits are without moving the head:
@@ -2865,7 +2980,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const relabelled = async (stats: PulseStats) => {
     const recounted: { stats?: PulseStats } = {}
     const whole = stats.from ?? first
-    await keptAnswer(deps, mergesKey, async () => {
+    const told = await keptAnswer(deps, mergesKey, async () => {
       const kept = await keptAttribution()
       const read = await attribution(whole)
       const same = kept && sameMerges(read, kept) && read.releases!.join() === (kept.releases ?? []).join() && pullsReadTo(kept) <= pullsReadTo(read)
@@ -2873,38 +2988,49 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       const year = await walkTo(whole)
       if (year.complete) recounted.stats = await count(year, read, whole)
       return read
-    }, () => true, false, stampOf(deps, repoId, fullName, token, today())).catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err) })
-    return recounted.stats ?? stats
+    }, { keepThrough: () => true, stamp: stampOf(deps, repoId, fullName, token, today()), view: true })
+      .catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err); return null })
+    return { stats: recounted.stats ?? stats, stale: headStale ?? (told?.stale ? told.at : null) }
   }
   // Where commits are too many to read back to `within`, GitHub's statistics
   // stand in, so a week may still be read where the year can't.
   const tooManyKey = `${key}\0too-many`
+  // The year of this head as last counted stands in for one kept by it no longer.
+  const lastHeld = last?.sha === sha && last.first === first && last.version === PULSE_YEAR_VERSION ? last.stats : undefined
   const [held, tooMany] = await Promise.all([store.read(key), store.read(tooManyKey)]).then(([year, marked]) => [
-    year?.value as PulseStats | { tooMany: true } | undefined, marked?.value as { within?: unknown } | undefined] as const)
+    (year?.value as PulseStats | { tooMany: true } | undefined) ?? lastHeld, marked?.value as { within?: unknown } | undefined] as const)
   if (held && !('tooMany' in held) && (held.from === undefined || held.from <= need)) {
-    return { stats: await relabelled(held), reading: null, pulls: null, pending: false, kept: head.kept }
+    return { ...await relabelled(held), reading: null, pulls: null, pending: false, kept: head.kept }
   }
+  const unread = { reading: null, pulls: null, pending: false, kept: false, stale: headStale }
+  // A head being read again behind is counted once it is told, not twice.
+  if (headStale !== null && last && (last.stats.from ?? first) <= need) return { ...unread, stats: last.stats, kept: head.kept }
   const tooManyWithin = typeof tooMany?.within === 'number' ? tooMany.within : held && 'tooMany' in held ? first : Number.NEGATIVE_INFINITY
   // Move an old-style mark apart before a shorter period's count replaces it.
   if (!tooMany && held && 'tooMany' in held) await store.write(tooManyKey, { within: first }, Date.now())
-  if (need > tooManyWithin) {
-    const [year, read] = await Promise.all([walkTo(need, commits => { progress.commits = commits }), attribution(need)])
-    await store.write(mergesKey, read, Date.now())
+  // A head moved on is counted as far back as the year last counted was, which
+  // costs what is new alone, so no longer period loses it to a shorter one; only
+  // as far as the period needs where that is too many.
+  const reaches = new Set([last ? Math.min(need, Math.max(first, last.stats.from ?? first)) : need, need])
+  for (const back of reaches) {
+    if (back <= tooManyWithin) continue
+    const [year, read] = await Promise.all([walkTo(back, commits => { progress.commits = commits }), attribution(back)])
+    await views.write(mergesKey, read, Date.now())
     if (year.complete) {
-      if (pullsReadTo(read) >= need) return { stats: await last(), reading: null, pulls: read.next?.read ?? 0, pending: false, kept: false }
-      return { stats: await count(year, read, need), reading: null, pulls: null, pending: false, kept: false }
+      if (pullsReadTo(read) >= back) return { ...unread, stats: last?.stats ?? null, pulls: read.next?.read ?? 0 }
+      return { ...unread, stats: await count(year, read, back) }
     }
-    if (!year.tooMany) return { stats: await last(), reading: year.read, pulls: null, pending: false, kept: false }
-    await store.write(tooManyKey, { within: need }, Date.now())
+    if (!year.tooMany) return { ...unread, stats: last?.stats ?? null, reading: year.read }
+    await store.write(tooManyKey, { within: back }, Date.now())
   }
   // Commits and lines are kept as one, so they never straddle a push.
   const computing = (err: unknown) => err instanceof StatsPending
   const counted = await keptAnswer(deps, `${repoId}\0pulse-stats`, async () => {
     const [stats, lines] = await Promise.all([repositoryStats(fullName, token), repositoryLines(fullName, token, first)])
     return withLines(stats, lines)
-  }, computing).catch((err: unknown) => { if (computing(err)) return null; throw err })
-  if (counted) return { stats: counted.value, reading: null, pulls: null, pending: false, kept: counted.kept }
-  return { stats: await last(), reading: null, pulls: null, pending: true, kept: false }
+  }, { keepThrough: computing, view: true }).catch((err: unknown) => { if (computing(err)) return null; throw err })
+  if (counted) return { ...unread, stats: counted.value, kept: counted.kept, stale: counted.stale ? counted.at : headStale }
+  return { ...unread, stats: last?.stats ?? null, pending: true }
 }
 
 function prebuildBundle(deps: ManagedHttpDeps, id: string) {
@@ -3080,20 +3206,27 @@ async function handleRepositoryRiskLockfile({ res, deps, cookie, query }: Asked)
 }
 
 // None where the page gave no scan id.
-function scanProgress(deps: ManagedHttpDeps, key: string, scan: string | null) {
+function scanProgress(deps: ManagedHttpDeps, db: UpstreamCacheStore, key: string, scan: string | null) {
   if (scan === null || !/^[\w-]{1,64}$/u.test(scan)) return undefined
-  const kept = scanReadStore<ScanProgress>(deps.db, 'progress', SCAN_READ_KEPT_MS, deps.config.debug)
+  const kept = scanReadStore<ScanProgress>(db, 'progress', SCAN_READ_KEPT_MS, deps.config.debug)
   return { read: () => kept.read(key), write: (progress: ScanProgress) => kept.write(key, progress, Date.now()) }
 }
 
 // Logins that dismissed a Dependabot line's alerts, for the page to name them.
 const dismissersOf = (line: RepositoryRiskLine) => line.type === 'dependabot' && 'alerts' in line ? line.alerts.flatMap(alert => alert.dismissed?.by ? [alert.dismissed.by] : []) : []
 
+async function* packedLines(lines: AsyncIterable<object>) {
+  const pack = riskLinePacker()
+  for await (const line of lines) yield pack(line)
+}
+
 // Repositories are read with the reader's own GitHub access, rechecked before
 // any of it is told. The reader leaving or losing access, or shutdown, stops
-// the scan. `kept=1` first tells what was kept of the reader's last scan.
+// the scan. `kept=1` first tells what was kept of the reader's last scan;
+// `packed=1` sends lines as risk-lines.js packs them, as a page of a build
+// before it doesn't read them.
 async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked): Promise<void> {
-  if (!['1', null].includes(query.get('kept'))) { sendJson(res, 400, { error: 'bad-request' }); return }
+  if (['kept', 'packed'].some(name => !['1', null].includes(query.get(name)))) { sendJson(res, 400, { error: 'bad-request' }); return }
   if (!await readRiskSession(res, deps, cookie, query, s)) return
   const repos = await riskRepositories(deps.db, query.get('team'), query.get('repo'))
   if (!repos) {
@@ -3107,6 +3240,15 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
   res.setTimeout(REPO_RISK_IDLE_MS, () => res.destroy())
   const user = await repositoryBrowserUser(deps, s.user.id)
   const browser = repositoryBrowser(deps, user)
+  // Asked for what is kept of a repository and to read it at once: one reader for both.
+  const readers = new Map<number, ReturnType<typeof browser.reader>>()
+  const readerOf = (repo: SelectedRepo) => {
+    const asked = readers.get(repo.repoId) ?? browser.reader(repo).finally(() => { readers.delete(repo.repoId) })
+    readers.set(repo.repoId, asked)
+    return asked
+  }
+  // What the scan reads and keeps, together: its queries take turns on the request's connection.
+  const cache = batchedCache(deps.db, error => { if (deps.config.debug) console.warn('managed: risk scan write failed:', error) })
   const scopes = new Map<string, Promise<boolean>>()
   const teamScoped = (name: string) => {
     const scope = npmPackageScope(name)
@@ -3114,15 +3256,15 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
     if (!scopes.has(scope)) scopes.set(scope, deps.db.hasTeamNpmScope(scope))
     return scopes.get(scope)!
   }
-  const versions = npmVersionStore(deps.db, deps.config.debug)
-  const stores = { db: deps.db, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
+  const versions = npmVersionStore(cache, deps.config.debug)
+  const stores = { db: cache, npmCache: deps.npmCacheStorage, debug: deps.config.debug }
   const repositoriesGithub = lazyGithubClient(() => Promise.resolve(user.token))
   const lines = repositoryRiskLines({
     // For a scan's next part to go on past the repositories told whole.
-    progress: scanProgress(deps, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
+    progress: scanProgress(deps, cache, `${s.user.id}\0${query.get('scan')}\0${query.get('team') ?? ''}\0${query.get('repo') ?? ''}`, query.get('scan')),
     repos: () => Promise.resolve(repos),
     async open(repo) {
-      const reader = await browser.reader(repo)
+      const reader = await readerOf(repo)
       // Nothing installs anew from an archived repository.
       if (reader.archived) return { archived: true as const }
       const commit = await reader.commit('')
@@ -3137,27 +3279,28 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
         dependabot: () => reader.dependabotAlerts(),
         workflows: () => reader.directory(WORKFLOWS_DIR, commit).then(({ entries }) => entries.filter(entry => entry.type === 'file' && /\.ya?ml$/iu.test(entry.name)).map(entry => entry.path),
           (error: unknown) => { if (error instanceof GithubApiError && error.status === 404) return []; throw error }),
-        files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId)))?.files ?? [],
+        files: async () => (await repositoryTree(repo.fullName, token, commit, commitTreeKept(deps, repo.repoId, cache)))?.files ?? [],
         stasis: config => riskStasis(deps, repo, token, commit, reader.defaultBranch, config, headAt),
       }
     },
     // The scan only looks; the page asks for the build again (handleRepositoryRiskStasis).
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
-    kept: keptRepositories(riskKeptStore<string>(deps.db, deps.config.debug), s.user),
+    kept: keptRepositories(riskKeptStore<string>(cache, deps.config.debug), s.user),
+    written: () => cache.flush(),
     async readable(repo) {
-      try { return !(await browser.reader(repo)).archived } catch { return false }
+      try { return !(await readerOf(repo)).archived } catch { return false }
     },
     // Advisories are asked as a bundle's `github` packages' are, each bounded on its own.
     actions: { ...githubActionsSource(user.token), async advisories(name, asked, internal) {
       const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = [{ ecosystem: 'github' as const, name, versions: asked, internal }]
       const audited = await fetchBundleAdvisories(packages, signal, { debug: deps.config.debug, githubToken: user.token,
-        cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
+        cache: auditCache(deps.config.upstreamCacheDir, cache, signal, deps.config.debug, auditedKeys(packages, false)) })
       if (audited.status !== 200) throw new GithubApiError(502, audited.body.error)
       return audited.body
     } },
-    actionFiles: scanReadStore(deps.db, 'action-files', SCAN_READ_KEPT_MS, deps.config.debug),
-    actionLines: scanReadStore(deps.db, 'actions', RISK_KEPT_MS, deps.config.debug),
+    actionFiles: scanReadStore(cache, 'action-files', SCAN_READ_KEPT_MS, deps.config.debug),
+    actionLines: scanReadStore(cache, 'actions', RISK_KEPT_MS, deps.config.debug),
     teamScoped,
     // Readied ahead so no assessment waits on npm's downloads API; risk asks
     // none for a team's own packages.
@@ -3171,21 +3314,23 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
     },
     version: async (name, version, signal) => found(await readNpmVersion(name, version, true, signal, versions)),
     assess: (doc, ownScope, signal) => npmRisk(doc, 'pick', { ...stores, teamScoped: ownScope, privileged: true, signal, spare: true }),
+    asKept: ({ name, version, integrity }, ownScope, signal) => npmRiskAsKept(name, version, { ...stores, teamScoped: ownScope, integrity, signal }),
     removed: (name, version, ownScope, signal) => npmRiskRemoved(name, version, { ...stores, teamScoped: ownScope, privileged: true, signal }),
     // Kept for good; one past RISK_KEPT_MS is told at once as stale.
-    risks: riskLineStore(deps.db, Infinity, deps.config.debug),
+    risks: riskLineStore(cache, Infinity, deps.config.debug),
     // Kept in the database so a scan in parts goes on on whichever instance answers.
-    listings: scanReadStore(deps.db, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
-    lockfiles: scanReadStore(deps.db, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
-    lockfileKeys: scanReadStore(deps.db, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
-    audits: scanReadStore(deps.db, 'advisories', RISK_KEPT_MS, deps.config.debug),
+    listings: scanReadStore(cache, 'listings', SCAN_READ_KEPT_MS, deps.config.debug),
+    lockfiles: scanReadStore(cache, 'lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
+    lockfileKeys: scanReadStore(cache, 'lockfile-keys', SCAN_READ_KEPT_MS, deps.config.debug),
+    configLockfiles: scanReadStore(cache, 'config-lockfiles', SCAN_READ_KEPT_MS, deps.config.debug),
+    audits: scanReadStore(cache, 'advisories', RISK_KEPT_MS, deps.config.debug),
     // Each lockfile's audit is bounded on its own, so one npm doesn't answer
     // fails alone and the scan carries on.
     async advisories(asked, scanning) {
       const signal = AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)])
       const packages = asked.map(pkg => ({ ecosystem: 'npm' as const, ...pkg }))
       const audited = await fetchBundleAdvisories(packages, signal,
-        { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, deps.db, signal, deps.config.debug, auditedKeys(packages, false)) })
+        { debug: deps.config.debug, cache: auditCache(deps.config.upstreamCacheDir, cache, signal, deps.config.debug, auditedKeys(packages, false)) })
       if (audited.status === 200) return audited.body
       const { error, detail = error === 'upstream-timeout' ? `No answer from npm’s registry and OSV within ${ADVISORIES_TIMEOUT_MS / 1000} s` : error } = audited.why
       throw new NpmRiskError(error, detail)
@@ -3193,21 +3338,24 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
     advised: riskAdvisedSource(deps, user.token).advised,
     // As known; GitHub is asked behind the scan, or waited on.
     async repositories(asked, scanning, wait) {
-      const { packages, unknown } = await versionsRepositories(versions, asked)
-      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: deps.db, github: repositoriesGithub,
-        behind: work => { trackBehind(deps, work) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
+      const { packages, unknown } = await versionsRepositories(versions, asked, unread => npmKeptRepositories(unread, stores))
+      const known = await fetchKnownRepositoryAdvisories(packages.map(pkg => ({ ecosystem: 'npm' as const, ...pkg })), scanning, { db: cache, github: repositoriesGithub,
+        behind: work => { trackBehind(deps, work.finally(() => cache.flush(false))) }, wait: wait ? AbortSignal.any([scanning, AbortSignal.timeout(ADVISORIES_TIMEOUT_MS)]) : undefined, debug: deps.config.debug })
       return { advisories: known.advisories, again: known.again || unknown }
     },
   }, controller.signal, undefined, { partMs: deps.config.serverless ? REPO_RISK_PART_MS : null, kept: query.get('kept') === '1' })
   let checked = Date.now()
-  await sendLines(res, withLineUsers(deps.db, lines, dismissersOf), async () => {
+  const told = withLineUsers(deps.db, lines, dismissersOf)
+  // What a scan left is kept too.
+  res.on('close', () => { trackBehind(deps, cache.flush()) })
+  await withTaggedReadsIn(taggedReadsIn(cache, deps.config.debug), () => sendLines(res, query.get('packed') === '1' ? packedLines(told) : told, async () => {
     if (deps.isShuttingDown()) return false
     if (Date.now() - checked < REPO_RISK_RECHECK_MS) return true
     const current = await readSession(deps.config, deps.db, cookie, Date.now())
     if (current?.user.id !== s.user.id || !await mayReadRisk(deps.db, current.user, query)) return false
     checked = Date.now()
     return true
-  })
+  }))
 }
 
 // For the viewer to check which source the copy was formatted from.
@@ -5324,14 +5472,19 @@ function dataRoute(path: string): { route: Route<DataAsked>; id: string; part: s
   return null
 }
 
+function taggedReadsIn(db: UpstreamCacheStore, debug: boolean | undefined): TaggedStore {
+  const tags = githubTagStore<TaggedRead>(db, debug)
+  return { read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) }
+}
+
 export function createManagedRequestHandler(deps: ManagedHttpDeps): Handler {
   const { config, db, isShuttingDown, track } = deps
   const repositoryDiscovery = new RepositoryDiscovery(config)
   // Tracked so the database outlives them, and on serverless they outlive the answer.
   ownKeptPrunes(db, prune => { trackBehind(deps, prune) })
+  if (deps.teamWorkspaceStorage) shareTeamWorkspaces(db, deps.teamWorkspaceStorage, write => { trackBehind(deps, write) })
   // Persisted so a fresh instance can still ask If-None-Match (github-requests.ts).
-  const tags = githubTagStore<TaggedRead>(db, config.debug)
-  keepTaggedReadsIn({ read: async key => (await tags.read(key))?.value ?? null, write: (key, read) => tags.write(key, read, Date.now()) })
+  keepTaggedReadsIn(taggedReadsIn(db, config.debug))
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost')

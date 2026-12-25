@@ -291,16 +291,23 @@ Closing the page, going back or forward to another scope's page, leaving the res
 
 What a scan told of each repository once it read it whole is kept for the reader who scanned it, for a week, but its Dependabot alerts.
 A scan shows that first, as soon as it starts: the packages, their risks as kept, the advisories, the Stasis configurations and the workflows, with **Shown as scanned 3 hours ago; reading 12 repositories again…** until it has read each one again, which replaces what was kept of it.
+One told again just as it was kept within the last day is left as kept.
+A lockfile unchanged since is neither read nor sent again.
 What was kept of a repository is shown only while the reader may still scan its scope, it is still in it, and their own GitHub access to it is checked first, as browsing checks it (a check kept for 5 minutes, so the scan's own read asks none again); a repository that fails that check shows nothing kept, and one that fails as the scan reads it, or that GitHub has archived, is no longer shown or kept.
 A repository renamed, or a team whose directories in it changed, has nothing kept shown until it is read again.
 Its progress counts only what this scan read.
+Repositories are read 12 at a time, each shown as soon as it is read; its npm advisories and its Dependabot alerts follow as each is had, so npm or GitHub slow over one repository holds up no other.
 On Vercel, a request stops after 270 seconds and the page continues it at once, for up to 100 parts.
 npm's downloads API answers about 40 lookups a minute, so a large scan goes at npm's pace.
 
 Packages are assessed in this order:
 
 1. Those with no result kept: first those a [Stasis](#stasis) build installs, then those more than devDependencies need, then those only devDependencies need.
-2. Those whose result is over an hour old, in the same order.
+2. Those whose result is over an hour old and whose package npm says has changed since, in the same order.
+
+Meanwhile npm is asked about every other package whose result is over an hour old, 48 at a time, only whether its document has changed.
+One that hasn't is assessed again at once from what is kept of it, without reading its document or files again.
+Where npm fails to answer five times, or a package's download counts are to be asked again one by one, it is assessed as in step 2.
 
 A version a Stasis build installs goes first wherever it is locked, even when a later repository's build is the one that installs it.
 A Stasis build still to be made isn't waited for: the packages it is to install keep their place as Prod or Dev until it is made.
@@ -402,8 +409,9 @@ A reader without dependency access is sent none, and a row names a finding only 
 - OSV, and GitHub with the admin's own token: what Stasis builds reach of other ecosystems, as a [bundle's advisories](#bundle-advisories) ask of each, git and unknown-source crates and Composer dev versions never sent.
 - GitHub's advisory database (`raw.githubusercontent.com`): the public record of a GHSA that OSV groups with another, to tell which CVEs are its own and which belong to the related advisory.
 
-Lockfile listings and packages, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
+Lockfile listings and packages, and the lockfiles each `stasis.config.json` names, private repositories' included, are kept in the database for a day and shown only after the reader's access is checked; what a reader's last scan told of a repository is kept for that reader for a week, compressed, and shown as described above.
 Package risk results are kept indefinitely; one older than an hour shows as stale until it is assessed again.
+What npm said of a public package (its deprecations and its document's ETag) is kept for a month after npm was last asked, so that npm need only say whether the package changed.
 A lockfile's npm advisories are kept for an hour, as are a build's of other ecosystems, by the packages asked of, once all their repositories' listings were fresh; repositories' advisory listings are kept indefinitely and shared with bundle audits.
 Dependabot alerts are never kept.
 

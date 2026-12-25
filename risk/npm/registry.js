@@ -64,10 +64,18 @@ async function jsonOf(res, limit, what) {
   try { return JSON.parse(await new Blob(chunks).text()) } catch { throw new NpmRiskError('upstream-invalid', `npm's answer for ${what} isn't JSON`) }
 }
 
+// Called before anything is asked upstream but by the caller's hooks: `not-kept`
+// where the caller wants what is kept alone (`keptOnly`).
+function mayAsk({ keptOnly = false }, what) {
+  if (keptOnly) throw new NpmRiskError('not-kept', `${what} would have to be asked for`)
+}
+
 // npm's JSON answer, or null for 404 or a conditional ask's 304. The caller's
 // abort is rethrown as is; 429 is `upstream-busy`, any other failure
 // `upstream-unavailable`. `answered` sees the response first.
-async function askNpm(url, headers, limit, what, { signal }, answered = () => {}) {
+async function askNpm(url, headers, limit, what, context, answered = () => {}) {
+  mayAsk(context, what)
+  const { signal } = context
   try {
     const res = await fetch(url, { headers: { accept: 'application/json', ...headers }, redirect: 'error', signal: AbortSignal.any([AbortSignal.timeout(REQUEST_MS), ...signal ? [signal] : []]) })
     answered(res)
@@ -176,6 +184,7 @@ export async function npmVersionAdvisories(name, version, osv, context, repo = n
   const what = `${name}@${version}`
   const repository = repo !== null && github !== null
   const { rows } = await kept(context, 'risk/npm/advisories', what, async () => {
+    mayAsk(context, `advisories of ${what}`)
     context.signal?.throwIfAborted()
     const ask = withRepository => untilAborted(advisories([{ ecosystem: 'npm', name, versions: [version], ...withRepository ? { github: repo } : {} }],
       withRepository ? { cache: context.cache || false, osv, github, repoAdvisories: true } : { cache: false, osv }), context.signal)
@@ -206,9 +215,11 @@ function untilAborted(promise, signal) {
 
 // A version as compare.js takes one, from the caller's `tarball` reader
 // (its failures thrown as they are) or upstream's.
-export async function npmVersionFiles(name, version, { manifest, published, dist }, { cache, tarball: read, signal }) {
+export async function npmVersionFiles(name, version, { manifest, published, dist }, context) {
+  const { cache, tarball: read, signal } = context
   const what = `${name}@${version}`
   signal?.throwIfAborted()
+  if (!read) mayAsk(context, `npm's tarball of ${what}`)
   const tarball = read ? await read(name, version, { signal }) : await untilAborted(getTarball(name, version, dist, cache === undefined ? {} : { cache }), signal).catch(error => {
     throw signal?.aborted ? error : new NpmRiskError('upstream-unavailable', `npm's tarball of ${what} couldn't be had: ${error.message}`)
   })

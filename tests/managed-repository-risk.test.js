@@ -656,29 +656,66 @@ test('a test\'s fixture or example its reader refuses is read, but not told; one
     [[told[0], 'read'], [told[1], 'read'], [told[2], 'lockfile-unreadable'], [told[3], 'lockfile-unreadable']])
 })
 
-test('repositories are read READ_AHEAD at a time, as GitHub answers each slowly, each told in turn, access to it checked again just before', async () => {
-  const repos = Object.fromEntries(Array.from({ length: 8 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }]))
+test('repositories are read twelve at a time, as GitHub answers each slowly, each told as it is read, access to it checked again just before', async () => {
+  const repos = Object.fromEntries(Array.from({ length: 16 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }]))
   const source = sourceOf(repos, () => Promise.resolve(noneFound))
   let most = 0, open = 0
-  const opening = source.open
-  // Each opened 20ms after it is asked, the last first, as GitHub may answer.
-  // Access to each checked again as it is told: once those before it are,
-  // however long ago it was read, its advisories asked of npm as it was.
-  // Those of each told, as those before it, by then.
-  const rechecked = []
+  const opening = source.open, rechecked = [], told = []
+  // The first long to be opened, as GitHub may answer: the others aren't held up.
+  let opened
+  const first = new Promise(resolve => { opened = resolve })
   source.open = async repo => {
     most = Math.max(most, ++open)
-    await delay(20 + (8 - repo.repoId) * 5)
+    await (repo.repoId === 1 ? first : delay(5))
     open--
-    const opened = await opening(repo)
-    return { ...opened, recheck: () => { rechecked.push([repo.repoId, source.audited.length]); return opened.recheck() } }
+    const each = await opening(repo)
+    return { ...each, recheck: () => { rechecked.push(repo.repoId); return each.recheck() } }
   }
-  const lines = await Array.fromAsync(scan(source))
-  assert.equal(most, 6, 'six at a time, not one after another')
-  assert.deepEqual(lines.filter(line => line.type === 'repo').map(line => line.id), [1, 2, 3, 4, 5, 6, 7, 8], 'told in turn')
-  assert.deepEqual(rechecked.map(([id]) => id), [1, 2, 3, 4, 5, 6, 7, 8])
-  assert.ok(rechecked.every(([id, audited]) => audited >= id - 1), 'the advisories of those before each asked by then')
-  assert.ok(rechecked.some(([id, audited]) => audited > id - 1), 'and of those read ahead, as they are read')
+  for await (const line of scan(source)) {
+    if (line.type !== 'repo') continue
+    assert.ok(rechecked.includes(line.id), 'access to it checked again first')
+    told.push(line.id)
+    if (told.length === 15) opened()
+  }
+  assert.equal(most, 12, 'twelve at a time, not one after another')
+  assert.deepEqual([told.at(-1), told.toSorted((x, y) => x - y)], [1, Object.keys(repos).map(Number)], 'each once, the slow one last')
+})
+
+test('neither npm slow over a repository\'s advisories nor GitHub over its alerts holds up what the others tell, nor its own lockfiles', async () => {
+  const lockfileOf = name => pnpmLockfile.replaceAll('is-number', name)
+  const repos = { 1: { ...onePnpmRepo[1], files: { 'pnpm-lock.yaml': lockfileOf('slow-one') }, dependabot: [] }, 2: { ...onePnpmRepo[1], fullName: 'org/two', dependabot: [] } }
+  const source = sourceOf(repos, () => Promise.resolve(noneFound)), { advisories, open } = source
+  let answer
+  const slow = new Promise(resolve => { answer = resolve })
+  source.advisories = async packages => { if (packages.some(({ name }) => name === 'slow-one')) await slow; return advisories(packages) }
+  source.open = async repo => {
+    const opened = await open(repo)
+    return repo.repoId === 1 ? { ...opened, dependabot: async () => { await slow; return opened.dependabot() } } : opened
+  }
+  const lines = []
+  for await (const line of scan(source)) {
+    lines.push(`${line.type} ${line.id ?? line.repo ?? ''}`.trim())
+    // All of the second told, and the first's lockfile, before either answers of the first.
+    if (['lockfile 1', 'advisories 2', 'dependabot 2'].every(each => lines.includes(each))) answer()
+  }
+  assert.deepEqual(lines.filter(line => /^(?:advisories|dependabot) 1$/u.test(line)).toSorted(), ['advisories 1', 'dependabot 1'], 'its own told once had')
+  assert.equal(lines.at(-1), 'done', 'none left behind')
+})
+
+test('no more repositories are read while over thirty wait on npm for their advisories', async () => {
+  const source = sourceOf(Object.fromEntries(Array.from({ length: 60 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }])), () => Promise.resolve(noneFound))
+  const { advisories } = source
+  let answer
+  const slow = new Promise(resolve => { answer = resolve })
+  source.advisories = async packages => { await slow; return advisories(packages) }
+  const lines = []
+  const scanning = (async () => { for await (const line of scan(source)) lines.push(line.type) })()
+  // Till none is opened for long.
+  for (let opened = -1; opened !== source.opened.length;) { opened = source.opened.length; await delay(50) }
+  assert.ok(source.opened.length >= 32 && source.opened.length < 60, `${source.opened.length} read ahead of npm`)
+  answer()
+  await scanning
+  assert.deepEqual(['repo', 'advisories', 'done'].map(type => lines.filter(each => each === type).length), [60, 60, 1], 'the rest once it answers')
 })
 
 test('a repository\'s lockfiles are read, and their advisories asked of npm, four at a time, each told in turn', async () => {
@@ -852,6 +889,71 @@ test('stale packages are assessed again once those with none kept are, those onl
   assert.equal(order[0], 'is-number@7.0.0', 'none kept, though only devDependencies need it')
   assert.deepEqual(order.slice(1, -1).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'], 'stale, and needed')
   assert.deepEqual(order.slice(-1), ['ms@2.1.2'], 'stale, and only devDependencies need it')
+})
+
+// Two hours past a scan of `repos`, one whose stale packages are had `asKept`:
+// what is told of them, those assessed since, and the source scanned.
+async function staleScan(t, repos, asKept, source = {}) {
+  const assessed = [], risks = lineStore()
+  await Array.fromAsync(scan(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), { risks })))
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  const later = Object.assign(sourceOf(repos, ({ name, version }) => { assessed.push(`${name}@${version}`); return Promise.resolve(noneFound) }), { risks, asKept, ...source })
+  return { lines: await Array.fromAsync(scan(later, undefined, riskCaches())), assessed, risks, later }
+}
+
+test('stale packages npm says are unchanged are had again as kept, many at once, and kept fresh; only the rest are assessed', async t => {
+  const asked = [], waiting = []
+  const found = { ...noneFound, published: '2020-01-01T00:00:00.000Z' }
+  const asKept = async ({ name, version }, teamScoped) => {
+    asked.push([`${name}@${version}`, teamScoped])
+    // All asked before any is answered.
+    if (asked.length < 6) await new Promise(resolve => { waiting.push(resolve) })
+    else for (const resolve of waiting) resolve()
+    return name === 'mocha' ? null : found
+  }
+  const { lines, assessed, risks, later } = await staleScan(t, devRepos, asKept)
+  assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.2', 'ms@2.1.3', 'wrap@1.0.0'].map(id => [id, false]), 'each once')
+  assert.deepEqual(later.versions, ['mocha@10.0.0'], 'no other\'s document read')
+  assert.deepEqual(assessed, ['mocha@10.0.0'], 'the one changed alone')
+  const told = lines.filter(line => line.type === 'risk')
+  assert.deepEqual([told.filter(line => line.stale).length, told.filter(line => !line.stale).length], [6, 6], 'each stale, then again')
+  assert.deepEqual(told.filter(line => !line.stale && line.published === found.published).length, 5, 'as told now')
+  assert.ok([...risks.rows.values()].every(({ at }) => at === Date.now()), 'kept as had now')
+  assert.deepEqual(lines.at(-1), { type: 'done' })
+})
+
+test('stale packages are asked of npm as unchanged once their downloads are ready; those whose aren\'t, or can\'t be, are assessed', async t => {
+  const asked = [], ready = []
+  const downloads = { one: name => { ready.push(name); return Promise.resolve() },
+    atOnce(names, tell) { for (const name of names) if (name !== 'ms') tell(name); return names.includes('ms') ? Promise.reject(new NpmPackageError(502, 'upstream-unavailable')) : Promise.resolve() } }
+  const { assessed } = await staleScan(t, devRepos, ({ name, version }) => { asked.push(`${name}@${version}`); return Promise.resolve(noneFound) }, { downloads })
+  assert.deepEqual(assessed.toSorted(), ['ms@2.1.2', 'ms@2.1.3'])
+  assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'wrap@1.0.0'])
+})
+
+test('npm failing to say whether stale packages are unchanged is asked no more, each assessed instead', async t => {
+  const names = Array.from({ length: 200 }, (_, i) => `pkg-${i}`)
+  const lockfile = `${JSON.stringify({ name: 'many', version: '1.0.0', lockfileVersion: 3, requires: true,
+    packages: { '': { name: 'many', version: '1.0.0', dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) },
+      ...Object.fromEntries(names.map(name => [`node_modules/${name}`, { version: '1.0.0', resolved: tgz(name, '1.0.0'), integrity: sri(name) }])) } }, null, 2)}\n`
+  const many = { 1: { fullName: 'org/many', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': lockfile } } }
+  let asked = 0
+  const { lines, assessed } = await staleScan(t, many, async () => { asked++; await delay(1); throw new NpmPackageError(502, 'upstream-unavailable') })
+  assert.equal(assessed.length, 200, 'none told of the failure')
+  assert.ok(asked < 100, `${asked} asked: those under way as it failed, at most`)
+  assert.equal(lines.filter(line => line.type === 'risk' && !line.stale && !line.error).length, 200)
+})
+
+test('a scan is told done, or to go on, once what its stores were given is written', async () => {
+  const order = []
+  const source = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound)), { written: async () => { await delay(5); order.push('written') } })
+  for await (const line of scan(source)) if (line.type === 'done') order.push('done')
+  assert.deepEqual(order, ['written', 'done'])
+  const parted = Object.assign(sourceOf(onePnpmRepo, (_, __, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }) })),
+    { progress: { read: () => Promise.resolve(null), write: () => { order.push('progress'); return Promise.resolve() } }, written: async () => { await delay(5); order.push('written') } })
+  order.length = 0
+  for await (const line of repositoryRiskLines(parted, new AbortController().signal, riskCaches(), { partMs: 50 })) if (line.type === 'continue') order.push('continue')
+  assert.deepEqual(order, ['progress', 'written', 'continue'])
 })
 
 // devNpmLockfile's repository, with a stasis.config.json whose build installs
@@ -1240,14 +1342,22 @@ test('a lockfile’s advisories still to be had again as a part ends are had by 
 const alertOf = (number, name, ghsa, manifest, more = {}) => ({ number, url: `https://github.com/org/one/security/dependabot/${number}`, manifest, name, ghsa,
   aliases: [], title: `${name}'s`, severity: 'high', cwe: [], ...more })
 
-test('a repository\'s Dependabot alerts are told once its lockfiles\' advisories are, each with the versions its lockfile locks that it covers, malware\'s flagged', async () => {
+// What a scan of one repository told, by type, but risks: its advisories and
+// alerts, told after its lockfiles as each is had, in that order.
+const toldTypes = lines => {
+  const types = lines.filter(line => line.type !== 'risk').map(line => line.type)
+  const from = types.findIndex(type => type === 'advisories' || type === 'dependabot')
+  return [...types.slice(0, from), ...types.slice(from, from + 2).toSorted(), ...types.slice(from + 2)]
+}
+
+test('a repository\'s Dependabot alerts are told once its lockfiles are, each with the versions its lockfile locks that it covers, malware\'s flagged', async () => {
   const source = sourceOf({ 1: { ...onePnpmRepo[1], dependabot: [
     alertOf(1, 'is-number', 'GHSA-is-number', 'pnpm-lock.yaml', { range: '>= 7.0.0, < 7.0.1' }),
     alertOf(2, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml', { range: '< 1.3.0' }),
     alertOf(3, 'left-pad', 'GHSA-malware', 'web/package.json', { range: '>= 0', cwe: ['CWE-506'], dev: true }),
   ] } }, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', severity: 'high', title: 'ReDoS', versions: ['7.0.0'] }] } })
   const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type !== 'risk').map(line => line.type), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
+  assert.deepEqual(toldTypes(lines), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
   const { alerts, ...told } = lines.find(line => line.type === 'dependabot')
   assert.deepEqual(told, { type: 'dependabot', repo: 1 })
   assert.deepEqual(alerts.map(({ number, versions, malware }) => [number, versions, malware]), [[1, ['7.0.0'], false], [2, [], false], [3, [], true]],
@@ -1275,7 +1385,7 @@ test('a repository\'s Dependabot alerts are told only where access to them, chec
   const lines = await Array.fromAsync(scan(source))
   assert.deepEqual(lines.find(line => line.type === 'dependabot'), { type: 'dependabot', repo: 1, error: 'dependabot-forbidden',
     detail: 'checking access to its Dependabot alerts again: @ada\'s access to this repository (read) doesn\'t let them see its Dependabot alerts on GitHub' })
-  assert.deepEqual(lines.filter(line => line.type !== 'risk').map(line => line.type), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
+  assert.deepEqual(toldTypes(lines), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
 })
 
 test('a team\'s repository tells the Dependabot alerts of its directories, or above them, as its lockfiles', async () => {
@@ -1398,11 +1508,20 @@ test('a config\'s advisories still to be had again as a part ends are had by the
 })
 
 test('a stasis.config.json naming its lockfiles tells them from the repository\'s root, as its builds install from those alone', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'],
-    files: { ...onePnpmRepo[1].files, 'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }), 'stasis.config.json': '{}' } } },
-  () => Promise.resolve(noneFound))
+  const repo = { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'],
+    files: { ...onePnpmRepo[1].files, 'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }), 'stasis.config.json': '{}' } }
+  const source = sourceOf({ 1: repo }, () => Promise.resolve(noneFound))
   const { configs } = (await Array.fromAsync(scan(source))).find(line => line.type === 'stasis')
   assert.deepEqual(configs.map(({ path, lockfiles }) => [path, lockfiles ?? null]), [['apps/web/stasis.config.json', ['pnpm-lock.yaml']], ['stasis.config.json', null]])
+  // Kept by its commit: each asked of GitHub once, whichever instance reads it.
+  const configLockfiles = lineStore(), read = []
+  for (const commit of ['a', 'a', 'b']) {
+    const kept = Object.assign(sourceOf({ 1: { ...repo, commit: commit.repeat(40) } }, () => Promise.resolve(noneFound)), { configLockfiles })
+    const told = (await Array.fromAsync(scan(kept))).find(line => line.type === 'stasis').configs
+    assert.deepEqual(told, configs)
+    read.push(kept.read.filter(path => path.endsWith('stasis.config.json')).length)
+  }
+  assert.deepEqual(read, [2, 0, 2])
   const named = text => namedLockfiles('app/stasis.config.json')(text)
   assert.deepEqual([named('{"lockfiles":["./yarn.lock","../package-lock.json"]}'), named('{"lockfiles":["../../x.lock"]}'), named('{"lockfiles":[]}'), named('{"lockfiles":"yarn.lock"}'), named('not json')],
     [['app/yarn.lock', 'package-lock.json'], null, null, null, null], 'none out of the repository, nor of what isn\'t a list')
@@ -1495,7 +1614,8 @@ test('repository risk is answered to admins, as lines, and to a team\'s managers
   assert.equal((await ask({ signedIn: false })).status, 401)
   assert.equal((await ask({ method: 'POST' })).status, 405)
   assert.equal((await ask({ query: '?kept=1' })).text, answer.text, 'what is kept asked for: none of none')
-  assert.equal((await ask({ query: '?kept=yes' })).status, 400)
+  assert.equal((await ask({ query: '?kept=1&packed=1' })).text, answer.text, 'and packed (risk-lines.js), where there is anything to')
+  for (const query of ['?kept=yes', '?packed=yes']) assert.equal((await ask({ query })).status, 400, query)
   const manager = await server(t, 'manage')
   assert.equal((await manager()).status, 403)
   const now = Date.now()
@@ -1731,8 +1851,27 @@ test('what a scan told whole of a repository, but its Dependabot alerts, is kept
   assert.ok(lines.slice(4).every(line => line.kept === undefined), 'its packages\' risks as a scan tells them')
   opening()
   await reading
-  assert.deepEqual(lines.slice(6).filter(line => line.type !== 'risk').map(line => line.type), ['repo', 'lockfile', 'advisories', 'dependabot', 'done'], 'then read anew')
+  assert.deepEqual(toldTypes(lines.slice(6)), ['repo', 'lockfile', 'advisories', 'dependabot', 'done'], 'then read anew')
   assert.ok(lines.slice(6).every(line => line.kept === undefined))
+  assert.deepEqual(gated.read, [], 'its lockfile, unchanged, not read again')
+  assert.equal(lines.findLast(line => line.type === 'lockfile').packages, lines.find(line => line.type === 'lockfile').packages, 'told as the very packages kept')
+  assert.equal([...store.rows][0][1].at, at, 'told just as kept: left as it is')
+
+  // Told otherwise since, it is kept anew, as it is once it was kept a day ago.
+  const keptAs = () => [...store.rows][0][1]
+  await Array.fromAsync(scan(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks, readable })))
+  const again = async found => {
+    keptAs().at -= 1000
+    const was = keptAs().at
+    await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories: found }), { kept: alice, risks, readable }), new AbortController().signal, riskCaches(), { kept: true }))
+    return keptAs().at > was
+  }
+  assert.ok(!await again(advisories), 'as it was')
+  assert.ok(await again({}), 'an advisory withdrawn')
+  assert.deepEqual((await alice.read([{ repoId: 1, fullName: 'org/one' }])).get(1).value.lines.at(-1).advisories, [])
+  assert.ok(await again(advisories), 'and told once more')
+  keptAs().at -= 24 * 60 * 60_000
+  assert.ok(await again(advisories), 'kept a day ago')
 
   // None of a repository renamed since, nor of another reader, nor of one its reader may no longer read on GitHub, though they keep their role.
   const shown = async (repos, keeping, may = readable) => (await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)),
