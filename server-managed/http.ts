@@ -1485,14 +1485,13 @@ const REPOSITORY_LISTINGS_HELD = 256
 const LISTING_READ = 2
 type TreeFiles = Awaited<ReturnType<typeof repositoryTreeFiles>>
 const repositoryTrees = perOwner(() => ({ ids: lru<string>(REPOSITORY_TREES_KEPT), files: lru<TreeFiles>(REPOSITORY_TREES_KEPT), listings: lru<DirectoryListing>(REPOSITORY_LISTINGS_HELD) }))
-const treeId = (value: unknown): value is string => typeof value === 'string' && SHA.test(value)
 const treeFiles = (value: unknown): value is TreeFiles => value === null || (plainObject(value)
   && Number.isSafeInteger(value['files']) && (value['files'] as number) >= 0 && Number.isSafeInteger(value['bytes']) && (value['bytes'] as number) >= 0)
 const directoryListing = (value: unknown): value is DirectoryListing => plainObject(value) && Array.isArray(value['entries']) && typeof value['limited'] === 'boolean'
 function repositoryTreesOf(deps: ManagedHttpDeps) {
   const { ids, files, listings } = repositoryTrees(deps.db)
   return {
-    id: (key: string, read: () => Promise<string>) => keptRead(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, read, undefined, treeId),
+    id: (key: string, read: () => Promise<string>) => keptRead(ids, codeTreeStore<string>(deps.db, 'trees', deps.config.debug), key, read, undefined, isSha),
     files: (key: string, read: () => Promise<TreeFiles>) => keptRead(files, codeTreeStore<TreeFiles>(deps.db, 'tree-files', deps.config.debug), key, read, undefined, treeFiles),
     // A listing GitHub failed a suggestion's read for (degraded) is answered
     // with what was read, but neither held nor kept: the next asks again.
