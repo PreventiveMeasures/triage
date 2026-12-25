@@ -88,6 +88,8 @@ A lens other than App's waits for them too when the reports were folded. When th
 Folded reports are replaced by the whole ones once they arrive, keeping the reader's filters.
 A server instance reads a team's reports once for the requests it gets together. It answers the board's copy and the annotations as soon as they are ready, and encodes the whole reports and the trees behind them.
 It keeps what it encoded in memory, up to 64 MiB for all teams, leaving out a team's whole reports first where they don't fit, then its trees.
+On Vercel, where many instances serve one deployment, it also stores what it built, encrypted, once everything is encoded and behind the answer; an instance holding none of a team in memory reads that instead of every report.
+It is named by what the build read (the reports and their content, the reader's permissions on each, the team's repositories and the enabled deduplication reports), so readers with the same access share one and any change is a new one, as is a new deployment. Maintenance removes each three days after it was stored. How it is encrypted, and why it is unreadable once any of its reports is deleted, is in [Managed storage encryption](../server-managed/STORAGE-ENCRYPTION.md#scope-and-ownership).
 The server rechecks access and publication after loading, and refuses rather than return a workspace that changed meanwhile.
 The browser keeps report content, comments, history and GitHub metadata in memory only, and responses are never HTTP-cached.
 

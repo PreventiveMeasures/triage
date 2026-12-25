@@ -22,6 +22,7 @@ Only one master key is supported; rotation and old-key lists are not implemented
 | Bundles, including Brotli sourcemaps | Random per-bundle key, wrapped in `managed_bundle.data_key` |
 | Bundle metadata/package inventory, report-source and pretty-printed file caches | Their bundle's data key |
 | The code viewer's directories of default branch heads (`cache/repository-code/`) | Master key, with fresh per-write derivation bound to the path |
+| Teams' built reports, shared by a Vercel deployment's instances (`cache-encrypted-v1/team-workspaces/`) | A key derived from the data keys of all the reports in them |
 | Temporary Vercel Blob upload parts | Master key, with fresh per-write derivation |
 | Global deduplication link reports | Master key; encrypted JSON stored directly in `managed_link_report.encrypted_groups`, bound to the row |
 | GitHub access and refresh tokens | Master key; each SQL value is wrapped separately and bound to its user and field |
@@ -35,6 +36,11 @@ API URLs, access checks, compression, download sizes and content hashes stay the
 A Blob token or a copy of the byte store alone cannot decrypt encrypted payloads.
 Access to both the SQL keys and the master key permits decryption, and so does control of the running managed server or its deployment environment.
 Provider encryption at rest remains a separate outer layer.
+
+A team's built reports hold copies of findings from every report in them, already filtered for a reader's access.
+Their key is derived from all of those reports' data keys, unwrapped with the master key, and from their own path.
+Deleting any one of the reports deletes its key from SQL, so the copy cannot be decrypted from then on, even with the master key; maintenance removes its bytes once they are three days old.
+They are stored only where storage is encrypted and every report in them has a data key.
 
 New report uploads are compressed with Brotli quality 9 before encryption and stored at `reports/:id.br`.
 Reads decrypt before decompressing, which restores the original report bytes.

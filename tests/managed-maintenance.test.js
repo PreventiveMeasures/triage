@@ -60,6 +60,14 @@ test('ordinary managed traffic reaps three-day-old parts and expired sessions wi
   assert.match(logs[0], /managed-reaper: removed 1 expired session\(s\), 1 stale upload part\(s\)/u)
 })
 
+test('ordinary managed traffic removes old stored team workspaces too, where instances share them', async t => {
+  const signals = []
+  const { request } = await fixture(t, { teamWorkspaceStorage: { reap: signal => { signals.push(signal); return Promise.resolve(0) } } })
+  await request().done
+  assert.equal(signals.length, 1)
+  assert.ok(signals[0] instanceof AbortSignal, 'given maintenance\'s signal, which shutdown aborts')
+})
+
 test('ordinary managed traffic removes earlier versions\' public npm pretty copies too', async t => {
   const signals = []
   const { request } = await fixture(t, { reapPrettyCopies: signal => { signals.push(signal); return Promise.resolve() } })

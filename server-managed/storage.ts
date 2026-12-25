@@ -11,6 +11,7 @@ import { createManagedStores } from './storage-stores.ts'
 import { createDiskObjectStorage } from './object-storage-disk.ts'
 import { openVercelObjectStorage } from './object-storage-vercel.ts'
 import { migrateStorage, reapStorageUploads } from './storage-maintenance.ts'
+import { createTeamWorkspaceStorage } from './team-workspace-storage.ts'
 
 // Database-only callers (notably status) must not activate byte encryption.
 export async function openManagedStorageDb(config: ManagedConfig) {
@@ -72,6 +73,8 @@ export async function openManagedStorage(config: ManagedConfig) {
           failed: result.failures.length, cancelled: signal?.aborted === true,
         }))
       },
+      // For the many instances of a serverless deployment: a lone server's memory serves it as well.
+      ...(config.serverless && config.deploymentId && key ? { teamWorkspaceStorage: createTeamWorkspaceStorage(raw, db, key, config.deploymentId) } : {}),
       ...(config.neonUrl ? { reapUploads: (signal?: AbortSignal) => reapStorageUploads(raw, db, Date.now(), signal) } : {}),
     }
   } catch (err) {

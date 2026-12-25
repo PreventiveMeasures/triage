@@ -273,6 +273,19 @@ for (const operation of ['get', 'put', 'list']) {
   })
 }
 
+test('team workspaces are shared by a deployment\'s instances alone, and only encrypted', async t => {
+  const { config } = await legacyFixture(t)
+  const shares = async more => {
+    const storage = await openManagedStorage({ ...config, storageEncryptionMigrate: false, ...more })
+    await storage.db.close()
+    return storage.teamWorkspaceStorage !== undefined
+  }
+  assert.equal(await shares({ deploymentId: 'dpl_1', storageEncryptionKey: null }), false, 'not in the clear')
+  assert.equal(await shares({ deploymentId: null }), false, 'not where the code running has no name')
+  assert.equal(await shares({ deploymentId: 'dpl_1', serverless: false }), false, 'not for a lone server')
+  assert.equal(await shares({ deploymentId: 'dpl_1' }), true)
+})
+
 for (const encrypted of [false, true]) {
   test(`disk maintenance preserves unrelated files beside a shared database (encryption: ${encrypted})`, async t => {
     const dir = await mkdtemp(join(tmpdir(), 'triage-shared-storage-'))

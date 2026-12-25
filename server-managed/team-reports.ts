@@ -16,7 +16,7 @@ import { teamReportPacker, unpackTeamReport } from '../common/managed/finding-va
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { TeamWorkspaceSummary } from './team-app.ts'
-import { type ReportVisibility, type Visibility, type WorkspaceBodies, keptVisibility, keptWorkspace, retainVisibility, retainWorkspace } from './team-workspace-cache.ts'
+import { type ReportVisibility, type Visibility, type WorkspaceBuild, keptVisibility, keptWorkspace, retainVisibility, retainWorkspace, storeWorkspace, storedBody, storedOpening } from './team-workspace-cache.ts'
 import { plainObject } from './npm-manifest.ts'
 import { triageWireEntry } from './triage-response.ts'
 import { visibleManagedIssues } from './managed-issues.ts'
@@ -27,9 +27,6 @@ type Finding = Record<string, unknown>
 // `confirmedDefault` where a manager switched the report to open on Confirmed;
 // `opensAsApp` where it opens as an App view on its own (common/managed/team-app.js).
 type TeamReport = { id: string; filename: string; data: unknown; repo: { github: string | null; directory: string }; confirmedDefault?: true; opensAsApp?: true }
-// A team's view opens on its `opening`; the far larger `bodies` are encoded behind it.
-type WorkspaceOpening = { lite: Buffer; summary: TeamWorkspaceSummary; visible: Visibility }
-type WorkspaceBuild = { opening: Promise<WorkspaceOpening>; bodies: Promise<WorkspaceBodies> }
 export type TeamResponsePart = 'reports' | 'lite' | 'trees'
 export const teamResponsePart = (route: string, url: URL): TeamResponsePart =>
   route === 'trees' ? 'trees' : url.searchParams.get('lite') === '1' ? 'lite' : 'reports'
@@ -245,34 +242,45 @@ function teamWorkspace(db: ManagedDb, store: BlobStore, snapshot: TeamReportAcce
   // A failed one is gone before those waiting on it could ask again.
   build.opening.catch(forget)
   build.bodies.then(forget, forget)
+  storeWorkspace(db, key, snapshot.reports, build)
   return build
+}
+// A part of the workspace: as this instance holds it in memory, else as another stored it, else
+// from its build, asked at once where one is under way.
+async function workspacePart<T>(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot, held: (key: string) => T | undefined,
+  stored: (key: string) => Promise<T | null>, built: (build: WorkspaceBuild) => Promise<T>): Promise<T> {
+  const key = workspaceKey(snapshot)
+  const kept = held(key)
+  if (kept !== undefined) return kept
+  if (!pendingWorkspaces.get(db)?.has(key)) {
+    // One built here while storage was asked is held by now.
+    const found = await stored(key) ?? held(key)
+    if (found !== undefined) return found
+  }
+  return built(teamWorkspace(db, store, snapshot))
 }
 // Treat the encoded body as immutable and recheck access before sending it.
 // Warm HTTP reads need neither a parsed copy nor another serialization pass.
-export async function loadTeamReportsResponse(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot,
+export function loadTeamReportsResponse(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot,
   part: TeamResponsePart = 'reports'): Promise<Buffer> {
-  const cached = keptWorkspace(db, workspaceKey(snapshot))?.[part]
-  if (cached) return cached
-  const build = teamWorkspace(db, store, snapshot)
-  return part === 'lite' ? (await build.opening).lite : (await build.bodies)[part]
+  return workspacePart(db, store, snapshot, key => keptWorkspace(db, key)?.[part], key => storedBody(db, key, snapshot.reports, part),
+    async build => part === 'lite' ? (await build.opening).lite : (await build.bodies)[part])
 }
-export async function loadTeamSummary(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamWorkspaceSummary> {
-  const cached = keptWorkspace(db, workspaceKey(snapshot))?.summary
-  if (cached) return cached
-  // Classifying many teams, one's bodies are encoded before another is read.
-  const build = teamWorkspace(db, store, snapshot)
-  await build.bodies
-  return (await build.opening).summary
+export function loadTeamSummary(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamWorkspaceSummary> {
+  return workspacePart(db, store, snapshot, key => keptWorkspace(db, key)?.summary, async key => (await storedOpening(db, key, snapshot.reports))?.summary ?? null,
+    // Classifying many teams, one's bodies are encoded before another is read.
+    async build => { await build.bodies; return (await build.opening).summary })
 }
 export async function loadTeamReports(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<TeamReport[]> {
   // Object consumers get their own copy, including when sharing a cold load.
   const body = JSON.parse((await loadTeamReportsResponse(db, store, snapshot)).toString('utf8')) as { reports: TeamReport[]; values?: unknown; keys?: unknown }
   return body.reports.map(report => unpackTeamReport(report, body)!)
 }
-async function teamVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<Visibility> {
+function teamVisibility(db: ManagedDb, store: BlobStore, snapshot: TeamReportAccessSnapshot): Promise<Visibility> {
   // A large snapshot may deliberately remain uncached, or be evicted by
   // another request. Authorization uses this load's result in either case.
-  return keptVisibility(db, workspaceKey(snapshot)) ?? (await teamWorkspace(db, store, snapshot).opening).visible
+  return workspacePart(db, store, snapshot, key => keptVisibility(db, key), async key => (await storedOpening(db, key, snapshot.reports))?.visible ?? null,
+    async build => (await build.opening).visible)
 }
 // The findings `reports` show, each once.
 const findingIdsOf = (reports: Visibility['reports']) => new Set([...reports.values()].flatMap(report => [...report.ids]))
@@ -300,8 +308,8 @@ export async function teamReportVisibility(db: ManagedDb, store: BlobStore, snap
   const visible = await teamVisibility(db, store, snapshot)
   return visible.reports.get(reportId)!
 }
-// A workspace built (or waited for) here outlives the snapshot's read, so access
-// is read again after it; a kept one is answered with no read in between.
+// A workspace built, waited for or read from storage here outlives the snapshot's read, so
+// access is read again after it; one kept in memory is answered with no read in between.
 async function sessionReportVisibility(db: ManagedDb, store: BlobStore, sessionId: string, teamId: string, reportId: string): Promise<ReportVisibility> {
   const snapshot = await teamSnapshot(db, sessionId, teamId, reportId)
   const kept = keptVisibility(db, workspaceKey(snapshot))?.reports.get(reportId)

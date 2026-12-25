@@ -103,7 +103,8 @@ async function assembleManagedApp(config: ManagedConfig, { ui = true, ...options
   const serveStatic = ui ? loadManagedStatic(fileURLToPath(new URL('../out/', import.meta.url)),
     { indexOnly: options.next != null, scanServer: options.serverInfo?.deepviewScanServer ?? null }) : () => false
   const deps: ManagedHttpDeps = { ...options, config, db, avatarStore, reportStore, bundleStore, bundleCache, reportSourcesCache, prettyCache, npmCacheStorage,
-    repositoryCodeStorage, originGate, serveStatic, ...(storage.uploadStore ? { uploadStore: storage.uploadStore } : {}), ...(waitUntil ? { waitUntil } : {}), isShuttingDown, track }
+    repositoryCodeStorage, ...(storage.teamWorkspaceStorage ? { teamWorkspaceStorage: storage.teamWorkspaceStorage } : {}),
+    originGate, serveStatic, ...(storage.uploadStore ? { uploadStore: storage.uploadStore } : {}), ...(waitUntil ? { waitUntil } : {}), isShuttingDown, track }
   const routeRequest = createManagedRequestHandler(deps)
   let cleanup: Promise<void> | undefined, nextCleanupAt = 0
   const maintenance = new AbortController()
@@ -122,6 +123,7 @@ async function assembleManagedApp(config: ManagedConfig, { ui = true, ...options
         await runReapers({
           sessions: async () => { sessions = await reapRows(db) },
           ...(storage.reapUploads ? { uploads: async () => { uploads = await storage.reapUploads!(maintenance.signal) } } : {}),
+          ...(storage.teamWorkspaceStorage ? { teamWorkspaces: () => storage.teamWorkspaceStorage!.reap(maintenance.signal) } : {}),
           ...('reapPrettyCopies' in storage ? { prettyCopies: () => storage.reapPrettyCopies(maintenance.signal) } : {}),
           ...('reapStorage' in storage ? { storage: () => storage.reapStorage(maintenance.signal) } : {}),
         })
