@@ -1,15 +1,4 @@
-.report-logo.brand-deepview { --brand-bg: #2563eb; --brand-fg: #fff; }
-.report-logo.brand-claude { --brand-bg: #d97757; --brand-fg: #fff; }
-.report-logo.brand-codex { --brand-bg: #fff; --brand-fg: #000; }
-.report-logo.brand-vercel { --brand-bg: #000; --brand-fg: #fff; }
-.report-logo.brand-markdown { --brand-bg: #374151; --brand-fg: #fff; }
-.report-logo.brand-piolium { --brand-bg: #fbb829; --brand-fg: #1c1b19; }
-.report-logo .fg {
-  fill: var(--brand-fg);
-}
-.report-logo .bg {
-  fill: var(--brand-bg);
-}
+/* The logos' colors are file-icon.css's. */
 .report-logo.brand-codex .bg,
 .report-logo.brand-vercel .bg {
   stroke: var(--brand-fg);
@@ -62,13 +51,11 @@
   background: var(--panel-hover);
 }
 .report-logo {
-  display: grid;
-  place-items: center;
   width: 1.5rem;
   height: 1.5rem;
+  border-right: 0;
   border-radius: 5px;
   overflow: hidden;
-  background: var(--brand-bg);
 }
 .report-logo svg {
   width: 1.1rem;

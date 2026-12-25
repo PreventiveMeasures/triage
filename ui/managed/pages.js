@@ -27,6 +27,7 @@ import historyStyles from './styles/history.css'
 import usersStyles from './styles/users.css'
 import reposStyles from './styles/repos.css'
 import reportsStyles from './styles/reports.css'
+import fileIconStyles from '../styles/file-icon.css'
 import bundlesStyles from './styles/bundles.css'
 import locationStyles from './styles/location.css'
 import teamsStyles from './styles/teams.css'
@@ -1056,7 +1057,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
   static hintSource = 'report'
   static uploadCopy = 'Drop a report here or browse files above.'
   static properties = { _preview: { state: true }, _previewLoading: { state: true }, _openingBusy: { state: true } }
-  static styles = [unsafeCSS(reportsStyles), unsafeCSS(locationStyles), unsafeCSS(commonStyles), unsafeCSS(localImportStyles)]
+  static styles = [unsafeCSS(fileIconStyles), unsafeCSS(reportsStyles), unsafeCSS(locationStyles), unsafeCSS(commonStyles), unsafeCSS(localImportStyles)]
 
   constructor() {
     super()

@@ -22,9 +22,7 @@
     &:focus { border-color: var(--accent); outline: none; }
   }
 
-  /* Native select arrows differ wildly across browsers, so the chrome is stripped
-     and the host draws a chevron (below); `min-width` keeps a longer value from
-     shifting its neighbor. */
+  /* `min-width` keeps a longer value from shifting its neighbor. */
   & select.sort-select {
     padding: .3rem 1.7rem .3rem .55rem;
     min-width: 8.5rem;
@@ -34,22 +32,9 @@
     background: transparent;
   }
 
-  /* Chevron on the host's ::after, as pseudo-elements don't apply to a
-     <select>; it lets clicks fall through. */
   & :is(revalidate-filter, findings-sort) {
     position: relative;
     display: inline-block;
-
-    &::after {
-      content: '';
-      position: absolute;
-      right: .7rem; top: 50%;
-      width: .35rem; height: .35rem;
-      border-right: 1.5px solid var(--muted);
-      border-bottom: 1.5px solid var(--muted);
-      transform: translateY(-70%) rotate(45deg);
-      pointer-events: none;
-    }
   }
 
   & repo-filter { display: inline-block; min-width: 0; max-width: 100%; }
@@ -197,6 +182,23 @@
 
   & .result-count { color: var(--muted); margin-left: auto; }
 }
+
+/* Native select arrows differ wildly across browsers, so a select's chrome is
+   stripped and its host draws a chevron, on its ::after as pseudo-elements don't
+   apply to a <select>; it lets clicks fall through. */
+.toolbar :is(revalidate-filter, findings-sort)::after,
+.packages-toolbar entity-sort::after,
+.kanban-detail-side-pick::after {
+  content: '';
+  position: absolute;
+  right: .7rem; top: 50%;
+  width: .35rem; height: .35rem;
+  border-right: 1.5px solid var(--muted);
+  border-bottom: 1.5px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.packages-toolbar entity-sort::after { right: .55rem; }
 
 /* A native popover: `inset: auto; margin: 0` undo the UA's centering so the
    component's fixed coordinates apply. */
@@ -539,7 +541,7 @@ severity-chips > .sev-chip {
 
 /* Count bubbles: in flow, so a chip's width follows its digits, lifted to its
    top edge; the mark-color filter's at its buttons' corners. */
-:is(.sev-chip, .triage-state-btn, .team-slide-tab) .n,
+:is(.sev-chip, .triage-state-btn, .team-slide-tab, .history-modes) .n,
 triage-filter .count {
   color: var(--muted);
   font-variant-numeric: tabular-nums;

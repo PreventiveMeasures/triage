@@ -3,9 +3,6 @@
 .links-view {
   max-width: 1200px;
   width: 100%;
-  display: flex; flex-direction: column;
-  flex: 1;
-  min-height: 0;
 }
 
 .links-file-name {
@@ -41,19 +38,11 @@
   display: flex; flex-direction: column; gap: .5rem;
   /* `min-height: 0` lets this flex item shrink and scroll instead of the page. */
   flex: 1 1 auto; min-height: 0;
-  overflow-y: auto; overscroll-behavior: none; scrollbar-gutter: stable;
-  -webkit-app-region: no-drag; app-region: no-drag;
 }
 /* The cards don't stretch to fill a tall, near-empty list. */
 .links-list > .links-group { flex: 0 0 auto; }
 
-.links-group {
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  background: var(--surface);
-  box-shadow: var(--shadow-glass);
-  overflow: hidden;
-}
+.links-group { overflow: hidden; }
 
 .links-group-head {
   display: flex; align-items: baseline; justify-content: space-between;

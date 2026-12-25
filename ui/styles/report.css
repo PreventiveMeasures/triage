@@ -6,13 +6,78 @@
   flex: 1 1 auto;
 }
 
-/* Managed pages fill the viewport so their collections own scrolling. */
-.managed-page-slot {
+/* The columns that fill the height given to them, so that what is in them
+   scrolls and not the page. */
+.managed-page-slot,
+.bundles-view,
+.packages-view,
+.links-view,
+.bundles-slide-body,
+.bundles-slide-body > .bundle-graph-slot,
+.bundles-slide-body > .bundle-terminal-slot,
+.bundles-slide-body > .bundle-search-view,
+.bundles-slide-body > :is(bundle-compare, repository-treemap, bundle-treemap),
+npm-review > bundle-compare,
+.bundle-compare,
+repository-treemap > bundle-treemap,
+.bundles-overview,
+.bundle-code-terminal-slot,
+.bundle-advisories-panel,
+#workspace-content-slot:has(team-dependencies, pull-dependency-review),
+.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)),
+team-dependencies,
+.team-deps,
+#workspace-content-slot:has(> .workspace-content-view > .team-risk),
+.workspace-content-view:has(> .team-risk),
+.findings-content.with-graph,
+.findings-content.with-kanban,
+.findings-content.with-kanban #findings-body-slot {
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
 }
+/* Glass panels: a view's bar and body, a side panel, a card. */
+.bundles-slide-bar,
+.bundles-slide-body,
+.packages-view .packages-details,
+.links-group,
+.flat-group,
+.findings-table-details,
+.focus-card-wrapper,
+.focus-pane-code,
+.tree-file,
+.tree-table-list,
+.tree-table-details {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--ui-radius, 6px);
+  box-shadow: var(--shadow-glass);
+}
+/* Those with something to blur behind them. */
+.bundles-slide-bar,
+.flat-group,
+.findings-table-details,
+.focus-card-wrapper,
+.focus-pane-code,
+.tree-file,
+.tree-table-list,
+.tree-table-details { backdrop-filter: var(--glass-blur); }
+/* What scrolls in a panel or a view, no part of it dragging the window. */
+.bundles-slide-body > .bundle-issues,
+.bundle-source-panel-body,
+.packages-view .packages-layout .packages-list,
+.packages-view .packages-details-body,
+.bundle-advisories-panel > .bundle-advisories,
+.links-list,
+.findings-table-details-body,
+.tree-table-details-body {
+  overflow-y: auto;
+  overscroll-behavior: none;
+  -webkit-app-region: no-drag; app-region: no-drag;
+  scrollbar-gutter: stable;
+}
+
 .managed-page-slot > * {
   flex: 1;
   min-height: 0;
@@ -220,13 +285,7 @@
 
 /* Two classes to beat `.bundles-view`'s 1200px cap. */
 .bundles-view.bundles-slide-view,
-.packages-view.packages-slide-view {
-  max-width: none;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
+.packages-view.packages-slide-view { max-width: none; }
 
 .bundles-slide-header { display: contents; }
 
@@ -235,11 +294,6 @@
   gap: .5rem;
   padding: .6rem .75rem;
   margin-bottom: 1rem;
-  background: var(--surface);
-  backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  box-shadow: var(--shadow-glass);
   flex-shrink: 0;
 }
 
@@ -399,17 +453,7 @@
 .bundles-scan-button { flex-shrink: 0; }
 .bundles-scan-button[hidden] { display: none; }
 
-.bundles-slide-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  box-shadow: var(--shadow-glass);
-  overflow: hidden;
-}
+.bundles-slide-body { overflow: hidden; }
 
 /* Scrolls because the error text is unbounded; `safe center` aligns tall
    content to the start instead of clipping its top. */
@@ -423,18 +467,7 @@
 }
 .bundles-slide-placeholder.is-error { color: var(--critical); }
 
-.bundles-slide-body-overview {
-  display: flex;
-  flex-direction: column;
-  font-size: .78rem;
-  overflow: hidden;
-}
-.bundles-overview {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
+.bundles-slide-body-overview { font-size: .78rem; }
 .bundles-overview-summary {
   padding: .75rem .75rem 0;
   flex-shrink: 0;
@@ -555,20 +588,27 @@
   font-variant-numeric: tabular-nums;
 }
 .bundles-overview-col-title { display: inline-flex; align-items: center; gap: .5rem; }
-.bundles-overview-sort {
+/* A choice's buttons in one border, the chosen one filled: a column's order,
+   the history's and the comparison's modes, the treemap's kinds. */
+:is(.bundles-overview-sort, .history-modes, .bundle-compare-modes, .bundle-treemap-kind) {
   display: inline-flex;
   border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 4px);
+  border-radius: var(--ui-radius, 6px);
   overflow: hidden;
+
+  & button { border: 0; background: transparent; color: var(--muted); font: inherit; }
+  & button + button { border-left: 1px solid var(--border); }
+  & button:is([aria-pressed='true'], [aria-selected='true']) { background: var(--surface-active); color: var(--text); }
+  & button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+}
+.bundles-overview-sort {
+  border-radius: var(--ui-radius, 4px);
   font-size: .65rem;
   font-weight: 500;
   text-transform: none;
   letter-spacing: 0;
 
-  & button { padding: .1rem .4rem; border: 0; background: transparent; color: var(--muted); font: inherit; }
-  & button + button { border-left: 1px solid var(--border); }
-  & button[aria-pressed='true'] { background: var(--surface-active); color: var(--text); }
-  & button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  & button { padding: .1rem .4rem; }
 }
 .bundles-overview-col-body {
   padding: .55rem;
@@ -592,13 +632,7 @@
 }
 
 .bundles-slide-body > .bundle-graph-slot,
-.bundles-slide-body > .bundle-terminal-slot {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-}
+.bundles-slide-body > .bundle-terminal-slot { width: 100%; }
 .bundles-slide-body > .bundle-graph-slot > graph-layout {
   flex: 1;
   min-height: 0;
@@ -608,13 +642,7 @@
   margin-bottom: 0;
   background: transparent;
 }
-.bundles-slide-body > .bundle-issues {
-  padding: .75rem;
-  overflow-y: auto;
-  overscroll-behavior: none;
-  -webkit-app-region: no-drag; app-region: no-drag;
-  scrollbar-gutter: stable;
-}
+.bundles-slide-body > .bundle-issues { padding: .75rem; }
 
 .bundles-slide-body > .bundle-code-view {
   display: flex;
@@ -714,13 +742,14 @@ bundle-code-terminal-splitter {
 .bundle-code-view.splitting {
   &, & * { cursor: default; user-select: none; }
 }
-bundle-code-search {
-  margin: .35rem .5rem;
-  padding: 0 .2rem 0 .45rem;
+/* The bundle views' search fields: the Code rail's, the Search tab's and the
+   comparison's. */
+bundle-code-search,
+bundle-search,
+.bundle-compare-code-search {
   display: flex; align-items: center;
   background: rgb(from var(--text) r g b / .04);
   border: 1px solid var(--border); border-radius: var(--ui-radius, 5px);
-  transition: background .12s, border-color .12s;
 
   /* `:has(input:focus)`, not `:focus-within`: a focused mode button shouldn't
      ring the field. */
@@ -729,24 +758,32 @@ bundle-code-search {
     background: rgb(from var(--text) r g b / .06);
   }
 }
-.bundle-code-search-icon {
+bundle-code-search,
+bundle-search { transition: background .12s, border-color .12s; }
+bundle-code-search { margin: .35rem .5rem; padding: 0 .2rem 0 .45rem; }
+.bundle-code-search-icon,
+.bundle-search-icon {
   flex-shrink: 0;
   color: var(--muted); pointer-events: none;
   margin-right: .35rem;
 }
-.bundle-code-search-input {
+.bundle-code-search-input,
+.bundle-search-input,
+.bundle-compare-code-search input {
   flex: 1; min-width: 0;
   padding: .3rem 0;
   background: transparent;
   color: var(--text);
   border: 0; outline: none;
   font: inherit; font-size: .78rem;
-
+}
+.bundle-code-search-input,
+.bundle-search-input {
   &::placeholder { color: var(--muted); }
-  &:focus::placeholder { color: transparent; }
   /* The custom clear button replaces the native ✕. */
   &::-webkit-search-cancel-button { display: none; }
 }
+.bundle-code-search-input:focus::placeholder { color: transparent; }
 .bundle-code-search-clear,
 .bundle-search-clear {
   flex-shrink: 0;
@@ -1007,12 +1044,9 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   min-width: 0;
 }
 .bundle-code-file-nav { display: flex; align-items: center; gap: .2rem; flex: none; }
-.bundle-code-copy-path,
-.bundle-code-github-link,
-.bundle-code-importers-toggle,
-.bundle-source-pretty-toggle,
-.bundle-source-lockfile-toggle,
-.bundle-source-wrap-toggle {
+/* The code toolbars' buttons, the source viewer's and the compare view's. */
+:is(.bundle-code-copy-path, .bundle-code-github-link, .bundle-code-importers-toggle, .bundle-source-pretty-toggle,
+  .bundle-source-lockfile-toggle, .bundle-source-wrap-toggle, .bundle-compare-code-toggle) {
   flex-shrink: 0;
   display: inline-flex; align-items: center; justify-content: center;
   width: 1.35rem; height: 1.35rem;
@@ -1021,13 +1055,16 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper)
   background: transparent;
   color: var(--muted);
   cursor: default;
+
+  &:hover { background: var(--bg); color: var(--text); }
+  &[aria-pressed=true] { color: var(--accent); }
+  /* Pretty-printing: pending and failed. */
+  &.is-loading { opacity: .55; }
+  &.is-error { color: var(--critical); }
+  /* JSON's third state, folded: its braces drawn closer together. */
+  &.is-folded > svg { transform: scaleX(.7); }
+  &[hidden] { display: none; }
 }
-.bundle-code-copy-path:hover,
-.bundle-code-github-link:hover,
-.bundle-code-importers-toggle:hover,
-.bundle-source-pretty-toggle:hover,
-.bundle-source-lockfile-toggle:hover,
-.bundle-source-wrap-toggle:hover { background: var(--bg); color: var(--text); }
 .bundle-code-copy-path.copied { color: var(--green); }
 /* The importers menu is a popover at fixed coordinates set on its
    beforetoggle, so inset and margin are zeroed. */
@@ -1071,17 +1108,7 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--muted); font-size: .7rem;
 }
-.bundle-source-pretty-toggle[aria-pressed=true],
-.bundle-source-lockfile-toggle[aria-pressed=true],
-.bundle-source-wrap-toggle[aria-pressed=true] { color: var(--accent); }
-/* JSON's third state, folded: its braces drawn closer together. */
-.bundle-source-pretty-toggle.is-folded > svg { transform: scaleX(.7); }
-.bundle-source-pretty-toggle.is-loading,
-.bundle-source-lockfile-toggle.is-loading { opacity: .55; cursor: default; }
-.bundle-source-pretty-toggle.is-error,
-.bundle-source-lockfile-toggle.is-error { color: var(--critical); }
 .bundle-source-lockfile-toggle svg { width: 13px; height: 13px; }
-.bundle-source-wrap-toggle[hidden] { display: none; }
 .bundle-code-main-spacer { flex: 1; }
 /* One grid cell: the stats over the room kept for them where the file can be
    pretty-printed (a hidden copy, three characters wider), right-aligned in it. */
@@ -1135,10 +1162,6 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
 
   & > .bundle-code-rail-action { font-size: 1rem; line-height: 1; }
 }
-.bundle-code-terminal-slot {
-  flex: 1; min-height: 0;
-  display: flex; flex-direction: column;
-}
 .bundle-code-main-body > lockfile-graph {
   flex: 1; min-width: 0;
   -webkit-app-region: no-drag; app-region: no-drag;
@@ -1163,11 +1186,7 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   padding: 2rem;
 }
 
-.bundles-slide-body > .bundle-search-view {
-  display: flex; flex-direction: column;
-  flex: 1; min-height: 0;
-  background: var(--bg);
-}
+.bundles-slide-body > .bundle-search-view { background: var(--bg); }
 .bundle-search-bar-row {
   flex-shrink: 0;
   display: flex; align-items: center; gap: .75rem;
@@ -1183,32 +1202,11 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
 /* Capped at 720px so the Context pill keeps its place. */
 bundle-search {
   flex: 0 1 720px; min-width: 0;
-  display: flex; align-items: center;
   padding: 0 .25rem 0 .55rem;
-  background: rgb(from var(--text) r g b / .04);
-  border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
-  transition: background .12s, border-color .12s;
-
-  &:has(.bundle-search-input:focus) {
-    border-color: var(--accent);
-    background: rgb(from var(--text) r g b / .06);
-  }
+  border-radius: var(--ui-radius, 6px);
 }
-.bundle-search-icon {
-  flex-shrink: 0;
-  margin-right: .45rem;
-  color: var(--muted); pointer-events: none;
-}
-.bundle-search-input {
-  flex: 1; min-width: 0;
-  padding: .4rem 0;
-  background: transparent; color: var(--text);
-  border: 0; outline: none;
-  font: inherit; font-size: .85rem;
-
-  &::placeholder { color: var(--muted); }
-  &::-webkit-search-cancel-button { display: none; }
-}
+.bundle-search-icon { margin-right: .45rem; }
+.bundle-search-input { padding: .4rem 0; font-size: .85rem; }
 .bundle-search-clear { width: 1.15rem; height: 1.15rem; border-radius: var(--ui-radius, 3px); font-size: 1rem; }
 .bundle-search-mod {
   flex-shrink: 0;
@@ -1479,9 +1477,13 @@ bundle-search {
   border: 1px solid currentcolor;
   background: transparent;
   white-space: nowrap;
+  &.triage-ignored { color: var(--muted); }
+}
+/* Colors match the toolbar's triage selector. */
+:is(.bundle-issues-finding-triage, .links-finding-status, .bundle-source-panel-triage) {
   &.triage-inprogress { color: var(--warning); }
-  &.triage-fixed   { color: var(--green); }
-  &.triage-invalid, &.triage-ignored { color: var(--muted); }
+  &.triage-fixed { color: var(--green); }
+  &.triage-invalid { color: var(--muted); }
   &.triage-deleted { color: var(--critical); }
 }
 .bundle-issues-finding-desc {
@@ -1706,20 +1708,11 @@ span.workspace-content-icon > svg { display: block; width: 18px; height: 18px; }
   }
 }
 
-#workspace-content-slot:has(team-dependencies, pull-dependency-review),
-.workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)),
-team-dependencies,
-.team-deps {
-  display: flex; flex-direction: column; flex: 1; min-height: 0;
-}
 .workspace-content-view:has(> :is(team-dependencies, pull-dependency-review)) > :not(team-dependencies, pull-dependency-review) {
   flex: none;
 }
 /* A team's risk scrolls under the team's header, at the team page's own width
    and padding, not Manage's. */
-#workspace-content-slot:has(> .workspace-content-view > .team-risk), .workspace-content-view:has(> .team-risk) {
-  display: flex; flex-direction: column; flex: 1; min-height: 0;
-}
 .workspace-content-view:has(> .team-risk) > :not(.team-risk) { flex: none; }
 .workspace-content-view > .team-risk { flex: 1; min-height: 0; padding: 0; }
 .bundles-slide-body > .repository-risk { flex: 1; min-height: 0; padding: .85rem 1rem 0; }
@@ -1937,10 +1930,6 @@ npm-delta-tip { display: contents; }
 
 .bundles-view {
   max-width: 1200px;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
 
   & .bundles-issue-summary {
     display: flex;
@@ -2146,13 +2135,7 @@ npm-delta-tip { display: contents; }
 /* The slot is `display: contents` so graph-layout is a direct flex child;
    graph2.css has the shadow-side rules. */
 .findings-content.with-graph > #findings-body-slot { max-width: none; }
-.findings-content.with-graph {
-  max-width: none;
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
+.findings-content.with-graph { max-width: none; }
 .findings-content.with-graph #findings-graph-slot {
   display: contents;
 }
@@ -2164,20 +2147,11 @@ npm-delta-tip { display: contents; }
   background: transparent;
   margin-bottom: 0;
 }
-/* Kanban: the flex chain fills the height under the toolbar so only the column
-   bodies scroll. */
-.findings-content.with-kanban {
-  display: flex; flex-direction: column;
-  flex: 1; min-height: 0;
-}
-/* Explicit flex, not `display: contents`: this slot is a Lit render target
-   whose comment markers would become flex children and, in some browsers,
-   lose the board's height bound. */
-.findings-content.with-kanban #findings-body-slot {
-  max-width: none;
-  flex: 1; min-height: 0;
-  display: flex; flex-direction: column;
-}
+/* Kanban: a flex chain fills the height under the toolbar so only the column
+   bodies scroll. This slot in it is a flex column too, not `display: contents`:
+   it is a Lit render target whose comment markers would become flex children
+   and, in some browsers, lose the board's height bound. */
+.findings-content.with-kanban #findings-body-slot { max-width: none; }
 /* The toolbar's 1rem margin pushed the board past the viewport. */
 .findings-content.with-kanban .toolbar { margin-bottom: .5rem; }
 
@@ -2331,15 +2305,10 @@ body.report-fullscreen {
   text-align: right;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* Colors match the toolbar's triage selector. */
 .bundle-source-panel-triage {
   border: 1px solid currentcolor;
   background: transparent;
   flex-shrink: 0;
-  &.triage-inprogress { color: var(--warning); }
-  &.triage-fixed   { color: var(--green); }
-  &.triage-invalid { color: var(--muted); }
-  &.triage-deleted { color: var(--critical); }
 }
 .bundle-source-panel-close {
   flex-shrink: 0;
@@ -2357,10 +2326,6 @@ body.report-fullscreen {
 .bundle-source-panel-body {
   flex: 1; min-height: 0;
   padding: .75rem;
-  overflow-y: auto;
-  overscroll-behavior: none;
-  -webkit-app-region: no-drag; app-region: no-drag;
-  scrollbar-gutter: stable;
   font-size: .78rem;
   color: var(--text);
 }
@@ -2572,9 +2537,6 @@ body.report-fullscreen {
 
 .packages-view {
   max-width: 1200px;
-  display: flex; flex-direction: column;
-  flex: 1;
-  min-height: 0;
   &.with-details { max-width: 2000px; }
 
   & .packages-layout {
@@ -2590,11 +2552,7 @@ body.report-fullscreen {
     &.open {
       grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     }
-    & .packages-list {
-      margin-top: 0; max-width: 1200px; min-height: 0; max-height: 100%;
-      overflow-y: auto; overscroll-behavior: none; scrollbar-gutter: stable;
-      -webkit-app-region: no-drag; app-region: no-drag;
-    }
+    & .packages-list { margin-top: 0; max-width: 1200px; min-height: 0; max-height: 100%; }
     &.open .packages-details {
       max-width: 800px;
       align-self: stretch;
@@ -2603,10 +2561,6 @@ body.report-fullscreen {
   }
 
   & .packages-details {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: var(--ui-radius, 6px);
-    box-shadow: var(--shadow-glass);
     display: flex; flex-direction: column;
     min-height: 0;
     overflow: hidden;
@@ -2635,10 +2589,6 @@ body.report-fullscreen {
   }
   & .packages-details-body {
     padding: .75rem;
-    overflow-y: auto;
-    overscroll-behavior: none;
-    -webkit-app-region: no-drag; app-region: no-drag;
-    scrollbar-gutter: stable;
     flex: 1;
     min-height: 0;
     font-size: .78rem;
@@ -2673,8 +2623,7 @@ body.report-fullscreen {
   &:focus { outline: none; border-color: var(--accent); }
 }
 .packages-toolbar .packages-search { padding: 0 .55rem; min-width: 12rem; }
-/* Native select chevrons differ wildly; draw one on the entity-sort host's
-   ::after, as toolbar.css does. */
+/* Its host draws the chevron (toolbar.css). */
 .packages-toolbar .packages-sort {
   appearance: none;
   padding: 0 1.5rem 0 .55rem;
@@ -2682,17 +2631,6 @@ body.report-fullscreen {
 .packages-toolbar entity-sort {
   position: relative;
   display: inline-block;
-
-  &::after {
-    content: '';
-    position: absolute;
-    right: .55rem; top: 50%;
-    width: .35rem; height: .35rem;
-    border-right: 1.5px solid var(--muted);
-    border-bottom: 1.5px solid var(--muted);
-    transform: translateY(-70%) rotate(45deg);
-    pointer-events: none;
-  }
 }
 .packages-view .packages-list {
   list-style: none; margin: 0; padding: 0;
@@ -2873,10 +2811,6 @@ body.report-fullscreen {
 :root { view-transition-name: none; }
 
 .bundle-advisories-panel {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-height: 0;
   overflow: hidden;
   container: bundle-advisories / inline-size;
 }
@@ -2926,13 +2860,7 @@ body.report-fullscreen {
   min-width: 0;
   max-width: 100%;
 }
-.bundle-advisories-panel > .bundle-advisories {
-  padding: 0 .75rem;
-  overflow-y: auto;
-  overscroll-behavior: none;
-  -webkit-app-region: no-drag; app-region: no-drag;
-  scrollbar-gutter: stable;
-}
+.bundle-advisories-panel > .bundle-advisories { padding: 0 .75rem; }
 .bundle-advisories-panel > .bundle-advisories-consent {
   flex: 1;
   display: flex;
@@ -3222,21 +3150,12 @@ repository-history {
   & code { color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 }
 .history-modes {
-  display: inline-flex; border: 1px solid var(--border); border-radius: var(--ui-radius, 6px); overflow: hidden;
   & > button {
-    display: inline-flex; align-items: center; gap: .3rem;
-    padding: .2rem .5rem; border: 0; background: none; color: var(--muted); font: inherit; cursor: default;
+    display: inline-flex; align-items: center; gap: .3rem; padding: .2rem .5rem;
     &:hover:not(:disabled) { color: var(--text); }
-    &[aria-pressed=true] { background: var(--surface-active); color: var(--text); }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
   }
-  & > button + button { border-left: 1px solid var(--border); }
-  /* The bubble of toolbar.css's `.sev-chip .n`, lifted to the button's top edge. */
-  & .n {
-    align-self: flex-start; margin: calc(1px - .2rem) -5px 0;
-    color: var(--muted); font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600;
-    background: var(--bg); border-radius: 999px; padding: 0 3px; min-width: 11px; text-align: center; line-height: 11px;
-  }
+  /* The count bubble (toolbar.css), lifted to the button's top edge. */
+  & .n { align-self: flex-start; margin: calc(1px - .2rem) -5px 0; }
   & > button[aria-pressed=true] .n { color: var(--text); }
 }
 .history-summary { margin-left: auto; font-variant-numeric: tabular-nums; }
@@ -3911,15 +3830,8 @@ repository-replay {
   container: replay / inline-size;
   display: flex; flex-direction: column; flex: 1; min-height: 0;
   background: var(--bg); border-radius: inherit; color: var(--text); font-size: .8rem;
-}
-.replay-stage { position: relative; flex: 1; min-height: 12rem; overflow: hidden; }
-.replay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
-.replay-swatches {
-  display: none;
-  & .is-background { color: var(--bg); }
-  & .is-text { color: var(--text); }
-  & .is-muted { color: var(--muted); }
-  & .is-surface { color: var(--surface-active); }
+
+  /* Each a swatch's, and its mark's in the key. */
   & .is-added { color: var(--replay-added); }
   & .is-modified { color: var(--replay-modified); }
   & .is-removed { color: var(--replay-removed); }
@@ -3931,6 +3843,15 @@ repository-replay {
   & .is-kind-5 { color: var(--lane-5); }
   & .is-kind-6 { color: var(--lane-6); }
   & .is-kind-7 { color: var(--lane-7); }
+}
+.replay-stage { position: relative; flex: 1; min-height: 12rem; overflow: hidden; }
+.replay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
+.replay-swatches {
+  display: none;
+  & .is-background { color: var(--bg); }
+  & .is-text { color: var(--text); }
+  & .is-muted { color: var(--muted); }
+  & .is-surface { color: var(--surface-active); }
 }
 .replay-day {
   position: absolute; top: .6rem; left: .75rem; display: flex; flex-direction: column; gap: .1rem; pointer-events: none;
@@ -3959,22 +3880,9 @@ repository-replay {
   & .replay-beams { margin-top: .25rem; padding-top: .3rem; border-top: 1px solid var(--border); }
 }
 .replay-dot {
-  flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--muted);
-  &.is-kind-0 { background: var(--lane-0); }
-  &.is-kind-1 { background: var(--lane-1); }
-  &.is-kind-2 { background: var(--lane-2); }
-  &.is-kind-3 { background: var(--lane-3); }
-  &.is-kind-4 { background: var(--lane-4); }
-  &.is-kind-5 { background: var(--lane-5); }
-  &.is-kind-6 { background: var(--lane-6); }
-  &.is-kind-7 { background: var(--lane-7); }
+  flex: none; width: .5rem; height: .5rem; border-radius: 50%; color: var(--muted); background: currentcolor;
 }
-.replay-beam {
-  flex: none; width: .9rem; height: 2px; border-radius: 1px;
-  &.is-added { background: var(--replay-added); }
-  &.is-modified { background: var(--replay-modified); }
-  &.is-removed { background: var(--replay-removed); }
-}
+.replay-beam { flex: none; width: .9rem; height: 2px; border-radius: 1px; background: currentcolor; }
 @container replay (width < 34rem) {
   .replay-key { display: none; }
 }
@@ -4281,12 +4189,6 @@ npm-downloads-chart {
 .npm-advisories-col .bundles-overview-col-body { container: npm-advisories / inline-size; }
 .npm-advisories-note { margin: 0 0 .5rem; color: var(--muted); font-size: .72rem; }
 .npm-advisory-group + .npm-advisory-group { margin-top: .9rem; }
-.npm-advisory-group-head {
-  display: flex; align-items: baseline; gap: .4rem;
-  margin: 0 0 .25rem; padding: 0 .55rem;
-  color: var(--muted);
-  font-size: .68rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-}
 /* Every group inset alike, so titles line up across them too. */
 .npm-advisory-group > .bundle-advisories-rows {
   padding: .1rem .55rem;

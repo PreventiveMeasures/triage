@@ -1,12 +1,5 @@
 .tree-view { display: flex; flex-direction: column; gap: .75rem; }
 
-.tree-file,
-.tree-table-list,
-.tree-table-details {
-  background: var(--surface); backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
-  box-shadow: var(--shadow-glass);
-}
 .tree-file {
   padding: .6rem .8rem;
   scroll-margin-top: 1rem;
@@ -166,11 +159,7 @@
   padding: .15rem .35rem; border-radius: var(--ui-radius, 3px);
   &:hover { color: var(--text); background: rgb(from var(--text) r g b / .06); }
 }
-.tree-table-details-body {
-  padding: .65rem .8rem;
-  overflow-y: auto; overscroll-behavior: none; scrollbar-gutter: stable; flex: 1;
-  -webkit-app-region: no-drag; app-region: no-drag;
-}
+.tree-table-details-body { flex: 1; padding: .65rem .8rem; }
 .tree-detail-name {
   font-size: .9rem; font-weight: 600;
   word-break: break-all;

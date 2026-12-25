@@ -27,16 +27,12 @@
   box-shadow: var(--shadow-glass);
 }
 
-/* Glass cards. In flat mode (group by file off) each dedup group is its own. */
+/* Glass panels (report.css). In flat mode (group by file off) each dedup group
+   is its own. */
 .flat-group,
 .findings-table-details,
 .focus-card-wrapper,
-.focus-pane-code {
-  background: var(--surface); backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
-  box-shadow: var(--shadow-glass);
-  overflow: hidden;
-}
+.focus-pane-code { overflow: hidden; }
 .flat-group {
   margin-bottom: 1rem;
 
@@ -143,14 +139,7 @@
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 
-.findings-table-details-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: none;
-  -webkit-app-region: no-drag; app-region: no-drag;
-  scrollbar-gutter: stable;
-}
+.findings-table-details-body { flex: 1 1 auto; min-height: 0; }
 :is(.findings-table-details-body, .kanban-board, .kanban-column-body, .kanban-detail-body, .kanban-detail-side-body,
   .focus-pane, .focus-code-body, .focus-sidebar-body) {
   scrollbar-width: thin;
@@ -653,17 +642,8 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
     display: block;
   }
 
-  /* On the wrapper: pseudo-elements don't apply to a <select>. */
-  & .kanban-detail-side-pick::after {
-    content: '';
-    position: absolute;
-    right: .1rem; top: 50%;
-    width: .3rem; height: .3rem;
-    border-right: 1.5px solid var(--muted);
-    border-bottom: 1.5px solid var(--muted);
-    transform: translateY(-70%) rotate(45deg);
-    pointer-events: none;
-  }
+  /* Its chevron (toolbar.css). */
+  & .kanban-detail-side-pick::after { right: .1rem; width: .3rem; height: .3rem; }
 
   /* Wears the header's type: it replaced a label. */
   & .kanban-detail-side-select {

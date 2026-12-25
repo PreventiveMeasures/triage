@@ -6,12 +6,6 @@ dialog { width: min(94vw, 56rem); }
 }
 .compare-advisories:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .compare-advisory-group + .compare-advisory-group { margin-top: .9rem; }
-.compare-advisory-group h4 {
-  display: flex; align-items: baseline; gap: .4rem;
-  margin: 0 0 .25rem; padding: 0 .55rem;
-  color: var(--muted);
-  font-size: .68rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
-}
 .compare-advisory-count { font-variant-numeric: tabular-nums; }
 /* Every group inset alike, and one badge width whichever the severity, so
    titles line up across them. */
