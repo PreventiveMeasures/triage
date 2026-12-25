@@ -1,39 +1,18 @@
-// `<bundle-search>`: the Search tab's bar. Its events are written to state by
-// events.js; `live()` lets a reset (another bundle) clear the kept `<input>`.
-import { nothing } from 'lit'
+// `<bundle-search>`: the Search tab's bar. Its events are written to state by events.js.
 import { classMap } from 'lit/directives/class-map.js'
-import { live } from 'lit/directives/live.js'
 import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { emit } from './emit.js'
-import { searchIcon } from './lit-icons.js'
+import { searchField } from './search-field.js'
 
 class BundleSearch extends StateElement {
   createRenderRoot() { return this }
 
   render() {
-    const query = state.bundleSearchQuery
     const regex = state.bundleSearchRegex
     const caseSensitive = state.bundleSearchCase
     const placeholder = regex ? 'Search by regular expression…' : 'Search all source…'
-    return html`${searchIcon('bundle-search-icon', 15)}
-      <input
-        type="text"
-        class="bundle-search-input"
-        placeholder=${placeholder}
-        aria-label=${placeholder}
-        spellcheck="false"
-        autocapitalize="off"
-        autocomplete="off"
-        .value=${live(query)}
-        @input=${this._onInput}
-      >
-      ${query ? html`<button
-        type="button"
-        class="bundle-search-clear"
-        aria-label="Clear search"
-        @click=${this._onClear}
-      >×</button>` : nothing}
+    return html`${searchField(this, { name: 'bundle-search', kind: 'bundle-search', placeholder, query: state.bundleSearchQuery, iconSize: 15, verbatim: true })}
       <span class="bundle-search-mods">
         <button
           type="button"
@@ -53,10 +32,6 @@ class BundleSearch extends StateElement {
         >.*</button>
       </span>`
   }
-
-  _onInput = (e) => { emit(this, 'search-input', { kind: 'bundle-search', value: e.target.value }) }
-
-  _onClear = () => { emit(this, 'search-input', { kind: 'bundle-search', value: '' }) }
 
   _onToggleRegex = () => { emit(this, 'bundle-search-regex-toggle') }
 

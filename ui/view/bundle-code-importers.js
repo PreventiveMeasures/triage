@@ -1,6 +1,7 @@
 import { html, nothing } from 'lit'
 import { bundleSourcemapEdges } from '../../common/bundle-sourcemap.js'
 import { bundleSourcesAsMap } from '../../common/bundle-sources.js'
+import { keep } from './kept-entries.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
 
 // The Code tab's Imported by button: a menu of the files importing the open one, as the
@@ -15,26 +16,24 @@ function importersIndex(details) {
   const recorded = details?.kind === 'stasis' ? details.bundle?.imports
     : details?.kind === 'sourcemap' && (details.edges || details.map) ? bundleSourcemapEdges(details) : null
   if (!recorded || (recorded.size ?? recorded.length) === 0) return null
-  if (indexes.has(recorded)) return indexes.get(recorded)
-  const index = new Map()
-  const add = (parent, specifier, target) => {
-    if (typeof target !== 'string' || target === parent) return
-    if (!index.has(target)) index.set(target, new Map())
-    const parents = index.get(target)
-    if (!parents.has(parent)) parents.set(parent, new Set())
-    if (specifier !== undefined) parents.get(parent).add(specifier)
-  }
-  if (details.kind === 'stasis') {
-    for (const byParent of recorded.values()) {
-      for (const [parent, specifiers] of byParent) {
-        for (const [specifier, resolved] of specifiers) {
-          for (const target of typeof resolved === 'string' ? [resolved] : resolved instanceof Map ? resolved.values() : []) add(parent, specifier, target)
+  return keep(indexes, recorded, () => {
+    const index = new Map()
+    const add = (parent, specifier, target) => {
+      if (typeof target !== 'string' || target === parent) return
+      const written = keep(keep(index, target, () => new Map()), parent, () => new Set())
+      if (specifier !== undefined) written.add(specifier)
+    }
+    if (details.kind === 'stasis') {
+      for (const byParent of recorded.values()) {
+        for (const [parent, specifiers] of byParent) {
+          for (const [specifier, resolved] of specifiers) {
+            for (const target of typeof resolved === 'string' ? [resolved] : resolved instanceof Map ? resolved.values() : []) add(parent, specifier, target)
+          }
         }
       }
-    }
-  } else for (const [from, to, specifier] of recorded) add(from, specifier, to)
-  indexes.set(recorded, index)
-  return index
+    } else for (const [from, to, specifier] of recorded) add(from, specifier, to)
+    return index
+  })
 }
 
 // The line a specifier is first written on, quoted; null where it is written nowhere
@@ -43,9 +42,7 @@ const lines = new WeakMap()
 function importLine(sources, parent, specifiers) {
   const content = sources.get(parent)
   if (typeof content !== 'string') return null
-  if (!lines.has(sources)) lines.set(sources, new Map())
-  const kept = lines.get(sources), key = JSON.stringify([parent, ...specifiers])
-  if (!kept.has(key)) {
+  return keep(keep(lines, sources, () => new Map()), JSON.stringify([parent, ...specifiers]), () => {
     let at = -1
     for (const specifier of specifiers) {
       for (const quote of ['\'', '"', '`']) {
@@ -53,14 +50,11 @@ function importLine(sources, parent, specifiers) {
         if (found !== -1 && (at === -1 || found < at)) at = found
       }
     }
-    let line = null
-    if (at !== -1) {
-      line = 1
-      for (let i = content.indexOf('\n'); i !== -1 && i < at; i = content.indexOf('\n', i + 1)) line++
-    }
-    kept.set(key, line)
-  }
-  return kept.get(key)
+    if (at === -1) return null
+    let line = 1
+    for (let i = content.indexOf('\n'); i !== -1 && i < at; i = content.indexOf('\n', i + 1)) line++
+    return line
+  })
 }
 
 // Null where the bundle records no imports.
@@ -105,7 +99,7 @@ export function renderBundleCodeImporters(details, path) {
       aria-label=${label} data-tooltip=${label}>${IMPORTERS_ICON}<span class="bundle-code-importers-count">${importers.length.toLocaleString()}</span></button>
     <div popover="auto" id="bundle-code-importers" class="bundle-code-importers" role="menu" aria-label="Imported by" @beforetoggle=${placeMenu}
       @click=${e => { if (e.target.closest('[data-bundle-view-source]')) e.currentTarget.hidePopover() }}>
-      <div class="bundle-code-importers-head">${importers.length === 0 ? label : `Imported by ${files(importers.length)}`}</div>
+      <div class="bundle-code-importers-head">${label}</div>
       ${importers.slice(0, IMPORTERS_SHOWN).map(importer => {
         const row = html`${sourceFileIcon(importer.path, fileIconFormat(details, importer.path))}<span class="bundle-code-importers-path mono">${importer.path}</span>${importer.specifiers.length > 0
           ? html`<span class="bundle-code-importers-specifier mono">${importer.specifiers.join(', ')}</span>` : nothing}`

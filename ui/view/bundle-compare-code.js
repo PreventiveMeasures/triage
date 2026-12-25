@@ -13,8 +13,8 @@ import { comparisonEntries, fileContents, pairedFrom, resolutionChange } from '.
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
 import { bundleFileByteLength, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
-import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, compareDirectoryOrder, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedComparisonFiles } from './bundle-source-tree.js'
-import { fileIconFormat, isNotTextFormat, sourceFileIcon, sourcePackageIcon } from './source-file-icon.js'
+import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedComparisonFiles, orderedEntries, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
+import { fileIconFormat, isNotTextFormat, sourceFileIcon, stasisFormat } from './source-file-icon.js'
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
@@ -22,7 +22,7 @@ import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSiz
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
-import { railHitText } from './search-marks.js'
+import { railEmpty, railHitText, railResults } from './search-marks.js'
 import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
 import { comparisonFolds, jsonPrinted, offersFold } from '../../common/pretty-json.js'
 import { sourcemapPrinted } from '../../common/pretty-sourcemap.js'
@@ -35,12 +35,12 @@ import { NPM_LICENSE_FILE, npmEntryFile, npmLicenseParts } from './npm-entries.j
 import { renameDiff, renameDiffable, retryRenameDiffs } from './rename-diff.js'
 import './mode-switch.js'
 import { typeProof } from './type-only.js'
-import { renameTemplate, rootTemplate, withoutPrefix } from './bundle-compare-rename.js'
+import { renameTemplate, rootTemplate } from './bundle-compare-rename.js'
 import { fileMetaTags, metaSentences } from './bundle-compare-meta.js'
 import { bundleFileGithub, githubFileLink } from './bundle-file-github.js'
 import './bundle-code-splitter.js'
 import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, FILES_MODE_ICON, NEXT_ICON, PREV_ICON } from './lit-icons.js'
-import { readKept, trimKept } from './kept-entries.js'
+import { keep, readKept, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
 import { emit } from './emit.js'
@@ -103,9 +103,6 @@ const setAside = ({ pretty, spacesHidden, hiding, typesHidden, typesFolded }) =>
 // A model's lines added and removed, and what the settings set aside of them.
 const drawnCounts = (model, drawn) => ({ additions: model.additions, deletions: model.deletions, renamed: model.renamed, aside: setAside(drawn) })
 const MIXED_KEPT = 'Whitespace changes are shown: hiding them would hide blanks of more than one kind changing.'
-// The format a stasis bundle records for a file (its own spelling of the
-// file's language); undefined for another bundle, or a file it records none for.
-const stasisFormat = (details, path) => (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined)
 // Renamed names are hidden in JavaScript alone, what a minifier renames: in
 // another language a short word (a CSS selector, a tag, prose) is no binding.
 const renamable = path => /\.[cm]?js$/iu.test(path)
@@ -126,10 +123,8 @@ function remembered(cache, key, inputs, make, cap = 0) {
 // types and bins) and its license files, by path, each with what names it.
 const LICENSE_NOTE = 'A license file'
 const entryNames = new WeakMap()
-function entryPoints(details) {
-  let found = entryNames.get(details)
-  if (found) return found
-  found = new Map()
+const entryPoints = details => keep(entryNames, details, () => {
+  const found = new Map()
   const add = (path, label, note) => { if (path) found.set(path, [...found.get(path) ?? [], { label, note }]) }
   if (details?.kind === 'stasis') for (const path of details.bundle?.entries ?? []) add(path, 'entry', 'An entry point of the bundle')
   const manifest = details?.npm?.manifest
@@ -146,20 +141,15 @@ function entryPoints(details) {
   } else {
     for (const path of bundleFilesAsMap(details).keys()) if (NPM_LICENSE_FILE.test(path.slice(path.lastIndexOf('/') + 1))) add(path, 'license', LICENSE_NOTE)
   }
-  entryNames.set(details, found)
   return found
-}
+})
 
 // A package.json's install scripts, `node-gyp rebuild` among them where a
 // binding.gyp is beside it.
 const PACKAGE_JSON = /(?:^|\/)package\.json$/u
 const scriptTexts = new WeakMap()
-function packageScripts(details, path, text) {
-  let files = scriptTexts.get(details)
-  if (!files) scriptTexts.set(details, files = new Map())
-  if (!files.has(path)) files.set(path, packageJsonInstallScripts(text, bundleFilesAsMap(details).has(`${path.slice(0, -'package.json'.length)}binding.gyp`)))
-  return files.get(path)
-}
+const packageScripts = (details, path, text) => keep(keep(scriptTexts, details, () => new Map()), path,
+  () => packageJsonInstallScripts(text, bundleFilesAsMap(details).has(`${path.slice(0, -'package.json'.length)}binding.gyp`)))
 
 // Why the server left a file's old names as they were (@preventive/compare's renamedDiff).
 const RENAME_REASONS = {
@@ -238,8 +228,6 @@ export const diffCounts = (additions, deletions) => html`<span class="bundle-com
 // Whether hiding whitespace hides a change in a file drawn with it hidden, kept on the model.
 const hidesAnyWhitespace = (model, before, after) => (model.hideable ??= hidesWhitespace(before, after, model.blocks))
 
-export { isLargeDiff }
-
 // A file's import resolutions that differ, as its R and their list name them.
 function importsNote(rows) {
   const kinds = Map.groupBy(rows, resolutionChange)
@@ -260,15 +248,13 @@ const draws = value => Array.isArray(value) ? value.some(draws)
 
 // Every directory above `paths`, kept for `key`: whether a tree directory is new or gone.
 const dirSets = new WeakMap()
-function dirsOf(key, paths) {
-  if (dirSets.has(key)) return dirSets.get(key)
+const dirsOf = (key, paths) => keep(dirSets, key, () => {
   const dirs = new Set()
   for (const path of paths) {
     for (let at = path.lastIndexOf('/'); at > 0 && !dirs.has(path.slice(0, at)); at = path.lastIndexOf('/', at - 1)) dirs.add(path.slice(0, at))
   }
-  dirSets.set(key, dirs)
   return dirs
-}
+})
 
 function bundleDirs(details) {
   const files = bundleFilesAsMap(details)
@@ -498,7 +484,7 @@ export class BundleCompareCode extends LitElement {
     this._treeRemaining = this.extensions?.treePageSize ? this._treeLimit : Infinity
     this._treeTruncated = false
     const openAll = !!this._pathQuery() || shown <= OPEN_ALL_MAX
-    const treeContent = this._mode === 'code' ? nothing : filtered ? this._renderTree(filtered, current, 0, openAll, openAll ? null : defaultOpenDirectories(filtered)) : html`<div class="bundle-code-search-empty">No changed files match.</div>`
+    const treeContent = this._mode === 'code' ? nothing : filtered ? this._renderTree(filtered, current, 0, openAll, openAll ? null : defaultOpenDirectories(filtered)) : railEmpty('No changed files match.')
     // The kinds of change any file has, each a filter.
     const present = new Set([...this._entries.values()].flatMap(entry => [entry.kind !== 'repointed' && entry.kind, entry.modified && 'changed', entry.repointed && 'repointed']))
     const search = SEARCH_MODES.find(({ mode }) => mode === this._mode)
@@ -617,10 +603,9 @@ export class BundleCompareCode extends LitElement {
   _renderSearch(order, current, prefix) {
     if (!this._query) return html`<div class="bundle-code-search-hint">Type to search the code of the changed files.</div>`
     const { files, hits, truncated, unsigned } = this._searchResults(order)
-    if (files.length === 0) return html`<div class="bundle-code-search-empty">No matches.</div>`
-    return html`<div class="bundle-code-search-results bundle-compare-search">
-      <div class="bundle-code-search-summary">${hits.toLocaleString()} ${hits === 1 ? 'hit' : 'hits'} in ${files.length.toLocaleString()} ${files.length === 1 ? 'file' : 'files'}${truncated ? `, the first ${SEARCH_MAX_FILES}` : ''}</div>
-      ${repeat(files, file => file.path, ({ path, hits: lines }) => html`<div class=${classMap({ 'bundle-code-search-file': true, current: path === current })}>
+    if (files.length === 0) return railEmpty('No matches.')
+    return railResults(`${hits.toLocaleString()} ${hits === 1 ? 'hit' : 'hits'} in ${files.length.toLocaleString()} ${files.length === 1 ? 'file' : 'files'}${truncated ? `, the first ${SEARCH_MAX_FILES}` : ''}`,
+      repeat(files, file => file.path, ({ path, hits: lines }) => html`<div class=${classMap({ 'bundle-code-search-file': true, current: path === current })}>
         <button type="button" class=${`bundle-code-search-file-name bundle-compare-code-name ${this._entries.get(path).kind}`}
           data-tooltip-truncated data-tooltip=${path} @click=${() => this._select(path)}>${withoutPrefix(path, prefix)}</button>
         ${unsigned.has(path) ? html`<p class="bundle-compare-search-note">${UNSIGNED[unsigned.get(path)]}</p>` : nothing}
@@ -634,8 +619,7 @@ export class BundleCompareCode extends LitElement {
             </button>
           </li>`)}
         </ul>
-      </div>`)}
-    </div>`
+      </div>`), ' bundle-compare-search')
   }
 
   // A file shown pretty-printed, or too large to diff unasked, lists its new text's lines
@@ -840,12 +824,10 @@ export class BundleCompareCode extends LitElement {
   }
 
   _renderTree(node, current, depth, openAll, opened) {
-    const dirs = [...node.dirs.entries()].toSorted(compareDirectoryOrder)
-    const files = [...node.files.entries()].toSorted(([a], [b]) => a.localeCompare(b))
+    const { dirs, files } = orderedEntries(node)
     const directories = dirs.flatMap(([name, child]) => {
       const compact = compactSourceDirectory(name, child, depth)
       const pkg = child.package
-      const vendored = pkg?.ecosystem === 'cargo' || pkg?.ecosystem === 'composer' || pkg?.ecosystem === 'soldeer'
       const open = this._pathQuery() ? true : this._open.get(child.path) ?? (openAll || Boolean(opened?.has(child.path)) || containsFile(child, current))
       // The row's top directory is new or gone as a whole, package or not.
       const dirKind = this._baseDirs().has(child.sourcePath)
@@ -860,13 +842,7 @@ export class BundleCompareCode extends LitElement {
           if (this.extensions?.treePageSize) this.requestUpdate()
         }}>
           <summary aria-label=${this.extensions?.directoryLabel?.(compact.node) ?? nothing}>
-            <span class="bundle-code-tree-chevron" aria-hidden="true"></span>
-            ${pkg || child.dependencyRoot ? sourcePackageIcon(pkg?.ecosystem ?? child.dependencyRoot) : nothing}
-            <span class=${classMap({ 'bundle-code-tree-dirname': true, 'bundle-code-tree-package': !!pkg, 'bundle-code-tree-package-vendored': vendored, 'bundle-compare-code-name': true, removed: dirKind === 'removed' })}
-              data-tooltip-truncated data-tooltip=${compact.node.sourcePath}>
-              ${pkg ? html`<span class="bundle-code-tree-package-name">${pkg.name}</span>${pkg.version ? html`<span class="bundle-code-tree-package-version">${vendored ? '- ' : '@'}${pkg.version}</span>` : nothing}` : compact.names.map((part, index) => html`${index > 0 ? html`<span class="bundle-code-tree-separator">/</span>` : nothing}${part}`)}
-            </span>
-            ${pkg?.variant ? html`<span class="bundle-code-tree-variant">variant ${pkg.variant}</span>` : nothing}
+            ${sourceDirectoryName(compact.names, child, compact.node.sourcePath, { 'bundle-compare-code-name': true, removed: dirKind === 'removed' })}
             <span class="bundle-compare-code-dir-count" data-tooltip=${`${child.fileCount} changed ${child.fileCount === 1 ? 'file' : 'files'}`}>${this.extensions?.directorySummary?.(compact.node) ?? child.fileCount}</span>
             ${dirKind ? html`<span class=${`bundle-compare-code-letter ${dirKind}`} data-tooltip=${`${pkg ? 'Package' : 'Directory'} ${dirKind}`}>${KIND[dirKind].letter}</span>` : nothing}
           </summary>
@@ -1034,7 +1010,7 @@ export class BundleCompareCode extends LitElement {
     const large = textual && !this._forced.has(path) && this._large(path, before, after)
     const { basePath = path } = entry
     const diffed = ignoreWhitespace => {
-      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, false, this._repaint, pretty.hashes,
+      const ask = () => renameDiff(this.base, basePath, contents.before, this.other, path, contents.after, this._repaint, pretty.hashes,
         !counting && this._renamesAlone, this.scope)
       const asked = renames && !large ? ask() : null
       // The server's blocks are drawn only where they take its old side to the
@@ -1644,9 +1620,7 @@ export class BundleCompareCode extends LitElement {
   // differs between two past a word view's reach (changedRanges).
   _words(model, a, b) {
     if (a == null || b == null) return null
-    const key = `${a}:${b}`
-    if (!model.words.has(key)) model.words.set(key, changedRanges(model.a[a], model.b[b]))
-    return model.words.get(key)
+    return keep(model.words, `${a}:${b}`, () => changedRanges(model.a[a], model.b[b]))
   }
 
   // A line's code, its changed words marked and control characters boxed
@@ -1681,19 +1655,14 @@ export class BundleCompareCode extends LitElement {
     </div>`
   }
 
-
   _fold(row, lit) {
     const more = `Show ${EXPAND_STEP} more lines`, some = row.count > EXPAND_STEP
-    // A button showing more lines one way; Show all's is the row's own.
     const button = (change, label, tooltip, path) => html`<button type="button" aria-label=${label} data-tooltip=${tooltip} @click=${() => lit.expand(row.run, change)}>
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d=${path}></path></svg>
         </button>`
     return html`<div class="diff-row diff-fold" role="row">
       <span class="diff-fold-actions">
-        ${some && row.down ? button('top', `${more} below`, more, 'M8 3v9m-4-4 4 4 4-4') : nothing} ${some && row.up ? button('bottom', `${more} above`, more, 'M8 13V4M4 8l4-4 4 4') : nothing} <button type="button" aria-label=${`Show all ${row.count} unchanged lines`} data-tooltip="Show all"
-          @click=${() => lit.expand(row.run, 'all')}>
-          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4 6 4-4 4 4M4 10l4 4 4-4"></path></svg>
-        </button>
+        ${some && row.down ? button('top', `${more} below`, more, 'M8 3v9m-4-4 4 4 4-4') : nothing} ${some && row.up ? button('bottom', `${more} above`, more, 'M8 13V4M4 8l4-4 4 4') : nothing} ${button('all', `Show all ${row.count} unchanged lines`, 'Show all', 'm4 6 4-4 4 4M4 10l4 4 4-4')}
       </span>
       <span class="diff-fold-label">${row.count.toLocaleString()} unchanged ${row.count === 1 ? 'line' : 'lines'} · ${row.b + 1}–${row.b + row.count}</span>
     </div>`
@@ -1731,8 +1700,7 @@ export class BundleCompareCode extends LitElement {
     const lines = lit.model[side], markup = lit[side]?.[line], text = lines[line]
     // A last line with no newline after it, marked so.
     const noEol = lit.model.noEol[side] && line === lines.length - 1
-    let drawn = drawnCode.get(lines)
-    if (!drawn) drawnCode.set(lines, drawn = new Map())
+    const drawn = keep(drawnCode, lines, () => new Map())
     let code = drawn.get(line)
     if (!code || code.markup !== markup || code.ranges !== ranges || code.noEol !== noEol) {
       drawn.set(line, code = { markup, ranges, noEol, drawn: this._code(text, markup, ranges, !noEol) })

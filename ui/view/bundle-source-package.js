@@ -3,6 +3,7 @@ import { reportRepoGithub } from '@preventive/report'
 import { bundleCommitHash } from '../../common/bundle-commit.js'
 import { utf8ByteLength } from '../../common/utf8.js'
 import { bundleSourceLineCount } from '../../common/bundle-metadata.js'
+import { keep } from './kept-entries.js'
 import { packageRepo } from './package-repo.js'
 
 function readManifest(files, name) {
@@ -50,9 +51,7 @@ export function bundleSourcePackageInfo(pkg, info, fileCount) {
 // Summed on the first hover that asks, then kept.
 const sourceStats = new WeakMap()
 export function bundlePackageSourceStats(sources, dir) {
-  let byDir = sourceStats.get(sources)
-  if (!byDir) sourceStats.set(sources, byDir = new Map())
-  if (!byDir.has(dir)) {
+  return keep(keep(sourceStats, sources, () => new Map()), dir, () => {
     const prefix = `${dir}/`
     let bytes = 0, loc = 0
     for (const [path, content] of sources) {
@@ -60,7 +59,6 @@ export function bundlePackageSourceStats(sources, dir) {
       bytes += utf8ByteLength(content)
       loc += bundleSourceLineCount(content)
     }
-    byDir.set(dir, { bytes, loc })
-  }
-  return byDir.get(dir)
+    return { bytes, loc }
+  })
 }

@@ -14,6 +14,13 @@ export const failureOf = err => ({ status: 'error', message: err?.message ?? Str
 // A request aborted as the session changed, asked again on its view's next render.
 export const aborted = err => err?.name === 'AbortError'
 
+// Whether `err` is that, `map`'s `entry` for `key` then dropped so a later view asks again.
+export function droppedAborted(err, map, key, entry) {
+  if (!aborted(err)) return false
+  if (map.get(key) === entry) map.delete(key)
+  return true
+}
+
 // `map`'s entries past `kept`, the least recent `done` ones dropped.
 export function evict(map, kept, done) {
   for (const [key, value] of map) {
@@ -84,7 +91,7 @@ const RETRY_MS = 30_000
 
 // A session's answers by key, held for that session and role alone, as are the
 // `opened` keys. `ask` reads again past KEEP_MS (RETRY_MS after a failure),
-// showing what it held meanwhile; `changed` is told as an answer comes.
+// showing what it held meanwhile; `changed` is told as an answer comes or one is toggled.
 export function heldAnswers(state) {
   let keptFor = null
   const answers = {
@@ -121,6 +128,7 @@ export function heldAnswers(state) {
     toggle(key) {
       if (answers.opened.has(key)) answers.opened.delete(key)
       else answers.opened.add(key)
+      answers.changed()
     },
   }
   return answers

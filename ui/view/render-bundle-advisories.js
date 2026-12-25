@@ -17,6 +17,8 @@ import { advisoryRow } from './advisory-parts.js'
 import './bundle-scope-selector.js'
 import { openAdvisoryDetailsDialog, openWhyDialog } from './lazy-dialogs.js'
 import { GITHUB_ICON } from './lit-icons.js'
+import { someModule } from './sbom.js'
+import { keep } from './kept-entries.js'
 
 const localCache = new Map()
 let managedCache = new Map(), managedScope = []
@@ -34,10 +36,7 @@ function advisoryCache(details) {
   return managedCache
 }
 const scopes = new WeakMap()
-function advisoryScope(details) {
-  if (!scopes.has(details)) scopes.set(details, { reasons: bundleScopes(details), selected: '' })
-  return scopes.get(details)
-}
+const advisoryScope = details => keep(scopes, details, () => ({ reasons: bundleScopes(details), selected: '' }))
 function cacheKey(details, reason = advisoryScope(details).selected) { return JSON.stringify([details.managedId ?? details.integrity, reason]) }
 
 // Local/e2e bundles are private from the server. Ask before sending their
@@ -51,15 +50,6 @@ function hasConsent() {
 
 export function grantAdvisoriesProxyConsent() {
   try { localStorage.setItem(CONSENT_KEY, '1') } catch {}
-}
-
-// Whether a parsed Stasis bundle has a module `test(dir, info)` takes; sourcemaps have none.
-function someModule(details, test) {
-  if (details?.kind !== 'stasis' || !details.bundle) return false
-  for (const [dir, info] of details.bundle.modules) {
-    if (test(dir, info)) return true
-  }
-  return false
 }
 
 // A module under node_modules with a name and a version (v0 bundles' are

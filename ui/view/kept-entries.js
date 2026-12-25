@@ -1,3 +1,9 @@
+// `cache`'s value for `key`, made by `make` the first time it is asked for.
+export const keep = (cache, key, make) => {
+  if (!cache.has(key)) cache.set(key, make())
+  return cache.get(key)
+}
+
 // A small LRU over a Map: each entry can hold a large read (a version's or a
 // commit's files), so the least recently read go once past `max`, except those
 // still wanted (`held`: one still coming, or one a view shows).

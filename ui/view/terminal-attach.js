@@ -3,8 +3,9 @@
 // session, is cached by bundle integrity and moved into each new slot.
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { stripCommonPathPrefix } from './format.js'
+import { lazyEntry } from './lazy-entry.js'
 
-let loadPromise = null
+const terminal = lazyEntry('./terminal.js')
 let cached = null
 
 export function resetBundleTerminal() { cached = null }
@@ -14,17 +15,6 @@ export function resetBundleTerminal() { cached = null }
 export async function focusTerminal() {
   const el = await cached?.promise.catch(() => null)
   if (el?.isConnected) el.focusInput()
-}
-
-function loadTerminal() {
-  // A variable, so esbuild leaves it to the browser, which resolves it against the page URL.
-  const path = './terminal.js'
-  // Not pinned to a rejection: the next attach retries.
-  loadPromise ??= import(path).catch((err) => {
-    loadPromise = null
-    throw err
-  })
-  return loadPromise
 }
 
 // The bundle's files as the Code tab's tree shows them: the shared build-root
@@ -59,6 +49,6 @@ export async function attachTerminal(host, details) {
 }
 
 async function createMount(details, tag) {
-  const mod = await loadTerminal()
+  const mod = await terminal.load()
   return mod.createTerminalElement(buildSourcesFromDetails(details), tag)
 }

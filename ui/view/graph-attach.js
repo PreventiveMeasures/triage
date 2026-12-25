@@ -1,30 +1,13 @@
 // Lazy loader keeping `<graph-layout>`, its CSS and the canvas logic out of
 // the main bundle.
 import { html, render as litRender } from 'lit'
+import { lazyEntry } from './lazy-entry.js'
 
-let loadPromise = null
+const entry = lazyEntry('./graph.js')
+
+export const loadGraph = entry.load
 // For synchronous refreshes; null until the graph first opens.
-let loaded = null
-
-export function loadedGraphMod() { return loaded }
-
-export function loadGraph() {
-  if (loadPromise) return loadPromise
-  loadPromise = (async () => {
-    // A variable, so esbuild leaves the import to the browser, which
-    // resolves it against the page URL.
-    const path = './graph.js'
-    try {
-      loaded = await import(path)
-      return loaded
-    } catch (err) {
-      // Not pinned to a rejection: the next attach retries.
-      loadPromise = null
-      throw err
-    }
-  })()
-  return loadPromise
-}
+export const loadedGraphMod = () => entry.module
 
 // The mounted host, or null where the module failed to load (said in the slot).
 export async function attachGraphLayout(slot, prep, options, refreshSidebar, refreshTopPkgs) {

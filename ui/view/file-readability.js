@@ -4,6 +4,7 @@ import { html, nothing } from 'lit'
 import { formatBytes } from '../scan/metrics.js'
 import { bundleFileLink, bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fileRiskOf } from './file-risk.js'
+import { keep } from './kept-entries.js'
 import { scriptName, scriptOf } from '../../risk/files/characters.js'
 import { NPM_LONG_LINE, OBFUSCATED_COUNTED, OBFUSCATED_NAMES, READABILITY, charactersOf, npmFileReadability, npmLabelMark, npmReadabilityLabels, npmTaggedCategory } from '../../risk/files/readability.js'
 
@@ -25,8 +26,7 @@ export function npmFileReadabilityOf(details, path, text) {
 // file (pretty-printing it), not for tags, which npmFileReadabilityOf shows.
 const readByVersion = new WeakMap()
 export function npmFileReadabilityRead(details, path, text) {
-  let files = readByVersion.get(details)
-  if (!files) readByVersion.set(details, files = new Map())
+  const files = keep(readByVersion, details, () => new Map())
   const kept = files.get(path)
   if (kept?.text === text) return kept.read
   const read = npmFileReadability(path, text)

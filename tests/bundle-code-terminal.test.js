@@ -10,7 +10,7 @@ import { templateText, templates } from './_lit.js'
 // panel the Terminal tab's own terminal, closed from the pane.
 
 // The browser loads ui/terminal.js beside view.js, which terminal-attach.js
-// imports lazily. Route that import to a stand-in for the terminal element,
+// imports lazily (lazy-entry.js). Route that import to a stand-in for the terminal element,
 // recording what each is handed.
 const terminals = []
 globalThis.createTestTerminal = (sources, integrity) => {
@@ -18,9 +18,9 @@ globalThis.createTestTerminal = (sources, integrity) => {
   terminals.push(terminal)
   return terminal
 }
-const attachUrl = new URL('../ui/view/terminal-attach.js', import.meta.url).href
+const entryUrl = new URL('../ui/view/lazy-entry.js', import.meta.url).href
 registerHooks({ resolve(specifier, context, nextResolve) {
-  if (specifier !== './terminal.js' || context.parentURL !== attachUrl) return nextResolve(specifier, context)
+  if (specifier !== './terminal.js' || context.parentURL !== entryUrl) return nextResolve(specifier, context)
   return { shortCircuit: true, url: `data:text/javascript,${encodeURIComponent('export const createTerminalElement = (...args) => globalThis.createTestTerminal(...args)')}` }
 } })
 

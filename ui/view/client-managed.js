@@ -2,49 +2,35 @@
 // imported via a variable path so esbuild keeps it out of the main view bundle; the
 // browser resolves the path against the page URL.
 import { state } from '#client/index.js'
+import { lazyEntry } from './lazy-entry.js'
 import { managedHistory } from './managed-history.js'
 import { canViewFindingHistory } from './finding-history.js'
 import { applyManagedIssues } from './managed-issues.js'
 import { invalidateManagedFixes } from './managed-pull-requests.js'
 import { forgetGithubUsers, knowingGithubUsers } from './github-users.js'
 
-let loadPromise = null
-let managedModule = null
+const chunk = lazyEntry('./client-managed.js')
 
 // Synchronous reads/reset never load the chunk on an E2E or standalone visit.
-export function getPreviewRole() { return managedModule?.getPreviewRole() ?? null }
-export function clearPreviewRole() { managedModule?.setPreviewRole(null) }
-export function resetManagedAppState() { forgetGithubUsers(); githubUsersSession = null; managedModule?.resetManagedAppState() }
+export function getPreviewRole() { return chunk.module?.getPreviewRole() ?? null }
+export function clearPreviewRole() { chunk.module?.setPreviewRole(null) }
+export function resetManagedAppState() { forgetGithubUsers(); githubUsersSession = null; chunk.module?.resetManagedAppState() }
 // Another user's or role's session forgets the GitHub users kept.
 let githubUsersSession = null
 export function setManagedAppSession(session) {
   const key = session ? `${session.id}\0${session.role}` : null
   if (key !== githubUsersSession) { forgetGithubUsers(); githubUsersSession = key }
-  managedModule?.setManagedAppSession(session)
+  chunk.module?.setManagedAppSession(session)
 }
-export function setManagedReportCatalog(teams) { return managedModule?.setManagedReportCatalog(teams) ?? new Set() }
-export function readReportSources(id, teamId = state.currentManagedTeam) { return managedModule?.readReportSources(id, teamId) }
+export function setManagedReportCatalog(teams) { return chunk.module?.setManagedReportCatalog(teams) ?? new Set() }
+export function readReportSources(id, teamId = state.currentManagedTeam) { return chunk.module?.readReportSources(id, teamId) }
 export function clearReportSources() {
-  managedModule?.clearReportSources()
-  managedModule?.clearFindingHistory()
+  chunk.module?.clearReportSources()
+  chunk.module?.clearFindingHistory()
 }
 export async function fetchReportSources(id, teamId = state.currentManagedTeam) { return (await loadManagedBundle()).fetchReportSources(id, teamId) }
 
-export function loadManagedBundle() {
-  if (loadPromise) return loadPromise
-  loadPromise = (async () => {
-    const path = './client-managed.js'
-    try {
-      managedModule = await import(path)
-      return managedModule
-    } catch (err) {
-      // Don't pin a rejected promise: a transient failure would replay forever.
-      loadPromise = null
-      throw err
-    }
-  })()
-  return loadPromise
-}
+export function loadManagedBundle() { return chunk.load() }
 
 // The proxies below must stay hoisted declarations: managed-pull-requests.js, which
 // this module imports, takes fetchFixes as it is evaluated.

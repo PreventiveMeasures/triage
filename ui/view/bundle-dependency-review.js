@@ -1,14 +1,14 @@
 // A managed bundle's dependency review as a line of its Overview's facts: whether the
 // npm versions it holds pass, as the lockfiles installing it lock them at its commit.
 // Asked once its Overview shows, and kept a while for the session that asked.
-import { html, nothing, svg } from 'lit'
+import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleDependencyReview } from './client-managed.js'
 import { knowGithubUsers } from './github-users.js'
 import { seedNpmDeltas } from './npm-delta.js'
 import { checked, reviewFailures, unreviewedVersions } from './pull-dependencies.js'
 import { versionRow } from './team-dependencies.js'
-import { CHECKS, icon } from './repository-tiles.js'
+import { CHECKS, disclosureButton } from './repository-tiles.js'
 import { heldAnswers } from './server-asks.js'
 import { grouped, plural } from './count.js'
 
@@ -39,7 +39,6 @@ function checkedBundleReview(answer) {
 const bundleDependencyReview = bundle => reviews.ask(`${bundle.managedId}\0${bundle.repoId}\0${bundle.repoDirectory ?? ''}`,
   () => fetchBundleDependencyReview(bundle.managedId), answer => ({ answer: checkedBundleReview(knowGithubUsers(answer)) }), { refresh: { refreshing: true } })
 
-const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 const paths = list => list.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
 
 // The line's chip and text, and the versions its details list, those failing it first.
@@ -96,13 +95,9 @@ export function bundleDependencyReviewFact(entry, onChange) {
   if (!answer) return nothing
   const { chip, said, listed, more, unread } = told(answer)
   const id = entry.managedId, open = reviews.opened.has(id)
-  const toggle = () => {
-    reviews.toggle(id)
-    onChange()
-  }
   return html`<dt>Dependency review</dt><dd class="bundle-review">
     <div class="bundle-review-line">${chip}<span class="bundle-review-said">${said}</span>
-      <button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}<span>Details</span></button></div>
+      ${disclosureButton(open, () => reviews.toggle(id), html`<span>Details</span>`)}</div>
     ${open ? html`<div class="bundle-review-details">${terms(answer, unread)}
       ${listed.length > 0 ? html`<ul class="team-deps-versions bundle-review-versions">${listed.map(pkg => versionRow(pkg, answer.review, { repoId: entry.repoId, head: answer.head ?? null }))}</ul>` : nothing}
       ${more > 0 ? html`<p class="team-deps-quiet">and ${grouped(more)} more, not listed</p>` : nothing}

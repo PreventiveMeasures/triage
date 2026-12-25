@@ -2,7 +2,8 @@
 // sides, else worked out here in a chunk loaded only for that. The last few are kept;
 // a failure that may pass is asked again a while after.
 import { fetchBundleComparison, fetchNpmComparison } from './client-managed.js'
-import { aborted, evict, later, retryWait, retryable, touch } from './server-asks.js'
+import { keep } from './kept-entries.js'
+import { droppedAborted, evict, later, retryWait, retryable, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 // Each comparison holds every file each side differs in.
@@ -47,8 +48,7 @@ async function load(key, comparison, base, other, scope) {
   try { state = { status: 'ready', diff: await pair(base, other, scope) } }
   catch (err) {
     // Asked again under the new session, once its view, told, asks.
-    if (aborted(err)) {
-      if (comparisons.get(key) === comparison) comparisons.delete(key)
+    if (droppedAborted(err, comparisons, key, comparison)) {
       tell(comparison)
       return
     }
@@ -68,10 +68,7 @@ async function load(key, comparison, base, other, scope) {
 // A number for each details read, to key the comparisons worked out here.
 const read = new WeakMap()
 let reads = 0
-const readOf = details => {
-  if (!read.has(details)) read.set(details, ++reads)
-  return read.get(details)
-}
+const readOf = details => keep(read, details, () => ++reads)
 
 // Asked for where none is kept, where a retryable failure is due again, or where
 // any failure is asked `again`.

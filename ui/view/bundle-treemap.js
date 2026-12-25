@@ -295,8 +295,6 @@ class BundleTreemap extends LitElement {
     this._positionTooltip(e.clientX, e.clientY)
   }
 
-  _onPointerLeave() { this._hideTooltip() }
-
   // 12px down-right of the cursor, flipped where it would overflow the plot
   // and clamped inside it.
   _positionTooltip(cx, cy) {
@@ -612,7 +610,7 @@ class BundleTreemap extends LitElement {
           ></mode-switch>
         </span>
       </header>
-      <div class="bundle-treemap-plot" @click=${this._onPlotClick} @pointermove=${this._onPointerMove} @pointerleave=${this._onPointerLeave}>
+      <div class="bundle-treemap-plot" @click=${this._onPlotClick} @pointermove=${this._onPointerMove} @pointerleave=${this._hideTooltip}>
         ${this._status === 'loading'
           ? html`<div class="bundle-treemap-empty">Loading…</div>`
           : this._status === 'empty'

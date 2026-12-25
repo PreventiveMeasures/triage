@@ -1,10 +1,10 @@
 // A managed Stasis bundle's validation as a line of its Overview's facts, with its
 // Validate button and details; the last one asked once and kept a while.
 import { FILE_REASONS, LOCKFILE_ERRORS, OWN_REASONS, noteOf } from '@exodus/stasis/validate-notes'
-import { html, nothing, svg } from 'lit'
+import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleValidation, runBundleValidation } from './client-managed.js'
-import { icon } from './repository-tiles.js'
+import { disclosureButton } from './repository-tiles.js'
 import { KEEP_MS, aborted, heldAnswers } from './server-asks.js'
 import { grouped, plural } from './count.js'
 
@@ -38,7 +38,6 @@ async function validate(bundle) {
   validations.settle(key, running, next)
 }
 
-const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // Why own code wasn't checked: Stasis's reasons, and the app's own where its reader may read only part of its repository.
 const OWN_UNCHECKED = { ...OWN_REASONS, 'no-access': 'you may read only part of its repository' }
 const STATUS_LABELS = { valid: 'Valid', invalid: 'Invalid', incomplete: 'Incomplete' }
@@ -89,10 +88,6 @@ export function bundleValidationFact(entry, onChange) {
   if (read.status === 'loading') return nothing
   const { validation } = read
   const id = keyOf(entry), open = validations.opened.has(id)
-  const toggle = () => {
-    validations.toggle(id)
-    onChange()
-  }
   const chip = read.running ? html`<span class="bundle-review-state" role="status">Validating…</span>`
     : validation ? html`<span class="bundle-review-state is-${TONE[validation.status]}">${STATUS_LABELS[validation.status]}</span>`
     : html`<span class="bundle-review-state">Not validated</span>`
@@ -100,7 +95,7 @@ export function bundleValidationFact(entry, onChange) {
     <div class="bundle-review-line">${chip}
       ${validation ? html`<span class="bundle-review-said">${said(validation)}${validation.validatedAt ? ` · ${when(validation.validatedAt)}` : ''}</span>` : nothing}
       <button type="button" class="bundles-download-btn bundle-validate-btn" ?disabled=${Boolean(read.running)} @click=${() => void validate(entry)}>${validation ? 'Validate again' : 'Validate'}</button>
-      ${validation ? html`<button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}<span>Details</span></button>` : nothing}</div>
+      ${validation ? disclosureButton(open, () => validations.toggle(id), html`<span>Details</span>`) : nothing}</div>
     ${validation && !validation.own.checked ? html`<p class="bundle-validation-warning" role="alert">Own code couldn’t be verified: ${OWN_UNCHECKED[validation.own.reason] ?? validation.own.reason}.</p>` : nothing}
     ${validation?.lockfileError && validation.counts.packages ? html`<p class="bundle-validation-warning" role="alert">Dependencies held to no lockfile,
       each to its registry’s integrity alone: ${LOCKFILE_ERRORS[validation.lockfileError] ?? validation.lockfileError}.</p>` : nothing}

@@ -12,10 +12,10 @@ mock.module('../ui/view/managed-pull-requests.js', { namedExports: { invalidateM
 mock.module('../ui/client-managed.js', { namedExports: { openManagedIssueDialog: props => props } })
 // Exercise the actual lazy proxy; the browser resolves this import to the
 // emitted managed chunk rather than to the proxy's source file.
-const proxyUrl = new URL('../ui/view/client-managed.js', import.meta.url).href
+const entryUrl = new URL('../ui/view/lazy-entry.js', import.meta.url).href
 const chunkUrl = new URL('../ui/client-managed.js', import.meta.url).href
 registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(specifier === './client-managed.js' && context.parentURL === proxyUrl ? chunkUrl : specifier, context)
+  return nextResolve(specifier === './client-managed.js' && context.parentURL === entryUrl ? chunkUrl : specifier, context)
 } })
 const { openManagedIssueDialog } = await import('../ui/view/client-managed.js')
 const { findingCardInnerTemplate } = await import('../ui/view/render-finding.js')

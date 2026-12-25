@@ -47,11 +47,15 @@ function isLicense(path, format, lang) {
   return LICENSE_NAME.test(path.slice(path.lastIndexOf('/') + 1))
 }
 
+// The format a stasis bundle records for a file (its own spelling of the
+// file's language); undefined for another bundle, or a file it records none for.
+export const stasisFormat = (details, path) => details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined
+
 // The format a file's icon reads from its bundle's details: the one Stasis
 // records, else `binary` or `symlink` for an npm file that is not text.
 export function fileIconFormat(details, path) {
   const binary = details?.npmBinaries?.get(path)
-  return (details?.kind === 'stasis' ? details.bundle?.formats?.get(path) : undefined) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)
+  return stasisFormat(details, path) ?? (binary ? typeof binary.link === 'string' ? 'symlink' : 'binary' : undefined)
 }
 
 // The extension, lowercased, read from the name alone as langForPath does.

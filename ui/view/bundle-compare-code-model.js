@@ -3,6 +3,7 @@
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
+import { keep } from './kept-entries.js'
 
 export { copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines }
 
@@ -180,9 +181,7 @@ export function alignLines(a, b, block) {
 // Alignments are kept on the model (any holder of `a`, `b` and `blocks`,
 // `run` a block's index): a fold opening re-lists every row.
 export function alignedBlock(model, run) {
-  model.aligned ??= new Map()
-  if (!model.aligned.has(run)) model.aligned.set(run, alignLines(model.a, model.b, model.blocks[run]))
-  return model.aligned.get(run)
+  return keep(model.aligned ??= new Map(), run, () => alignLines(model.a, model.b, model.blocks[run]))
 }
 
 // A mark closes before a tag and reopens after it, so the two never cross. Prism's

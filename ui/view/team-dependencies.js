@@ -1,7 +1,7 @@
 // A team's Dependencies tab (workspace-content.js): the versions its open pull
 // requests and default branches want reviewed, and the reviews published to it.
 // Repositories not held are read in one streamed request, then held KEEP_MS.
-import { html, nothing, svg } from 'lit'
+import { html, nothing } from 'lit'
 import { styleMap } from './style-map.js'
 import { StateElement } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
@@ -9,7 +9,7 @@ import { fetchTeamDependencies, fetchTeamReviewChanges } from './client-managed.
 import { UNREACHED_SAID, UNSUPPORTED_WHY, addedVersions, checked, depsCount, heldPullDependencies, isPending, passedByComments, pullDependencies, readsDependencies, reviewFailures, reviewOf,
   reviewableVersions, seedPullDependencies, staleReviews, subscribePullDependencies, unreachedMark, unreviewedVersions, versionKey, wantedOf } from './pull-dependencies.js'
 import { openRepositoryItemDialog } from './lazy-dialogs.js'
-import { icon } from './repository-tiles.js'
+import { CHEVRON, disclosureButton } from './repository-tiles.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 import { dialogTabs } from './header-tabs.js'
 import { yoursMark, yoursSaid } from './npm-review-presentation.js'
@@ -447,8 +447,6 @@ function stasisProgress(answers) {
 // Where a pull request's versions' patches are read: its repository at the commit its lockfiles were read at.
 const readAt = pull => ({ repoId: pull.repo.repoId, head: pull.entry.head ?? null })
 
-// A list's toggle: its chevron turned while it is open.
-const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
 // GitHub's mark, before each pull request a tooltip names.
 
 // The rows of its masonry grid a card spans, as tall as it is with the gap under it.
@@ -579,15 +577,14 @@ class TeamDependencies extends StateElement {
     if (items.length === 0) return nothing
     const open = this._open.has(key), shown = items.length > upTo ? folded : items.length
     return html`<ul class="team-deps-versions${same ? ' is-same' : ''}">${(open ? items : items.slice(0, shown)).map(row)}</ul>
-      ${items.length > shown ? html`<button type="button" class="team-deps-more is-list" aria-expanded=${String(open)} @click=${() => this.toggle(key)}>${CHEVRON}${open
-        ? 'Show fewer' : `and ${grouped(items.length - shown)} more`}</button>` : nothing}`
+      ${items.length > shown ? disclosureButton(open, () => this.toggle(key), open ? 'Show fewer' : `and ${grouped(items.length - shown)} more`, 'team-deps-more is-list') : nothing}`
   }
 
   // A list told by `label` alone till opened, under `key`, and how many past those it lists.
   disclosed(key, label, items, row, unlisted = 0) {
     const open = this._open.has(key)
     return html`<div class="team-deps-disclosed">
-      <button type="button" class="team-deps-more" aria-expanded=${String(open)} @click=${() => this.toggle(key)}>${CHEVRON}${label}</button>
+      ${disclosureButton(open, () => this.toggle(key), label)}
       ${open ? html`${this.rows(key, items, row, SHOWN_LISTED)}${unlisted > 0
         ? html`<p class="team-deps-quiet">and ${grouped(unlisted)} more, not listed</p>` : nothing}` : nothing}
     </div>`
@@ -782,8 +779,7 @@ class TeamDependencies extends StateElement {
     const apart = cards.filter(one => one.covered), hidden = this._open.has('covered')
     return html`<ol class="team-deps-pulls" aria-label="Pull requests wanting reviews">${cards.filter(one => !one.covered).map(card)}</ol>
       ${apart.length > 0 ? html`<section class="team-deps-covered" aria-label="Pull requests adding only versions listed above">
-        <button type="button" class="team-deps-more" aria-expanded=${String(!hidden)} @click=${() => this.toggle('covered')}>${CHEVRON}${grouped(apart.length)} more
-          ${apart.length === 1 ? 'adds' : 'add'} only versions listed above</button>
+        ${disclosureButton(!hidden, () => this.toggle('covered'), `${grouped(apart.length)} more ${apart.length === 1 ? 'adds' : 'add'} only versions listed above`)}
         ${hidden ? nothing : html`<ol class="team-deps-pulls is-covered">${apart.map(card)}</ol>`}
       </section>` : nothing}`
   }

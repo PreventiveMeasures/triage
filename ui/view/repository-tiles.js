@@ -5,6 +5,9 @@ import { html, nothing, svg } from 'lit'
 import { providerIcon } from './provider-icons.js'
 
 export const icon = body => html`<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">${body}</svg>`
+// A list's or a line's details' toggle: its chevron turned while `open`.
+export const CHEVRON = icon(svg`<path d="m6 4 4 4-4 4"/>`)
+export const disclosureButton = (open, toggle, label, className = 'team-deps-more') => html`<button type="button" class="${className}" aria-expanded=${String(open)} @click=${toggle}>${CHEVRON}${label}</button>`
 const ring = svg`<circle cx="8" cy="8" r="6.25"/>`
 const pull = svg`<circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><path d="M4.5 5.1v5.8"/><circle cx="11.5" cy="12.5" r="1.6"/>`
 export const STATE_ICONS = {
