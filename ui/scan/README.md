@@ -65,6 +65,12 @@ Managed scan links include the bundle ID, so Back/Forward and reload keep the re
 An unavailable selection never silently switches to another bundle.
 The managed Advisories tab's Validate button opens the same setup in Dependency alerts mode, and its link keeps that mode too.
 
+With nothing requested or chosen, the first bundle in `source.bundles` is selected, with its repository or workspace.
+That doesn't depend on whether `source` arrives before or after the element upgrades: nothing is selected until it does.
+A refreshed `source` keeps the selected bundle, or its repository when that bundle is gone.
+A requested mode is applied once, so a mode picked while `source` loads is kept.
+Reports modes use no bundle, so `loadBundle` isn't called, and no bundle error is shown, until another mode is picked.
+
 ## Schedules
 
 The Schedules tab lists the reader's scan schedules.
