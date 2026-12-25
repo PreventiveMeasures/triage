@@ -1,11 +1,10 @@
 // Comparisons of two managed bundles or two npm package versions, worked out
 // here (prepareComparison) so the viewer does none of the pairing. Answered as
 // Brotli-encoded JSON; access is the caller's to check.
-import { Buffer } from 'node:buffer'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import type { BundleDetails } from '../common/bundle-metadata.js'
 import type { OpenedBlob } from './blob-store.ts'
-import { encodeBrotli } from './brotli.ts'
+import { encodeJson } from './brotli.ts'
 import { type NpmPackageFile, type NpmVersionDocument, npmExecutablePaths, npmFileRows } from './npm-packages.ts'
 import type { NpmPatch } from './npm-patch.ts'
 import { opened } from './pretty-print.ts'
@@ -30,13 +29,11 @@ export function npmComparedSide(integrity: string, files: NpmPackageFile[]): Bun
 export async function comparisonBody(base: BundleDetails, other: BundleDetails, scope = ''): Promise<OpenedBlob> {
   const comparison = prepareComparison(base, other, scope)
   const { files } = comparison
-  const json = JSON.stringify({ ...comparison, files: { ...files, basePaths: files.root ? [...files.basePaths] : [] } })
-  return opened(await encodeBrotli(Buffer.from(json)))
+  return opened(await encodeJson({ ...comparison, files: { ...files, basePaths: files.root ? [...files.basePaths] : [] } }))
 }
 
 // Shaped as the viewer reads a version (npm-loads.ts loadNpmPackageBody), with the patch.
 export async function patchedVersionBody(doc: NpmVersionDocument, patch: NpmPatch, files: NpmPackageFile[]): Promise<OpenedBlob> {
-  const json = JSON.stringify({ name: doc.name, version: doc.version, private: doc.private, integrity: doc.dist.integrity, patch, files: npmFileRows(files),
-    executable: npmExecutablePaths(files) })
-  return opened(await encodeBrotli(Buffer.from(json)))
+  return opened(await encodeJson({ name: doc.name, version: doc.version, private: doc.private, integrity: doc.dist.integrity, patch, files: npmFileRows(files),
+    executable: npmExecutablePaths(files) }))
 }

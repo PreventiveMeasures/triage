@@ -4,8 +4,7 @@
 import { createHash } from 'node:crypto'
 import type { Buffer } from 'node:buffer'
 import { StringDecoder } from 'node:string_decoder'
-import { brotliDecompress, createBrotliDecompress, createGunzip } from 'node:zlib'
-import { promisify } from 'node:util'
+import { createBrotliDecompress, createGunzip } from 'node:zlib'
 import { unpackStream } from '@preventive/archive/tar.js'
 import { parseBundleContents } from '../common/bundle-metadata.js'
 import { isStasisBundleName, isStasisTgzName } from '../common/stasis-files.js'
@@ -13,6 +12,7 @@ import { parseStasisTgz } from '../common/stasis-tgz.js'
 import { bundleFilesAsMap } from '../common/bundle-sources.js'
 import { commonFileDirectory } from '../common/managed/repository-alias.ts'
 import { decodeUtf8 } from '../common/utf8.js'
+import { decodeBrotli } from './brotli.ts'
 
 // MUST stay byte-identical to the client's common/integrity.js (standard base64
 // WITH padding, as `Uint8Array.toBase64()` and node:crypto's digest both emit)
@@ -119,14 +119,13 @@ export async function bundleRepo(bytes: Buffer, filename = ''): Promise<BundleRe
   finally { stream.destroy() }
 }
 
-const decompress = promisify(brotliDecompress)
 // Same decoded size bound as the bundle metadata cache; only reached when an
 // alias can use a shared file suffix. Invalid/opaque bundles keep header defaults.
 export async function bundleFilePrefix(bytes: Buffer, filename = ''): Promise<string> {
   try {
     const identity = { integrity: '', kind: 'stasis', size: bytes.length }
     const details = isStasisTgzName(filename) ? { ...identity, bundle: await parseStasisTgz(bytes) }
-      : parseBundleContents(decodeUtf8(await decompress(bytes, { maxOutputLength: 512 * 1024 * 1024 })), identity)
+      : parseBundleContents(decodeUtf8(await decodeBrotli(bytes, { maxOutputLength: 512 * 1024 * 1024 })), identity)
     return commonFileDirectory(bundleFilesAsMap(details).keys())
   } catch { return '' }
 }

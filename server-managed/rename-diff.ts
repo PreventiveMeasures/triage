@@ -1,9 +1,7 @@
 // Compare's diff of a JavaScript file minified on both sides, with the names a minifier renamed
 // alike hidden: both sides pretty-printed, then diffed in a worker off the event loop. Answers carry
 // the files' and the diffed copies' hashes for the viewer to check. Access is the caller's to check.
-import { Buffer } from 'node:buffer'
-import { promisify } from 'node:util'
-import { brotliDecompress } from 'node:zlib'
+import type { Buffer } from 'node:buffer'
 import { layoutPackageDirs, treeLayout } from '@preventive/compare'
 import { computeFileHash } from '@preventive/report'
 import { FILE_HASH } from '../common/bundle-metadata.js'
@@ -12,9 +10,11 @@ import { bundlePkgOf } from '../common/bundle-pkg-of.js'
 import { needsPrettyPrint, prettyExtension } from '../common/pretty-print.js'
 import { type ChangeBlock, blocksHold, textLines } from '../common/line-diff.js'
 import type { OpenedBlob } from './blob-store.ts'
-import { encodeBrotli } from './brotli.ts'
+import { decodeBrotli, encodeJson } from './brotli.ts'
+import { type Lru, lru } from './lru.ts'
 import { pathOrder } from './npm-packages.ts'
 import { type ComparedSide, PrettyError, type PrettyRequest, opened, prettyText } from './pretty-print.ts'
+import { sharedRead } from './queue.ts'
 import { workerTurns } from './worker-turns.ts'
 
 // What a minifier renames: JavaScript, as the viewer offers it for.
@@ -57,7 +57,7 @@ export function renameDiffRequest(params: URLSearchParams): RenameDiffRequest | 
 
 const workers = workerTurns({ what: 'rename diff', active: MAX_ACTIVE_DIFFS, waiting: MAX_WAITING_DIFFS, error: PrettyError,
   busy: 'diff-busy', timeout: 'diff-timeout', failed: 'undiffable' })
-const kept = new Map<string, Buffer>()
+const kept: Lru<Buffer> = lru(KEPT_DIFFS)
 const pending = new Map<string, Promise<Buffer>>()
 
 // Whether a worker's answer is well-formed and its blocks take the old side to the new one,
@@ -112,7 +112,7 @@ function byDeadline<T>(work: Promise<T>, deadline: number): Promise<T> {
 // copies of them it was worked out from.
 async function encoded(diff: RenameDiff, { base, other }: RenameDiffRequest, [before, after]: [string, string]): Promise<Buffer> {
   const [prettyHash, otherPrettyHash] = await Promise.all([computeFileHash(before), computeFileHash(after)])
-  return encodeBrotli(Buffer.from(JSON.stringify({ ...diff, hash: base.hash, otherHash: other.hash, prettyHash, otherPrettyHash })))
+  return encodeJson({ ...diff, hash: base.hash, otherHash: other.hash, prettyHash, otherPrettyHash })
 }
 
 // The Brotli-encoded answer for the two files a request names, `texts` reading both sides
@@ -139,31 +139,18 @@ async function answerOf(request: RenameDiffRequest, texts: () => Promise<[string
   }
   // A file's type is part of how it is read: the same text as a script and as a module differ.
   const key = `${request.base.hash}\0${request.base.extension}\0${request.other.hash}\0${request.other.extension}`
-  const held = () => {
-    const found = kept.get(key)
-    if (found) {
-      kept.delete(key)
-      kept.set(key, found)
-    }
-    return found ?? pending.get(key)
-  }
-  let answer = verified ? held() : undefined
+  let answer = verified ? kept.get(key) ?? pending.get(key) : undefined
   if (!answer) {
     const [before, after] = await texts()
-    answer = held()
-    if (!answer) {
+    answer = kept.get(key) ?? sharedRead(pending, key, async () => {
       const deadline = Date.now() + DIFF_TIMEOUT_MS
-      const job = workers.inTurn(deadline, () => inWorker(before, after, request, deadline)).then(diff => encoded(diff, request, [before, after])).finally(() => pending.delete(key))
-      pending.set(key, answer = job)
-    }
+      return encoded(await workers.inTurn(deadline, () => inWorker(before, after, request, deadline)), request, [before, after])
+    })
   }
   const body = await answer
   kept.set(key, body)
-  if (kept.size > KEPT_DIFFS) kept.delete(kept.keys().next().value!)
   return body
 }
-
-const decompress = promisify(brotliDecompress)
 
 // One of a comparison's pairs of files (renamedPairs), its sides named as a
 // request names them, with its answer as renameDiffOf sends it, or why it has
@@ -205,7 +192,7 @@ export function renamedPairs([base, other]: readonly [ComparedSide, ComparedSide
         yield { ...named, error: err.message, status: err.status }
         continue
       }
-      yield { ...JSON.parse((await decompress(body)).toString('utf8')) as Partial<RenameDiff>, ...named }
+      yield { ...JSON.parse((await decodeBrotli(body)).toString('utf8')) as Partial<RenameDiff>, ...named }
     }
   })()
 }
