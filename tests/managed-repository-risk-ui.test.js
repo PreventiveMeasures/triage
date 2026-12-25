@@ -7,7 +7,7 @@ import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
 import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
 import { scanWorkflow } from '../risk/index.js'
-import { templateText } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
 
@@ -1051,6 +1051,39 @@ test('the results tab and kind its address names are shown, the first where none
   page._pickView({ _tab: 'packages' })
   assert.deepEqual(picked, [{ riskTab: 'advisories', riskKind: 'dev' }, { riskTab: 'actions', riskKind: 'steps' }, { riskTab: 'packages', riskKind: 'dev' }])
   assert.deepEqual([page._tab, page._kind], ['packages', 'development'])
+})
+
+test('the switches, Packages\' filter and search an address names are shown, as Risk opens where it names none; each picked told for it, a search typed in place of the last', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { team: 'team', _state: 'done' })
+  const debug = { id: 'GHSA-gxpj-cx7g-858c', name: 'debug', title: 'ReDoS in debug', severity: 'moderate', url: null, range: '<4.4.1', versions: ['4.4.0'], malware: false, dosOnly: true }
+  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, ...lockfileOf(1, 'package-lock.json', [{ name: 'debug', version: '4.4.0', source: 'registry' }]),
+    { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [debug] }]) page._apply(line)
+  const picked = []
+  page.addEventListener('managed-risk-view', event => { picked.push(event.detail) })
+  const shown = riskView => {
+    page.riskView = riskView
+    page.willUpdate(new Map([['riskView', null]]))
+    return [page._filter, page._showDos, page._showCrossed, page._query]
+  }
+  assert.deepEqual(shown({ riskTab: 'packages', riskFilter: 'failed', riskDos: false, riskDismissed: true, riskSearch: 'deb' }), ['failed', false, true, 'deb'])
+  assert.deepEqual(shown({ riskTab: 'packages' }), ['flagged', true, false, ''], 'as Risk opens')
+  shown({ riskTab: 'advisories', riskDismissed: true })
+  // The handler `@<event>=` binds in the template whose own markup holds `marked`.
+  const handler = (value, event, marked) => {
+    const template = templates(value).find(each => each.strings.join('').includes(marked))
+    return template.values[template.strings.findIndex(part => part.endsWith(`@${event}=`))]
+  }
+  const shownPage = page.render()
+  handler(shownPage, 'change', 'DoS<span')({ target: { checked: false } })
+  handler(shownPage, 'change', 'Dismissed<span')({ target: { checked: false } })
+  handler(shownPage, 'input', 'class="risk-search"')({ target: { value: 'deb' } })
+  page._pickView({ _tab: 'packages' })
+  const all = templates(page._filterToggle('all')).find(each => each.strings.join('').includes('aria-pressed=') && templateText(each).includes('>All<'))
+  all.values[all.strings.findIndex(part => part.endsWith('@click='))]()
+  assert.deepEqual(picked, [{ riskTab: 'advisories', riskDos: false, riskDismissed: true }, { riskTab: 'advisories', riskDos: false },
+    { riskTab: 'advisories', riskDos: false, riskSearch: 'deb', replace: true }, { riskTab: 'packages', riskDos: false, riskSearch: 'deb' },
+    { riskTab: 'packages', riskFilter: 'all', riskDos: false, riskSearch: 'deb' }])
 })
 
 // Two repositories: one read, its second lockfile unreadable; one GitHub

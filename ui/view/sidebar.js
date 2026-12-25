@@ -25,7 +25,7 @@ import { repaintOnVaultChange } from './sidebar-vault-repaint.js'
 import { cleanupGraph2 } from './graph/state.js'
 import { applyLinkedFilters } from './filters.js'
 import { MANAGED_PAGES, managedRouteForIds, parseManagedRoute, resolveManagedRoute } from '../../common/managed/routes.js'
-import { riskViewFields } from '../../common/managed/risk-routes.js'
+import { riskViewFields, withRiskView } from '../../common/managed/risk-routes.js'
 import { ROLES, canReadRepositoryCode, isRole } from '../../common/managed/roles.ts'
 import { initManagedTriagePush, resetManagedTriage } from './managed-triage.js'
 import { managedTeamFeedLive, setManagedTeamFeedRefresh, startManagedTeamFeed, stopManagedTeamFeed } from './managed-feed.js'
@@ -1571,16 +1571,18 @@ function riskRoute(view, options, { keep = false } = {}) {
 document.addEventListener('managed-notice', event => showToast(event.detail.message, { kind: 'error' }))
 
 document.addEventListener('managed-admin-navigate', (event) => {
-  const { view, actor, scanMode, linkId, riskScope, riskTarget, riskTab, riskKind } = event.detail ?? {}
-  if (typeof view === 'string') void navigateToAdminPage(view, { actor, scanMode, linkId, riskScope, riskTarget, riskTab, riskKind })
+  const { view, actor, scanMode, linkId, riskScope, riskTarget } = event.detail ?? {}
+  if (typeof view === 'string') void navigateToAdminPage(view, { actor, scanMode, linkId, riskScope, riskTarget, ...riskViewFields(event.detail) })
 })
 
-// Results picked on a Risk page (repository-risk.js), an entry of their own at its address.
+// Results picked on a Risk page (repository-risk.js), an entry of their own at its address; a search typed replaces its own.
 document.addEventListener('managed-risk-view', event => {
   const route = managedHistory.active ? parseManagedRoute(new URL(location.href)) : null
   if (!['manage-repo-risk', 'workspace-risk'].includes(route?.view) && route?.bundleTab !== 'risk') return
   state.riskView = riskViewFields(event.detail)
-  managedHistory.pushRoute({ ...route, riskTab: undefined, riskKind: undefined, ...state.riskView })
+  const shown = withRiskView(route, state.riskView)
+  if (event.detail.replace) managedHistory.replaceRoute(shown)
+  else managedHistory.pushRoute(shown)
 })
 
 // A repository's code at its default branch's head, in `path`.
