@@ -3,6 +3,7 @@
 import { linkNoreplyUsers } from './github-accounts.ts'
 import { notFound, repositoryGraphql } from './github-graphql.ts'
 import { isId, isSha } from './github-values.ts'
+import type { KeptEach } from './npm-kept.ts'
 import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, commitIds, commitsQuery, graphCommit, inBatches, variablesOf } from './repository-history.ts'
 
 // A pull request squashed into default-branch commit `merge`: `head` is GitHub's
@@ -11,10 +12,7 @@ import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, co
 export interface SquashedPull { merge: string; number: number; head: string; commits: HistoryCommit[]; more: boolean }
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
-export interface Squashes {
-  read(shas: string[]): Promise<Map<string, SquashedPull | null>>
-  write(sha: string, pull: SquashedPull | null): Promise<void>
-}
+export type Squashes = KeptEach<SquashedPull | null>
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
 // commit (null where unknown), complete from `from` till `to`, so a commit within

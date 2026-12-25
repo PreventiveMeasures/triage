@@ -4,6 +4,7 @@
 import { GithubApiError } from './github-errors.ts'
 import { githubJson, repoApi } from './github-requests.ts'
 import { count, isSha } from './github-values.ts'
+import type { KeptBy, KeptEach } from './npm-kept.ts'
 import { eachOf } from './queue.ts'
 
 // Commits an answer tells at most, read of GitHub as many at once as
@@ -22,10 +23,7 @@ export type ChangedFile = [path: string, status: Exclude<ChangeStatus, 'R'>] | [
 export interface CommitChanges { files: ChangedFile[]; more: boolean }
 
 // What each commit changes kept, by the commit.
-export interface ChangesStore {
-  read(shas: string[]): Promise<Map<string, CommitChanges>>
-  write(sha: string, changes: CommitChanges): Promise<void>
-}
+export type ChangesStore = KeptEach<CommitChanges>
 
 const pathOf = (value: unknown) => typeof value === 'string' && value !== '' && value.length <= MAX_PATH && !/\p{Cc}/u.test(value) ? value : null
 // No such commit: GitHub's 404, or its 422 for an id naming none.
@@ -112,10 +110,7 @@ export const TREES_READ = 3
 const MAX_TREE_READS = 400
 const TREES_PARALLEL = 6
 export interface CommitTree { files: string[]; sizes: number[]; cut: boolean }
-interface TreeStore {
-  read(commit: string): Promise<CommitTree | null>
-  write(commit: string, tree: CommitTree): Promise<void>
-}
+type TreeStore = KeptBy<CommitTree>
 
 type TreeEntry = { type?: unknown; path?: unknown; sha?: unknown; size?: unknown }
 // A file read: its path and its bytes.

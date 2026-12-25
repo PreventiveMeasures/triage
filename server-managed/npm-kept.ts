@@ -82,6 +82,37 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
   }
 }
 
+// What is kept by key, one read at a time, or as many as are asked in one read of the database.
+export interface KeptBy<T> { read(key: string): Promise<T | null>; write(key: string, value: T): Promise<void> }
+export interface KeptEach<T> { read(keys: string[]): Promise<Map<string, T>>; write(key: string, value: T): Promise<void> }
+
+// What `store` keeps by keys starting with `prefix`, each named without it. One of a shape
+// `valid` refuses, as another version may have kept, reads as none.
+export function keptUnder<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean) {
+  const keyOf = (key: string) => `${prefix}${key}`
+  const told = (keys: string[], kept: Map<string, { value: T }>) => new Map(keys.flatMap(key => {
+    const hit = kept.get(keyOf(key))
+    return hit && valid(hit.value) ? [[key, hit.value] as const] : []
+  }))
+  return {
+    read: async (key: string) => {
+      const hit = await store.read(keyOf(key))
+      return hit && valid(hit.value) ? hit.value : null
+    },
+    readMany: async (keys: string[]) => told(keys, await store.readMany(keys.map(keyOf))),
+    readFirst: async (first: string[], then: string[]) => {
+      const kept = await store.readFirst(first.map(keyOf), then.map(keyOf))
+      return { first: kept.first, found: told(kept.first ? first : then, kept.found) }
+    },
+    write: (key: string, value: T) => store.write(keyOf(key), value, Date.now()),
+  }
+}
+// The same, for a reader of many at a time.
+export function keptEach<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean): KeptEach<T> {
+  const { readMany: read, write } = keptUnder(store, prefix, valid)
+  return { read, write }
+}
+
 export function npmVersionStore(db: UpstreamCacheStore, debug = false): NpmVersionStore {
   const kept = keptStore<Record<string, unknown>>(db, 'npm/version-documents', VERSION_KEPT_MS, debug)
   return {

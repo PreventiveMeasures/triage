@@ -7,6 +7,7 @@ import { AGENT_BRANCH_PREFIXES, APP_AGENTS } from './app-agents.ts'
 import { ACTOR, type GraphAccount, type GraphActor, type NamedAccount, actorOf, commitAccount, linkNoreplyUsers } from './github-accounts.ts'
 import { githubGraphql, notFound, repositoryGraphql } from './github-graphql.ts'
 import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
+import type { KeptBy, KeptEach } from './npm-kept.ts'
 import { ALL_BRANCHES, type Connection, type HistoryCommit, type HistoryPages, commitIds, commitMarks, commitsQuery, historyFrom, historyMarks, inBatches, messageMarks,
   nextCursor } from './repository-history.ts'
 import type { IssueList, Listed, PullList } from './repository-pulls.ts'
@@ -138,10 +139,7 @@ const keptCommit = (commit: HistoryCommit, signals: AgentSignals): AgentCommit =
   author: commit.authorLogin, authorId: commit.authorId ?? null, additions: commit.additions ?? 0, deletions: commit.deletions ?? 0, signals })
 
 // Whether a pull request brought each commit, kept by the commit.
-export interface CommitPulls {
-  read(shas: string[]): Promise<Map<string, boolean>>
-  write(sha: string, pulled: boolean): Promise<void>
-}
+export type CommitPulls = KeptEach<boolean>
 
 // Those of `shas` a pull request brought: as kept (`kept`), the rest looked
 // up, PULLED_COMMITS a query, and kept; one GitHub has none of, none.
@@ -185,10 +183,7 @@ export function issue(node: IssueNode | null): AgentIssue | null {
 // message, and its author as read.
 export interface BranchTip { marks: AgentSignals | null; author: GraphActor | null }
 // The tips of branches, kept by their commits, which never change.
-export interface BranchTips {
-  read(shas: string[]): Promise<Map<string, BranchTip>>
-  write(sha: string, tip: BranchTip): Promise<void>
-}
+export type BranchTips = KeptEach<BranchTip>
 
 // A branch an agent's prefix names, as the Agents tab shows it: its tip's author, and the marks an
 // agent left on it: its tip's message's, its author's account an agent's, or its name's prefix.
@@ -279,11 +274,8 @@ const updatedBy = (at: number) => Number.isFinite(at) ? ` updated:<=${new Date(a
 // A branch: its name, its tip, and when that was committed.
 type Head = { name: string; sha: string; at: number | null }
 // The commits the app agents' accounts authored from a head (AUTHORED_QUERY),
-// kept by it and the addresses they were asked by (`key`).
-interface AuthoredCommits {
-  read(key: string): Promise<AuthoredCommit[] | null>
-  write(key: string, commits: AuthoredCommit[]): Promise<void>
-}
+// kept by it and the addresses they were asked by.
+type AuthoredCommits = KeptBy<AuthoredCommit[]>
 // What the repository's tabs read and keep together: its pull requests and issues, its default
 // branch's head, its branches as the Commits tab reads them (`heads`, `cut` where they stop short of
 // some), their tips, and the commits its app agents' accounts authored.

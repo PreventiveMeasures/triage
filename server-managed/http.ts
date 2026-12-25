@@ -6,7 +6,7 @@ import { backfillFindingIds, reportEntries } from '@preventive/report'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type KeptStore, REPOSITORY_READ_KEPT_MS, authoredCommitStore, branchTipStore, bundleValidationStore, codeHeadStore, codeTreeStore, commitPullStore, githubTagStore, historyChangeStore, historyPageStore, historySquashStore, historyTreeStore,
-  issueListStore, lockfileReadStore,
+  issueListStore, keptEach, keptUnder, lockfileReadStore,
   npmDeltaStore, npmPublishTimeStore, npmVersionDeltaStore, npmVersionStore, ownKeptPrunes, patchStore, privateVersionDeltaStore, pullDependencyStore, pullListStore, pulseWalkStore, repositoryReadStore,
   reviewBaselineStore, reviewChangesStore, riskKeptStore, riskLineStore,
   scanReadStore, stasisDependencyStore, teamDependencyStore, toldRepositoryStore } from './npm-kept.ts'
@@ -1802,13 +1802,8 @@ async function handleRepositoryTree({ res, deps, cookie, query, s }: DataAsked):
   })
 }
 
-function commitTreeKept(deps: ManagedHttpDeps, repoId: number) {
-  const store = historyTreeStore<CommitTree>(deps.db, deps.config.debug)
-  return { read: async (sha: string) => {
-    const value = (await store.read(`${repoId}\0${TREES_READ}\0${sha}`))?.value
-    return value && Array.isArray(value.files) && Array.isArray(value.sizes) && value.sizes.length === value.files.length ? value : null
-  }, write: (sha: string, tree: CommitTree) => store.write(`${repoId}\0${TREES_READ}\0${sha}`, tree, Date.now()) }
-}
+const commitTreeKept = (deps: ManagedHttpDeps, repoId: number) => keptUnder(historyTreeStore<CommitTree>(deps.db, deps.config.debug), `${repoId}\0${TREES_READ}\0`,
+  tree => Array.isArray(tree?.files) && Array.isArray(tree.sizes) && tree.sizes.length === tree.files.length)
 
 // Like the history: the reader's own GitHub access, a directory the grants
 // reach whole, and access checked again before sending.
@@ -1835,20 +1830,8 @@ async function readForReplay(res: ServerResponse, deps: ManagedHttpDeps, cookie:
   await told?.sent(access.user.id, repoId, path, body)
 }
 
-function historyChanges(deps: ManagedHttpDeps, repoId: number): ChangesStore {
-  const store = historyChangeStore<CommitChanges>(deps.db, deps.config.debug)
-  const keyOf = (sha: string) => `${repoId}\0${sha}`
-  return {
-    async read(shas) {
-      const kept = await store.readMany(shas.map(keyOf))
-      return new Map(shas.flatMap(sha => {
-        const value = kept.get(keyOf(sha))?.value
-        return value && Array.isArray(value.files) ? [[sha, value] as const] : []
-      }))
-    },
-    write: (sha, changes) => store.write(keyOf(sha), changes, Date.now()),
-  }
-}
+const historyChanges = (deps: ManagedHttpDeps, repoId: number): ChangesStore =>
+  keptEach(historyChangeStore<CommitChanges>(deps.db, deps.config.debug), `${repoId}\0`, changes => Array.isArray(changes?.files))
 
 // How long a kept read is answered without reading again, and how long one is
 // answered as kept even when asked for afresh.
@@ -1930,58 +1913,32 @@ const today = () => `\0${Math.floor(Date.now() / (24 * 60 * 60_000))}`
 // with GraphQL (REST pages lack lines and co-author accounts); `marks` only
 // those with agent marks read by the current rules. The rest are read again.
 function historyPages(deps: ManagedHttpDeps, repoId: number, graphql: boolean, marks = false): HistoryPages {
-  const store = historyPageStore<HistoryCommit[]>(deps.db, deps.config.debug)
-  const keyOf = (top: string) => `${repoId}\0${COAUTHORS_READ}\0${top}`
-  const told = (tops: string[], kept: Map<string, { value: HistoryCommit[] }>) => new Map(tops.flatMap(top => {
-    const page = kept.get(keyOf(top))?.value
-    return Array.isArray(page) && page.every(commit => Array.isArray(commit.named)) && (!graphql || page.every(commit => commit.additions != null))
-      && (!marks || page.every(commit => commit.marked === AGENT_MARKS_READ)) ? [[top, page] as const] : []
-  }))
+  const kept = keptUnder(historyPageStore<HistoryCommit[]>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
+    page => Array.isArray(page) && page.every(commit => Array.isArray(commit.named)) && (!graphql || page.every(commit => commit.additions != null))
+      && (!marks || page.every(commit => commit.marked === AGENT_MARKS_READ)))
   return {
-    read: async tops => told(tops, await store.readMany(tops.map(keyOf))),
+    read: kept.readMany,
     async readFirst(first, then) {
-      const kept = await store.readFirst(first.map(keyOf), then.map(keyOf))
-      return { first: kept.first, pages: told(kept.first ? first : then, kept.found) }
+      const read = await kept.readFirst(first, then)
+      return { first: read.first, pages: read.found }
     },
-    write: (top, commits) => store.write(keyOf(top), commits, Date.now()),
+    write: kept.write,
   }
 }
 
 function commitPulls(deps: ManagedHttpDeps, repoId: number): CommitPulls {
-  const store = commitPullStore<{ pulled: boolean }>(deps.db, deps.config.debug)
-  const keyOf = (sha: string) => `${repoId}\0${sha}`
+  const kept = keptEach(commitPullStore<{ pulled: boolean }>(deps.db, deps.config.debug), `${repoId}\0`, value => typeof value?.pulled === 'boolean')
   return {
-    async read(shas) {
-      const kept = await store.readMany(shas.map(keyOf))
-      return new Map(shas.flatMap(sha => {
-        const pulled = kept.get(keyOf(sha))?.value?.pulled
-        return typeof pulled === 'boolean' ? [[sha, pulled] as const] : []
-      }))
-    },
-    write: (sha, pulled) => store.write(keyOf(sha), { pulled }, Date.now()),
+    read: async shas => new Map([...await kept.read(shas)].map(([sha, { pulled }]) => [sha, pulled])),
+    write: (sha, pulled) => kept.write(sha, { pulled }),
   }
 }
 
-function branchTips(deps: ManagedHttpDeps, repoId: number): BranchTips {
-  const store = branchTipStore<BranchTip>(deps.db, deps.config.debug)
-  const keyOf = (sha: string) => `${repoId}\0${AGENT_MARKS_READ}\0${sha}`
-  return {
-    async read(shas) {
-      const kept = await store.readMany(shas.map(keyOf))
-      return new Map(shas.flatMap(sha => { const tip = kept.get(keyOf(sha))?.value; return tip ? [[sha, tip] as const] : [] }))
-    },
-    write: (sha, tip) => store.write(keyOf(sha), tip, Date.now()),
-  }
-}
+const branchTips = (deps: ManagedHttpDeps, repoId: number): BranchTips =>
+  keptEach(branchTipStore<BranchTip>(deps.db, deps.config.debug), `${repoId}\0${AGENT_MARKS_READ}\0`, Boolean)
 
-function authoredCommits(deps: ManagedHttpDeps, repoId: number) {
-  const store = authoredCommitStore<AuthoredCommit[]>(deps.db, deps.config.debug)
-  const keyOf = (key: string) => `${repoId}\0${AGENT_MARKS_READ}\0${key}`
-  return {
-    read: async (key: string) => { const kept = (await store.read(keyOf(key)))?.value; return Array.isArray(kept) ? kept : null },
-    write: (key: string, commits: AuthoredCommit[]) => store.write(keyOf(key), commits, Date.now()),
-  }
-}
+const authoredCommits = (deps: ManagedHttpDeps, repoId: number) =>
+  keptUnder(authoredCommitStore<AuthoredCommit[]>(deps.db, deps.config.debug), `${repoId}\0${AGENT_MARKS_READ}\0`, Array.isArray)
 
 // Shorter than keptAnswer's freshness, so one list read serves all its readers.
 const LIST_FRESH_MS = 30_000
@@ -2049,21 +2006,9 @@ async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<Known
 
 // Null for a commit no pull request was squashed into. One kept before its
 // commits' co-authors were read is read again.
-function historySquashes(deps: ManagedHttpDeps, repoId: number): Squashes {
-  const store = historySquashStore<SquashedPull | null>(deps.db, deps.config.debug)
-  const keyOf = (sha: string) => `${repoId}\0${COAUTHORS_READ}\0${sha}`
-  return {
-    async read(shas) {
-      const kept = await store.readMany(shas.map(keyOf))
-      return new Map(shas.flatMap(sha => {
-        const entry = kept.get(keyOf(sha))
-        return entry && (entry.value === null || (Array.isArray(entry.value.commits) && entry.value.commits.every(commit => Array.isArray(commit.named))))
-          ? [[sha, entry.value] as const] : []
-      }))
-    },
-    write: (sha, pull) => store.write(keyOf(sha), pull, Date.now()),
-  }
-}
+const historySquashes = (deps: ManagedHttpDeps, repoId: number): Squashes =>
+  keptEach(historySquashStore<SquashedPull | null>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
+    pull => pull === null || (Array.isArray(pull.commits) && pull.commits.every(commit => Array.isArray(commit.named))))
 
 // Only for readers whose grants reach the whole repository, with a token.
 // `readAt` lets a reader holding two reads of the same tell the later.
@@ -2788,51 +2733,21 @@ async function repoReviewers(deps: ManagedHttpDeps, repoId: number, accounts: { 
   return new Map(Object.entries(users).flatMap(([login, user]) => counted.has(user.id) ? [[login.toLowerCase(), user.id] as const] : []))
 }
 
-function baselineKept(deps: ManagedHttpDeps): ReviewBaselineStore {
-  const store = reviewBaselineStore(deps.db, deps.config.debug)
-  return {
-    async read(key) {
-      const value = (await store.read(key))?.value
-      const strings = (list: unknown) => Array.isArray(list) && list.every(item => typeof item === 'string')
-      return strings(value?.versions) && strings(value?.unread) ? value : null
-    },
-    write: (key, baseline) => store.write(key, baseline, Date.now()),
-  }
-}
+// Its keys name the repository themselves.
+const baselineKept = (deps: ManagedHttpDeps): ReviewBaselineStore => keptUnder(reviewBaselineStore(deps.db, deps.config.debug), '',
+  baseline => [baseline?.versions, baseline?.unread].every(list => Array.isArray(list) && list.every(item => typeof item === 'string')))
 
-function pullDependencyKept(deps: ManagedHttpDeps, repoId: number): PullDependencyStore {
-  const store = pullDependencyStore<PullDependencies>(deps.db, deps.config.debug)
-  const keyOf = (commits: string) => `${repoId}\0${PULL_DEPENDENCIES_READ}\0${commits}`
-  return {
-    async read(commits) {
-      const value = (await store.read(keyOf(commits)))?.value
-      return value && Array.isArray(value.lockfiles) ? value : null
-    },
-    write: (commits, told) => store.write(keyOf(commits), told, Date.now()),
-  }
-}
+const pullDependencyKept = (deps: ManagedHttpDeps, repoId: number): PullDependencyStore =>
+  keptUnder(pullDependencyStore<PullDependencies>(deps.db, deps.config.debug), `${repoId}\0${PULL_DEPENDENCIES_READ}\0`, told => Array.isArray(told?.lockfiles))
 
-// A kept value of any other shape reads as none.
 function lockfileKept(deps: ManagedHttpDeps, repoId: number): LockfileStore {
-  const listings = lockfileReadStore<ListedLockfile[]>(deps.db, 'listings', deps.config.debug)
-  const lockfiles = lockfileReadStore<LockfileRead>(deps.db, 'lockfiles', deps.config.debug)
-  const keyOf = (key: string) => `${repoId}\0${PULL_DEPENDENCIES_READ}\0${key}`
+  const prefix = `${repoId}\0${PULL_DEPENDENCIES_READ}\0`
   return {
-    listings: {
-      async read(commit) {
-        const value: unknown = (await listings.read(keyOf(commit)))?.value
-        return Array.isArray(value) && value.every(item => typeof item?.path === 'string' && typeof item.format === 'string' && lockfileFormat(item.path) === item.format
-          && typeof item.sha === 'string' && SHA.test(item.sha)) ? value : null
-      },
-      write: (commit, listed) => listings.write(keyOf(commit), listed, Date.now()),
-    },
-    lockfiles: {
-      async read(key) {
-        const value = (await lockfiles.read(keyOf(key)))?.value as { packages?: unknown; error?: unknown } | null | undefined
-        return value && (Array.isArray(value.packages) || value.error === 'lockfile-unreadable') ? value as LockfileRead : null
-      },
-      write: (key, read) => lockfiles.write(keyOf(key), read, Date.now()),
-    },
+    listings: keptUnder(lockfileReadStore<ListedLockfile[]>(deps.db, 'listings', deps.config.debug), prefix,
+      listed => Array.isArray(listed) && listed.every(item => typeof item?.path === 'string' && typeof item.format === 'string' && lockfileFormat(item.path) === item.format
+        && typeof item.sha === 'string' && SHA.test(item.sha))),
+    lockfiles: keptUnder(lockfileReadStore<LockfileRead>(deps.db, 'lockfiles', deps.config.debug), prefix,
+      (read: { packages?: unknown; error?: unknown } | null) => Array.isArray(read?.packages) || read?.error === 'lockfile-unreadable'),
   }
 }
 

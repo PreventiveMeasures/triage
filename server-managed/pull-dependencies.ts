@@ -9,6 +9,7 @@ import { compareVersions, isExactVersion } from '@preventive/upstream/semver.js'
 import { type LockedPackage, isTestFixture, lockedPackages, patchedIn } from './locked-packages.ts'
 import { isStasisConfig } from './lockfile-scope.ts'
 import { type Lru, lru } from './lru.ts'
+import type { KeptBy } from './npm-kept.ts'
 import { eachOf, sharedRead } from './queue.ts'
 import { directoryOf } from './repo-path.ts'
 import { type ChangedFile, commitChanges } from './repository-changes.ts'
@@ -75,10 +76,7 @@ const MAX_OMITTED = 1000
 // What is told of a pull request, by the commits it is of, `${base}...${head}`,
 // read without its merge base apart (pullKey).
 export const pullKey = (commits: string, baseless: boolean) => baseless ? `${commits}\0baseless` : commits
-export interface PullDependencyStore {
-  read(key: string): Promise<PullDependencies | null>
-  write(key: string, value: PullDependencies): Promise<void>
-}
+export type PullDependencyStore = KeptBy<PullDependencies>
 
 // A lockfile's packages, or why its reader refused it, by its repository and
 // readKey, read in this instance; by the packages each holds, as the scan's
@@ -94,10 +92,7 @@ export interface ListedLockfile { path: string; format: Format; sha: string }
 // What a repository's lockfiles read for its dependency review keep beyond this instance, by what
 // never changes: a commit's lockfiles as listed (`listings`), and a lockfile's read (`lockfiles`, by
 // its readKey). A read GitHub failed is kept nowhere.
-export interface LockfileStore {
-  listings: { read(commit: string): Promise<ListedLockfile[] | null>; write(commit: string, listed: ListedLockfile[]): Promise<void> }
-  lockfiles: { read(key: string): Promise<LockfileRead | null>; write(key: string, read: LockfileRead): Promise<void> }
-}
+export interface LockfileStore { listings: KeptBy<ListedLockfile[]>; lockfiles: KeptBy<LockfileRead> }
 // Set where GitHub was asked for what a read reads (`github`), not all of it
 // held in this instance or kept beyond it.
 export interface GithubAsked { github: boolean }
