@@ -5,8 +5,10 @@ import type { Advisory, CacheStore } from '@preventive/upstream/advisories.js'
 import { type Client, HttpError, createClient } from '@preventive/upstream/github.js'
 import { ADVISORIES_TIMEOUT_MS, fetchBundleAdvisories } from './bundle-advisories.ts'
 import { isExactVersion } from '@preventive/upstream/semver.js'
-import { USER_AGENT, repoApi } from './github-requests.ts'
+import { GITHUB_API, USER_AGENT, repoApi } from './github-requests.ts'
+import { count } from './github-values.ts'
 import { kept } from './kept.ts'
+import { lru } from './lru.ts'
 import { type NpmProvenance, keptNpmProvenance } from './npm-provenance.ts'
 import { plainObject } from './npm-manifest.ts'
 import { NpmPackageError, askUpstreamJson, readLimited } from './npm-packages.ts'
@@ -27,7 +29,6 @@ const DAY_MS = 24 * 60 * 60_000
 const SEVERITY_RANK: Record<string, number> = { critical: 0, high: 1, moderate: 2, low: 3 }
 const rank = (severity: string | undefined) => SEVERITY_RANK[severity ?? ''] ?? 4
 
-const count = (value: unknown) => Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0
 const isDay = (value: unknown): value is string => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/u.test(value) && !Number.isNaN(Date.parse(value))
 
 // A package's downloads, one count a day from `start` to `end` (UTC dates),
@@ -216,7 +217,6 @@ export function npmGithubStats(repo: string, githubToken: () => Promise<string |
   return repositories(repo.toLowerCase(), async () => askGithub(repo, await githubToken()))
 }
 
-const GITHUB_GRAPHQL = 'https://api.github.com/graphql'
 // A ref's target is a commit, or for an annotated tag a tag object, which may
 // itself name another tag before the commit.
 const TAGS_QUERY = `query($owner: String!, $name: String!, $query: String!) {
@@ -236,7 +236,7 @@ function taggedCommit(target: unknown): unknown {
 
 async function askTags(repo: string, sha: string, version: string, token: string): Promise<string[]> {
   const [owner, name] = repo.split('/')
-  const json = await askUpstreamJson(GITHUB_GRAPHQL, {
+  const json = await askUpstreamJson(`${GITHUB_API}/graphql`, {
     method: 'POST', limit: API_BYTES, absent: [],
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': USER_AGENT },
     body: JSON.stringify({ query: TAGS_QUERY, variables: { owner, name, query: version } }),
@@ -368,16 +368,14 @@ function mergedAdvisories(rows: Advisory[], versions: string[]): NpmAdvisory[] {
 const ADVISORY_LISTS = 100
 const advisoryLists = kept<NpmAdvisoryList>(ADVISORY_LISTS, list => list.repository && !list.keptAt)
 // What each package's list was last asked by, for npmKnown.
-const advisoryKeys = new Map<string, string>()
+const advisoryKeys = lru<string>(ADVISORY_LISTS)
 
 // The package's advisories, `versions` its published versions as the version
 // list has them; asked again once a version is published, and a list without
 // its repository's, next time.
 export function npmAdvisories(name: string, versions: string[], options: NpmAdvisoryOptions): Promise<NpmAdvisoryList> {
   const key = `${name}\0${versions.length}\0${versions[0] ?? ''}`
-  advisoryKeys.delete(name)
   advisoryKeys.set(name, key)
-  while (advisoryKeys.size > ADVISORY_LISTS) advisoryKeys.delete(advisoryKeys.keys().next().value!)
   return advisoryLists(key, () => askAdvisories(name, versions, options))
 }
 // The package's advisories as last asked for (npmAdvisories), where they are

@@ -12,6 +12,7 @@ import { npmTokenFor } from '../common/npm-token.js'
 import { NPM_SYMLINKS_ABOVE, npmTarLayout } from '../risk/index.js'
 import type { Role } from '../common/managed/roles.ts'
 import { npmManifest, npmVersionFields, plainObject, stringRecord } from './npm-manifest.ts'
+import { untilAborted } from './queue.ts'
 import { keepJson, readKeptJson, upstreamCachePath } from './upstream-cache.ts'
 import { StatusError } from './status-error.ts'
 
@@ -152,8 +153,8 @@ async function publicWholeDocument(name: string, url: string, { limit, signal, e
 type Answer = Tagged | 'unchanged' | null
 const wholeAsks = new Map<string, { asked: Promise<Answer>; controller: AbortController; readers: number }>()
 
-function sharedWholeDocument(name: string, url: string, { limit, signal, etag }: Omit<DocumentOptions, 'accept'>): Promise<Answer> {
-  if (signal.aborted) return Promise.reject(signal.reason)
+async function sharedWholeDocument(name: string, url: string, { limit, signal, etag }: Omit<DocumentOptions, 'accept'>): Promise<Answer> {
+  signal.throwIfAborted()
   const key = `${url} ${limit} ${etag ?? ''}`
   let ask = wholeAsks.get(key)
   if (!ask) {
@@ -165,28 +166,13 @@ function sharedWholeDocument(name: string, url: string, { limit, signal, etag }:
   }
   const held = ask
   held.readers++
-  return new Promise((answer, fail) => {
-    let left = false
-    const leave = () => {
-      if (left) return false
-      left = true
-      held.readers--
-      signal.removeEventListener('abort', onAbort)
-      return true
+  try { return await untilAborted(held.asked, signal) } finally {
+    held.readers--
+    if (held.readers === 0 && signal.aborted) {
+      if (wholeAsks.get(key) === held) wholeAsks.delete(key)
+      held.controller.abort(signal.reason)
     }
-    const onAbort = () => {
-      if (!leave()) return
-      if (held.readers === 0) {
-        if (wholeAsks.get(key) === held) wholeAsks.delete(key)
-        held.controller.abort(signal.reason)
-      }
-      fail(signal.reason)
-    }
-    const answered = (json: Answer) => { if (leave()) answer(json) }
-    const failed = (err: unknown) => { if (leave()) fail(err) }
-    signal.addEventListener('abort', onAbort, { once: true })
-    held.asked.then(answered, failed)
-  })
+  }
 }
 
 // Asked anonymously first, unless the caller knows npm has none for anyone (`anonymous` false), then

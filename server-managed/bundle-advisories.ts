@@ -4,7 +4,8 @@ import { getRepo } from '@preventive/upstream/package.js'
 import { USER_AGENT } from './github-requests.ts'
 import { knownListings } from './known-listings.ts'
 import { lru } from './lru.ts'
-import type { NpmVersionStore } from './npm-packages.ts'
+import { type NpmVersionStore, pathOrder } from './npm-packages.ts'
+import { untilAborted } from './queue.ts'
 import { LISTINGS, type UpstreamCacheStore, auditedKeys } from './upstream-cache.ts'
 
 export const ADVISORIES_TIMEOUT_MS = 30_000
@@ -63,29 +64,22 @@ export async function fetchBundleAdvisories(packages: Package[], signal: AbortSi
   } = {}): Promise<
   { status: 200; body: Advisory[] } | { status: 502; body: { error: string }; why: AuditFailure }
 > {
-  let onAbort: (() => void) | undefined
   try {
     signal.throwIfAborted()
     if (packages.length === 0) return { status: 200, body: [] }
-    // Upstream owns each transport's timeout and exposes no cancellation
-    // option. Bound the caller's wait for the multi-request audit as well.
-    const deadline = new Promise<never>((_resolve, reject) => {
-      onAbort = () => reject(signal.reason)
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
     // OSV has malicious packages' records npm's registry lacks. Upstream sends it
     // only names npm or github.com serve anonymously, so private ones never leave.
     const client = github ?? advisoryGithubClient(githubToken, signal)
     const options = { github: client, repoAdvisories, details, osv: true, ...(cache && { cache }) }
-    return { status: 200, body: await Promise.race([advisories(packages, options), deadline]) }
+    // Upstream owns each transport's timeout and exposes no cancellation
+    // option. Bound the caller's wait for the multi-request audit as well.
+    return { status: 200, body: await untilAborted(advisories(packages, options), signal) }
   } catch (error) {
     // Logged unless the client gave up; a TimeoutError abort is the server
     // giving up, so it is logged.
     const cancelled = signal.aborted && !isNamed(signal.reason, 'TimeoutError')
     if (!cancelled) console.warn('managed: advisories failed:', debug || !(error instanceof Error) ? error : error.message)
     return { status: 502, body: { error: 'upstream-unavailable' }, why: auditFailure(error, signal) }
-  } finally {
-    if (onAbort) signal.removeEventListener('abort', onAbort)
   }
 }
 
@@ -99,8 +93,7 @@ export function lazyGithubClient(token: () => Promise<string | null>): Client {
 }
 
 // As upstream orders advisories: by ecosystem, then package.
-const order = (a: string, b: string) => Number(a > b) - Number(a < b)
-const byPackage = (a: Advisory, b: Advisory) => order(a.ecosystem, b.ecosystem) || order(a.name, b.name)
+const byPackage = (a: Advisory, b: Advisory) => pathOrder(a.ecosystem, b.ecosystem) || pathOrder(a.name, b.name)
 
 // Repositories' listings are answered as kept (known-listings.ts), however old.
 // With `recheck`, stale ones are asked of GitHub first, for RECHECK_WAIT_MS at

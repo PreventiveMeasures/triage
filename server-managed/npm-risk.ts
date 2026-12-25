@@ -8,10 +8,12 @@ import type { CacheStore } from '@preventive/upstream/npm.js'
 import { DEFAULT_MINIMUM_RELEASE_AGE, type Finding, type NpmAssessment, assessNpm, npmMalware, npmPackument, npmReadyDownload, npmReadyDownloads } from '../risk/index.js'
 import { readBytes } from './blob-store.ts'
 import { CacheMissError, type CacheStorage } from './cache-storage.ts'
+import { lru } from './lru.ts'
 import { npmVersionStore, pruneKept } from './npm-kept.ts'
 import { loadNpmTarball } from './npm-loads.ts'
 import { NpmPackageError, type NpmVersionDocument, npmTokenReads, readNpmPackument, readNpmTaggedPackument, readNpmVersion } from './npm-packages.ts'
 import { npmPackageScope } from '../common/managed/npm-packages.js'
+import { untilAborted } from './queue.ts'
 import type { UpstreamCacheStore } from './upstream-cache.ts'
 
 const MEMORY_ENTRIES = 2000
@@ -21,25 +23,11 @@ const MAX_ACTIVE_ASSESSMENTS = 4
 // left for readers.
 export const MAX_SPARE_ASSESSMENTS = 2
 let assessing = 0
-// What memory holds at most, by its records' length as JSON: the first kept
-// go first past it, and a record past an eighth of it isn't kept at all.
+// What memory holds at most, by its records' length as JSON: the least recently
+// used go first past it, and a record past an eighth of it isn't kept at all.
 const MEMORY_LENGTH = 64 * 1024 * 1024
-let memoryLength = 0
-const memory = new Map<string, { value: unknown; length: number }>()
-function forget(key: string) {
-  const kept = memory.get(key)
-  if (!kept) return
-  memory.delete(key)
-  memoryLength -= kept.length
-}
-function remember(key: string, value: unknown) {
-  forget(key)
-  const length = JSON.stringify(value)?.length ?? 0
-  if (length > MEMORY_LENGTH / 8) return
-  memory.set(key, { value, length })
-  memoryLength += length
-  while (memory.size > MEMORY_ENTRIES || memoryLength > MEMORY_LENGTH) forget(memory.keys().next().value!)
-}
+const memory = lru<{ value: unknown; length: number }>(MEMORY_LENGTH, ({ length }) => length > MEMORY_LENGTH / 8 ? Infinity : length, MEMORY_ENTRIES)
+const remember = (key: string, value: unknown) => { memory.set(key, { value, length: JSON.stringify(value)?.length ?? 0 }) }
 
 const digest = (type: string, key: string) => createHash('sha256').update(`${type}\0${key}`).digest('hex')
 const hashed = (type: string, key: string) => `risk/${digest(type, key)}`
@@ -78,10 +66,15 @@ export interface NpmRiskCache extends CacheStore {
 export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, isPublic: boolean): NpmRiskCache {
   const warn = (what: string, error: unknown) => { if (debug) console.warn(`managed: risk cache ${what} failed:`, error) }
   const prune = (prefix: string, keptMs: number, at: number) => pruneKept(db, prefix, keptMs, at, error => { warn('prune', error) })
+  // What is past keeping of the records kept with `type`'s, removed as one is written.
+  const pruneOf = async (type: string, at: number) => {
+    if (HOURLY.has(type)) await prune(HOURLY_PREFIX, HOURLY_KEPT_MS, at)
+    else if (type === 'risk/npm/downloads') await prune(`${type}/`, DOWNLOADS_KEPT_MS, at)
+  }
   const memoryKey = (type: string, key: string) => `${isPublic ? '' : 'private\0'}${type}\0${key}`
   // Whether a record of `type` is read of the database: unless it is one
   // kept in memory too (HOURLY) and there.
-  const ofDatabase = (type: string, key: string) => isPublic && (IN_DATABASE.has(type) || HOURLY.has(type) && !memory.has(memoryKey(type, key)))
+  const ofDatabase = (type: string, key: string) => isPublic && (IN_DATABASE.has(type) || HOURLY.has(type) && !memory.get(memoryKey(type, key)))
   // A record as the database keeps it, read: an hourly one kept in memory
   // too, for the next to ask.
   const readOf = (type: string, key: string, row: string | null | undefined) => {
@@ -109,7 +102,7 @@ export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, i
       if (!isPublic || !IN_DATABASE.has(type)) { for (const [key, value] of entries) await cache.write(type, key, value); return }
       const at = Date.now()
       try { await db.setUpstreamCacheEntries(entries.map(([key, value]) => [`${type}/${key}`, JSON.stringify(value)]), at) } catch (error) { warn('write', error); return }
-      if (type === 'risk/npm/downloads') await prune(`${type}/`, DOWNLOADS_KEPT_MS, at)
+      await pruneOf(type, at)
     },
     async read(type, key) {
       if (!type.startsWith('risk/')) return type === 'npm/tarballs' ? null : await upstream?.read(type, key) ?? null
@@ -124,18 +117,12 @@ export function npmRiskCache({ db, npmCache, upstream, debug }: NpmRiskStores, i
       if (isPublic && HOURLY.has(type)) remember(memoryKey(type, key), value)
       try {
         if (isPublic && IN_NPM_CACHE.has(type) && npmCache) { await npmCache.put(hashed(type, key), Buffer.from(JSON.stringify(value))); return }
-        if (isPublic && IN_DATABASE.has(type)) {
-          const at = Date.now()
-          await db.setUpstreamCacheEntry(databaseKey(type, key), JSON.stringify(value), at)
-          if (type === 'risk/npm/downloads') await prune(`${type}/`, DOWNLOADS_KEPT_MS, at)
-          return
-        }
-        if (isPublic && HOURLY.has(type)) {
+        if (isPublic && (IN_DATABASE.has(type) || HOURLY.has(type))) {
           const json = JSON.stringify(value)
-          if (json.length > HOURLY_LENGTH) return
+          if (HOURLY.has(type) && json.length > HOURLY_LENGTH) return
           const at = Date.now()
           await db.setUpstreamCacheEntry(databaseKey(type, key), json, at)
-          await prune(HOURLY_PREFIX, HOURLY_KEPT_MS, at)
+          await pruneOf(type, at)
           return
         }
       } catch (error) { warn('write', error); return }
@@ -152,12 +139,7 @@ async function tarballOf(doc: NpmVersionDocument | undefined, signal: AbortSigna
   if (!doc) throw new NpmPackageError(502, 'upstream-invalid')
   signal.throwIfAborted()
   const load = loadNpmTarball(doc)
-  let onAbort = () => {}
-  const aborted = new Promise<never>((_, reject) => { onAbort = () => reject(signal.reason); signal.addEventListener('abort', onAbort, { once: true }) })
-  try { return await Promise.race([load.result, aborted]) } finally {
-    signal.removeEventListener('abort', onAbort)
-    load.release()
-  }
+  try { return await untilAborted(load.result, signal) } finally { load.release() }
 }
 
 // The version `doc` names assessed against `old`, or the one risk picks (`'pick'`). A team's own scope
