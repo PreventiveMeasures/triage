@@ -157,6 +157,8 @@ export const ReviewTab = Base => class extends Base {
     if (this._baseKey === key) return
     this._baseKey = key; this._base = null; this._baseError = null; this._key = null
     this._restart()
+    // What the review left was reading or saving, which its own end no longer clears.
+    this._loading = this._saving = false
     // Held here over the waits, as each draw sets `_basePatch` to the route's, which names none while resuming.
     let basePatch = this._basePatch
     try {

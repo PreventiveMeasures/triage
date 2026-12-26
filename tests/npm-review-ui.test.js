@@ -711,6 +711,28 @@ test('a review against its base as a patch kept changes it, named by its hash al
   Object.assign(state, { bundleDetailsTab: undefined, selectedBundle: undefined, npmReview: undefined })
 })
 
+test('a review left while its reviews load, for one whose base\'s patch isn\'t kept, leaves the selectors to pick another', async () => {
+  const location = { bundle: entry.integrity, reviewPackage: '@scope/lib', reviewSpec: '1.0.0' }, page = component(), reading = Promise.withResolvers()
+  page.details = { kind: 'sourcemap', npm: entry.npm, integrity: entry.integrity, json: { version: 3, sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.request = location
+  page._key = null
+  answer = reading.promise
+  page.render()
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  assert.equal(page._loading, true)
+  patchFailure = 'The patch isn’t kept here.'
+  page.request = { ...location, basePatch: 'e'.repeat(64) }
+  page.render()
+  reading.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  patchFailure = null
+  assert.equal(page._baseError, 'The patch isn’t kept here.')
+  assert.match(text(renderReview(page)), /label=Review base [^>]*\?disabled=false/u)
+  navigations.length = 0
+  await page._navigate('(empty)')
+  assert.equal(navigations.length, 1)
+})
+
 test('a version as a pnpm patch changes it is reviewed as patched: its files the patched ones, its context the patch\'s hash, each change asked with where the patch is, its route keeping the patch but for another version', async () => {
   const patch = { hash: 'a'.repeat(64), repoId: 7, commit: 'b'.repeat(40), path: 'patches/lib.patch' }
   const page = component()
