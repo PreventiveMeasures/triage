@@ -1027,7 +1027,9 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (isOther(row)) continue
       for (const id of [row.id, row.ghsa, ...row.aliases ?? []]) if (isGhsa(id) && !byGhsa.has(keyOf(id, row.name))) byGhsa.set(keyOf(id, row.name), row)
     }
-    // The open ones first, as only they list an advisory of their own.
+    // The open ones first, as only they list an advisory of their own, and as
+    // GitHub tells an alert per range of an advisory: one dismissed never
+    // stands for a place another is open at.
     const alerts = [...this._repos.values()].flatMap(repo => (repo.dependabot?.alerts ?? []).map(alert => ({ repo, alert })))
     for (const { repo, alert } of [...alerts.filter(each => !each.alert.dismissed), ...alerts.filter(each => each.alert.dismissed)]) {
       const usedIn = `${repo.fullName}/${alert.manifest}`
@@ -1041,7 +1043,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       }
       if (row.dependabot && alert.range) row.ranges.add(alert.range)
       row.alerts ??= new Map()
-      row.alerts.set(usedIn, alert)
+      if (!alert.dismissed || !row.alerts.has(usedIn)) row.alerts.set(usedIn, alert)
       row.usedIn.add(usedIn)
       if (alert.versions.length > 0) addVersions(row, usedIn, alert.versions)
       row.malware ||= alert.malware
