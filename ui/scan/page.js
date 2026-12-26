@@ -66,6 +66,8 @@ export class ScanPage extends LitElement {
     this._pendingSelection = null
     this._nextPromptId = 1
     this._timers = new Set()
+    // Scans run from this page, which its source doesn't tell of.
+    this._started = new Set()
   }
 
   _clearExclusions() {
@@ -77,7 +79,7 @@ export class ScanPage extends LitElement {
     if (changed.has('selection')) this._open(this.selection)
     if (changed.has('source')) {
       this._bundles = this.source?.bundles ?? []
-      this._scans = this.source?.scans ?? []
+      this._scans = [...this._scans.filter(scan => this._started.has(scan)), ...this.source?.scans ?? []]
     }
     // Without a source there is nothing to choose from: the default waits for
     // it, the same whether it arrives before this element upgrades or after.
@@ -108,6 +110,8 @@ export class ScanPage extends LitElement {
       : this._bundles.find(item => item.id === this._selectedBundleId && item.repoId === this._selectedRepoId)
         ?? (this.scopeLabel === 'Workspace' ? null : this._bundles.find(item => item.id === this._selectedBundleId))
         ?? (repo ? this._bundles.find(item => item.repoId === repo.id) : this._bundles[0])
+    // The same bundle in a refreshed source, its scope and source filter as they were set.
+    if (!requested && bundle && bundle.id === this._selectedBundleId && bundle.repoId === this._selectedRepoId) return
     this._show(bundle?.repoId ?? requested?.repoId ?? repo?.id ?? this._repositories[0]?.id ?? null, bundle)
     if (!requested) return
     if (bundle) this._pendingSelection = null
@@ -130,7 +134,7 @@ export class ScanPage extends LitElement {
     this._loadingBundle = true
     await loadLatest(this, signal => this.loadBundle(bundle, signal), loaded => {
       this._bundles = this._bundles.map(item => item.id === bundle.id ? { ...loaded, repoId: item.repoId, repo: item.repo } : item)
-      this._reason = loaded.reasons?.[0]?.id ?? ''
+      if (!loaded.reasons?.some(reason => reason.id === this._reason)) this._reason = loaded.reasons?.[0]?.id ?? ''
     }, () => { this._loadingBundle = false })
   }
 
@@ -376,6 +380,7 @@ export class ScanPage extends LitElement {
       scan.reportSource = { ...reportInput.source }
       scan.inputIds = reports.map(report => report.id)
     }
+    this._started.add(scan)
     this._scans = [scan, ...this._scans]
     this._tab = 'history'
     this._notice = 'Scan started. The server will update its status as work progresses.'

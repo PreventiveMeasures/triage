@@ -58,6 +58,36 @@ describe('Scan scopes', () => {
   })
 
 
+  test('a refreshed source keeps the selected bundle\'s scope, source filter and the scans started', async t => {
+    const page = new ScanPage()
+    t.after(() => page.disconnectedCallback())
+    const bundles = cloneScanFixtures()
+    page.loadBundle = bundle => Promise.resolve({ ...bundle, ...bundles.find(({ id }) => id === bundle.id) })
+    const show = async () => {
+      page.source = { repositories: [], bundles: bundles.map(bundle => ({ ...bundle, files: null, reasons: [] })), scans: [{ id: 'told' }] }
+      page.willUpdate(new Map([['source', null]]))
+      await page._loadSelectedBundle()
+    }
+    await show()
+    assert.equal(page._reason, 'all')
+    page._changeReason('app')
+    page._toggleModule('@acme/auth')
+    page._toggleFile({ path: 'src/config/env.ts' }, false)
+    const { included } = page._scanFiles()
+    page._runScan()
+    const [started] = page._scans
+    await show()
+    assert.equal(page._reason, 'app')
+    assert.deepEqual(page._scanFiles().included, included)
+    assert.deepEqual(page._scans.map(scan => scan.id), [started.id, 'told'])
+    // Its scope gone from the bundle, the first is shown.
+    bundles[0].reasons = bundles[0].reasons.filter(reason => reason.id !== 'app')
+    await show()
+    assert.equal(page._reason, 'all')
+    page._selectBundleById('bundle-checkout')
+    assert.equal(page._excludedModules.size, 0, 'chosen again, it starts over')
+  })
+
   test('a file of an excluded package cannot be ticked, as it stays out with it', () => {
     const page = new ScanPage()
     page.source = { bundles: [{ id: 'bundle', repoId: 'repo', filename: 'app.stasis', files: [

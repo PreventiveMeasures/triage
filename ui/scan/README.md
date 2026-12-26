@@ -68,7 +68,8 @@ The managed Advisories tab's Validate button opens the same setup in Dependency 
 
 With nothing requested or chosen, the first bundle in `source.bundles` is selected, with its repository or workspace.
 That doesn't depend on whether `source` arrives before or after the element upgrades: nothing is selected until it does.
-A refreshed `source` keeps the selected bundle, or its repository when that bundle is gone.
+A refreshed `source` keeps the selected bundle with its scope and Source filter, or its repository when that bundle is gone.
+Scans started on the page stay in Scan history.
 A requested mode is applied once, so a mode picked while `source` loads is kept.
 Reports modes use no bundle, so `loadBundle` isn't called, and no bundle error is shown, until another mode is picked.
 
