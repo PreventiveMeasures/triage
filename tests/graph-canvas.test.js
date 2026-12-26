@@ -165,3 +165,14 @@ test('a focused package keeps what the selected file imports lit, as what the po
   canvas.move(x, y - 8)
   assert.deepEqual(FILES.map(canvas.nodeAlpha), [1, 1, 1, 1], 'the pointed file\'s neighbors join them')
 })
+
+test('only the pointer over the stage hovers: the side panel covers nodes past its edge', t => {
+  const canvas = stubStage(t, { focusedPkg: 'dep' })
+  canvas.attach(graphOf(PACKAGE))
+  // Zoomed in until a node lies past the stage's right edge, under the panel.
+  for (let i = 0; i < 3; i++) canvas.click('#g2-zoom-in')
+  const under = canvas.ctx.labels.find(({ x, y }) => x > STAGE.width + 20 && y < STAGE.height)
+  canvas.move(under.x, under.y - 8, new EventTarget())
+  assert.equal(canvas.tooltip.classList.contains('show'), false)
+  assert.deepEqual(FILES.map(canvas.labelAlpha), [1, 1, 1, 1])
+})

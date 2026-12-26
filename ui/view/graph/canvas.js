@@ -919,6 +919,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       requestDraw()
       return
     }
+    // Off the stage only drags count: nodes past its edge lie under the side panel.
+    if (!e.composedPath().includes(stage)) return
     // Keyed by the active node set's `file` (the package name at package
     // altitude). Mode flips re-attach, so a key never leaks across modes.
     const hit = pickNode(...stagePoint(e))
