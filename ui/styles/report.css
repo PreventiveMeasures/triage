@@ -1522,16 +1522,19 @@ bundle-search {
   & > li + li { border-top: 1px solid var(--border); }
 }
 
-.workspace-content-row {
-  display: flex;
-  align-items: center;
-  gap: .625rem;
+/* A list's rows, each a button where it opens something. */
+:is(.workspace-content-row, .bundles-source-row, .bundles-report-chip, .packages-detail-report, .bundle-compare-row) {
+  display: flex; align-items: center;
   width: 100%;
   border: 0;
-  padding: .5rem .75rem;
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   text-align: left;
+}
+.workspace-content-row {
+  gap: .625rem;
+  padding: .5rem .75rem;
+  background: var(--surface);
   font: inherit;
   cursor: default;
   &:is(button):hover:not(:disabled) { background: var(--surface-active); }
@@ -2033,17 +2036,12 @@ npm-delta-tip { display: contents; }
   }
 
   & :is(.bundles-sources-list .bundles-source-row, .bundles-reports-list .bundles-report-chip) {
-    display: flex; align-items: center;
-    width: 100%;
     /* Half of the column body's inset (`.bundles-overview-col-body`). */
     padding: 0 .175rem;
-    background: transparent;
-    border: 0; border-radius: var(--ui-radius, 3px);
-    color: var(--text);
+    border-radius: var(--ui-radius, 3px);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     font-size: .72rem;
     line-height: 1.4;
-    text-align: left;
 
     &:hover { background: var(--surface); }
   }
@@ -2717,15 +2715,10 @@ body.report-fullscreen {
   &:last-child { border-bottom: none; }
 }
 .packages-detail-report {
-  display: flex; align-items: center; gap: .4rem;
-  width: 100%;
+  gap: .4rem;
   padding: .3rem .5rem;
-  background: transparent;
-  border: 0;
-  color: var(--text);
   font: inherit;
   font-size: .72rem;
-  text-align: left;
   transition: background .12s, color .12s;
   &:hover { background: rgb(from var(--text) r g b / .04); color: var(--accent); }
   & .file-icon { flex-shrink: 0; }
