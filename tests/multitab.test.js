@@ -574,6 +574,28 @@ describe('sessions blob persistence (Web Locks)', () => {
       await hydrate()
     }
   })
+
+  it('only deleted workspaces lose their entries, not ones that are not decrypted yet', async () => {
+    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
+    const { prunePersistedSessions } = await import('../client/sync/triage-session-store.ts')
+    const { __test__: cache, hydrate } = await import('../client/secure-storage.js')
+    const { createWorkspace } = await import('../client/workspaces.js')
+    const kept = await createWorkspace('kept')
+    const entry = { serverUrl: 'wss://relay.test', baseRevision: 'r1' }
+    await mutateAllSessions((all) => { Object.assign(all, { [kept.id]: entry, gone: entry }) })
+    const prune = async () => {
+      prunePersistedSessions(entry.serverUrl)
+      await navigator.locks.request('deepview.sync.sessions', () => {})
+      return Object.keys(JSON.parse(localStorage.getItem('deepview.sync.sessions')).sessions).toSorted()
+    }
+    // On disk but not in the cache, as while a hydrate waits for the vault.
+    cache.reset()
+    assert.deepEqual(await prune(), [kept.id, 'gone'].toSorted())
+    await hydrate()
+    assert.deepEqual(await prune(), [kept.id])
+    localStorage.clear()
+    await hydrate()
+  })
 })
 
 describe('saveTriage — notify + Web-Lock serialization (audit round-12 H10)', () => {

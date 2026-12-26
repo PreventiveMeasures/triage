@@ -153,6 +153,9 @@ export function prunePersistedSessions(currentUrl: string | null = null): void {
     const ids = Object.keys(all)
     if (ids.length === 0) return false
     const live = new Set(syncHost().listWorkspaces().map((w) => w.id))
+    // Unlike `all`, the list comes from a cache, which is empty while the vault
+    // decrypts it again: that must not read as every workspace deleted.
+    if (live.size === 0) return false
     let changed = false
     for (const id of ids) {
       const stale = !live.has(id)
