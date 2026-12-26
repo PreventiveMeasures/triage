@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { fetchReport, fetchReports, fetchTeamReports, fetchTeamTrees } from '../ui/managed/report-data.js'
 import { managedAppState, resetManagedAppState, setManagedAppSession, setManagedReportCatalog } from '../ui/managed/state.js'
 
@@ -23,6 +24,19 @@ function network(t) {
     }
     return Promise.resolve(Response.json(content(decodeURIComponent(url.slice('/api/reports/'.length)))))
   })
+}
+
+// The network's requests, answered by hand: `asked` waits for the nth.
+function heldNetwork(t) {
+  const answers = []
+  const calls = t.mock.method(globalThis, 'fetch', () => new Promise(done => { answers.push(done) }))
+  const asked = async count => {
+    for (let turn = 0; turn < 50 && answers.length < count; turn++) await setImmediate()
+    assert.equal(answers.length, count)
+    return JSON.parse(calls.mock.calls[count - 1].arguments[1].body).ids
+  }
+  const answer = (at, ids, as = '') => answers[at](Response.json({ reports: ids.map(id => ({ id, ...content(id + as) })) }))
+  return { answers, calls, asked, answer }
 }
 
 // A network answering nothing until told what.
@@ -112,13 +126,20 @@ test('role/account changes, logout, mode resets and report mutations discard cac
 
 test('late responses cannot restore content after session reset or report invalidation', async t => {
   for (const reset of [resetManagedAppState, () => managedAppState.invalidate(['reports'])]) {
-    const { calls, resolve } = stalled(t)
+    const { calls, asked, answer } = heldNetwork(t)
     const loading = fetchReports(['a', 'b'])
     reset()
     assert.equal(calls.mock.calls[0].arguments[1].signal.aborted, true)
-    resolve(batch(['a', 'b']))
-    assert.equal(await loading, null)
-    assert.equal(managedAppState.resources.size, 0)
+    answer(0, ['a', 'b'])
+    if (reset === resetManagedAppState) {
+      assert.equal(await loading, null)
+      assert.equal(managedAppState.resources.size, 0)
+    } else {
+      assert.deepEqual(await asked(2), ['a', 'b'])
+      for (const id of ['a', 'b']) assert.equal(managedAppState.read(`reports:content:${id}`), undefined)
+      answer(1, ['a', 'b'], '-now')
+      assert.deepEqual(await loading, [content('a-now'), content('b-now')])
+    }
     calls.mock.restore()
   }
 })
@@ -159,15 +180,31 @@ test('catalog versions include every team membership independent of ordering', a
   assert.equal(calls.mock.callCount(), 2)
 })
 
-test('a refreshed catalog cancels older in-flight report content before it can restore revoked findings', async t => {
+test('a refreshed catalog drops older in-flight report content before it can restore revoked findings', async t => {
   setManagedReportCatalog(catalog())
-  const { calls, resolve } = stalled(t)
+  const { answers, calls, asked, answer } = heldNetwork(t)
   const loading = fetchReports(['a', 'b'])
   setManagedReportCatalog(catalog('a-revoked'))
-  assert.equal(calls.mock.calls[0].arguments[1].signal.aborted, true)
-  resolve(batch(['a', 'b']))
+  answer(0, ['a', 'b'])
+  assert.deepEqual(await asked(2), ['a'], 'asked again under what is granted now')
+  assert.equal(managedAppState.read('reports:content:a'), undefined)
+  answers[1](new Response(null, { status: 404 }))
   assert.equal(await loading, null)
   assert.equal(managedAppState.read('reports:content:a'), undefined)
+  assert.equal(calls.mock.callCount(), 2)
+})
+
+test('a report in no team, dropped by every refresh of theirs, is asked again alone, the others kept', async t => {
+  setManagedReportCatalog(catalog())
+  const { calls, asked, answer } = heldNetwork(t)
+  const loading = fetchReports(['a-lone', 'b'])
+  setManagedReportCatalog(catalog())
+  assert.equal(calls.mock.calls[0].arguments[1].signal.aborted, false)
+  answer(0, ['a-lone', 'b'], '-first')
+  assert.deepEqual(await asked(2), ['a-lone'])
+  answer(1, ['a-lone'], '-second')
+  assert.deepEqual(await loading, [content('a-lone-second'), content('b-first')])
+  assert.equal(calls.mock.callCount(), 2)
 })
 
 test('team workspaces share in-flight and completed requests only within the same team, and cache only in memory', async t => {

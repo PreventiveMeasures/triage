@@ -28,17 +28,25 @@ export function fetchReport(id) {
 // Reserve each missing report in the same cache as individual clicks. A
 // second workspace/report click joins pending reads instead of duplicating
 // them; reports already in memory do not ride the batch request again.
+// Those invalidated meanwhile are asked again, the others kept: the request
+// they share ends early only once none of them is still wanted.
 export async function fetchReports(ids) {
+  const { generation } = managedAppState
   const missing = [...new Set(ids)].filter(id => {
     const entry = managedAppState.resources.get(keyFor(id))
     return entry?.data === undefined && !entry?.pending
   }).toSorted()
-  let batch
+  const shared = new AbortController()
+  let batch, wanted = missing.length
   const result = await Promise.all(ids.map(id => cachedReport(id, async signal => {
-    batch ??= requestReports(missing, { signal })
+    signal.addEventListener('abort', () => { if (--wanted === 0) shared.abort() }, { once: true })
+    batch ??= requestReports(missing, { signal: shared.signal })
     return (await batch)?.[missing.indexOf(id)] ?? null
   })))
-  return result.some(data => data === null) ? null : result
+  if (!result.includes(null)) return result
+  // A failed read keeps its entry, an invalidated one has none.
+  const invalidated = ids.some((id, at) => result[at] === null && !managedAppState.resources.has(keyFor(id)))
+  return invalidated && generation === managedAppState.generation ? fetchReports(ids) : null
 }
 
 // The same report may have different findings in different teams. Keep the
