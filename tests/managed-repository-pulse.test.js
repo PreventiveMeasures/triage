@@ -1181,6 +1181,44 @@ test('a pulse counted from the branches the Commits tab read is told as counted 
   assert.deepEqual(await ask({ renew: '1' }), [120, true])
 })
 
+test('where GitHub fails, a pulse whose head Commits alone read is told as last counted, as stale, whether or not that moved; where it refuses, not', async t => {
+  t.mock.method(console, 'warn', () => {})
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  const request = await fixture(t)
+  const later = minutes => { t.mock.timers.setTime(Date.now() + minutes * 60_000) }
+  const all = chain(120, Date.now(), 12 * HOUR), commits = all.slice(2)
+  const main = () => ({ name: 'main', target: { oid: commits[0].oid, committedDate: commits[0].committedDate } })
+  github(t, { commits, graphql: ({ query }) => query.includes('branches: refs') ? { data: { repository: { defaultBranchRef: main(), tags: { nodes: [] },
+    branches: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [main()] } } } } : { data: {} } })
+  let failing = 'query', failure = null
+  const answer = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, options = {}) => failure && String(options.body ?? '').includes(failing) ? failure() : answer(input, options))
+  const ask = async more => {
+    const { status, body } = await request({ repoId: '1', weeks: '52', ...more })
+    await request.settled()
+    return [status, body.stats && yearTotal(body), body.stale !== undefined]
+  }
+  const opened = async () => [await ask(), await ask({ again: '1' })]
+  const commitsRead = () => request({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' })
+  await commitsRead()
+  await request.settled()
+  assert.deepEqual(await ask({ again: '1' }), [200, 118, false])
+  for (failure of [() => new Response('', { status: 502 }), () => new Response('{}', { status: 429, headers: { 'retry-after': '60' } })]) {
+    later(12)
+    assert.deepEqual(await opened(), [[200, 118, true], [200, 118, true]])
+  }
+  later(12)
+  // Two pushed, whose head Commits reads, not what they are.
+  commits.unshift(...all.slice(0, 2));
+  [failing, failure] = ['history(first:', () => new Response('', { status: 502 })]
+  await commitsRead()
+  await request.settled()
+  assert.deepEqual(await opened(), [[200, 118, true], [200, 118, true]])
+  later(12);
+  [failing, failure] = ['query', () => Response.json({}, { status: 403 })]
+  assert.equal((await ask({ again: '1' }))[0], 502)
+})
+
 test('a pulse its reader comes back to is told as kept, then, asked for again, with a commit pushed since, its branches read half a minute before', async t => {
   mockWaits(t, Date.now())
   const request = await fixture(t)

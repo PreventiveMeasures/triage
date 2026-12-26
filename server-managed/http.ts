@@ -2998,10 +2998,16 @@ const handleRepositoryPulse = wholeRead((deps, repoId, query) => {
     const asker = askerOf(token, query)
     const last = lastPulseYear(deps, repoId, pulseSince(52, Date.now()))
     const year = pulseYearRead(deps, repoId, fullName, weeks, last, asker)
+    // As last counted where GitHub fails, but not refuses.
+    const counting = year.reading.catch(async (err: unknown) => {
+      const kept = await last
+      if (!kept || refusedRead(err)) throw err
+      return { stats: kept.stats, reading: null, pulls: null, pending: false, kept: false, stale: kept.at }
+    })
     const [period, counted] = await Promise.all([
       keptAnswer(deps, `${repoId}\0pulse\0${weeks}`, madeOf => pulseActivity(deps, repoId, fullName, token, weeks, madeOf),
         { asker, stamp: stampOf(deps, repoId, fullName, token, today()), view: true }),
-      Promise.race([year.reading, asker.until === null ? last.then(kept => delay(kept ? PULSE_LAST_WAIT_MS : PULSE_YEAR_WAIT_MS, null, { ref: false })) : lapse(asker.until)]),
+      Promise.race([counting, asker.until === null ? last.then(kept => delay(kept ? PULSE_LAST_WAIT_MS : PULSE_YEAR_WAIT_MS, null, { ref: false })) : lapse(asker.until)]),
     ])
     const lately = await last
     // One to be read by what is now, no commit of it read yet, is told as last counted, not as begun.
