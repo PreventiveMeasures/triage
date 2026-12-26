@@ -7,5 +7,7 @@ export function timeAgo(ms) {
   const hours = Math.floor(minutes / 60)
   return `${minutes < 60 ? plural(minutes, 'minute') : hours < 24 ? plural(hours, 'hour') : plural(Math.floor(hours / 24), 'day')} ago`
 }
+// A day (`Jan 2, 2026`) in the reader's time zone; '' for no time.
+export const shortDate = at => at == null ? '' : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 // `plural`, its digits not grouped.
 export const plainPlural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`

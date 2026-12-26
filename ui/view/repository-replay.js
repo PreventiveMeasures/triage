@@ -7,7 +7,7 @@ import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { githubOf, rereadHistory, revisionHistory, subjectLinks, unwatchHistories, watchHistories } from './repository-history.js'
 import { modeButtons, sessionKept, shownElements } from './activity-reads.js'
-import { grouped, plural } from './count.js'
+import { grouped, plural, shortDate } from './count.js'
 import { appUser, commitAgent, commitAuthors } from './github-users.js'
 import { CLAUDE_MARK_PATH, COPILOT_MARK_PATH, OPENAI_MARK_PATH } from './icons.js'
 import { extensionOf } from '../../common/code-language.js'
@@ -237,7 +237,6 @@ function imageOf(src) {
   return image.complete && image.naturalWidth > 0 ? image : null
 }
 
-const day = at => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const speedName = speed => speed === 0.5 ? '½×' : `${speed}×`
 
 const PLAY_ICON = svg`<path d="M5 3.25v9.5L12.75 8z" fill="currentColor"/>`
@@ -682,16 +681,16 @@ class RepositoryReplay extends Shown {
     const start = replay.commits ? startOf(replay) : null
     const inPart = start?.cut || replay.commits?.some(commit => isCut(replay, commit.sha) && treeOf(replay, commit.sha)?.cut)
     const summary = replay.commits && total > 0
-      ? `${plural(total, 'commit')} by ${grouped(people)}, ${day(replay.commits[0].committedAt)} – ${day(replay.commits.at(-1).committedAt)}${
+      ? `${plural(total, 'commit')} by ${grouped(people)}, ${shortDate(replay.commits[0].committedAt)} – ${shortDate(replay.commits.at(-1).committedAt)}${
         inPart ? ', drawn in part: more files than are read' : ''}` : ''
     return html`<div class="history-bar">
         ${activityPicker('replay')}${modeButtons('Commits played', REPLAY_COUNTS.map(count => [count, html`Last ${grouped(count)}`]), replay.count, count => () => this.pickCount(count))}${summary ? html`<span class="history-summary">${summary}</span>` : nothing}
       </div>
       <div class="replay-stage">
-        <canvas class="replay-canvas" role="img" aria-label=${last ? `The repository’s files as of ${day(last.committedAt)}, ${grouped(replay.next)} of ${grouped(total)} commits played`
+        <canvas class="replay-canvas" role="img" aria-label=${last ? `The repository’s files as of ${shortDate(last.committedAt)}, ${grouped(replay.next)} of ${grouped(total)} commits played`
           : 'The repository’s files, as its commits change them'}
           @pointermove=${this.pointer} @pointerleave=${this.pointer}></canvas>
-        ${last ? html`<div class="replay-day"><time datetime=${new Date(last.committedAt).toISOString()}>${day(last.committedAt)}</time>
+        ${last ? html`<div class="replay-day"><time datetime=${new Date(last.committedAt).toISOString()}>${shortDate(last.committedAt)}</time>
           <span>${grouped(replay.next)} of ${grouped(total)}</span></div>
           ${this.renderCommit(last)}` : nothing}
         ${this.renderKey(replay)}
@@ -740,7 +739,7 @@ class RepositoryReplay extends Shown {
       return html`<div class="replay-status" role="status">${read > 0 ? `Reading commits… ${grouped(read)} so far` : 'Reading the history…'}</div>`
     }
     if (replay.commits.length === 0) return html`<div class="replay-status">No commits to play.</div>`
-    if (!startOf(replay)) return html`<div class="replay-status" role="status">Reading the files as they were before ${day(replay.commits[0].committedAt)}…</div>`
+    if (!startOf(replay)) return html`<div class="replay-status" role="status">Reading the files as they were before ${shortDate(replay.commits[0].committedAt)}…</div>`
     if (buffered === 0) return html`<div class="replay-status" role="status">Reading what the commits changed…</div>`
     if (replay.waiting) return html`<div class="replay-status is-waiting" role="status">Reading what the next commits changed…</div>`
     return nothing

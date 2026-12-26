@@ -3,12 +3,9 @@
 // Codex's by its summary; the open threads by the gravest; whether the head has a review.
 import { html, nothing, svg } from 'lit'
 import { githubUser } from './github-users.js'
-import { COMMENT_ICON, REVIEWS, icon } from './repository-tiles.js'
-import { grouped } from './count.js'
+import { CHECKS, COMMENT_ICON, REVIEWS, icon } from './repository-tiles.js'
+import { grouped, shortDate } from './count.js'
 
-const CHECK = icon(svg`<path d="M3.5 8.4l2.9 2.9 6.1-6.6"/>`)
-const SPINNER = icon(svg`<circle class="fill" cx="8" cy="8" r="3"/>`)
-const FAILED = icon(svg`<path d="M4.2 4.2l7.6 7.6M11.8 4.2l-7.6 7.6"/>`)
 const ASKED = icon(svg`<circle class="dotted" cx="8" cy="8" r="5.5"/>`)
 const THREAD = icon(svg`<path d="M2.6 3.2h7.6v5.3H6.3L4 10.4V8.5H2.6z"/><path d="M12.2 6.2h1.2v5.3H12v1.9l-2.3-1.9H7"/>`)
 
@@ -21,15 +18,14 @@ const STANDING = {
 }
 // Codex's, by its summary: its code review's, else what it was asked since.
 const CODEX = {
-  done: ['reviewed', CHECK, 'Reviewed'],
-  running: ['running', SPINNER, 'Reviewing'],
-  failed: ['failed', FAILED, 'Review failed'],
+  done: ['reviewed', CHECKS.success[1], 'Reviewed'],
+  running: ['running', CHECKS.pending[1], 'Reviewing'],
+  failed: ['failed', CHECKS.failure[1], 'Review failed'],
   requested: ['requested', ASKED, 'Asked to review again'],
 }
 const REQUESTED = ['requested', ASKED, 'Review requested']
 
 const short = commit => commit.slice(0, 7)
-const date = at => new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const plural = (count, noun, more = false) => `${grouped(count)}${more ? '+' : ''} ${noun}${count === 1 && !more ? '' : 's'}`
 
 // Codex's mark: its code review's state, unless asked again or failed since; null where none.
@@ -117,7 +113,7 @@ export function reviewSections(reviews, repo) {
     ...reviewStandings({ ...reviews, codex: null }).map(({ who, standing: [state, glyph, name], commit, at, requested, workflow }) => html`<li class="review-row">${who}
       <span class=${`review-state is-${state}`}>${glyph}${name}${requested ? ', requested again' : ''}</span>${
       workflow ? html`<span class="review-on">by the workflow <code>${workflow}</code></span>` : nothing}${onCommit(commit, head, repo)}${
-      at ? html`<time datetime=${new Date(at).toISOString()}>${date(at)}</time>` : nothing}</li>`),
+      at ? html`<time datetime=${new Date(at).toISOString()}>${shortDate(at)}</time>` : nothing}</li>`),
   ]
   const { open, resolved, more, list = [] } = reviews.threads
   const onHead = headReviewed(reviews)

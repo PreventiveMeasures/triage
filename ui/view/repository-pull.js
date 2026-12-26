@@ -18,12 +18,11 @@ import { githubUser } from './github-users.js'
 import { REPO_ICON_SVG } from './icons.js'
 import { managedHistory } from './managed-history.js'
 import { appMarkup } from './markup.js'
-import { navigateToRepositoryCode, repositoryCodeDetails, repositoryCodeEntry, repositoryFullName } from './repository-code.js'
+import { COMMIT, navigateToRepositoryCode, repositoryCodeDetails, repositoryCodeEntry, repositoryFullName } from './repository-code.js'
 import { repositoryPullRoute } from './repository-pull-route.js'
 import { STATE_ICONS, changedLines, issueState } from './repository-tiles.js'
 import { reviewLayout } from './review-layout.js'
 
-const COMMIT = /^[a-f\d]{40}$/iu
 const short = commit => commit.slice(0, 7)
 
 export class RepositoryPull extends LitElement {
