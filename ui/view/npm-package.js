@@ -32,6 +32,8 @@ import { npmDependencies, npmDependencyChanges } from '../../risk/npm/dependenci
 import { npmAlias } from '../../risk/npm/specs.js'
 import { npmRisk } from './npm-risk.js'
 import { sessionKept as keptForSession } from './activity-reads.js'
+import { readKept, trimKept } from './kept-entries.js'
+import { later, retryWait } from './server-asks.js'
 
 import './bundle-selector.js'
 import { currentViewSignal } from './view-navigation.js'
@@ -92,31 +94,23 @@ const KEPT_VERSIONS = 3
 const keptVersions = new Map()
 // By kind and name: version list, figures, advisories…
 const packageData = new Map()
-// Failures retry after a pause doubling with each failure in a row.
-const DATA_RETRY_MS = 10_000
-const DATA_RETRY_MAX_MS = 5 * 60_000
 const sessionKept = keptForSession(keptVersions, packageData)
-
-function keep(entry, details) {
-  const kept = sessionKept()
-  kept.delete(entry.name)
-  kept.set(entry.name, { entry, details })
-  while (kept.size > KEPT_VERSIONS) kept.delete(kept.keys().next().value)
-}
 
 // `spec` is an exact version or a dist-tag, which only the server resolves.
 export async function loadNpmVersion(name, spec, options) {
-  const kept = sessionKept().get(`${name}@${spec}`)
-  if (kept) {
-    keep(kept.entry, kept.details)
-    return kept
-  }
+  const kept = readKept(sessionKept(), `${name}@${spec}`)
+  if (kept) return kept
   const data = await fetchNpmPackage(name, spec, options)
   const entry = npmPackageEntry(data)
-  const details = npmPackageDetails(entry, data)
-  if (!entry.npm.private) keep(entry, details)
+  const read = { entry, details: npmPackageDetails(entry, data) }
+  if (!entry.npm.private) {
+    const versions = sessionKept()
+    // One a dist-tag names, held already, moves last too.
+    versions.delete(entry.name)
+    trimKept(versions.set(entry.name, read), KEPT_VERSIONS)
+  }
   keepKnown(data)
-  return { entry, details }
+  return read
 }
 
 export function loadNpmVersionAhead(name, spec) {
@@ -161,7 +155,7 @@ export function npmPackageData(kind, name, ask, shape) {
     err => {
       if (err?.name === 'AbortError') return null
       const failures = loading.failures + 1
-      const wait = Math.min(DATA_RETRY_MS * 2 ** (failures - 1), DATA_RETRY_MAX_MS)
+      const wait = retryWait(failures)
       return { status: 'error', failures, wait, retryAt: Date.now() + wait }
     },
   ).then(answer => {
@@ -172,7 +166,7 @@ export function npmPackageData(kind, name, ask, shape) {
     }
     packageData.set(key, answer)
     // A page left open repaints when the retry is due, asking again if it still shows the package.
-    if (answer.status === 'error') setTimeout(() => { if (packageData.get(key) === answer) render() }, answer.wait).unref?.()
+    if (answer.status === 'error') later(answer.wait, () => { if (packageData.get(key) === answer) render() })
     repaint()
     return null
   }).catch(() => {})
