@@ -220,6 +220,18 @@ describe('a script\'s findings, graded', () => {
       'each an expression names, past braces in its strings')
   })
 
+  it('its own actions each read once, however many use one', () => {
+    const runs = script => `    - run: ${script}\n      shell: bash\n`, uses = (path, title) => `    - uses: ./${path}\n      with:\n        title: \${{ ${title} }}\n`
+    const composite = steps => `runs:\n  using: composite\n  steps:\n${steps}`
+    // Each uses the next twice, so the ways to the last double at each.
+    const actions = new Map([...Array.from({ length: 20 }, (_, at) => [`a${at}`, composite(uses(`a${at + 1}`, 'inputs.title').repeat(2))]),
+      ['a20', composite(runs('npm ci').repeat(500) + runs('echo "${{ inputs.title }}"'))]])
+    const workflow = `on: pull_request_target\njobs:\n  a:\n    steps:\n${uses('a0', 'github.head_ref')}${'    - uses: ./a20\n'.repeat(500)}    - run: npx eslint .\n`
+    const started = performance.now()
+    assert.deepEqual(ids(scanWorkflow('workflow', workflow, { actions, lockfiles: [{ path: 'package-lock.json', names: new Set(['eslint']) }] }).findings), ['script-injection/critical@7'])
+    assert.ok(performance.now() - started < 2000)
+  })
+
   it('an image a job runs in named by an expression anyone can write', () => {
     const workflow = 'on: pull_request_target\njobs:\n  a:\n    container:\n      image: ghcr.io/org/app:${{ github.head_ref }}\n    steps:\n      - run: make\n'
     assert.deepEqual(ids(scanWorkflow('workflow', workflow).findings), ['script-injection/critical@5'])
