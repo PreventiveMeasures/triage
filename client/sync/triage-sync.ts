@@ -79,6 +79,8 @@ type Session = {
   subscribed: boolean
   subscribeAcked: boolean
   resyncAttempted: boolean
+  // That re-subscribe was answered, so its catch-up is the next chain.
+  resyncAcked: boolean
   // One keyframe reset per cycle when catch-up fails to clear a `stale-base`;
   // the next is terminal. Re-armed on ack, applied chain or reconnect, NOT by
   // `dismissError`, bounding a hostile relay's amplification.
@@ -909,9 +911,12 @@ async function handleChain(session: Session, revisions: unknown): Promise<void> 
       session.pendingSave = false
       if (!session.resyncAttempted) {
         session.resyncAttempted = true
+        session.resyncAcked = false
         trySendSubscribe(session, true)
         return
       }
+      // Another broadcast over the same gap: the catch-up is still to come.
+      if (!session.resyncAcked) return
       console.warn('Triage sync: catch-up also broke continuity; full state push')
       session.baseRevision = null
       session.appliedRevisions.clear()
@@ -972,6 +977,7 @@ async function handleMessage(wire: WireMessage): Promise<void> {
     handleSaveError(session, wire)
   } else if (wire.type === 'workspace-subscribed') {
     session.subscribeAcked = true
+    session.resyncAcked = true
     // An ack without `resources` has no inventory, which is not an empty
     // one: leave the waiters for an ack that has.
     if (Array.isArray(wire.resources)) {
@@ -1316,6 +1322,7 @@ export const triageSync = {
       subscribeAcked: false,
       // A gap-filling re-subscribe was tried; the next break resets.
       resyncAttempted: false,
+      resyncAcked: false,
       staleResetAttempted: false,
       consecutiveFailures: 0,
       // Non-recoverable until `dismissError()`.

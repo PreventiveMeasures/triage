@@ -190,6 +190,27 @@ it('projects a verified chain prefix before recovering from a later gap', async 
   assert.equal(f.messages.filter((m) => m.type === 'workspace-save').length, 0, 'no phantom undo sent')
 })
 
+it('waits for the requested catch-up when more broadcasts arrive over the gap', async () => {
+  const f = await fixture()
+  const root = await f.revision(null, { A: { triage: 'inprogress' } })
+  f.send({ type: 'workspace-state', revisions: [root] })
+  await waitFor(() => f.info().baseRevision === root.id && state.triage.get('A')?.triage === 'inprogress', 'root applied')
+  const lost = await f.revision(root.id, { A: { triage: 'fixed' } })
+  const second = await f.revision(lost.id, { B: { comment: 'second' } })
+  const third = await f.revision(second.id, { B: { comment: 'third' } })
+  const initialSubs = f.messages.filter((m) => m.type === 'workspace-subscribe').length
+  f.send({ type: 'workspace-state', revisions: [second] })
+  f.send({ type: 'workspace-state', revisions: [third] })
+  await waitFor(() => f.messages.filter((m) => m.type === 'workspace-subscribe').length > initialSubs, 'gap resubscribe')
+  assert.equal(f.messages.findLast((m) => m.type === 'workspace-subscribe').from, root.id)
+  f.send({ type: 'workspace-state', revisions: [lost, second, third] })
+  await waitFor(() => state.triage.get('B')?.comment === 'third', 'catch-up applied')
+  assert.equal(f.info().baseRevision, third.id)
+  assert.equal(state.triage.get('A')?.triage, 'fixed', 'the peer edit in the lost broadcast is not reverted')
+  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [], 'no full-state reset')
+  assert.equal(f.messages.filter((m) => m.type === 'workspace-subscribe').length, initialSubs + 1)
+})
+
 it('resumes a deferred edit when gap recovery returns an empty catch-up', async () => {
   const f = await fixture()
   const first = await f.revision(null, { A: { color: 'red' } })
