@@ -5,10 +5,11 @@ import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { fetchBundleValidation, runBundleValidation } from './client-managed.js'
 import { disclosureButton } from './repository-tiles.js'
-import { KEEP_MS, aborted, heldAnswers } from './server-asks.js'
+import { ANSWER_MS, heldAnswers } from './activity-reads.js'
+import { aborted } from './server-asks.js'
 import { grouped, plural } from './count.js'
 
-const validations = heldAnswers(state)
+const validations = heldAnswers()
 
 // Keyed by where the bundle is stored too, as its own code is checked there.
 const keyOf = bundle => `${bundle.managedId}\0${bundle.repoId ?? ''}\0${bundle.repoDirectory ?? ''}`
@@ -31,9 +32,9 @@ async function validate(bundle) {
   let next
   try {
     const told = await runBundleValidation(bundle.managedId, state.managedSession.csrfToken)
-    next = { status: 'ready', until: Date.now() + KEEP_MS, validation: checkedValidation(told?.validation) }
+    next = { status: 'ready', until: Date.now() + ANSWER_MS, validation: checkedValidation(told?.validation) }
   } catch (err) {
-    next = aborted(err) ? null : { ...running, running: false, until: Date.now() + KEEP_MS, runError: err?.message || 'It couldn’t be validated.' }
+    next = aborted(err) ? null : { ...running, running: false, until: Date.now() + ANSWER_MS, runError: err?.message || 'It couldn’t be validated.' }
   }
   validations.settle(key, running, next)
 }
