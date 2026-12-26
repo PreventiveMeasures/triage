@@ -14,13 +14,14 @@ const SHELL = new RegExp(String.raw`^(?:.*[\/\\])?${SHELLS}(?:\.exe)?$`, 'iu')
 export const EXPRESSION = /\$\{\{((?:[^'}]|'[^']*(?:'|$)|\}(?!\}))*)(\}\}|$)/gu
 
 // A line's text to its comment, a `#` out of quotes that starts a word, and
-// the quote left open, as `quote` was before it.
+// the quote left open, as `quote` was before it. A `$(…)` in one has quotes of
+// its own, which don't end it.
 export function uncommented(text, quote = null) {
   for (let at = 0; at < text.length; at++) {
     const char = text[at]
     if (quote === "'") { if (char === "'") quote = null }
     else if (char === '\\') at++
-    else if (quote) { if (char === quote) quote = null }
+    else if (quote) { if (char === quote) quote = null; else if (char === '$' && text[at + 1] === '(') at = closing(text, at + 1) }
     else if (char === '"' || char === "'") quote = char
     else if (char === '#' && (at === 0 || /\s/u.test(text[at - 1]))) return { code: text.slice(0, at), quote }
   }
