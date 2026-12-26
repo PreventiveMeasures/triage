@@ -110,6 +110,9 @@ test('a text read for the services it names in time as its length, whatever repe
     assert.deepEqual(exfiltration('lib/a.js', `${text}\nup("https://transfer.sh/x"); up("https://me@a.b.file.io/x")\n`), { 'transfer-sh': [2], 'file-io': [2] }, text.slice(0, 20))
   }
   assert.deepEqual(exfiltration('lib/a.js', `up("https://${'a:b'.repeat(5000)}@${'c.'.repeat(50)}transfer.sh/x")`), { 'transfer-sh': [1] }, 'a user and a name as long as may be')
+  const started = performance.now()
+  assert.equal(exfiltration('lib/a.js', `up("https://${'+'.repeat(1e7)}")`), null)
+  assert.ok(performance.now() - started < 10_000, 'a user of any character, none of them looked back from but a `?` or `#`')
 })
 
 test('a tag\'s level: red, orange or yellow, a level higher where a service under it is new to the file, never past red', () => {

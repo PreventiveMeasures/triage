@@ -11,8 +11,9 @@ const NPM_MAX_HOSTS = 1000
 
 // A URL's user, up to its `@`: past a `?`, `#` or `\` (`\\` as a string has it)
 // the host was what came before, not after the `@` (`https://a.dev?to=me@b.dev`),
-// but for one of code put in it (`https://${opts?.user}@b.dev`).
-const user = () => stretched(String.raw`[^\s/?#\\@'"\x60]|\\(?!\\)|(?<=\$\{[^}\s/]{0,200})[?#]`)
+// but for one of code put in it (`https://${opts?.user}@b.dev`), looked back
+// from only once read, or any character might be.
+const user = () => stretched(String.raw`[^\s/?#\\@'"\x60]|\\(?!\\)|[?#](?<=\$\{[^}\s/]{0,200})`)
 // A URL's host after its scheme (a regex's `https?://` too) and any user:
 // whole, not the start of one built at runtime (`api.service.com.${tld}`),
 // and no longer than DNS takes (`name`).
