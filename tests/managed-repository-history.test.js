@@ -584,6 +584,31 @@ test('the pull requests merged as the Pulse last read them tell which commits we
   assert.deepEqual(writes, [[direct], [unnumbered, older], [squash]], 'those it told of kept together, then each query\'s')
 })
 
+test('a commit no merge the Pulse last read names is looked up where made hours before that read, as a merge queue makes one it lands later', async () => {
+  const [queued, named, direct, p1, root] = ['5', '6', '7', '8', '1'].map(char => char.repeat(40))
+  const [at, MINUTE] = [Date.UTC(2026, 9, 10, 12), 60_000]
+  const kept = new Map()
+  const squashes = { read: shas => Promise.resolve(new Map(shas.flatMap(sha => kept.has(sha) ? [[sha, kept.get(sha)]] : []))),
+    write: (sha, pull) => { kept.set(sha, pull); return Promise.resolve() } }
+  const asked = []
+  const fetchImpl = (url, options) => {
+    const { query, variables } = JSON.parse(options.body)
+    const of = letter => Object.entries(variables).flatMap(([key, value]) => new RegExp(`^${letter}\\d+$`, 'u').test(key) ? [value] : [])
+    asked.push([...of('n'), ...of('o')])
+    return Promise.resolve(Response.json({ data: { repository: query.includes('pullRequest(number')
+      ? Object.fromEntries(of('n').map((number, index) => [`p${index}`, { headRefOid: p1, commits: { totalCount: 1, nodes: [{ commit: { oid: p1, message: 'Start',
+        committedDate: '2026-10-09T00:00:00Z', author: null, parents: { nodes: [{ oid: root }] } } }] } }]))
+      : Object.fromEntries(of('o').map((sha, index) => [`c${index}`, { associatedPullRequests: { nodes: sha === queued ? [{ number: 7, mergeCommit: { oid: queued } }] : [] } }])) } }))
+  }
+  const commit = (sha, committedAt) => ({ sha, parents: [root], subject: 'Work', authorName: null, authorLogin: null, committedAt })
+  // #7's commit made at `at`, and landed half an hour later; the Pulse read before it did.
+  const known = { numbers: new Map([[named, 6]]), from: at - 7 * 1440 * MINUTE, to: at + 10 * MINUTE }
+  const { pulls } = await squashedPulls('org/queued', 'token', [commit(queued, at), commit(named, at - MINUTE), commit(direct, at - 1440 * MINUTE)], squashes,
+    Number.POSITIVE_INFINITY, fetchImpl, known)
+  assert.deepEqual(asked, [[queued], [6, 7]], 'neither one it names nor one made a day before')
+  assert.deepEqual(pulls.map(pull => [pull.merge, pull.number]), [[queued, 7], [named, 6]])
+})
+
 test('all branches names the branches it didn\'t read, newest first, and reads on from the commits a later page names, each commit once', async t => {
   // main and 24 others read; of those not, stale's tip isn't listed, older's is.
   const recent = Array.from({ length: 24 }, (_, index) => branch(`recent-${index}`, a, '2026-10-01T00:00:00Z'))

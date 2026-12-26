@@ -20,11 +20,15 @@ const undecided = (pull: KeptSquash): pull is Undecided => pull !== null && 'und
 export type Squashes = KeptMany<KeptSquash>
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
-// commit (null where unknown), complete from `from` till `to`, so a commit within
-// that window is the merge commit of the one it names, or of none.
+// commit (null where unknown), complete from `from` till `to`, so a commit well
+// within that window is the merge commit of the one it names, or of none.
 export interface KnownMerges { numbers: ReadonlyMap<string, number | null>; from: number; to: number }
 // Allows for clock skew between a merge and its commit.
 const KNOWN_SKEW_MS = 5 * 60_000
+// A merge queue makes a merge's commit first, and lands it once its checks pass,
+// up to six hours each by GitHub's settings: one made this near `to` may have
+// merged since.
+const KNOWN_QUEUE_MS = 12 * 60 * 60_000
 
 const MAX_SQUASHED = 100
 // Unkept commits looked up per answer, newest first; then query batch sizes
@@ -122,11 +126,11 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
   const asked: HistoryCommit[] = []
   const none: [string, null][] = []
   for (const commit of unknown) {
-    const told = known !== null && commit.committedAt !== null && commit.committedAt >= known.from + KNOWN_SKEW_MS && commit.committedAt <= known.to - KNOWN_SKEW_MS
-    const number = told ? known.numbers.get(commit.sha) : null
-    if (number === null) asked.push(commit)
-    else if (number === undefined) none.push([commit.sha, null])
-    else merged.push({ commit, number })
+    const settled = known !== null && commit.committedAt !== null && commit.committedAt >= known.from + KNOWN_SKEW_MS && commit.committedAt <= known.to - KNOWN_QUEUE_MS
+    const number = known?.numbers.get(commit.sha) ?? null
+    if (number !== null) merged.push({ commit, number })
+    else if (settled && !known.numbers.has(commit.sha)) none.push([commit.sha, null])
+    else asked.push(commit)
   }
   await squashes.writeMany(none)
   await inBatches(asked, SQUASH_COMMITS, SQUASH_PARALLEL, async batch => {
