@@ -11,6 +11,7 @@ mock.module('../ui/view/ingest.js', { exports: { bundleKind: () => null } })
 mock.module('../ui/view/scan-navigation.js', { exports: { canScanBundle: () => false, openScan() {} } })
 const { ensureBundleFindingsIndexed, saveRepoUrlFor, state } = await import('../client/index.js')
 const { deleteFile, saveFile } = await import('../client/storage.js')
+const { renderPackagesView } = await import('../ui/view/render-packages.js')
 const { renderRepositoriesView } = await import('../ui/view/render-repositories.js')
 
 const initial = { ...state }
@@ -51,4 +52,36 @@ test('a repository\'s files link where its report read them: its directory, at i
   const files = repository => githubLinks(drawn(renderRepositoriesView, { selectedRepository: repository, repositoryDetailsTab: 'issues' }))
   assert.deepEqual(files('babel/babel'), [`https://github.com/babel/babel/blob/${commit}/packages/babel-core/src/index.js`])
   assert.deepEqual(files('babel/website'), ['https://github.com/babel/website/blob/HEAD/src/index.js'])
+})
+
+test('a package and a repository count and list the reports of the findings shown alone', async () => {
+  const npm = version => ({ package: { npm: { name: 'left-pad', version } } })
+  const own = { repo: { github: 'acme/left' } }
+  await save('open.json', { findings: [finding('p1', 'node_modules/left-pad/a.js', npm('1.0.0')), finding('r1', 'src/a.js', own)] })
+  await save('done.json', { findings: [finding('p2', 'node_modules/left-pad/a.js', npm('1.0.0')), finding('r2', 'src/a.js', own)] })
+  // The open one again, at another version.
+  await save('other.json', { findings: [finding('p1', 'node_modules/left-pad/a.js', npm('2.0.0'))] })
+  state.triage.set('p2', { triage: 'fixed' })
+  state.triage.set('r2', { triage: 'fixed' })
+  const listed = text => [...text.matchAll(/data-package-report=(\S+\.json)/gu)].map(([, report]) => report)
+
+  const repository = drawn(renderRepositoriesView, { selectedRepository: 'acme/left', repositoryDetailsTab: 'overview' })
+  assert.match(repository, /1 finding across 1 report</u)
+  assert.match(repository, /1 finding · 1 file · 1 report</u)
+  assert.deepEqual(listed(repository), ['open.json'])
+  assert.deepEqual(listed(drawn(renderRepositoriesView, { shownTriage: 'fixed' })), ['done.json'])
+
+  const version = drawn(renderPackagesView, { shownTriage: null, selectedPackage: 'left-pad', selectedPackageVersion: '1.0.0', packageDetailsTab: 'overview' })
+  assert.match(version, /across 2 reports</u, 'both versions have it')
+  assert.deepEqual(listed(version), ['open.json'])
+  const fixed = drawn(renderPackagesView, { shownTriage: 'fixed' })
+  assert.match(fixed, /1 finding across 1 report</u)
+  assert.deepEqual(listed(fixed), ['done.json'])
+
+  // The slide goes by its own tabs, its live one with the fixed.
+  const slide = shown => /bundles-slide-integrity">([^<]*)</u.exec(drawn(renderRepositoriesView, { repositoryDetailsTab: 'issues', ...shown }))[1]
+  assert.equal(slide({ shownTriage: null, repositorySlideTriage: null }), '2 issues · 1 file · 2 reports')
+  state.triage.set('r2', { triage: 'invalid' })
+  assert.equal(slide({ repositorySlideTriage: null }), '1 issue · 1 file · 1 report')
+  assert.equal(slide({ repositorySlideTriage: 'invalid' }), '1 invalid issue · 1 file · 1 report')
 })

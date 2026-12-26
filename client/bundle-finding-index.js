@@ -99,6 +99,13 @@ export function reportsForFindingByRepo(repo, finding) {
   return [...byRepo.get(repo)?._keyReports.get(findingDedupeKey(finding)) ?? []]
 }
 
+// Those of a bucket (a package's, one of its versions' or a repository's) that hold any of `findings`.
+export function reportsInBucket(bucket, findings) {
+  const reports = new Set()
+  for (const f of findings) for (const name of bucket._keyReports.get(findingDedupeKey(f)) ?? []) reports.add(name)
+  return reports
+}
+
 // The analyzer's `id` where present, else a content tuple. Copies of one id
 // under different ignore scopes stay distinct.
 function findingDedupeKey(f) {
