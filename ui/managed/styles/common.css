@@ -70,11 +70,25 @@ code,
   overscroll-behavior: none;
   scrollbar-gutter: stable;
 }
+/* A page longer than the window scrolls under the tabs, so they repaint the
+   body's background (styles/theme.css), fixed to the viewport as it is: opaque,
+   with no seam. */
 .manage-header {
   position: sticky;
   top: 0;
   z-index: 2;
+  background:
+    radial-gradient(ellipse 90% 60% at 0% 0%, var(--gradient-stop-a), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, var(--gradient-stop-b), transparent 60%),
+    radial-gradient(ellipse 80% 60% at 50% 110%, var(--gradient-stop-c), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  /* Not the tabs' own, which it would paint: the page's buttons overhang into
+     it (.page-intro > .btn). */
+  margin-bottom: 1.5rem;
 }
+/* W95 paints the page in the window's face instead. */
+:host-context(body.theme-w95) .manage-header { background: var(--surface); }
 /* One bounded pane owns each complete collection, including group titles.
    Headers, upload controls, filters, and history pagination stay in place. */
 .wrap:has(> .manage-list) {
@@ -475,7 +489,6 @@ input[type=checkbox] {
   overflow-x: auto;
   scrollbar-width: thin;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 1.5rem;
   padding: 0 .1rem;
 }
 /* Keep managed content scrollable in a collapsed PWA window. The document's
