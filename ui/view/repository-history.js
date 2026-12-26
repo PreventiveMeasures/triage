@@ -167,8 +167,10 @@ function refreshHistory(key, held, ask, settle, commit) {
 
 // As each page of a whole repository's history is read, the next reads on
 // from the parents not listed and the branches not read, the newest first
-// (a parent by its child's time), ALL_STARTS at most, none twice. While a
-// page is read (`reading`), it stays where that one was asked from, which may fail and be asked again.
+// (a parent by its child's time), ALL_STARTS at most, none twice; before them
+// the default branch's own next, or its line waits for every branch with newer
+// commits. While a page is read (`reading`), it stays where that one was asked
+// from, which may fail and be asked again.
 function settleFrontier(entry, reading = false) {
   const listed = new Set(entry.commits.map(commit => commit.sha))
   entry.branches = [...entry.branches, ...entry.unread.flatMap(({ name, sha }) => listed.has(sha) ? [{ name, sha }] : [])]
@@ -177,7 +179,10 @@ function settleFrontier(entry, reading = false) {
   entry.asked ??= new Set()
   const starts = new Map()
   const start = (sha, at) => { if (!entry.asked.has(sha)) starts.set(sha, Math.max(starts.get(sha) ?? Number.NEGATIVE_INFINITY, at ?? 0)) }
-  for (const commit of entry.commits) for (const parent of commit.parents) if (!listed.has(parent)) start(parent, commit.committedAt)
+  const trunk = firstParentLine(entry.commits, entry.branches.find(branch => branch.name === entry.defaultBranch)?.sha)
+  for (const commit of entry.commits) {
+    for (const [at, parent] of commit.parents.entries()) if (!listed.has(parent)) start(parent, at === 0 && trunk.has(commit.sha) ? Number.POSITIVE_INFINITY : commit.committedAt)
+  }
   for (const head of entry.unread) start(head.sha, head.at)
   entry.next = [...starts].toSorted((a, b) => b[1] - a[1]).slice(0, ALL_STARTS).map(([sha]) => sha)
   for (const sha of entry.next) entry.asked.add(sha)

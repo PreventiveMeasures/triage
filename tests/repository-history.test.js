@@ -572,6 +572,24 @@ test('every branch\'s older commits read on from where those listed stop and fro
   assert.doesNotMatch(text, /first 5,000 branches/u)
 })
 
+test('every page of older commits goes on along the default branch, however many branches not read are newer, those read the newest first', async () => {
+  const sides = Array.from({ length: 60 }, (_, index) => ({ name: `side-${index}`, sha: String(index).padStart(40, '0'), at: 100 - index }))
+  const line = [a, b, c, d]
+  answer = (repoId, ref, path, { page, from = [a] }) => Promise.resolve({ all: true, page, more: true,
+    commits: from.map(sha => commit(sha, line.includes(sha) ? [line[line.indexOf(sha) + 1]] : [], line.includes(sha) ? 5 : 50)),
+    ...page === 1 ? { branches: [{ name: 'main', sha: a }], tags: [], defaultBranch: 'main', unread: sides } : {} })
+  const view = shownAt(a)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  for (let page = 2; page < 4; page++) {
+    view.history('all').more()
+    await setImmediate()
+  }
+  const read = sides.map(({ sha }) => sha)
+  assert.deepEqual(requests.slice(1).map(([, , , { from }]) => from), [[b, ...read.slice(0, 24)], [c, ...read.slice(24, 48)]])
+})
+
 test('every branch\'s history kept a while ago is asked for again at once, then a second later, its branches as they are now, those older read past it kept', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
   const old = Date.now() - 2 * 24 * 3_600_000
@@ -635,7 +653,7 @@ test('every branch\'s history read again while its older commits are read keeps 
   assert.deepEqual(listed(view), ['a', 'b', 'c', 'd'])
   older = Promise.withResolvers()
   view.history('all').more()
-  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [x, e]])
+  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [e, x]])
   // The page failing, a click asks for it again.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
   requests.length = 0
