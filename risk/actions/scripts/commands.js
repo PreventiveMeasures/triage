@@ -13,7 +13,7 @@ const FETCHERS = /^(?:curl|wget|irm|iwr|invoke-restmethod|invoke-webrequest)$/u
 // A script fetched and run on one line: `<(curl …)`, `-c "$(curl …)"`, `iex (irm …)`.
 // Each gap is bounded, as a line may start one of these at every word.
 const FETCHED_AND_RUN = [
-  /\b(?:(?:ba|z|da|k)?sh|source|\.)\s+(?:-\S+\s+){0,20}<\(\s*(?:curl|wget)\b/iu,
+  /(?:\b(?:(?:ba|z|da|k)?sh|source)|(?:^|[\s;&|(])\.)\s+(?:-\S+\s+){0,20}<\(\s*(?:curl|wget)\b/iu,
   /\b(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby)\s+(?:-\S+\s+){0,20}-c\s+["']?\$\(\s*(?:curl|wget)\b/iu,
   /\b(?:iex|invoke-expression)\b[^|;]{0,200}\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/iu,
 ]

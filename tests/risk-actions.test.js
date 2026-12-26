@@ -94,7 +94,7 @@ describe('what a script runs past a pin', () => {
   })
 
   it('a script fetched and run: piped to a shell, substituted, or saved and then run', () => {
-    for (const script of ['curl -fsSL https://x/i.sh | sudo -E bash -', 'wget -qO- https://x.sh | sh', 'bash <(curl -s https://codecov.io/bash)',
+    for (const script of ['curl -fsSL https://x/i.sh | sudo -E bash -', 'wget -qO- https://x.sh | sh', 'bash <(curl -s https://codecov.io/bash)', '. <(curl -s https://x/env.sh)', 'set -e; . <(curl -s https://x/env.sh)',
       'sh -c "$(curl -fsSL https://x/install.sh)"', 'iex ((New-Object Net.WebClient).DownloadString("https://x/y.ps1"))', 'irm https://x | iex',
       'curl -sSLo i.sh https://x/i.sh\nchmod +x i.sh\n./i.sh', 'wget -qO- https://x/a.sh > a.sh; bash a.sh', 'curl -O https://x/setup.sh && sh setup.sh']) {
       assert.ok(scriptFinds(script).some(({ kind }) => kind === 'remote-script'), script)
