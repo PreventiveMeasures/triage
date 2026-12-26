@@ -256,6 +256,14 @@ test('a team\'s controls wait for its list read again, as each change sends what
   assert.equal(page._busy, false)
 })
 
+test('teams are drawn by id, so that a path or scope typed in one\'s stays with it as another is listed before it', () => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  page._data = { repos: [], users: [], teams: ['Alpha', 'Beta'].map(name => ({ id: name.toLowerCase(), name, repos: [], members: [] })) }
+  const [teams, key, draw] = page._body().values.at(-1).values
+  assert.deepEqual(teams.map(key), ['alpha', 'beta'])
+  assert.match(templateText(draw(teams[1])), /aria-label=Beta>/u)
+})
+
 test('a member\'s permission is put back as it is where a change of it failed', () => {
   const page = createPage(customElements.get('managed-admin-teams'))
   page._data = { permissions: ['dependencies', 'security'], users: [{ id: 'a', role: 'view' }, { id: 'm', role: 'manage' }] }

@@ -1394,9 +1394,10 @@ class ManagedAdminTeams extends ManagedPage {
     if (this._error != null && this._data == null) return html`<p class="msg error">Couldn't load teams: ${this._error}</p>`
     if (this._data == null) return loadingRows('Loading teams…')
     const teams = Array.isArray(this._data.teams) ? this._data.teams : []
+    // By id, as what is typed in a team's fields is kept there alone.
     return html`
       ${this._error == null ? nothing : html`<p class="msg error">${this._error}</p>`}
-      ${teams.length === 0 ? html`<p class="msg">No teams yet. Create one above.</p>` : teams.map((t) => this._team(t))}`
+      ${teams.length === 0 ? html`<p class="msg">No teams yet. Create one above.</p>` : repeat(teams, t => t.id, t => this._team(t))}`
   }
 
   _team(team) {
