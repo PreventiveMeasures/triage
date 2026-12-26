@@ -83,15 +83,16 @@ test('published entry points include their complete runtime dependency graph', a
 })
 
 // Node strips no types under node_modules, and the hook the bins register reaches
-// no worker. A worker's own graph therefore has to be .js alone.
-test('no server worker loads a .ts file', async () => {
+// no worker. Vercel compiles each .ts file to a .js one and rewrites the imports in
+// it alone: a .js file it copies as it is would ask for a .ts file that isn't there.
+test('no .js file a worker or a Vercel function loads imports a .ts file', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
-  const entryPoints = execSync("git ls-files 'server-*/*-worker.js'", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
+  const entryPoints = execSync("git ls-files 'server-*/*-worker.js' 'api/*.ts' server.ts", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
   const { metafile } = await build({
     absWorkingDir: root, entryPoints, bundle: true, platform: 'node', format: 'esm',
     packages: 'external', metafile: true, write: false, outdir: 'unused', logLevel: 'silent',
   })
-  const typed = Object.entries(metafile.inputs).flatMap(([path, { imports }]) => imports
+  const typed = Object.entries(metafile.inputs).filter(([path]) => path.endsWith('.js')).flatMap(([path, { imports }]) => imports
     .filter(entry => !entry.external && entry.path.endsWith('.ts')).map(entry => `${path} → ${entry.path}`))
-  assert.deepEqual(typed, [], `.ts files a worker would load:\n  ${typed.join('\n  ')}`)
+  assert.deepEqual(typed, [], `.js files importing a .ts file:\n  ${typed.join('\n  ')}`)
 })

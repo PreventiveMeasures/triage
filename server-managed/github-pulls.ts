@@ -1,4 +1,4 @@
-import { type GithubFixRef, type GithubFixResult, type GithubFixStatus, githubIssueClosedReason, parseGithubFixUrl } from '../common/github-pr.ts'
+import { type GithubFixRef, type GithubFixResult, type GithubFixStatus, githubIssueClosedReason, parseGithubFixUrl } from '../common/github-pr.js'
 import type { ManagedConfig } from './config.ts'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { ManagedIssue } from './managed-issues.ts'

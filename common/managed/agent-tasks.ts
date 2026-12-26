@@ -1,7 +1,7 @@
 // Agents' sessions and tasks, rebuilt from GitHub: a task is a pull request an
 // agent opened, or a commit it pushed to the default branch without one. Only an
 // artifact's own texts are read for marks, never others' comments on it.
-import { disjointSets } from '../disjoint-sets.ts'
+import { disjointSets } from '../disjoint-sets.js'
 import { githubAgent } from './github-agents.ts'
 
 // 'claude', 'codex', or an app agent's id.

@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { type StorageKey, unwrapStorageValue, wrapStorageValue } from '../server-common/storage-crypto.ts'
 import { parseLinkedFindings } from '../client/linked-findings.js'
 import type { ManagedSql } from './sql.ts'
-import { disjointSets } from '../common/disjoint-sets.ts'
+import { disjointSets } from '../common/disjoint-sets.js'
 import { ManagedMutationError, sessionUser } from './management.ts'
 
 export const LINK_REPORT_SCHEMA = `

@@ -1,6 +1,6 @@
 import type { ManagedSql } from './sql.ts'
 import type { TeamReportAccessSnapshot } from './db.ts'
-import { parseGithubIssueUrl, parseGithubPrUrl } from '../common/github-pr.ts'
+import { parseGithubIssueUrl, parseGithubPrUrl } from '../common/github-pr.js'
 import type { RepositoryAlias } from './repository-aliases.ts'
 import { allowedRepositories } from './workspace-repositories.ts'
 
