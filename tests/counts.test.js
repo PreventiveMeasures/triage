@@ -17,7 +17,15 @@ if (globalThis.localStorage === undefined) {
 
 const { analyzeContent, getCount, getKind, removeCount, setCount } = await import('../client/counts.js')
 
+const { hydrate, mutate } = await import('../client/secure-storage.js')
+
 const COUNTS_KEY = 'deepview.fileCounts'
+
+// The stored counts, once the changes before are in them.
+async function storedCounts() {
+  await mutate(COUNTS_KEY, () => null)
+  return JSON.parse(globalThis.localStorage.getItem(COUNTS_KEY))
+}
 
 describe('analyzeContent — JSON dumps', () => {
   it('counts native analyzer JSON dumps', () => {
@@ -209,6 +217,7 @@ describe('counts cache (setCount / getCount / removeCount / getKind)', () => {
     // Writes stamp the current version, so a same-version reload keeps
     // the refreshed entries.
     fresh.setCount('report.md', 3, 'piolium')
+    await storedCounts()
     const again = await import(`../client/counts.js?vkeep=${Date.now()}`)
     assert.equal(again.getCount('report.md'), 3)
     assert.equal(again.getKind('report.md'), 'piolium')
@@ -234,6 +243,53 @@ describe('counts cache (setCount / getCount / removeCount / getKind)', () => {
       assert.equal(fresh.getCount('kept.md'), 7, `v${version} entries survive`)
       assert.equal(fresh.getKind('kept.md'), 'deepsec', `v${version} kind survives`)
     }
+  })
+})
+
+describe('counts another tab stored', () => {
+  // As the other tab's write and its storage event have it.
+  async function storeElsewhere(entries) {
+    await storedCounts()
+    globalThis.localStorage.setItem(COUNTS_KEY, JSON.stringify({ __v: 4, ...entries }))
+  }
+
+  it('survive this tab storing one of its own', async () => {
+    setCount('theirs.json', 3)
+    setCount('gone.json', 1)
+    await storeElsewhere({ 'theirs.json': { count: 5, source: 'deepsec' }, 'gone.json': { count: 1, source: null } })
+    setCount('mine.json', 1)
+    removeCount('gone.json')
+    assert.equal(getCount('mine.json'), 1, 'read back at once')
+    assert.equal(getCount('gone.json'), undefined)
+    assert.deepEqual(await storedCounts(), {
+      __v: 4,
+      'theirs.json': { count: 5, source: 'deepsec' },
+      'mine.json': { count: 1, source: null },
+    })
+    assert.equal(getCount('theirs.json'), 5)
+  })
+
+  it('are read once secure storage reads them again', async () => {
+    setCount('theirs.json', 3)
+    await storeElsewhere({ 'theirs.json': { count: 5, source: 'deepsec' } })
+    setCount('pending.json', 2)
+    await hydrate()
+    assert.equal(getCount('theirs.json'), 5)
+    assert.equal(getKind('theirs.json'), 'deepsec')
+    assert.equal(getCount('pending.json'), 2, 'one not stored yet is kept')
+    assert.equal((await storedCounts())['pending.json'].count, 2)
+  })
+
+  it('a count that could not be stored is kept for this session', async (t) => {
+    await storedCounts()
+    const full = t.mock.method(globalThis.localStorage, 'setItem', () => { throw new Error('quota') })
+    t.mock.method(console, 'warn', () => {})
+    setCount('unstored.json', 4)
+    await storedCounts()
+    assert.equal(getCount('unstored.json'), 4)
+    full.mock.restore()
+    setCount('other.json', 1)
+    assert.equal((await storedCounts())['unstored.json'].count, 4, 'and stored with the next one')
   })
 })
 
