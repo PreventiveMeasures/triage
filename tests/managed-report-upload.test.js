@@ -1,18 +1,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { brotliCompressSync } from 'node:zlib'
 import { Bundle } from '@exodus/stasis-core/bundle'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
 import { UPLOAD_CHUNK_BYTES } from '../server-managed/uploads.ts'
 import { managedFetch } from '../client/managed/request.js'
 import { sealUpload } from '../common/managed/upload-seal.ts'
 import { splitMarkdownImport } from '../common/markdown-import.js'
 import { genericMarkdown } from './_generic-markdown.js'
 import { managedCsv } from './_managed-csv.js'
+import { ask, openDb, routesOf, signIn } from './_managed-server.js'
+import { repo, config as sessionConfig } from './_managed-repository.js'
 import { vercelStores } from './_managed-storage.js'
 import { sdkFixture } from './_managed-vercel.js'
 
@@ -24,30 +22,16 @@ const stasis = new Bundle({
 const sourceMap = source => JSON.stringify({ version: 3, sources: ['index.js'], sourcesContent: [source], names: [], mappings: '' })
 
 async function fixture(t) {
-  const config = { sessionCookieName: 'sid', sessionTtlMs: 3_600_000, cookieSecure: false,
-    maxReportBytes: 2 * UPLOAD_CHUNK_BYTES, maxBundleBytes: 2 * UPLOAD_CHUNK_BYTES }
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, 'admin')
+  const config = { ...sessionConfig, maxReportBytes: 2 * UPLOAD_CHUNK_BYTES, maxBundleBytes: 2 * UPLOAD_CHUNK_BYTES }
+  const db = openDb(t), session = await signIn(db, 'admin', { role: 'admin' })
   const { sdk, objects } = sdkFixture()
   const stores = await vercelStores(t, 'test', sdk, db)
-  const handler = createManagedRequestHandler({ config, db, ...stores,
-    originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {},
-  })
-  async function send(body, filename = 'report.json', path = '/api/admin/reports', headers = {}, method = 'POST', cookie = session.setCookie) {
-    const req = Readable.from([Buffer.from(body)])
-    Object.assign(req, { url: path, method, headers: {
-      cookie: cookie.split(';')[0], 'x-csrf-token': session.csrfToken,
-      'x-report-filename': encodeURIComponent(filename), ...headers,
-    } })
-    const res = { status: 200, headersSent: false,
-      writeHead(status) { this.status = status }, end(bytes) { this.body = JSON.parse(bytes); this.headersSent = true },
-    }
-    await handler(req, res)
-    return { status: res.status, ...res.body }
+  const routes = routesOf(db, { config, ...stores })
+  async function send(body, filename, path = '/api/admin/reports', headers = {}) {
+    const answer = await ask(routes, path, { method: 'POST', session, body, headers: { 'x-report-filename': encodeURIComponent(filename), ...headers } })
+    return { status: answer.status, ...answer.body }
   }
-  return { db, objects, stores, send, session }
+  return { db, objects, stores, routes, send, session }
 }
 
 test('report uploads reject code bundles and unrecognized content before storing bytes or metadata', async t => {
@@ -121,11 +105,8 @@ test('managed API rejects unsplit multi-product Markdown before repository assig
 })
 
 test('managed API accepts split products and single-product Markdown under their embedded repositories', async t => {
-  const { db, send, session } = await fixture(t)
-  for (const [i, repo] of ['a/a', 'a/b'].entries()) {
-    await db.selectRepo({ repoId: 11 + i, fullName: repo, private: false, installationId: null,
-      defaultBranch: 'main', htmlUrl: `https://github.com/${repo}`, addedBy: session.userId }, Date.now())
-  }
+  const { db, send } = await fixture(t)
+  for (const [i, fullName] of ['a/a', 'a/b'].entries()) await db.selectRepo({ ...repo, repoId: 11 + i, fullName }, Date.now())
   for (const [i, product] of splitMarkdownImport(genericMarkdown, 'audit.md').entries()) {
     const result = await send(product.content, product.name)
     assert.equal(result.status, 201)
@@ -140,22 +121,20 @@ test('managed API accepts split products and single-product Markdown under their
 })
 
 // The browser client against the real handler, as a proxy would see it.
-function serveFetch(t, send) {
+function serveFetch(t, { routes, session }) {
   const seen = []
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
     const body = init.body instanceof Blob ? Buffer.from(await init.body.arrayBuffer()) : Buffer.from(init.body ?? '')
     const headers = Object.fromEntries(new Headers(init.headers))
     seen.push({ url, headers, body })
-    const result = await send(body, decodeURIComponent(headers['x-report-filename'] ?? 'report.json'), url, headers, init.method ?? 'GET')
-    const { status, ...json } = result
-    return Response.json(json, { status })
+    const answer = await ask(routes, url, { method: init.method, session, body, headers })
+    return Response.json(answer.body, { status: answer.status })
   })
   return seen
 }
 
 test('browser uploads cross the wire sealed, in one request or in parts, and store their original bytes', async t => {
-  const { db, stores, send } = await fixture(t)
-  const seen = serveFetch(t, send)
+  const f = await fixture(t), { db, stores } = f, seen = serveFetch(t, f)
   const report = JSON.stringify({ findings: [{ id: 'sealed-finding', severity: 'high', description: 'secret '.repeat(UPLOAD_CHUNK_BYTES / 4) }] })
   const uploaded = await (await managedFetch('/api/admin/reports', { method: 'POST', headers: { 'x-report-filename': 'r.json' }, body: new File([report], 'r.json') })).json()
   assert.ok(uploaded.id)
@@ -176,21 +155,20 @@ test('browser uploads cross the wire sealed, in one request or in parts, and sto
 })
 
 test('sealed uploads need the key of the session that sends them and reject altered or oversized content', async t => {
-  const { db, send, objects } = await fixture(t)
-  const keyOf = async cookie => Uint8Array.fromBase64((await send('', undefined, '/api/admin/uploads/key', {}, 'GET', cookie)).key, { alphabet: 'base64url' })
+  const { db, send, objects, routes, session } = await fixture(t)
+  const askKey = who => ask(routes, '/api/admin/uploads/key', { session: who })
+  const keyOf = async who => Uint8Array.fromBase64((await askKey(who)).body.key, { alphabet: 'base64url' })
   const sealed = async (content, key) => Buffer.from(await (await sealUpload(new Blob([content]), key)).arrayBuffer())
   const report = '{"findings":[{"id":"a","severity":"high","description":"Example"}]}'
-  const key = await keyOf()
-  assert.deepEqual(await keyOf(), key, 'the session keeps one key')
+  const key = await keyOf(session)
+  assert.deepEqual(await keyOf(session), key, 'the session keeps one key')
   const header = { 'x-upload-encryption': '1' }
 
-  const other = await createSession({ sessionCookieName: 'sid', sessionTtlMs: 3_600_000, cookieSecure: false }, db,
-    { githubUserId: 2, login: 'other', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(other.userId, 'none')
-  assert.deepEqual(await send('', undefined, '/api/admin/uploads/key', {}, 'GET', other.setCookie), { status: 403, error: 'forbidden' })
+  const other = await signIn(db, 'other', { githubUserId: 2, role: 'none' })
+  assert.deepEqual(await askKey(other), { status: 403, body: { error: 'forbidden' } })
   // Any workspace user seals issue drafts; uploads still check their own role.
   await db.setUserRole(other.userId, 'view')
-  const otherKey = await keyOf(other.setCookie)
+  const otherKey = await keyOf(other)
   assert.notDeepEqual(otherKey, key)
 
   const tampered = await sealed(report, key)

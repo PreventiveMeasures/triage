@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
+import { onlyEnv } from './_env.js'
 
 let fail = false, opened = 0, queued = 0, sessions = 0, uploads = 0
 mock.module('../server-managed/storage.ts', { namedExports: { openManagedStorage: () => {
@@ -20,13 +21,9 @@ async function request(handler, authorization, method = 'GET', url = '/api/reap'
 }
 
 test('managed function owns /api/reap and authenticates before initializing the active app', async t => {
-  const keys = ['VERCEL', 'CRON_SECRET', 'E2E_DATABASE_URL', 'MANAGED_DATABASE_URL', 'DATABASE_URL', 'BLOB_READ_WRITE_TOKEN', 'GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET', 'OAUTH_CALLBACK_URL']
-  const before = keys.map(key => process.env[key])
-  t.after(() => { keys.forEach((key, i) => { if (before[i] == null) delete process.env[key]; else process.env[key] = before[i] }) })
   t.mock.method(console, 'error', () => {})
   t.mock.method(globalThis, 'setInterval', () => { throw new Error('serverless cleanup must not start timers') })
-  for (const key of keys) delete process.env[key]
-  Object.assign(process.env, {
+  onlyEnv(t, {
     VERCEL: '1', CRON_SECRET: 'secret', BLOB_READ_WRITE_TOKEN: 'blob', GITHUB_CLIENT_ID: 'client',
     GITHUB_CLIENT_SECRET: 'client-secret', OAUTH_CALLBACK_URL: 'https://app.example/api/oauth/github/callback',
   })

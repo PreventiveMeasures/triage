@@ -1,15 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createServer, request } from 'node:http'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, stat, truncate, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { getTarball, setCacheDir } from '@preventive/upstream/npm.js'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
 import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_TAR_ENTRIES, NpmPackageError, canReadPrivateNpm, npmExecutablePaths, npmFileText, npmPublishTime, npmTarballFilename, readNpmPackument, readNpmTaggedPackument, readNpmTar, readNpmVersion,
   readNpmVersions, readTogether, setNpmDocumentCache } from '../server-managed/npm-packages.ts'
 import { npmManifest, npmVersionFields } from '../server-managed/npm-manifest.ts'
@@ -20,66 +16,71 @@ import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRi
 import { NpmRiskError } from '../risk/index.js'
 import { isNpmPackageName, isNpmPackageSpec, normalizeNpmScope, npmPackageScope } from '../common/managed/npm-packages.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
-import { ADVISORIES, OSV, REGISTRY, osvNone, packageOf, registry, tar, withToken } from './_managed-npm.js'
+import { ADVISORIES, OSV, REGISTRY, intercept, packageOf, registry, tar, withEnv, withToken } from './_managed-npm.js'
+import { askDecoded } from './_managed-npm-server.js'
+import { serverConfig as config } from './_managed-repository.js'
+import { openDb, routesOf, signIn } from './_managed-server.js'
+import { tempDir } from './_temp-dir.js'
 
-const config = {
-  port: 0, host: '127.0.0.1', dbPath: ':memory:', debug: false,
-  githubClientId: 'cid', githubClientSecret: 'secret', oauthCallbackUrl: 'http://localhost/api/oauth/github/callback',
-  cookieSecure: false, sessionCookieName: 'sid', sessionTtlMs: 3_600_000,
-  maxReportBytes: 10_485_760, maxBundleBytes: 104_857_600,
-}
+const HOUR = 60 * 60_000
+const DAY = 24 * HOUR
+// No reader of what this is given with gives up on it.
+const { signal } = new AbortController()
 // A pax record, its length counting its bytes, the length's own digits among them.
 const paxRecord = (key, value) => { const record = ` ${key}=${value}\n`; let length = Buffer.byteLength(record); length += String(length + String(length).length).length; return `${length}${record}` }
-const pax = path => paxRecord('path', path)
+// The files an archive of `entries` is read as: their paths, bytes and any symlink's target.
+const laidOut = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]])
+const npmError = (status, message) => err => err instanceof NpmPackageError && err.status === status && err.message === message
+const riskError = code => err => err instanceof NpmRiskError && err.code === code
+const sha512Hex = ({ dist }) => Buffer.from(dist.integrity.slice('sha512-'.length), 'base64').toString('hex')
 
+// A package of one empty file, and `extra` of its version's document, as
+// `ofRepo` names its repository.
+const empty = (name, version = '1.0.0', extra = {}) => packageOf(name, version, { 'index.js': '' }, extra)
+const ofRepo = repo => ({ repository: { type: 'git', url: `git+https://github.com/${repo}.git` } })
+// A package's version as readNpmVersion gives it to those that load or assess
+// it, telling no size.
+const versionOf = ({ doc }, more = {}) => ({ ...doc, private: false, dist: { ...doc.dist, unpackedSize: null, fileCount: null }, manifest: {}, ...more })
+// What `load` loads, let go of once read.
+async function loaded(load) {
+  try { return await load.result } finally { load.release() }
+}
+const tarballOf = async version => Buffer.from(await loaded(loadNpmTarball(version)))
+
+// npm's downloads of `name`, as its API answers them, of `days`' counts.
+const dailyDownloads = (name, days) => ({ start: Object.keys(days)[0], end: Object.keys(days).at(-1), package: name,
+  downloads: Object.entries(days).map(([day, downloads]) => ({ day, downloads })) })
+// npm's downloads API, counting none of any package; and a risk assessment's
+// options, a database that keeps nothing among them.
+const DOWNLOADS = 'https://api.npmjs.org/downloads/range/'
+const uncounted = url => url.startsWith(DOWNLOADS) ? { start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] } : null
+const KEEPS_NONE = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
+const ASSESSED = { db: KEEPS_NONE, teamScoped: false, privileged: false, signal }
+
+// The reads and writes of what `db` keeps, each as what it did and to how many entries.
+function queriesOf(t, db) {
+  const queries = []
+  for (const [method, did] of [['getUpstreamCacheEntries', 'read'], ['getUpstreamCacheEntry', 'read'], ['setUpstreamCacheEntries', 'write'], ['setUpstreamCacheEntry', 'write']]) {
+    const run = db[method].bind(db)
+    t.mock.method(db, method, (entries, ...rest) => { queries.push(`${did} ${Array.isArray(entries) ? entries.length : 1}`); return run(entries, ...rest) })
+  }
+  return queries
+}
 
 async function setup(t) {
-  const db = openSqliteManagedDb(':memory:')
-  const server = createServer(createManagedRequestHandler({
-    config, db, avatarStore: { get: () => Promise.resolve(null) }, originGate: { isOriginAllowed: () => true },
-    isShuttingDown: () => false, track: () => {},
-  }))
-  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve) })
-  t.after(async () => {
-    const stopping = new Promise(resolve => { server.close(resolve) })
-    server.closeAllConnections()
-    await stopping
-    await db.close()
-  })
-  const users = {}
-  for (const [i, role] of ['admin', 'manage', 'triage', 'view', 'none'].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 1, login: role, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[role] = { ...session, cookie: session.setCookie.split(';')[0] }
-  }
+  const db = openDb(t), users = {}
+  for (const [i, role] of ['admin', 'manage', 'triage', 'view', 'none'].entries()) users[role] = await signIn(db, role, { role, githubUserId: i + 1, config })
   await db.createTeam('team', 'Team', Date.now())
   for (const role of ['triage', 'view']) await db.setTeamMember('team', users[role].userId, { dependencies: false, security: false })
-  function send(path, who = 'view', { method = 'GET', body, csrf = true } = {}) {
-    const user = users[who]
-    return new Promise((resolve, reject) => {
-      const req = request({ hostname: '127.0.0.1', port: server.address().port, path, method, headers: {
-        ...(user ? { cookie: user.cookie, ...(csrf ? { 'x-csrf-token': user.csrfToken } : {}) } : {}),
-        ...(body ? { 'content-type': 'application/json' } : {}),
-      } }, res => {
-        const chunks = []
-        res.on('data', chunk => chunks.push(chunk))
-        res.on('end', () => {
-          const bytes = Buffer.concat(chunks)
-          resolve({ status: res.statusCode, headers: res.headers, bytes,
-            json: () => JSON.parse((res.headers['content-encoding'] === 'br' ? brotliDecompressSync(bytes) : bytes).toString()) })
-        })
-      })
-      req.on('error', reject)
-      req.end(body === undefined ? undefined : JSON.stringify(body))
-    })
-  }
-  return { db, users, send }
+  const handler = routesOf(db, { config })
+  const send = (path, who = 'view', options = {}) => askDecoded(handler, path, { session: users[who], ...options })
+  return { db, users, send, json: async (...args) => (await send(...args)).json() }
 }
 
 const packagePath = (name, version) => `/api/npm/package?${new URLSearchParams({ name, ...(version ? { version } : {}) })}`
 // Until `check` holds, as work the server leaves running behind a response.
 async function until(check) {
-  for (let n = 0; n < 200; n++) { if (await check()) return; await new Promise(resolve => { setTimeout(resolve, 5) }) }
+  for (let n = 0; n < 200; n++) { if (await check()) return; await delay(5) }
   assert.fail('timed out')
 }
 
@@ -106,31 +107,30 @@ test('private access: admins and managers, or a member of a team listing the sco
 })
 
 test('tarballs unpack to package paths, as installers lay them out', () => {
-  const files = readNpmTar(tar([
+  assert.deepEqual(laidOut([
     { name: 'package/', type: '5' },
     { name: 'package/index.js', data: 'module.exports = 1\n' },
     { name: 'package/link', type: '2', linkname: 'index.js' },
     { name: 'package/./a/./b.js', data: 'b' },
     { name: 'package/a/b.js', data: 'b' },
     { name: 'deep/name.js', prefix: 'package/very/long', data: 'prefixed' },
-    { name: 'PaxHeader', type: 'x', data: pax('package/from-pax.js') },
+    { name: 'PaxHeader', type: 'x', data: paxRecord('path', 'package/from-pax.js') },
     { name: 'package/short', data: 'pax' },
-    { name: 'PaxHeader', type: 'x', data: pax('package/文档/说明.md') + paxRecord('mtime', '1700000000') },
+    { name: 'PaxHeader', type: 'x', data: paxRecord('path', 'package/文档/说明.md') + paxRecord('mtime', '1700000000') },
     { name: 'package/short-utf8', data: 'utf8' },
     { name: '././@LongLink', type: 'L', data: 'package/from-gnu.js\0' },
     { name: 'package/trunc', data: 'gnu' },
     { name: 'top.js', data: 'at the top' },
     { name: 'other-root/index.js', data: 'module.exports = 1\n' },
     { name: 'other-root/bin.dat', data: Buffer.from([0, 1, 2]) },
-  ]))
-  assert.deepEqual(files.map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]]), [
+  ]), [
     ['a/b.js', 'b'], ['bin.dat', '\0\u0001\u0002'], ['from-gnu.js', 'gnu'], ['from-pax.js', 'pax'], ['index.js', 'module.exports = 1\n'], ['link', 'index.js', 'index.js'],
     ['top.js', 'at the top'], ['very/long/deep/name.js', 'prefixed'], ['文档/说明.md', 'utf8'],
   ], 'pax lengths count bytes, not characters; a symlink its target, its bytes that target\'s')
-  assert.equal(npmFileText(files[1].bytes), null, 'binary has no text')
+  assert.equal(npmFileText(Buffer.from([0, 1, 2])), null, 'binary has no text')
   assert.equal(npmFileText(Buffer.from([0xff, 0xfe])), null)
   assert.equal(npmFileText(Buffer.from('\uFEFFtext')), '\uFEFFtext', 'a BOM is kept, as the bytes have it')
-  const refused = (err) => err instanceof NpmPackageError && err.status === 422 && err.message === 'bad-tarball'
+  const refused = npmError(422, 'bad-tarball')
   assert.throws(() => readNpmTar(tar([{ name: 'package/a', data: 'abc' }]).subarray(0, 514)), refused, 'truncated')
   for (const [entries, why] of [
     [[{ name: 'package/../escape.js', data: 'nope' }], 'a name climbing out'],
@@ -141,7 +141,7 @@ test('tarballs unpack to package paths, as installers lay them out', () => {
   assert.throws(() => readNpmTar(tar([{ name: 'package/a', data: Buffer.alloc(MAX_NPM_PACKAGE_BYTES + 1) }])), /package-too-large/u)
   // Directories count as entries, though none is a file: given up on at the one past the bound.
   const dirs = Array.from({ length: MAX_NPM_TAR_ENTRIES + 1 }, (_, i) => ({ name: `package/d${i}/`, type: '5' }))
-  assert.throws(() => readNpmTar(tar(dirs)), (err) => err instanceof NpmPackageError && err.status === 413 && err.message === 'package-too-large')
+  assert.throws(() => readNpmTar(tar(dirs)), npmError(413, 'package-too-large'))
   // A package's symlink is read wherever it points, as Yarn installs it there; a directory's climbs above it only where
   // the caller lets it.
   const above = tar([{ name: 'package/LICENSE', type: '2', linkname: '../../../.npmrc' }])
@@ -154,15 +154,14 @@ test('tarballs unpack to package paths, as installers lay them out', () => {
 // directory at its name, which npm leaves out: ejs's, jake's, filelist's and ftp's tarballs have their own top
 // directory (`ejs-v3.1.10/`), and a package packed from within itself has `.`.
 test('tarballs read as npm and pnpm lay them out, whatever their top directory', () => {
-  const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString()])
-  assert.deepEqual(read([{ name: 'ejs-v3.1.10/package.json', data: '{}' }, { name: 'ejs-v3.1.10/lib/ejs.js', data: 'ejs' }]),
+  assert.deepEqual(laidOut([{ name: 'ejs-v3.1.10/package.json', data: '{}' }, { name: 'ejs-v3.1.10/lib/ejs.js', data: 'ejs' }]),
     [['lib/ejs.js', 'ejs'], ['package.json', '{}']], "a release's own top directory")
-  assert.deepEqual(read([{ name: './', type: '5' }, { name: './package.json', data: '{}' }, { name: './lib/a.js', data: 'a' }]),
+  assert.deepEqual(laidOut([{ name: './', type: '5' }, { name: './package.json', data: '{}' }, { name: './lib/a.js', data: 'a' }]),
     [['lib/a.js', 'a'], ['package.json', '{}']], 'packed from within, under `.`')
-  assert.deepEqual(read([{ name: './package/package.json', data: '{}' }]), [['package/package.json', '{}']], '`.` its first component, so `package/` is a directory in it')
-  assert.deepEqual(read([{ name: 'package.json', data: '{}' }, { name: 'index.js', data: '1' }, { name: 'lib/a.js', data: 'a' }]),
+  assert.deepEqual(laidOut([{ name: './package/package.json', data: '{}' }]), [['package/package.json', '{}']], '`.` its first component, so `package/` is a directory in it')
+  assert.deepEqual(laidOut([{ name: 'package.json', data: '{}' }, { name: 'index.js', data: '1' }, { name: 'lib/a.js', data: 'a' }]),
     [['a.js', 'a'], ['index.js', '1'], ['package.json', '{}']], 'under no top directory, as pnpm installs it: files at the top at their names, the rest past their first component')
-  assert.deepEqual(read([{ name: 'package/index.js', data: '1' }, { name: 'index.js', data: '1' }, { name: 'other/index.js', data: '1' }, { name: 'other/b.js', data: 'b' }]),
+  assert.deepEqual(laidOut([{ name: 'package/index.js', data: '1' }, { name: 'index.js', data: '1' }, { name: 'other/index.js', data: '1' }, { name: 'other/b.js', data: 'b' }]),
     [['b.js', 'b'], ['index.js', '1']], 'the same file at one path again, at the top or under another top directory, read once beside that one\'s own')
 })
 
@@ -175,24 +174,22 @@ test('a file is executable where its mode has an execute bit, a hard link as its
   assert.deepEqual(files.map(({ path, executable }) => [path, executable ?? false]), [['a.js', false], ['again.sh', true], ['odd.sh', true], ['own.sh', true], ['run.sh', true]])
   assert.deepEqual(npmExecutablePaths(files), ['again.sh', 'odd.sh', 'own.sh', 'run.sh'])
   assert.throws(() => readNpmTar(tar([{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'other/run.sh', data: 'run' }])),
-    (err) => err instanceof NpmPackageError && err.message === 'tarball-conflict', 'the same bytes, but installed of another mode')
+    npmError(422, 'tarball-conflict'), 'the same bytes, but installed of another mode')
 })
 
 test('a hard link is read as a file with its target\'s bytes, and a file stored as `package/.` at `package`', () => {
-  const read = entries => readNpmTar(tar(entries)).map(file => [file.path, Buffer.from(file.bytes).toString(), ...file.link === undefined ? [] : [file.link]])
-  assert.deepEqual(read([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' },
+  assert.deepEqual(laidOut([{ name: 'package/real.js', data: 'real' }, { name: 'package/index.js', type: '1', linkname: 'package/real.js' },
     { name: 'package/again.js', type: '1', linkname: 'package/index.js' }, { name: 'other/real.js', type: '1', linkname: './package/real.js' }]),
   [['again.js', 'real'], ['index.js', 'real'], ['real.js', 'real']], 'a link to a link, and one under another top directory at a path the same file holds')
-  assert.deepEqual(read([{ name: 'package/index.js', data: '1' }, { name: 'package/link', type: '2', linkname: 'index.js' },
+  assert.deepEqual(laidOut([{ name: 'package/index.js', data: '1' }, { name: 'package/link', type: '2', linkname: 'index.js' },
     { name: 'package/hard', type: '1', linkname: 'package/link' }]), [['hard', 'index.js', 'index.js'], ['index.js', '1'], ['link', 'index.js', 'index.js']],
   'a hard link to a symlink is that symlink again')
-  assert.deepEqual(read([{ name: 'package/.', data: 'file' }]), [['package', 'file']], 'at its name in the archive, as no installer installs it')
+  assert.deepEqual(laidOut([{ name: 'package/.', data: 'file' }]), [['package', 'file']], 'at its name in the archive, as no installer installs it')
   assert.throws(() => readNpmTar(tar([{ name: 'package/real.js', data: 'real' }, { name: 'other/real.js', data: 'fake' },
-    { name: 'package/x', type: '1', linkname: 'package/real.js' }])), (err) => err instanceof NpmPackageError && err.message === 'tarball-conflict')
+    { name: 'package/x', type: '1', linkname: 'package/real.js' }])), npmError(422, 'tarball-conflict'))
 })
 
 test('a tarball installers would install other than one set of files from is refused, never read as one of them does', () => {
-  const conflict = (err) => err instanceof NpmPackageError && err.status === 422 && err.message === 'tarball-conflict'
   for (const [entries, why] of [
     [[{ name: 'package/index.js', data: '1' }, { name: 'index.js', data: 'other' }], 'a file at the top after the one it replaces under pnpm, which npm leaves out'],
     [[{ name: 'index.js', data: 'other' }, { name: 'package/index.js', data: '1' }], 'a file at the top before one at its path'],
@@ -213,7 +210,7 @@ test('a tarball installers would install other than one set of files from is ref
     [[{ name: 'package/run.sh', data: 'run', mode: '755' }, { name: 'package/RUN.sh', data: 'run' }], 'the same bytes across case, of another mode'],
     [[{ name: 'package/lib', data: 'file' }, { name: 'package/Lib/a.js', data: 'a' }], 'a file against a directory across case'],
     [[{ name: 'package/src/Lib/a.js', data: 'a' }, { name: 'package/SRC/lib', data: 'file' }], 'a directory against a file across case, deeper'],
-  ]) assert.throws(() => readNpmTar(tar(entries)), conflict, why)
+  ]) assert.throws(() => readNpmTar(tar(entries)), npmError(422, 'tarball-conflict'), why)
   assert.deepEqual(readNpmTar(tar([{ name: 'package/index.js', data: '1' }, { name: 'package/Index.js', data: '1' }])).map(file => file.path), ['Index.js', 'index.js'],
     'the same file under two cases, which installs as either, read at both')
   assert.deepEqual(readNpmTar(tar([{ name: 'package/', type: '5' }, { name: 'link', type: '2', linkname: 'package/index.js' }, { name: 'package/index.js', data: '' },
@@ -223,8 +220,7 @@ test('a tarball installers would install other than one set of files from is ref
 
 test('the viewer reads an exact public version\'s document from the database once npm answered it; a dist-tag from npm each time', async t => {
   const h = await setup(t)
-  const pkg = packageOf('kept-viewed', '1.0.0', { 'index.js': '' })
-  const calls = registry(t, [pkg])
+  const calls = registry(t, [empty('kept-viewed')])
   const asked = () => calls.filter(call => call.url === `${REGISTRY}/kept-viewed/1.0.0`).length
   for (const path of [packagePath('kept-viewed', '1.0.0'), '/api/npm/tags?name=kept-viewed&version=1.0.0', packagePath('kept-viewed', '1.0.0')]) {
     assert.equal((await h.send(path)).status, 200)
@@ -264,7 +260,7 @@ test('anyone with workspace access opens a public version, asked of the registry
   const versions = await h.send('/api/npm/versions?name=%40pub%2Fpkg')
   assert.deepEqual(versions.json(), { name: '@pub/pkg', private: false, distTags: { latest: '1.2.3' }, versions: ['1.2.3'], times: { '1.2.3': '2025-01-01T00:00:00.000Z' },
     created: '2020-01-01T00:00:00.000Z', teamScoped: false }, 'tags of unlisted versions are left out; when each was published, and its first was, from the whole document')
-  assert.equal((await h.send(packagePath('@pub/pkg', '1.2.3'))).json().published, '2025-01-01T00:00:00.000Z', 'kept, once a whole document said it, for the version to carry')
+  assert.equal((await h.json(packagePath('@pub/pkg', '1.2.3'))).published, '2025-01-01T00:00:00.000Z', 'kept, once a whole document said it, for the version to carry')
   await until(async () => await npmPublishTimeStore(h.db).read('@pub/pkg', '1.2.3') === '2025-01-01T00:00:00.000Z')
   const download = await h.send('/api/npm/download?name=%40pub%2Fpkg&version=1.2.3')
   assert.equal(download.status, 200)
@@ -276,8 +272,7 @@ test('anyone with workspace access opens a public version, asked of the registry
 test('a version\'s risk is told on the server, as risk tells it, for whoever can read the version', async t => {
   const h = await setup(t)
   withToken(t)
-  const pkg = packageOf('@pub/pkg', '1.2.3', { 'lib/index.js': 'require("child_process")\n', 'package.json': '{"name":"@pub/pkg"}' })
-  registry(t, [pkg])
+  registry(t, [packageOf('@pub/pkg', '1.2.3', { 'lib/index.js': 'require("child_process")\n', 'package.json': '{"name":"@pub/pkg"}' })])
   const riskPath = params => `/api/npm/risk?${new URLSearchParams({ name: '@pub/pkg', ...params })}`
   const res = await h.send(riskPath({ version: '1.2.3' }))
   assert.equal(res.status, 200)
@@ -290,7 +285,7 @@ test('a version\'s risk is told on the server, as risk tells it, for whoever can
   assert.equal(fromEmpty.status, 200)
   assert.ok(fromEmpty.json().findings.some(finding => finding.id === 'held-runs-code' && finding.severity === 'critical' && finding.files.every(row => row.added)),
     'blank-base reviews assess all files as added: what runs code red, each file new')
-  assert.deepEqual((await h.send(riskPath({ version: '1.2.3' }))).json().findings, body.findings, 'the empty comparison has its own cache entry')
+  assert.deepEqual((await h.json(riskPath({ version: '1.2.3' }))).findings, body.findings, 'the empty comparison has its own cache entry')
   assert.deepEqual(body.dependencies.added.map(({ name, flags }) => [name, flags.map(({ check }) => check)]), [['dep', ['unimported']]])
   assert.equal((await h.send(riskPath({ version: '1.2.3' }), 'nobody')).status, 401)
   assert.equal((await h.send(riskPath({ version: '1.2.3', otherVersion: 'not a version' }))).status, 400)
@@ -307,28 +302,13 @@ test('a version\'s risk asked alone is told against the version risk picks, its 
   const h = await setup(t)
   const old = packageOf('picked', '1.0.0', { 'package.json': '{}', 'index.js': 'module.exports = 1\n' }, { scripts: {}, dependencies: {} })
   const open = packageOf('picked', '1.1.0', { 'package.json': '{}', 'index.js': 'require("child_process").exec(x)\n' }, { scripts: {}, dependencies: {} })
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
-    const url = String(input)
-    asked.push(url)
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    for (const { doc, tgz } of [old, open]) {
-      if (url === `${REGISTRY}/picked/${doc.version}`) return Promise.resolve(Response.json(doc))
-      if (url === doc.dist.tarball) return Promise.resolve(new Response(tgz))
-    }
-    if (url === `${REGISTRY}/picked`) {
-      return Promise.resolve(Response.json({ name: 'picked', 'dist-tags': { latest: '1.1.0' }, versions: { '1.0.0': old.doc, '1.1.0': open.doc },
-        time: { created: '2025-01-01T00:00:00.000Z', '1.0.0': '2025-01-01T00:00:00.000Z', '1.1.0': '2025-06-01T00:00:00.000Z' } }))
-    }
-    return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404 }))
-  })
-  const alone = (await h.send('/api/npm/risk?name=picked&version=1.1.0')).json()
+  const calls = registry(t, [{ ...open, versions: ['1.0.0', '1.1.0'] }, old])
+  const alone = await h.json('/api/npm/risk?name=picked&version=1.1.0')
   assert.equal(alone.oldVersion, '1.0.0', 'the version risk picks, said')
   assert.deepEqual(alone.findings.filter(({ id }) => id === 'held-runs-code').map(({ severity, files }) => [severity, files.map(({ path, added }) => [path, Object.keys(added)])]),
     [['critical', [['index.js', ['child-process']]]]], 'what it holds, red where it is new since')
-  assert.ok(asked.includes(`${REGISTRY}/picked/1.0.0`) && asked.includes(old.doc.dist.tarball), 'its document read, then its tarball')
-  const named = (await h.send('/api/npm/risk?name=picked&version=1.1.0&otherVersion=1.0.0')).json()
+  for (const read of [`${REGISTRY}/picked/1.0.0`, old.doc.dist.tarball]) assert.ok(calls.some(call => call.url === read), `its document read, then its tarball: ${read}`)
+  const named = await h.json('/api/npm/risk?name=picked&version=1.1.0&otherVersion=1.0.0')
   assert.deepEqual([named.oldVersion, named.findings], ['1.0.0', alone.findings], 'Compare\'s, against the one it names')
 })
 
@@ -336,36 +316,23 @@ test('a version\'s risk counts the malware its repository publishes: its listing
   const h = await setup(t)
   // mono's versions both name org/mono, which publishes malware of 1.0.0;
   // down's names org/down, whose listing GitHub fails to give.
-  const versions = [['mono', '1.0.0', 'org/mono'], ['mono', '1.0.1', 'org/mono'], ['down', '1.0.0', 'org/down']]
+  const [first, fixed, down] = [['mono', '1.0.0', 'org/mono'], ['mono', '1.0.1', 'org/mono'], ['down', '1.0.0', 'org/down']]
     .map(([name, version, repo]) => packageOf(name, version, { 'package.json': '{}' }, { scripts: {}, dependencies: {}, repository: `github:${repo}` }))
+  registry(t, [{ ...fixed, versions: ['1.0.0', '1.0.1'] }, first, down])
   const listed = []
-  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
-    const url = String(input)
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
+  intercept(t, url => {
     const repo = /^https:\/\/api\.github\.com\/repos\/(org\/\w+)\/security-advisories/u.exec(url)?.[1]
-    if (repo) {
-      listed.push(repo)
-      return Promise.resolve(repo === 'org/down' ? Response.json({ message: 'unavailable' }, { status: 503 }) : Response.json([{ ghsa_id: 'GHSA-2345-6789-cfgh',
-        state: 'published', summary: 'Compromised versions of mono published', cwe_ids: ['CWE-506'], vulnerabilities: [{ package: { ecosystem: 'npm', name: 'mono' }, vulnerable_version_range: '< 1.0.1' }] }]))
-    }
-    for (const { doc, tgz } of versions) {
-      if (url === `${REGISTRY}/${doc.name}/${doc.version}`) return Promise.resolve(Response.json(doc))
-      if (url === doc.dist.tarball) return Promise.resolve(new Response(tgz))
-    }
-    const named = versions.filter(({ doc }) => url === `${REGISTRY}/${doc.name}`)
-    if (named.length > 0) {
-      return Promise.resolve(Response.json({ name: named[0].doc.name, 'dist-tags': { latest: named.at(-1).doc.version }, versions: Object.fromEntries(named.map(({ doc }) => [doc.version, doc])),
-        time: { created: '2025-01-01T00:00:00.000Z', ...Object.fromEntries(named.map(({ doc }) => [doc.version, '2025-01-01T00:00:00.000Z'])) } }))
-    }
-    return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404 }))
+    if (!repo) return null
+    listed.push(repo)
+    return repo === 'org/down' ? Response.json({ message: 'unavailable' }, { status: 503 }) : [{ ghsa_id: 'GHSA-2345-6789-cfgh',
+      state: 'published', summary: 'Compromised versions of mono published', cwe_ids: ['CWE-506'], vulnerabilities: [{ package: { ecosystem: 'npm', name: 'mono' }, vulnerable_version_range: '< 1.0.1' }] }]
   })
-  const malware = async (name, version) => (await h.send(`/api/npm/risk?name=${name}&version=${version}`)).json().findings.find(({ id }) => id === 'malware')?.advisories.map(({ id }) => id)
+  const malware = async (name, version) => (await h.json(`/api/npm/risk?name=${name}&version=${version}`)).findings.find(({ id }) => id === 'malware')?.advisories.map(({ id }) => id)
   assert.deepEqual(await malware('mono', '1.0.0'), ['GHSA-2345-6789-cfgh'])
   assert.deepEqual(listed, ['org/mono'], 'not kept: asked, and waited on')
   assert.equal(await malware('mono', '1.0.1'), undefined, 'one it was fixed in')
   assert.deepEqual(listed, ['org/mono'], 'fresh: not asked again')
-  await h.db.setUpstreamCacheEntry('github/advisories/org/down', JSON.stringify({ v: 3, at: Date.now() - 3 * 60 * 60_000, name: 'org/down',
+  await h.db.setUpstreamCacheEntry('github/advisories/org/down', JSON.stringify({ v: 3, at: Date.now() - 3 * HOUR, name: 'org/down',
     advisories: [{ ghsa: 'GHSA-3456-789c-fghj', title: 'Malware in down', cwe: ['CWE-506'], ranges: [{ ecosystem: 'npm', name: 'down', range: '<2.0.0' }] }] }), Date.now())
   assert.deepEqual(await malware('down', '1.0.0'), ['GHSA-3456-789c-fghj'], 'GitHub failing, the last kept')
   assert.deepEqual(listed, ['org/mono', 'org/down'])
@@ -373,17 +340,9 @@ test('a version\'s risk counts the malware its repository publishes: its listing
 
 test('a team\'s own package isn\'t flagged as few download it, as it isn\'t as just published', async t => {
   const pkg = packageOf('quiet-own', '1.0.0', { 'package.json': '{}' })
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = String(input)
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    if (url === pkg.doc.dist.tarball) return Promise.resolve(new Response(pkg.tgz))
-    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'quiet-own', downloads: [] }))
-    return Promise.resolve(Response.json({ name: 'quiet-own', versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }))
-  })
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
-  const doc = { ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }
-  const unpopular = async teamScoped => (await npmRisk(doc, null, { db, teamScoped, privileged: false, signal: new AbortController().signal })).findings.some(({ id }) => id === 'popularity')
+  registry(t, [pkg])
+  intercept(t, uncounted)
+  const unpopular = async teamScoped => (await npmRisk(versionOf(pkg), null, { ...ASSESSED, teamScoped })).findings.some(({ id }) => id === 'popularity')
   assert.equal(await unpopular(false), true, 'anyone else\'s is')
   assert.equal(await unpopular(true), false)
 })
@@ -392,23 +351,11 @@ test('a new dependency on a package of a scope a team lists is told no tier nor 
   const before = packageOf('own-app', '1.0.0', { 'package.json': '{}', 'index.js': '' }, { dependencies: {} })
   const after = packageOf('own-app', '1.1.0', { 'package.json': '{}', 'index.js': 'require("@own/helper")\nrequire("stranger")\n' },
     { dependencies: { '@own/helper': '^1.0.0', stranger: '^1.0.0' } })
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = String(input)
-    asked.push(url)
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    for (const pkg of [before, after]) if (url === pkg.doc.dist.tarball) return Promise.resolve(new Response(pkg.tgz))
-    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
-    if (url.endsWith('/stranger')) return Promise.resolve(Response.json({ name: 'stranger', versions: {}, time: { created: '2025-01-01T00:00:00.000Z' } }))
-    return Promise.resolve(Response.json({ name: 'own-app', versions: { '1.0.0': before.doc, '1.1.0': after.doc },
-      time: { '1.0.0': '2025-01-01T00:00:00.000Z', '1.1.0': '2025-02-01T00:00:00.000Z' } }))
-  })
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
-  const docOf = pkg => ({ ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} })
+  registry(t, [{ ...after, versions: ['1.0.0', '1.1.0'] }, before])
+  const asked = intercept(t, url => uncounted(url) ?? (url.endsWith('/stranger') ? { name: 'stranger', versions: {}, time: { created: '2025-01-01T00:00:00.000Z' } } : null))
   const scopes = []
   const ownScope = scope => { scopes.push(scope); return Promise.resolve(scope === '@own') }
-  const { added } = (await npmRisk(docOf(after), docOf(before), { db, teamScoped: false, ownScope, privileged: false, signal: new AbortController().signal })).dependencies
+  const { added } = (await npmRisk(versionOf(after), versionOf(before), { ...ASSESSED, ownScope })).dependencies
   const byName = Object.fromEntries(added.map(row => [row.name, row]))
   assert.equal(byName.stranger.level, 'is-unpopular', 'anyone else\'s is told its tier')
   assert.equal(byName['@own/helper'].level, undefined)
@@ -418,81 +365,58 @@ test('a new dependency on a package of a scope a team lists is told no tier nor 
 
 test('a risk assessment whose reader is gone stops waiting on its tarball, which loads on for others', async t => {
   const pkg = packageOf('slow-risk', '1.0.0', { 'package.json': '{}' })
-  let answer = () => {}
-  const arrived = new Promise(resolve => {
-    t.mock.method(globalThis, 'fetch', (input, init) => {
-      if (String(input) === ADVISORIES) return Promise.resolve(Response.json({}))
-      if (String(input) === OSV) return Promise.resolve(osvNone(init))
-      if (String(input) !== pkg.doc.dist.tarball) return Promise.resolve(Response.json({ name: 'slow-risk', versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }))
-      resolve()
-      return new Promise(resolveFetch => { answer = () => resolveFetch(new Response(pkg.tgz)) })
-    })
+  registry(t, [pkg])
+  const arrived = Promise.withResolvers(), gate = Promise.withResolvers()
+  intercept(t, url => {
+    if (url !== pkg.doc.dist.tarball) return null
+    arrived.resolve()
+    return gate.promise
   })
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
   const controller = new AbortController()
-  const assessed = npmRisk({ ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }, null,
-    { db, teamScoped: false, privileged: false, signal: controller.signal })
-  await arrived
+  const assessed = npmRisk(versionOf(pkg), null, { ...ASSESSED, signal: controller.signal })
+  await arrived.promise
   controller.abort(new Error('reader gone'))
   await assert.rejects(assessed, /reader gone/u, 'given up on while its tarball is still on its way')
-  const load = loadNpmTarball({ ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} })
-  answer()
-  assert.equal((await load.result).byteLength, pkg.tgz.byteLength, 'the load went on for whoever else reads it')
-  load.release()
+  const load = loadNpmTarball(versionOf(pkg))
+  gate.resolve()
+  assert.equal((await loaded(load)).byteLength, pkg.tgz.byteLength, 'the load went on for whoever else reads it')
 })
 
 test('a version npm removed is assessed as a scan\'s others are, within the spare assessments the server makes at once', async t => {
   const pkgs = ['spare-one', 'spare-two'].map(name => packageOf(name, '1.0.0', { 'package.json': '{}' }))
   const placeholder = packageOf('spare-gone', '0.0.1-security', { 'package.json': '{}' },
     { description: 'security holding package', _npmUser: { name: 'npm', email: 'npm@npmjs.com' } })
-  const answers = []
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = String(input)
-    const pkg = pkgs.find(({ doc }) => url === doc.dist.tarball)
-    if (pkg) return new Promise(resolve => { answers.push(() => resolve(new Response(pkg.tgz))) })
-    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    const gone = { name: 'spare-gone', 'dist-tags': { latest: '0.0.1-security' }, versions: { '0.0.1-security': placeholder.doc },
-      time: { '0.0.1-security': '2025-02-01T00:00:00.000Z', '1.0.0': '2025-01-01T00:00:00.000Z' } }
-    if (url === `${REGISTRY}/spare-gone`) return Promise.resolve(Response.json(gone))
-    const named = pkgs.find(({ doc }) => url === `${REGISTRY}/${doc.name}`)
-    return Promise.resolve(Response.json({ name: named.doc.name, versions: { '1.0.0': named.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }))
-  })
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
-  const options = { db, teamScoped: false, privileged: false, signal: new AbortController().signal }
-  const busy = pkgs.map(({ doc }) => npmRisk({ ...doc, private: false, dist: { ...doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }, null, { ...options, spare: true }))
-  while (answers.length < pkgs.length) await new Promise(resolve => { setImmediate(resolve) })
-  await assert.rejects(npmRiskRemoved('spare-gone', '1.0.0', options), /npm-busy/u, 'two spare in flight: none more')
-  for (const answer of answers) answer()
+  registry(t, [...pkgs, { ...placeholder, time: { '0.0.1-security': '2025-02-01T00:00:00.000Z', '1.0.0': '2025-01-01T00:00:00.000Z' } }])
+  const gate = Promise.withResolvers(), tarballs = pkgs.map(({ doc }) => doc.dist.tarball)
+  const asked = intercept(t, url => tarballs.includes(url) ? gate.promise : uncounted(url))
+  const busy = pkgs.map(pkg => npmRisk(versionOf(pkg), null, { ...ASSESSED, spare: true }))
+  await until(() => tarballs.every(url => asked.includes(url)))
+  await assert.rejects(npmRiskRemoved('spare-gone', '1.0.0', ASSESSED), /npm-busy/u, 'two spare in flight: none more')
+  gate.resolve()
   await Promise.all(busy)
-  assert.deepEqual((await npmRiskRemoved('spare-gone', '1.0.0', options)).findings, [{ id: 'malware', severity: 'critical', takenDown: true }], 'once they are done')
+  assert.deepEqual((await npmRiskRemoved('spare-gone', '1.0.0', ASSESSED)).findings, [{ id: 'malware', severity: 'critical', takenDown: true }], 'once they are done')
 })
 
 test('a version npm removed is told of by OSV\'s malware where anyone can read its package, as nx\'s are, a private one\'s name never sent it', async t => {
   withToken(t)
   const removed = { time: { '1.0.1': '2025-02-01T00:00:00.000Z' } }
   const calls = registry(t, [{ ...packageOf('gone-open', '1.0.0', { 'package.json': '{}' }), ...removed }, { ...packageOf('@acme/gone', '1.0.0', { 'package.json': '{}' }), ...removed, private: true }])
-  const fetch = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', (url, init) => {
-    if (String(url) === OSV && JSON.parse(init.body).queries.every(({ package: { name } }) => name === 'gone-open')) return Promise.resolve(Response.json({ results: [{ vulns: [{ id: 'MAL-2025-41443' }] }] }))
-    if (String(url) === 'https://api.osv.dev/v1/vulns/MAL-2025-41443') return Promise.resolve(Response.json({ id: 'MAL-2025-41443', summary: 'Malicious code in gone-open (npm)', aliases: [] }))
-    return fetch(url, init)
+  intercept(t, (url, init) => {
+    if (url === OSV && JSON.parse(init.body).queries.every(({ package: { name } }) => name === 'gone-open')) return { results: [{ vulns: [{ id: 'MAL-2025-41443' }] }] }
+    return url === 'https://api.osv.dev/v1/vulns/MAL-2025-41443' ? { id: 'MAL-2025-41443', summary: 'Malicious code in gone-open (npm)', aliases: [] } : null
   })
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
-  const options = { db, teamScoped: false, privileged: true, signal: new AbortController().signal }
+  const options = { ...ASSESSED, privileged: true }
   assert.deepEqual((await npmRiskRemoved('gone-open', '1.0.1', options)).findings, [{ id: 'malware', severity: 'critical',
     advisories: [{ id: 'MAL-2025-41443', url: 'https://osv.dev/vulnerability/MAL-2025-41443', title: 'Malicious code in gone-open (npm)' }] }])
-  await assert.rejects(npmRiskRemoved('@acme/gone', '1.0.1', options), error => error instanceof NpmRiskError && error.code === 'version-not-found', 'a private one\'s told of by npm alone')
+  await assert.rejects(npmRiskRemoved('@acme/gone', '1.0.1', options), riskError('version-not-found'), 'a private one\'s told of by npm alone')
   assert.ok(!calls.some(({ url }) => url === OSV), 'its name never left for OSV')
 })
 
 test('a removed version\'s package npm has none of anonymously is asked of npm again only where its token reads more', async t => {
   withToken(t)
   const calls = registry(t, [])
-  const db = { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() }
-  const removed = (name, privileged) => npmRiskRemoved(name, '1.0.0', { db, teamScoped: false, privileged, signal: new AbortController().signal })
-  const missing = error => error instanceof NpmRiskError && error.code === 'package-not-found'
+  const removed = (name, privileged) => npmRiskRemoved(name, '1.0.0', { ...ASSESSED, privileged })
+  const missing = riskError('package-not-found')
   const asked = name => calls.filter(({ url }) => url === `${REGISTRY}/${name}`).map(({ auth }) => auth)
   await assert.rejects(removed('nowhere', true), missing)
   assert.deepEqual(asked('nowhere'), [null], 'an unscoped one: anonymously, once')
@@ -505,10 +429,10 @@ test('a removed version\'s package npm has none of anonymously is asked of npm a
 test('a private version is read with the token for admins and managers only, even with its tarball cached', async t => {
   const h = await setup(t)
   withToken(t)
-  const cache = await mkdtemp(join(tmpdir(), 'triage-npm-cache-'))
+  const cache = await tempDir(t)
   setCacheDir(cache)
   setNpmTarballCache(cache)
-  t.after(async () => { setCacheDir(false); setNpmTarballCache(null); await rm(cache, { recursive: true, force: true }) })
+  t.after(() => { setCacheDir(false); setNpmTarballCache(null) })
   const pkg = { ...packageOf('@acme/secret', '2.0.0', { 'index.js': 'secret source' }), private: true }
   const calls = registry(t, [pkg])
   for (const who of ['admin', 'manage']) {
@@ -532,7 +456,7 @@ test('a private version is read with the token for admins and managers only, eve
     assert.ok(calls.length > 0 && calls.every(call => call.auth === null && call.url !== pkg.doc.dist.tarball), 'never with the token, nor the tarball')
   }
   // Admins do see it as private in the version list.
-  assert.equal((await h.send('/api/npm/versions?name=%40acme%2Fsecret', 'admin')).json().private, true)
+  assert.equal((await h.json('/api/npm/versions?name=%40acme%2Fsecret', 'admin')).private, true)
   const unauthenticated = await h.send(packagePath('@acme/secret', '2.0.0'), 'nobody')
   assert.equal(unauthenticated.status, 401)
   assert.equal((await h.send(packagePath('@acme/secret', '2.0.0'), 'none')).status, 403)
@@ -553,10 +477,10 @@ test('a team listing the scope lets its members read it, while the team is visib
     assert.equal((await h.send(packagePath('@other/secret', '1.0.0'), who)).status, 404, 'another scope stays closed')
   }
   // Its releases are the team's own, whoever reads them.
-  for (const who of ['view', 'admin']) assert.equal((await h.send('/api/npm/versions?name=%40acme%2Fsecret', who)).json().teamScoped, true, who)
+  for (const who of ['view', 'admin']) assert.equal((await h.json('/api/npm/versions?name=%40acme%2Fsecret', who)).teamScoped, true, who)
   await h.db.setTeamHidden('team', true, Date.now())
   assert.equal((await h.send(packagePath('@acme/secret', '2.0.0'))).status, 404, 'a hidden team grants nothing')
-  assert.equal((await h.send('/api/npm/versions?name=%40acme%2Fsecret', 'admin')).json().teamScoped, false, 'nor lists its scope')
+  assert.equal((await h.json('/api/npm/versions?name=%40acme%2Fsecret', 'admin')).teamScoped, false, 'nor lists its scope')
   await h.db.setTeamHidden('team', false, Date.now())
   assert.equal((await set([])).status, 200)
   assert.equal((await h.send(packagePath('@acme/secret', '2.0.0'))).status, 404)
@@ -565,7 +489,7 @@ test('a team listing the scope lets its members read it, while the team is visib
 test('a reader\'s team scopes are read only where they count: a scoped package read below manager, and again only for a private answer', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [packageOf('open-lib', '1.0.0', { 'index.js': '' }), packageOf('@acme/open', '1.0.0', { 'index.js': '' }),
+  registry(t, [empty('open-lib'), empty('@acme/open'),
     { ...packageOf('@acme/secret', '1.0.0', { 'index.js': 'secret' }), private: true }])
   assert.equal((await h.send('/api/admin/teams/set-npm-scopes', 'admin', { method: 'POST', body: { teamId: 'team', scopes: ['@acme'] } })).status, 200)
   const listScopes = h.db.listUserNpmScopes.bind(h.db)
@@ -584,11 +508,7 @@ test('a reader\'s team scopes are read only where they count: a scoped package r
 
 test('a private package is read with its scope\'s own token, else PREVENTIVE_MEASURES_NPM_TOKEN before NPM_TOKEN', async t => {
   const h = await setup(t)
-  for (const name of ['ACME_NPM_TOKEN', 'NPM_TOKEN_OTHER', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN']) {
-    const previous = process.env[name]
-    t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous })
-    delete process.env[name]
-  }
+  for (const name of ['ACME_NPM_TOKEN', 'NPM_TOKEN_OTHER', 'PREVENTIVE_MEASURES_NPM_TOKEN', 'STASIS_NPM_TOKEN']) withEnv(t, name, null)
   withToken(t)
   withToken(t, 'acme-token', 'ACME_NPM_TOKEN')
   withToken(t, 'other-token', 'NPM_TOKEN_OTHER')
@@ -607,7 +527,7 @@ test('a private package is read with its scope\'s own token, else PREVENTIVE_MEA
 
 test('without a token, private packages stay closed to every role', async t => {
   const h = await setup(t)
-  delete process.env['NPM_TOKEN']
+  withEnv(t, 'NPM_TOKEN', null)
   const pkg = { ...packageOf('@acme/secret', '2.0.0', { 'index.js': 'secret' }), private: true }
   const calls = registry(t, [pkg])
   assert.equal((await h.send(packagePath('@acme/secret', '2.0.0'), 'admin')).status, 404)
@@ -619,19 +539,15 @@ test('access is checked again once the registry answers', async t => {
   withToken(t)
   const pkg = { ...packageOf('@acme/secret', '2.0.0', { 'index.js': 'secret' }), private: true }
   registry(t, [pkg])
-  const fetch = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    // Demoted while the tarball downloads.
-    if (String(url) === pkg.doc.dist.tarball) await h.db.setUserRole(h.users.manage.userId, 'view')
-    return fetch(url, init)
-  })
+  // Demoted while the tarball downloads.
+  intercept(t, async url => { if (url === pkg.doc.dist.tarball) await h.db.setUserRole(h.users.manage.userId, 'view') })
   const res = await h.send(packagePath('@acme/secret', '2.0.0'), 'manage')
   assert.equal(res.status, 404)
   assert.deepEqual(res.json(), { error: 'package-not-found' })
 })
 
 test('risk\'s records kept in memory are held to a length, the first kept going first', async () => {
-  const cache = npmRiskCache({ db: { getUpstreamCacheEntry: () => Promise.resolve(null), setUpstreamCacheEntry: () => Promise.resolve() } }, false)
+  const cache = npmRiskCache({ db: KEEPS_NONE }, false)
   const MiB = 1024 * 1024, part = 'p'.repeat(7 * MiB)
   await cache.write('risk/npm/assessments', 'too-large', 'x'.repeat(9 * MiB))
   assert.equal(await cache.read('risk/npm/assessments', 'too-large'), null, 'past an eighth of what memory holds: not kept')
@@ -641,8 +557,8 @@ test('risk\'s records kept in memory are held to a length, the first kept going 
 })
 
 test('risk\'s downloads of a public package are kept in the database, for another instance, a private one\'s not, and removed eight days on', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const DAY = 24 * 60 * 60_000, now = Date.now()
+  const db = openDb(t)
+  const now = Date.now()
   const counted = { start: '2026-08-01', end: '2026-10-11', days: [1, 2] }
   await npmRiskCache({ db }, true).write('risk/npm/downloads', 'left-pad@2026-08-01:2026-10-11', counted)
   await npmRiskCache({ db }, false).write('risk/npm/downloads', '@acme/secret@2026-08-01:2026-10-11', counted)
@@ -660,8 +576,8 @@ test('risk\'s downloads of a public package are kept in the database, for anothe
 const hourlyKey = (type, key) => `risk/hourly/${createHash('sha256').update(`${type}\0${key}`).digest('hex')}`
 
 test('risk\'s hourly records of a public package kept in the database too, for a cold instance, read of it once; a private one\'s, and one past 256 KiB, in memory alone; removed a month on', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const DAY = 24 * 60 * 60_000, now = Date.now()
+  const db = openDb(t)
+  const now = Date.now()
   const record = { at: now, deprecated: {}, takenDown: false, removed: {} }
   const long = { ...record, deprecated: Object.fromEntries(Array.from({ length: 3000 }, (_, i) => [`1.0.${i}`, 'x'.repeat(100)])) }
   await npmRiskCache({ db }, true).write('risk/npm/packages', 'hourly-pad', record)
@@ -676,13 +592,11 @@ test('risk\'s hourly records of a public package kept in the database too, for a
   assert.equal(await npmRiskCache({ db }, true).read('risk/npm/packages', '@acme/hourly-secret'), null, 'apart from public ones')
 
   // As a cold instance reads one another kept: of the database once, then of memory.
-  const reads = []
-  const counted = Object.assign(Object.create(db), { getUpstreamCacheEntry: key => { reads.push(key); return db.getUpstreamCacheEntry(key) } })
+  const reads = t.mock.method(db, 'getUpstreamCacheEntry')
   const advised = { at: now, osv: true, rows: [] }
   await db.setUpstreamCacheEntry(hourlyKey('risk/npm/advisories', 'hourly-cold@1.0.0'), JSON.stringify(advised), now)
-  assert.deepEqual(await npmRiskCache({ db: counted }, true).read('risk/npm/advisories', 'hourly-cold@1.0.0'), advised)
-  assert.deepEqual(await npmRiskCache({ db: counted }, true).read('risk/npm/advisories', 'hourly-cold@1.0.0'), advised)
-  assert.deepEqual(reads, [hourlyKey('risk/npm/advisories', 'hourly-cold@1.0.0')], 'the database read once')
+  for (let i = 0; i < 2; i++) assert.deepEqual(await npmRiskCache({ db }, true).read('risk/npm/advisories', 'hourly-cold@1.0.0'), advised)
+  assert.deepEqual(reads.mock.calls.map(call => call.arguments[0]), [hourlyKey('risk/npm/advisories', 'hourly-cold@1.0.0')], 'the database read once')
 
   t.mock.timers.enable({ apis: ['Date'], now: now + 29 * DAY })
   await npmRiskCache({ db }, true).write('risk/npm/public', 'hourly-within', { at: now + 29 * DAY, created: '2020-01-01T00:00:00.000Z' })
@@ -695,84 +609,58 @@ test('risk\'s hourly records of a public package kept in the database too, for a
 
 test('an assessment keeps a public package\'s hourly records in the database, a private one\'s none, nor is OSV asked of it', async t => {
   const open = packageOf('hourly-open', '1.0.0', { 'package.json': '{}' }, { dependencies: {} }), own = packageOf('@acme/hourly-own', '1.0.0', { 'package.json': '{}' }, { dependencies: {} })
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = String(input)
-    asked.push(url)
-    if (url === ADVISORIES) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    for (const pkg of [open, own]) if (url === pkg.doc.dist.tarball) return Promise.resolve(new Response(pkg.tgz))
-    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
-    const pkg = url.includes('hourly-own') ? own : open
-    return Promise.resolve(Response.json({ name: pkg.doc.name, versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }))
-  })
-  const db = openSqliteManagedDb(':memory:')
-  const docOf = (pkg, isPrivate) => ({ ...pkg.doc, private: isPrivate, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} })
-  for (const [pkg, isPrivate] of [[open, false], [own, true]]) await npmRisk(docOf(pkg, isPrivate), null, { db, teamScoped: false, privileged: false, signal: new AbortController().signal })
+  const calls = registry(t, [open, own])
+  const db = openDb(t)
+  for (const [pkg, isPrivate] of [[open, false], [own, true]]) await npmRisk(versionOf(pkg, { private: isPrivate }), null, { ...ASSESSED, db })
   const keys = ['hourly-open', '@acme/hourly-own'].flatMap(name => [hourlyKey('risk/npm/packages', name), hourlyKey('risk/npm/advisories', `${name}@1.0.0`)])
   assert.deepEqual([...(await db.getUpstreamCacheEntries(keys)).keys()].toSorted(), keys.slice(0, 2).toSorted(), 'the public package\'s record and advisories alone')
-  assert.equal(asked.filter(url => url === OSV).length, 1, 'OSV asked of the public one alone')
+  assert.equal(calls.filter(({ url }) => url === OSV).length, 1, 'OSV asked of the public one alone')
 })
 
-test('risk\'s records of any types read of the database at once, those memory holds since left out, a private package\'s none', async () => {
-  const db = openSqliteManagedDb(':memory:')
-  const queries = []
-  const counted = Object.assign(Object.create(db), {
-    getUpstreamCacheEntries: keys => { queries.push(keys.length); return db.getUpstreamCacheEntries(keys) },
-    getUpstreamCacheEntry: key => { queries.push(1); return db.getUpstreamCacheEntry(key) },
-  })
+test('risk\'s records of any types read of the database at once, those memory holds since left out, a private package\'s none', async t => {
+  const db = openDb(t)
   const fact = { manifest: {}, published: null, dist: {} }, pkg = { at: Date.now(), deprecated: {}, takenDown: false, removed: {} }
   await db.setUpstreamCacheEntry(hourlyKey('risk/npm/packages', 'each-pad'), JSON.stringify(pkg), Date.now())
   await db.setUpstreamCacheEntry('risk/npm/versions/each-pad@1.0.0', JSON.stringify(fact), Date.now())
+  const queries = queriesOf(t, db)
   const entries = [['risk/npm/packages', 'each-pad'], ['risk/npm/versions', 'each-pad@1.0.0'], ['risk/npm/versions', 'each-pad@2.0.0']]
-  assert.deepEqual(await npmRiskCache({ db: counted }, true).readEach(entries), [pkg, fact, null])
-  assert.deepEqual(queries, [3], 'one read of all three')
+  assert.deepEqual(await npmRiskCache({ db }, true).readEach(entries), [pkg, fact, null])
+  assert.deepEqual(queries, ['read 3'], 'one read of all three')
   queries.length = 0
-  assert.deepEqual(await npmRiskCache({ db: counted }, true).readEach(entries), [pkg, fact, null])
-  assert.deepEqual(queries, [2], 'the package\'s record held in memory since')
+  assert.deepEqual(await npmRiskCache({ db }, true).readEach(entries), [pkg, fact, null])
+  assert.deepEqual(queries, ['read 2'], 'the package\'s record held in memory since')
   queries.length = 0
-  assert.deepEqual(await npmRiskCache({ db: counted }, false).readEach([['risk/npm/packages', '@acme/each'], ['risk/npm/versions', '@acme/each@1.0.0']]), [null, null])
+  assert.deepEqual(await npmRiskCache({ db }, false).readEach([['risk/npm/packages', '@acme/each'], ['risk/npm/versions', '@acme/each@1.0.0']]), [null, null])
   assert.deepEqual(queries, [], 'a private package\'s read of memory alone')
 })
 
 test('a scan reads the database once and writes it once a lookup of npm\'s downloads, as a request\'s queries take turns', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const queries = []
-  const counted = Object.assign(Object.create(db), {
-    getUpstreamCacheEntries: keys => { queries.push(`read ${keys.length}`); return db.getUpstreamCacheEntries(keys) },
-    getUpstreamCacheEntry: key => { queries.push('read 1'); return db.getUpstreamCacheEntry(key) },
-    setUpstreamCacheEntries: (entries, at) => { queries.push(`write ${entries.length}`); return db.setUpstreamCacheEntries(entries, at) },
-    setUpstreamCacheEntry: (key, value, at) => { queries.push('write 1'); return db.setUpstreamCacheEntry(key, value, at) },
-  })
-  t.mock.method(globalThis, 'fetch', input => Promise.resolve(Response.json(Object.fromEntries(String(input).split('/').at(-1).split(',')
-    .map(name => [name, { package: name, start: '2026-08-01', end: '2026-08-01', downloads: [{ day: '2026-08-01', downloads: 5 }] }])))))
+  const db = openDb(t)
+  const queries = queriesOf(t, db)
+  intercept(t, url => Object.fromEntries(url.split('/').at(-1).split(',').map(name => [name, dailyDownloads(name, { '2026-08-01': 5 })])))
   const names = Array.from({ length: 130 }, (_, i) => `pkg-${i}`)
   const ready = []
-  await npmReadyScanDownloads(names, name => { ready.push(name) }, { db: counted }, new AbortController().signal)
+  await npmReadyScanDownloads(names, name => { ready.push(name) }, { db }, signal)
   assert.deepEqual(queries, ['read 128', 'write 128', 'read 2', 'write 2'])
   assert.equal(ready.length, 130)
   queries.length = 0
-  await npmReadyScanDownloads(names, () => {}, { db: counted }, new AbortController().signal)
+  await npmReadyScanDownloads(names, () => {}, { db }, signal)
   assert.deepEqual(queries, ['read 128', 'read 2'], 'again, all kept: read alone')
 })
 
 test('a scan keeps a scoped package\'s downloads where public ones are only where npm counts some, never a private one\'s none', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    asked.push(String(input))
-    return Promise.resolve(String(input).endsWith('/@acme%2fsecret') ? Response.json({ error: 'package @acme/secret not found' }, { status: 404 })
-      : Response.json({ package: '@scope/open', start: '2026-08-01', end: '2026-08-01', downloads: [{ day: '2026-08-01', downloads: 5 }] }))
-  })
-  for (const name of ['@acme/secret', '@scope/open']) await npmReadyScanDownload(name, { db }, new AbortController().signal)
+  const db = openDb(t)
+  intercept(t, url => url.endsWith('/@acme%2fsecret') ? Response.json({ error: 'package @acme/secret not found' }, { status: 404 })
+    : dailyDownloads('@scope/open', { '2026-08-01': 5 }))
+  for (const name of ['@acme/secret', '@scope/open']) await npmReadyScanDownload(name, { db }, signal)
   // Kept by name, as risk keys them.
   const keyOf = name => `risk/npm/downloads/${name}`
   assert.deepEqual([...(await db.getUpstreamCacheEntries(['@acme/secret', '@scope/open'].map(keyOf))).keys()], [keyOf('@scope/open')])
 })
 
 test('risk lines kept in the database are read many at once, by key, however old, and removed once older than they are kept', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const DAY = 24 * 60 * 60_000, now = Date.now()
+  const db = openDb(t)
+  const now = Date.now()
   const lines = riskLineStore(db, 30 * DAY)
   await lines.write('left-pad@1.3.0', { score: 7 }, now - 10 * DAY)
   await lines.write('is-number@7.0.0', { score: 0 }, now)
@@ -784,7 +672,7 @@ test('risk lines kept in the database are read many at once, by key, however old
 })
 
 test('a kept write is done before its prune, which runs behind it once an hour', async () => {
-  const DAY = 24 * 60 * 60_000, now = Date.now()
+  const now = Date.now()
   const pruning = [], written = []
   let release
   const db = {
@@ -813,20 +701,18 @@ test('a kept write is done before its prune, which runs behind it once an hour',
 })
 
 test('the request handler sees its database\'s prunes through: tracked, and kept alive past the answer on serverless', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const retained = [], tracked = []
-  createManagedRequestHandler({ config: { ...config, serverless: true }, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false,
-    track(work) { tracked.push(work) }, waitUntil(work) { retained.push(work) } })
-  await riskLineStore(db, 24 * 60 * 60_000).write('left-pad@1.3.0', { score: 7 }, Date.now())
+  routesOf(db, { config: { ...config, serverless: true }, track(work) { tracked.push(work) }, waitUntil(work) { retained.push(work) } })
+  await riskLineStore(db, DAY).write('left-pad@1.3.0', { score: 7 }, Date.now())
   assert.equal(tracked.length, 1, 'tracked, so the database outlives it')
   assert.deepEqual(retained, tracked, 'and retained by the function past its answer')
   await Promise.all(retained)
 })
 
 test('risk lines kept for good are never removed, however old', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const DAY = 24 * 60 * 60_000, now = Date.now()
+  const db = openDb(t)
+  const now = Date.now()
   const lines = riskLineStore(db, Infinity)
   await lines.write('left-pad@1.3.0', { score: 7 }, now)
   t.mock.timers.enable({ apis: ['Date'], now: now + 400 * DAY })
@@ -840,12 +726,8 @@ test('risk against a private version is checked again for it once told', async t
   const open = { ...packageOf('@acme/mixed', '2.0.0', { 'index.js': 'open' }), versions: ['1.0.0', '2.0.0'] }
   const secret = { ...packageOf('@acme/mixed', '1.0.0', { 'index.js': 'secret' }), private: true }
   registry(t, [open, secret])
-  const fetch = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
-    // Demoted while the private version's tarball downloads.
-    if (String(url) === secret.doc.dist.tarball) await h.db.setUserRole(h.users.manage.userId, 'view')
-    return fetch(url, init)
-  })
+  // Demoted while the private version's tarball downloads.
+  intercept(t, async url => { if (url === secret.doc.dist.tarball) await h.db.setUserRole(h.users.manage.userId, 'view') })
   const res = await h.send(`/api/npm/risk?${new URLSearchParams({ name: '@acme/mixed', version: '2.0.0', otherVersion: '1.0.0' })}`, 'manage')
   assert.deepEqual([res.status, res.json()], [404, { error: 'package-not-found' }])
 })
@@ -860,17 +742,17 @@ test('oversized, malformed and unreachable packages are refused without their fi
   const controls = packageOf('controls', '1.0.0', { 'a.txt': Buffer.alloc(Math.floor(MAX_NPM_JSON_LENGTH / 6) + 1, 1) })
   const plain = packageOf('plain', '1.0.0', { 'a.txt': Buffer.alloc(Math.floor(MAX_NPM_JSON_LENGTH / 6) + 1, 'a') })
   const calls = registry(t, [big, wrong, controls, plain])
-  assert.deepEqual((await h.send(packagePath('big', '1.0.0'))).json(), { error: 'package-too-large' })
+  assert.deepEqual(await h.json(packagePath('big', '1.0.0')), { error: 'package-too-large' })
   assert.ok(!calls.some(call => call.url === big.doc.dist.tarball), 'a declared size refuses before download')
-  assert.deepEqual((await h.send(packagePath('controls', '1.0.0'))).json(), { error: 'package-too-large' })
+  assert.deepEqual(await h.json(packagePath('controls', '1.0.0')), { error: 'package-too-large' })
   assert.equal((await h.send(packagePath('plain', '1.0.0'))).status, 200, 'the same bytes as plain text fit')
   assert.equal((await h.send(packagePath('wrong', '1.0.0'))).status, 404, 'the registry answering for another name')
   for (const path of [packagePath('../x', '1.0.0'), packagePath('ok', '^1.0.0'), '/api/npm/package', '/api/npm/versions?name=.x']) {
-    assert.deepEqual((await h.send(path)).json(), { error: 'bad-package' }, path)
+    assert.deepEqual(await h.json(path), { error: 'bad-package' }, path)
   }
   assert.equal((await h.send(packagePath('ok', '1.0.0'), 'view', { method: 'POST' })).status, 405)
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('oops', { status: 503 })))
-  assert.deepEqual((await h.send(packagePath('down', '1.0.0'))).json(), { error: 'upstream-unavailable' })
+  assert.deepEqual(await h.json(packagePath('down', '1.0.0')), { error: 'upstream-unavailable' })
 })
 
 test('reads of a version share its load and its encoded body; four load at once, each held until its readers are done', async t => {
@@ -878,12 +760,9 @@ test('reads of a version share its load and its encoded body; four load at once,
   const pkgs = ['a', 'b', 'c', 'd', 'e'].map(name => packageOf(`shared-${name}`, '1.0.0', { 'index.js': `module.exports = '${name}'\n` }))
   registry(t, pkgs)
   // Tarballs answer once released, holding their loads in flight meanwhile.
-  const answer = globalThis.fetch, downloads = [], gate = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    downloads.push(String(input))
-    return gate.promise.then(() => answer(input, init))
-  })
-  const version = ({ doc }) => ({ name: doc.name, version: doc.version, private: false, dist: doc.dist, manifest: { description: doc.description } })
+  const gate = Promise.withResolvers()
+  const downloads = intercept(t, () => gate.promise)
+  const version = pkg => versionOf(pkg, { manifest: { description: pkg.doc.description } })
   const downloadsOf = pkg => downloads.filter(url => url === pkg.doc.dist.tarball).length
   const reads = Array.from({ length: 6 }, () => loadNpmPackageBody(version(pkgs[0])))
   const others = pkgs.slice(1, 4).map(pkg => loadNpmPackageBody(version(pkg)))
@@ -892,10 +771,8 @@ test('reads of a version share its load and its encoded body; four load at once,
   // A version's tarball and files, beside its body, take its place, and read its tarball with it.
   const files = loadNpmFiles(version(pkgs[0])), tarball = loadNpmTarball(version(pkgs[0]))
   gate.resolve()
-  assert.deepEqual(Buffer.from(await tarball.result), pkgs[0].tgz)
-  assert.deepEqual((await files.result).map(file => file.path), ['index.js'])
-  tarball.release()
-  files.release()
+  assert.deepEqual(Buffer.from(await loaded(tarball)), pkgs[0].tgz)
+  assert.deepEqual((await loaded(files)).map(file => file.path), ['index.js'])
   const bodies = await Promise.all(reads.map(read => read.result))
   assert.ok(bodies.every(body => body === bodies[0]), 'one encoded body for every reader')
   assert.equal(downloadsOf(pkgs[0]), 1)
@@ -915,47 +792,34 @@ test('reads of a version share its load and its encoded body; four load at once,
   late.release()
   again.release()
   for (const other of others) other.release()
-  const fifth = loadNpmTarball(version(pkgs[4]))
-  assert.deepEqual(Buffer.from(await fifth.result), pkgs[4].tgz, 'a place frees once its readers are done')
-  fifth.release()
-  const fresh = loadNpmPackageBody(version(pkgs[0]))
-  await fresh.result
-  fresh.release()
+  assert.deepEqual(await tarballOf(version(pkgs[4])), pkgs[4].tgz, 'a place frees once its readers are done')
+  await loaded(loadNpmPackageBody(version(pkgs[0])))
   assert.equal(downloadsOf(pkgs[0]), 1, 'its files kept a little while after')
   t.mock.timers.tick(60_000)
-  const later = loadNpmPackageBody(version(pkgs[0]))
-  await later.result
-  later.release()
+  await loaded(loadNpmPackageBody(version(pkgs[0])))
   assert.equal(downloadsOf(pkgs[0]), 2, 'and no longer')
 })
 
 test('a load its readers abandon keeps its place until its work is done', async t => {
-  const pkgs = ['a', 'b', 'c', 'd', 'e'].map(name => packageOf(`abandoned-${name}`, '1.0.0', { 'index.js': '' }))
+  const pkgs = ['a', 'b', 'c', 'd', 'e'].map(name => empty(`abandoned-${name}`))
   registry(t, pkgs)
-  const answer = globalThis.fetch, gate = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', (input, init) => gate.promise.then(() => answer(input, init)))
-  const version = ({ doc }) => ({ name: doc.name, version: doc.version, private: false, dist: doc.dist, manifest: {} })
-  const loads = pkgs.slice(0, 4).map(pkg => loadNpmTarball(version(pkg)))
+  const gate = Promise.withResolvers()
+  intercept(t, () => gate.promise)
+  const loads = pkgs.slice(0, 4).map(pkg => loadNpmTarball(versionOf(pkg)))
   for (const load of loads) load.release()
-  await assert.rejects(loadNpmTarball(version(pkgs[4])).result, /npm-busy/u)
+  await assert.rejects(loadNpmTarball(versionOf(pkgs[4])).result, /npm-busy/u)
   gate.resolve()
   await Promise.all(loads.map(load => load.result))
-  const fifth = loadNpmTarball(version(pkgs[4]))
-  assert.deepEqual(Buffer.from(await fifth.result), pkgs[4].tgz)
-  fifth.release()
+  assert.deepEqual(await tarballOf(versionOf(pkgs[4])), pkgs[4].tgz)
 })
 
 test('a tarball is read from the package\'s own path on the registry, bounded as it arrives and held to its sha512 and shasum', async t => {
   const pkg = packageOf('bounded', '1.0.0', { 'index.js': 'x' })
-  const version = (dist = {}) => ({ name: 'bounded', version: '1.0.0', private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null, ...dist }, manifest: {} })
-  const tarballOf = async doc => {
-    const load = loadNpmTarball(doc)
-    try { return await load.result } finally { load.release() }
-  }
+  const version = (dist = {}) => versionOf({ doc: { ...pkg.doc, dist: { ...pkg.doc.dist, ...dist } } })
   let answer = () => new Response(pkg.tgz), pulled = 0
   const calls = []
   t.mock.method(globalThis, 'fetch', (input, init) => { calls.push([String(input), new Headers(init.headers).get('authorization')]); return Promise.resolve(answer()) })
-  assert.deepEqual(Buffer.from(await tarballOf(version())), pkg.tgz)
+  assert.deepEqual(await tarballOf(version()), pkg.tgz)
   assert.deepEqual(calls, [[pkg.doc.dist.tarball, null]], 'a public tarball is asked for without credentials')
   // Sizes the document leaves out, or understates, bound nothing: the bytes do.
   answer = () => new Response(new ReadableStream({ pull(controller) { pulled++; controller.enqueue(new Uint8Array(1024 * 1024)) } }))
@@ -968,7 +832,7 @@ test('a tarball is read from the package\'s own path on the registry, bounded as
   answer = () => new Response(pkg.tgz)
   await assert.rejects(tarballOf(version({ shasum: createHash('sha1').update('other').digest('hex') })), /upstream-invalid/u,
     'bytes the integrity names, but not the shasum')
-  assert.deepEqual(Buffer.from(await tarballOf(version({ shasum: null }))), pkg.tgz, 'held to the integrity alone where npm tells no shasum')
+  assert.deepEqual(await tarballOf(version({ shasum: null })), pkg.tgz, 'held to the integrity alone where npm tells no shasum')
   calls.length = 0
   for (const dist of [{ tarball: 'https://example.com/bounded/-/bounded-1.0.0.tgz' }, { tarball: `${REGISTRY}/other/-/other-1.0.0.tgz` },
     { tarball: `${REGISTRY}/bounded/-/../../other.tgz` }, { integrity: 'sha1-abc=' }, { shasum: 'not-a-sha1' }, { shasum: pkg.doc.dist.shasum.toUpperCase() }]) {
@@ -978,62 +842,48 @@ test('a tarball is read from the package\'s own path on the registry, bounded as
 })
 
 test('tarballs are kept where bundle builds keep theirs, and served from there or npm\'s cache only when they match the sha512', async t => {
-  const cache = await mkdtemp(join(tmpdir(), 'triage-npm-kept-')), npmCache = await mkdtemp(join(tmpdir(), 'triage-npm-cacache-'))
-  const configured = process.env['npm_config_cache']
-  process.env['npm_config_cache'] = npmCache
-  t.after(async () => {
-    setCacheDir(false)
-    setNpmTarballCache(null)
-    if (configured === undefined) delete process.env['npm_config_cache']
-    else process.env['npm_config_cache'] = configured
-    await rm(cache, { recursive: true, force: true })
-    await rm(npmCache, { recursive: true, force: true })
-  })
+  const cache = await tempDir(t), npmCache = await tempDir(t)
+  withEnv(t, 'npm_config_cache', npmCache)
+  t.after(() => { setCacheDir(false); setNpmTarballCache(null) })
   const [kept, built, npm] = [packageOf('@kept/pkg', '1.0.0', { 'index.js': 'kept' }), packageOf('@built/pkg', '2.0.0', { 'index.js': 'built' }),
     packageOf('from-npm', '3.0.0', { 'index.js': 'npm' })]
   const calls = registry(t, [kept, built, npm])
   const downloads = () => calls.filter(call => call.url.includes('/-/')).length
-  const tarballOf = async ({ doc }) => {
-    const load = loadNpmTarball({ name: doc.name, version: doc.version, private: false, dist: { ...doc.dist, unpackedSize: null, fileCount: null }, manifest: {} })
-    try { return Buffer.from(await load.result) } finally { load.release() }
-  }
-  assert.deepEqual(await tarballOf(kept), kept.tgz)
+  assert.deepEqual(await tarballOf(versionOf(kept)), kept.tgz)
   assert.equal(downloads(), 1, 'no cache set, nothing kept')
   setNpmTarballCache(cache)
   const file = join(cache, 'npm', 'tarballs', '@kept+pkg@1.0.0.tgz')
-  assert.deepEqual(await tarballOf(kept), kept.tgz)
+  assert.deepEqual(await tarballOf(versionOf(kept)), kept.tgz)
   assert.deepEqual(await readFile(file), kept.tgz, 'kept under upstream\'s name for it')
-  assert.deepEqual(await tarballOf(kept), kept.tgz)
+  assert.deepEqual(await tarballOf(versionOf(kept)), kept.tgz)
   assert.equal(downloads(), 2, 'then read from the cache')
   await writeFile(file, gzipSync('other'))
-  assert.deepEqual(await tarballOf(kept), kept.tgz, 'bytes the integrity does not name are passed over')
+  assert.deepEqual(await tarballOf(versionOf(kept)), kept.tgz, 'bytes the integrity does not name are passed over')
   assert.equal(downloads(), 3)
   assert.deepEqual(await readFile(file), kept.tgz, 'and replaced')
   await truncate(file, MAX_TAR_BYTES + 1)
-  assert.deepEqual(await tarballOf(kept), kept.tgz, 'as is a file past the tar stream\'s bound, unread')
+  assert.deepEqual(await tarballOf(versionOf(kept)), kept.tgz, 'as is a file past the tar stream\'s bound, unread')
   assert.equal(downloads(), 4)
   // What a bundle build fetched is read as it left it.
   setCacheDir(cache)
   await getTarball('@built/pkg', '2.0.0', { tarball: built.doc.dist.tarball, integrity: built.doc.dist.integrity })
   calls.length = 0
-  assert.deepEqual(await tarballOf(built), built.tgz)
+  assert.deepEqual(await tarballOf(versionOf(built)), built.tgz)
   // npm files a tarball by its sha512.
-  const hex = Buffer.from(npm.doc.dist.integrity.slice('sha512-'.length), 'base64').toString('hex')
+  const hex = sha512Hex(npm.doc)
   const content = join(npmCache, '_cacache', 'content-v2', 'sha512', hex.slice(0, 2), hex.slice(2, 4))
   await mkdir(content, { recursive: true })
   await writeFile(join(content, hex.slice(4)), npm.tgz)
-  assert.deepEqual(await tarballOf(npm), npm.tgz)
+  assert.deepEqual(await tarballOf(versionOf(npm)), npm.tgz)
   assert.equal(downloads(), 0, 'neither was downloaded')
   // A shasum the bytes kept don't match passes them over, as it does those downloaded.
-  await assert.rejects(tarballOf({ doc: { ...npm.doc, dist: { ...npm.doc.dist, shasum: createHash('sha1').update('other').digest('hex') } } }), /upstream-invalid/u)
+  await assert.rejects(tarballOf(versionOf({ doc: { ...npm.doc, dist: { ...npm.doc.dist, shasum: createHash('sha1').update('other').digest('hex') } } })), /upstream-invalid/u)
   assert.equal(downloads(), 1)
   await assert.rejects(stat(join(cache, 'npm', 'tarballs', 'from-npm@3.0.0.tgz')), { code: 'ENOENT' }, 'and none is kept')
 })
 
 test('a package\'s whole document asked for at once is asked of npm once, each reader giving up on it alone', async t => {
-  const pkg = packageOf('whole-shared', '1.0.0', { 'index.js': '' })
-  const calls = registry(t, [pkg])
-  const { signal } = new AbortController()
+  const calls = registry(t, [empty('whole-shared')])
   const asked = () => calls.filter(call => call.url === `${REGISTRY}/whole-shared`).length
   const [versions, packument] = await Promise.all([readNpmVersions('whole-shared', false, signal, { times: true }), readNpmPackument('whole-shared', false, signal)])
   assert.deepEqual([versions.versions, packument.name], [['1.0.0'], 'whole-shared'])
@@ -1053,18 +903,15 @@ test('a package\'s whole document asked for at once is asked of npm once, each r
 })
 
 test('registry documents read at once are held to a budget: four version lists, or their bytes in versions', async t => {
-  const pkgs = ['a', 'b', 'c', 'd', 'e'].map(name => packageOf(`listed-${name}`, '1.0.0', { 'index.js': '' }))
+  const pkgs = ['a', 'b', 'c', 'd', 'e'].map(name => empty(`listed-${name}`))
   registry(t, pkgs)
   // The registry answers once released, holding the reads in flight meanwhile.
-  const answer = globalThis.fetch, gate = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', (input, init) => gate.promise.then(() => answer(input, init)))
-  const { signal } = new AbortController()
+  const gate = Promise.withResolvers()
+  intercept(t, () => gate.promise)
   const lists = pkgs.slice(0, 4).map(pkg => readNpmVersions(pkg.doc.name, false, signal))
   await assert.rejects(readNpmVersions('listed-e', false, signal), /npm-busy/u)
   await assert.rejects(readNpmVersion('listed-e', '1.0.0', false, signal), /npm-busy/u, 'version documents count among them')
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const store = npmVersionStore(db)
+  const store = npmVersionStore(openDb(t))
   await store.write('listed-e', '1.0.0', npmVersionFields(pkgs[4].doc))
   await assert.rejects(readNpmVersion('listed-e', '1.0.0', false, signal, store), /npm-busy/u, 'kept ones too')
   gate.resolve()
@@ -1075,9 +922,7 @@ test('registry documents read at once are held to a budget: four version lists, 
 test('versions read together are read of those kept at once, others alone', async t => {
   const pkgs = ['1.0.0', '2.0.0', '3.0.0'].map(version => packageOf('together', version, { 'index.js': version }))
   const calls = registry(t, pkgs.slice(2))
-  const { signal } = new AbortController()
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const store = npmVersionStore(db)
   for (const { doc } of pkgs.slice(0, 2)) await store.write('together', doc.version, npmVersionFields(doc))
   const many = t.mock.method(db, 'getUpstreamCacheEntries'), one = t.mock.method(db, 'getUpstreamCacheEntry')
@@ -1092,37 +937,37 @@ test('versions read together are read of those kept at once, others alone', asyn
 
 // A disk cache for whole documents, set as the server sets it off Vercel.
 async function documentCache(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-npm-documents-'))
+  const dir = await tempDir(t)
   setNpmDocumentCache(dir)
-  t.after(async () => { setNpmDocumentCache(null); await rm(dir, { recursive: true, force: true }) })
+  t.after(() => { setNpmDocumentCache(null) })
   return dir
 }
 
-// npm's whole document of `name`, as `answer()` has it now ({ etag, doc } or
-// null for none), answered 304 to its own ETag; each request noted with the
-// ETag it gave and what was answered.
+// npm's whole document of `name`, as `answer()` has it now ({ etag, doc }, a
+// `status` it fails with, or null for none), answered 304 to its own ETag; each
+// request noted with the ETag it gave and what was answered.
 function wholeDocuments(t, name, answer) {
   const asked = []
   t.mock.method(globalThis, 'fetch', (input, init = {}) => {
     const headers = new Headers(init.headers)
     const given = headers.get('if-none-match'), now = answer(headers.get('authorization'))
-    const status = String(input) !== `${REGISTRY}/${name}` || !now ? 404 : given === now.etag ? 304 : 200
+    const status = String(input) !== `${REGISTRY}/${name}` || !now ? 404 : now.status ?? (given === now.etag ? 304 : 200)
     asked.push([given, status])
     return Promise.resolve(status === 200 ? Response.json(now.doc, { headers: { etag: now.etag } }) : new Response(null, { status }))
   })
   return asked
 }
+const wholeOf = ({ doc }) => ({ name: doc.name, versions: { [doc.version]: doc }, time: { [doc.version]: '2025-01-01T00:00:00.000Z' } })
 
 test('off Vercel, a public package\'s whole document is kept on disk and asked for again with its ETag, read from npm only once changed', async t => {
   const dir = await documentCache(t)
-  const signal = new AbortController().signal
-  const docOf = versions => ({ name: 'kept-doc', versions: Object.fromEntries(versions.map(v => [v, { name: 'kept-doc', version: v }])), time: { [versions[0]]: '2025-01-01T00:00:00.000Z' } })
-  let now = { etag: 'W/"one"', doc: docOf(['1.0.0']) }
+  const listing = versions => ({ name: 'kept-doc', versions: Object.fromEntries(versions.map(v => [v, { name: 'kept-doc', version: v }])), time: { [versions[0]]: '2025-01-01T00:00:00.000Z' } })
+  let now = { etag: 'W/"one"', doc: listing(['1.0.0']) }
   const asked = wholeDocuments(t, 'kept-doc', () => now)
   assert.deepEqual(await readNpmPackument('kept-doc', false, signal), now.doc)
   assert.deepEqual(await readNpmPackument('kept-doc', false, signal), now.doc, 'the kept one, npm answering 304')
   assert.deepEqual((await readNpmVersions('kept-doc', false, signal, { times: true })).versions, ['1.0.0'], 'the viewer\'s read of it kept alike')
-  now = { etag: 'W/"two"', doc: docOf(['1.0.0', '1.1.0']) }
+  now = { etag: 'W/"two"', doc: listing(['1.0.0', '1.1.0']) }
   assert.deepEqual(await readNpmPackument('kept-doc', false, signal), now.doc, 'changed, read again')
   assert.deepEqual(await readNpmPackument('kept-doc', false, signal), now.doc)
   assert.deepEqual(asked, [[null, 200], ['W/"one"', 304], ['W/"one"', 304], ['W/"one"', 200], ['W/"two"', 304]])
@@ -1131,7 +976,7 @@ test('off Vercel, a public package\'s whole document is kept on disk and asked f
   assert.equal(await readNpmPackument('kept-doc', false, signal), null)
   await assert.rejects(readFile(join(dir, 'npm/packuments', 'kept-doc.json.gz')), { code: 'ENOENT' }, 'one npm has none of no longer kept')
   setNpmDocumentCache(null)
-  now = { etag: 'W/"three"', doc: docOf(['2.0.0']) }
+  now = { etag: 'W/"three"', doc: listing(['2.0.0']) }
   await readNpmPackument('kept-doc', false, signal)
   await readNpmPackument('kept-doc', false, signal)
   assert.deepEqual(asked.slice(-2), [[null, 200], [null, 200]], 'on Vercel none kept, none asked conditionally')
@@ -1139,7 +984,7 @@ test('off Vercel, a public package\'s whole document is kept on disk and asked f
 
 // A version's document as npm answers it: what readNpmVersion and the viewer
 // read of it, and what neither does.
-const fullVersion = packageOf('kept-version', '1.2.3', { 'index.js': '' }, {
+const fullVersion = empty('kept-version', '1.2.3', {
   author: { name: 'Ada', email: 'ada@example.com' }, maintainers: [{ name: 'publisher-1', email: 'p@example.com' }], keywords: ['k'], bin: 'cli.js',
   homepage: 'https://github.com/org/repo/tree/main/packages/pkg#readme', bugs: { url: 'https://github.com/org/repo/issues' }, engines: { node: '>=20' },
   peerDependencies: { peer: '^2.0.0' }, optionalDependencies: { opt: '^3.0.0' }, hasInstallScript: true, types: 'index.d.ts', module: 'index.mjs', type: 'module',
@@ -1159,12 +1004,9 @@ test('a version\'s document is kept of only the fields read of it, read alike', 
 
 test('with a store, a public version\'s document is kept and read from it, never asked of npm again; a private one, and a dist-tag, asked each time', async t => {
   withToken(t)
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const store = npmVersionStore(db)
-  const secret = packageOf('@team/secret', '1.0.0', { 'index.js': '' })
+  const store = npmVersionStore(openDb(t))
+  const secret = empty('@team/secret')
   const calls = registry(t, [{ doc: fullVersion }, { ...secret, private: true }])
-  const signal = new AbortController().signal
   const fresh = await readNpmVersion('kept-version', '1.2.3', false, signal, store)
   assert.deepEqual(await readNpmVersion('kept-version', '1.2.3', false, signal), fresh, 'as read without a store')
   const asked = calls.length
@@ -1179,30 +1021,24 @@ test('with a store, a public version\'s document is kept and read from it, never
 
 test('a kept version is asked of npm again a day on, as npm lets a scoped package be made private, or a version deprecated', async t => {
   withToken(t)
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const store = npmVersionStore(db)
-  const scoped = packageOf('@org/turned', '1.0.0', { 'index.js': '' })
+  const store = npmVersionStore(openDb(t))
+  const scoped = empty('@org/turned')
   let secret = false
   const calls = registry(t, [{ ...scoped, get private() { return secret } }])
-  const signal = new AbortController().signal
   assert.equal((await readNpmVersion('@org/turned', '1.0.0', true, signal, store)).private, false)
   const asked = calls.length
   await readNpmVersion('@org/turned', '1.0.0', true, signal, store)
   assert.equal(calls.length, asked, 'kept within the day')
   secret = true
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 60 * 60_000 })
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * HOUR })
   assert.equal((await readNpmVersion('@org/turned', '1.0.0', true, signal, store)).private, true, 'asked again, and private now')
   assert.ok(calls.length > asked)
 })
 
 test('a version kept with no shasum, as none was before one was kept, is asked of npm again, and kept with it', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const store = npmVersionStore(db)
-  const pkg = packageOf('kept-unhashed', '1.0.0', { 'index.js': '' })
+  const store = npmVersionStore(openDb(t))
+  const pkg = empty('kept-unhashed')
   const calls = registry(t, [pkg])
-  const signal = new AbortController().signal
   const { shasum, ...dist } = pkg.doc.dist
   await store.write('kept-unhashed', '1.0.0', npmVersionFields({ ...pkg.doc, dist }))
   assert.equal((await readNpmVersion('kept-unhashed', '1.0.0', false, signal, store)).dist.shasum, shasum)
@@ -1213,31 +1049,27 @@ test('a version kept with no shasum, as none was before one was kept, is asked o
 })
 
 test('an unscoped version deprecated after it was kept shows its deprecation a day on', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const store = npmVersionStore(db)
-  const pkg = packageOf('deprecated-later', '1.0.0', { 'index.js': '' })
+  const store = npmVersionStore(openDb(t))
+  const pkg = empty('deprecated-later')
   registry(t, [pkg])
-  const signal = new AbortController().signal
   assert.equal((await readNpmVersion('deprecated-later', '1.0.0', false, signal, store)).manifest.deprecated, undefined)
   pkg.doc.deprecated = 'use deprecated-now'
   assert.equal((await readNpmVersion('deprecated-later', '1.0.0', false, signal, store)).manifest.deprecated, undefined, 'kept within the day')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 60 * 60_000 })
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * HOUR })
   assert.equal((await readNpmVersion('deprecated-later', '1.0.0', false, signal, store)).manifest.deprecated, 'use deprecated-now')
 })
 
 test('a store removes its rows kept longer than they count as it writes, at most once an hour', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const store = npmVersionStore(db)
-  const day = 24 * 60 * 60_000, now = Date.now()
-  await db.setUpstreamCacheEntry('npm/version-documents/stale', '{}', now - day - 1)
+  const now = Date.now()
+  await db.setUpstreamCacheEntry('npm/version-documents/stale', '{}', now - DAY - 1)
   await db.setUpstreamCacheEntry('npm/version-documents/fresh', '{}', now - 1)
-  await db.setUpstreamCacheEntry('repository-risk/lines/other', '{}', now - day - 1)
+  await db.setUpstreamCacheEntry('repository-risk/lines/other', '{}', now - DAY - 1)
   const left = () => db.getUpstreamCacheEntries(['npm/version-documents/stale', 'npm/version-documents/fresh', 'repository-risk/lines/other']).then(rows => [...rows.keys()].toSorted())
   await store.write('pruning', '1.0.0', { name: 'pruning', version: '1.0.0' })
   assert.deepEqual(await left(), ['npm/version-documents/fresh', 'repository-risk/lines/other'], 'its own kind\'s, older than a day')
-  await db.setUpstreamCacheEntry('npm/version-documents/stale', '{}', now - day - 1)
+  await db.setUpstreamCacheEntry('npm/version-documents/stale', '{}', now - DAY - 1)
   await store.write('pruning', '1.0.1', { name: 'pruning', version: '1.0.1' })
   assert.ok((await left()).includes('npm/version-documents/stale'), 'not again within the hour')
   t.mock.timers.enable({ apis: ['Date'], now: now + 61 * 60_000 })
@@ -1248,7 +1080,6 @@ test('a store removes its rows kept longer than they count as it writes, at most
 test('a private package\'s whole document, read with the server\'s token, is never kept', async t => {
   withToken(t)
   const dir = await documentCache(t)
-  const signal = new AbortController().signal
   const doc = { name: '@team/secret', versions: { '1.0.0': {} } }
   const asked = wholeDocuments(t, '@team/secret', auth => auth === 'Bearer server-token' ? { etag: 'W/"private"', doc } : null)
   assert.deepEqual(await readNpmPackument('@team/secret', true, signal), doc)
@@ -1261,103 +1092,82 @@ test('a private package\'s whole document, read with the server\'s token, is nev
 
 test('a scan past the hour asks npm only whether its package\'s document changed, by the ETag risk keeps, and reads no files\' stamps', async t => {
   const pkg = packageOf('scan-tagged', '1.0.0', { 'package.json': '{}', 'index.js': 'eval(x)\n' }, { dependencies: {} })
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
-    const url = String(input)
-    if (url === pkg.doc.dist.tarball) return Promise.resolve(new Response(pkg.tgz))
-    if (url.startsWith('https://api.npmjs.org/downloads/range/')) return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
-    const given = new Headers(init.headers).get('if-none-match')
-    asked.push(given)
-    return Promise.resolve(given === 'W/"one"' ? new Response(null, { status: 304 })
-      : Response.json({ name: pkg.doc.name, versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }, { headers: { etag: 'W/"one"' } }))
-  })
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const doc = { ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }
-  const scan = () => npmRisk(doc, 'pick', { db, teamScoped: false, privileged: false, signal: new AbortController().signal, spare: true })
+  const asked = wholeDocuments(t, 'scan-tagged', () => ({ etag: 'W/"one"', doc: wholeOf(pkg) }))
+  intercept(t, url => url === pkg.doc.dist.tarball ? new Response(pkg.tgz) : uncounted(url))
+  const db = openDb(t)
+  const scan = () => npmRisk(versionOf(pkg), 'pick', { ...ASSESSED, db, spare: true })
   const first = await scan()
   assert.deepEqual([first.findings.some(({ id }) => id === 'held-runs-code'), first.files], [true, {}])
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * HOUR })
   assert.deepEqual((await scan()).findings, first.findings)
-  assert.deepEqual(asked, [null, 'W/"one"'])
+  assert.deepEqual(asked, [[null, 200], ['W/"one"', 304]])
 })
 
 test('a package npm says is unchanged is assessed again of what is kept alone, as a scan would; one changed, gone, of another integrity or whose downloads are past their week left to it', async t => {
   const pkg = packageOf('scan-kept', '1.0.0', { 'package.json': '{}', 'index.js': 'eval(x)\n' }, { dependencies: {}, repository: 'github:org/kept' })
-  let asked = [], now = { etag: 'W/"one"' }
-  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
-    const given = new Headers(init.headers).get('if-none-match'), url = String(input)
-    const kind = url === pkg.doc.dist.tarball ? 'tarball' : url.startsWith('https://api.npmjs.org/downloads/range/') ? 'downloads' : 'document'
-    asked.push(kind === 'document' ? given : kind)
-    if (kind === 'tarball') return Promise.resolve(new Response(pkg.tgz))
-    if (kind === 'downloads') return Promise.resolve(Response.json({ start: '2026-08-01', end: '2026-10-11', package: 'x', downloads: [] }))
-    if (now.status) return Promise.resolve(new Response(null, { status: now.status }))
-    return Promise.resolve(given === now.etag ? new Response(null, { status: 304 })
-      : Response.json({ name: pkg.doc.name, versions: { '1.0.0': pkg.doc }, time: { '1.0.0': '2025-01-01T00:00:00.000Z' } }, { headers: { etag: now.etag } }))
-  })
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const doc = { ...pkg.doc, private: false, dist: { ...pkg.doc.dist, unpackedSize: null, fileCount: null }, manifest: {} }
-  const HOUR = 60 * 60_000, signal = new AbortController().signal, start = Date.now()
-  const scan = () => npmRisk(doc, 'pick', { db, teamScoped: false, privileged: false, signal, spare: true })
+  let now = { etag: 'W/"one"' }
+  const documents = wholeDocuments(t, 'scan-kept', () => ({ doc: wholeOf(pkg), ...now }))
+  const asked = intercept(t, url => url === pkg.doc.dist.tarball ? new Response(pkg.tgz) : uncounted(url))
+  // The addresses asked for since last told, and how the document among them was.
+  const since = () => [asked.splice(0), documents.splice(0)]
+  const db = openDb(t), start = Date.now()
+  const scan = more => npmRisk(versionOf(pkg), 'pick', { ...ASSESSED, db, spare: true, ...more })
   const asKept = (options = {}, version = '1.0.0') => npmRiskAsKept('scan-kept', version, { db, teamScoped: false, signal, ...options })
   assert.equal(await asKept(), null, 'none kept of it')
-  assert.deepEqual(asked, [], 'npm asked nothing')
+  assert.deepEqual(since(), [[], []], 'npm asked nothing')
   await scan()
   t.mock.timers.enable({ apis: ['Date'], now: start + 2 * HOUR })
-  asked = []
   assert.equal(await asKept({ integrity: `sha512-${'A'.repeat(86)}==` }), null, 'a mirror\'s copy that isn\'t npm\'s')
   assert.equal(await asKept({}, '2.0.0'), null, 'a version not assessed before')
-  asked = []
+  since()
   const kept = await asKept({ integrity: pkg.doc.dist.integrity })
-  assert.deepEqual(asked, ['W/"one"'], 'npm asked only whether its document changed')
+  assert.deepEqual(since(), [[`${REGISTRY}/scan-kept`], [['W/"one"', 304]]], 'npm asked only whether its document changed')
   assert.ok(kept.findings.some(({ id }) => id === 'held-runs-code'))
   assert.deepEqual(kept, await scan(), 'told as a scan tells it')
   const own = await asKept({ teamScoped: true })
-  assert.deepEqual(own, await npmRisk(doc, 'pick', { db, teamScoped: true, privileged: false, signal, spare: true }), 'and of a team\'s own')
+  assert.deepEqual(own, await scan({ teamScoped: true }), 'and of a team\'s own')
   assert.deepEqual(await npmKeptRepositories(['scan-kept@1.0.0', 'scan-kept@2.0.0'], { db }), new Map([['scan-kept@1.0.0', 'org/kept']]))
 
   t.mock.timers.setTime(start + 4 * HOUR)
-  for (const [status, etag] of [[404, null], [401, null], [undefined, 'W/"two"']]) {
-    asked = []
-    now = { status, etag }
-    assert.equal(await asKept(), null, `answered ${status ?? 'another'}`)
-    assert.deepEqual(asked, ['W/"one"'])
+  since()
+  for (const answer of [{ status: 404 }, { status: 401 }, { etag: 'W/"two"' }]) {
+    now = answer
+    assert.equal(await asKept(), null, `answered ${answer.status ?? 'another'}`)
+    assert.deepEqual(since(), [[`${REGISTRY}/scan-kept`], [['W/"one"', answer.status ?? 200]]], `answered ${answer.status ?? 'another'}`)
   }
   now = { status: 503 }
   await assert.rejects(asKept(), { message: 'upstream-unavailable' }, 'npm failing told apart')
   now = { etag: 'W/"one"' }
   assert.ok(await asKept(), 'and none the worse once it answers')
-  t.mock.timers.setTime(start + 9 * 24 * HOUR)
-  asked = []
+  t.mock.timers.setTime(start + 9 * DAY)
+  since()
   assert.equal(await asKept(), null, 'its downloads to be asked again')
-  assert.ok(!asked.includes('downloads'), 'by what readies them')
+  assert.ok(!asked.some(url => url.startsWith(DOWNLOADS)), 'by what readies them')
 })
 
 test('a package\'s first version was published when the earliest time its whole document lists says, one since unpublished among them', async t => {
   // As plain-crypto-js's, once npm took it down: its placeholder listed,
   // npm's `created` the placeholder's, the versions it replaced timed still.
-  registry(t, [{ ...packageOf('taken-down', '0.0.1-security', { 'index.js': '' }), time: { created: '2026-03-31T04:26:32.907Z', modified: '2026-03-31T04:26:33.055Z',
+  registry(t, [{ ...empty('taken-down', '0.0.1-security'), time: { created: '2026-03-31T04:26:32.907Z', modified: '2026-03-31T04:26:33.055Z',
     '4.2.0': '2026-03-30T05:57:32.867Z', '4.2.1': '2026-03-30T23:59:12.278Z', '0.0.1-security': '2026-03-31T03:25:11.636Z', unpublished: { time: '2026-03-31T03:25:11.636Z' } } }])
-  const list = await readNpmVersions('taken-down', false, new AbortController().signal, { times: true })
+  const list = await readNpmVersions('taken-down', false, signal, { times: true })
   assert.equal(list.created, '2026-03-30T05:57:32.867Z')
   assert.deepEqual(list.times, { '0.0.1-security': '2026-03-31T03:25:11.636Z' }, 'times only for the versions it lists')
-  assert.equal((await readNpmVersions('taken-down', false, new AbortController().signal)).created, undefined, 'none from the abbreviated document')
+  assert.equal((await readNpmVersions('taken-down', false, signal)).created, undefined, 'none from the abbreviated document')
 })
 
 test('a public version\'s publish time is kept in the database once its whole document says it, read of the database once', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const calls = [], kept = npmPublishTimeStore(db)
   const store = { read: (...args) => { calls.push('read'); return kept.read(...args) }, write: (...args) => { calls.push('write'); return kept.write(...args) } }
-  registry(t, [packageOf('timed', '1.0.0', { 'index.js': '' })])
+  registry(t, [empty('timed')])
   const doc = { name: 'timed', version: '1.0.0', private: false }
   assert.equal(await npmPublishTime(doc, store).read(), null, 'none before its whole document is read')
   await npmPublishTime(doc, store).keep()
   assert.deepEqual(calls, ['read', 'read'], 'read at once, nothing kept where nothing is noted')
   calls.length = 0
   const late = npmPublishTime(doc, store)
-  await readNpmVersions('timed', false, new AbortController().signal, { times: true })
+  await readNpmVersions('timed', false, signal, { times: true })
   assert.equal(await late.read(), '2025-01-01T00:00:00.000Z', 'noted here once the database had none, by a whole document read meanwhile')
   await late.keep()
   assert.deepEqual(calls, ['read', 'write'], 'the database read once, and kept where it had none')
@@ -1381,36 +1191,33 @@ test('a public version opened on an instance that never read its time carries th
   const h = await setup(t)
   withToken(t)
   // Their whole documents list no time for the version.
-  registry(t, [{ ...packageOf('kept-when', '1.0.0', { 'index.js': '' }), time: { '1.0.0': 'unknown' } },
-    { ...packageOf('@team/kept-when', '1.0.0', { 'index.js': '' }), private: true, time: { '1.0.0': 'unknown' } }])
+  registry(t, [{ ...empty('kept-when'), time: { '1.0.0': 'unknown' } },
+    { ...empty('@team/kept-when'), private: true, time: { '1.0.0': 'unknown' } }])
   const store = npmPublishTimeStore(h.db)
   await store.write('kept-when', '1.0.0', '2024-06-01T00:00:00.000Z')
   await store.write('@team/kept-when', '1.0.0', '2024-06-01T00:00:00.000Z')
-  assert.equal((await h.send(packagePath('kept-when', '1.0.0'))).json().published, '2024-06-01T00:00:00.000Z')
-  const secret = (await h.send(packagePath('@team/kept-when', '1.0.0'), 'admin')).json()
+  assert.equal((await h.json(packagePath('kept-when', '1.0.0'))).published, '2024-06-01T00:00:00.000Z')
+  const secret = await h.json(packagePath('@team/kept-when', '1.0.0'), 'admin')
   assert.deepEqual([secret.private, secret.published], [true, null], 'a private version\'s never read of it')
 })
 
 test('a version\'s time its whole document notes while its tarball is read comes with it, the database having none', async t => {
   const h = await setup(t)
-  const pkg = packageOf('noted-late', '1.0.0', { 'index.js': '' })
+  const pkg = empty('noted-late')
   registry(t, [pkg])
-  const answer = globalThis.fetch
   // Its tarball answered once the whole document read beside it has noted
   // the time, the database long since read.
-  t.mock.method(globalThis, 'fetch', async (input, init) => {
-    if (String(input) === pkg.doc.dist.tarball) await until(async () => await npmPublishTime({ name: 'noted-late', version: '1.0.0', private: false }).read() !== null)
-    return answer(input, init)
+  intercept(t, async url => {
+    if (url === pkg.doc.dist.tarball) await until(async () => await npmPublishTime({ name: 'noted-late', version: '1.0.0', private: false }).read() !== null)
   })
-  assert.equal((await h.send(packagePath('noted-late', '1.0.0'))).json().published, '2025-01-01T00:00:00.000Z')
+  assert.equal((await h.json(packagePath('noted-late', '1.0.0'))).published, '2025-01-01T00:00:00.000Z')
 })
 
 test('a read no reader waits on leaves room for two version lists of readers\' own', async t => {
-  const pkgs = ['a', 'b', 'c'].map(name => packageOf(`spare-${name}`, '1.0.0', { 'index.js': '' }))
+  const pkgs = ['a', 'b', 'c'].map(name => empty(`spare-${name}`))
   registry(t, pkgs)
-  const answer = globalThis.fetch, gate = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', (input, init) => gate.promise.then(() => answer(input, init)))
-  const { signal } = new AbortController()
+  const gate = Promise.withResolvers()
+  intercept(t, () => gate.promise)
   const lists = [readNpmVersions('spare-a', false, signal), readNpmVersions('spare-b', false, signal, { spare: true })]
   await assert.rejects(readNpmVersions('spare-c', false, signal, { spare: true }), /npm-busy/u, 'two in flight leave room for two more, not three')
   lists.push(readNpmVersions('spare-c', false, signal))
@@ -1418,97 +1225,77 @@ test('a read no reader waits on leaves room for two version lists of readers\' o
   assert.deepEqual((await Promise.all(lists)).map(list => list.name), ['spare-a', 'spare-b', 'spare-c'])
 })
 
-// npm's downloads API, GitHub and npm's bulk advisories, beside the registry
-// `registry` mocks; what each was asked, with its credentials.
-function insights(t, { downloads = {}, ranges = {}, repos = {}, advisories = {}, repoAdvisories = {}, osv = {}, osvHits = {}, socket = {}, badges = {}, provenance = {} }) {
-  const asked = [], registryFetch = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', (input, init = {}) => {
-    const auth = new Headers(init.headers).get('authorization'), url = String(input)
-    // OSV's batch query, answering `osvHits` (`name@version` → ids).
-    if (url === OSV) {
-      const { queries } = JSON.parse(init.body)
-      return Promise.resolve(Response.json({ results: queries.map(({ package: { name }, version }) => {
-        const ids = osvHits[`${name}@${version}`] ?? []
-        return ids.length > 0 ? { vulns: ids.map(id => ({ id })) } : {}
-      }) }))
-    }
-    const record = url.match(/^https:\/\/api\.osv\.dev\/v1\/vulns\/(.+)$/u)
-    if (record) {
-      asked.push(['osv', record[1], auth])
-      const kept = osv[record[1]]
-      return Promise.resolve(kept ? Response.json({ id: record[1], ...typeof kept === 'string' ? { details: kept } : kept }) : Response.json({ message: 'Not Found' }, { status: 404 }))
-    }
-    const attested = url.match(/^https:\/\/registry\.npmjs\.org\/-\/npm\/v1\/attestations\/(.+)$/u)
-    if (attested) {
-      const id = decodeURIComponent(attested[1])
-      asked.push(['provenance', id, auth])
-      return Promise.resolve(provenance[id] ? Response.json(provenance[id]) : Response.json({ error: 'Not found' }, { status: 404 }))
-    }
-    const badge = url.match(/^https:\/\/badge\.socket\.dev\/npm\/package\/(.+)$/u)
-    if (badge) {
-      const id = decodeURIComponent(badge[1])
-      asked.push(['badge', id, auth])
-      const shown = badges[id]
-      if (shown instanceof Response) return Promise.resolve(shown)
-      return Promise.resolve(new Response(`<svg role="img" aria-label="Socket: ${shown ?? 'not found'}"><title>Socket: ${shown ?? 'not found'}</title></svg>`,
-        { status: shown === undefined ? 404 : 200, headers: { 'content-type': 'image/svg+xml' } }))
-    }
-    const purl = url.match(/^https:\/\/firewall-api\.socket\.dev\/purl\/(.+)$/u)
-    if (purl) {
-      const id = decodeURIComponent(purl[1])
-      asked.push(['socket', id, auth])
-      const answer = socket[id]
-      return Promise.resolve(answer instanceof Response ? answer : new Response(answer === undefined ? ''
-        : `${JSON.stringify(answer)}\n`, { status: answer === undefined ? 500 : 200, headers: { 'content-type': 'application/x-ndjson' } }))
-    }
-    const listing = url.match(/^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/security-advisories\?/u)
-    if (listing) {
-      asked.push(['repository', listing[1], auth])
-      const answer = repoAdvisories[listing[1]] ?? []
-      return Promise.resolve(answer instanceof Response ? answer : Response.json(answer))
-    }
-    const day = url.match(/^https:\/\/api\.npmjs\.org\/downloads\/range\/([^/]+)\/(.+)$/u)
-    if (day) {
-      const [, range, encoded] = day, name = decodeURIComponent(encoded)
-      asked.push(['downloads', range === 'last-year' ? name : `${name} ${range}`, auth])
-      const answer = range === 'last-year' ? downloads[name] : ranges[`${name} ${range}`]
-      return Promise.resolve(answer ? Response.json(answer) : Response.json({ error: 'not found' }, { status: 404 }))
-    }
-    const pulls = url.match(/^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/?]+)\/pulls\?state=open&per_page=1$/u)
-    if (pulls) {
-      asked.push(['pulls', pulls[1], auth])
-      const answer = repos[pulls[1]]?.pulls
-      return Promise.resolve(answer === undefined ? Response.json({ message: 'Not Found' }, { status: 404 })
-        : Response.json(answer > 0 ? [{}] : [], { headers: answer > 1 ? { link: `<https://api.github.com/repositories/1/pulls?state=open&per_page=1&page=${answer}>; rel="last"` } : {} }))
-    }
+// npm's downloads API, GitHub, OSV, Socket and npm's bulk advisories, beside
+// the registry `registry` mocks; what each was asked, with its credentials.
+// `osvHits` are the ids OSV has of a `name@version`, `osv` its records of ids.
+function insights(t, { downloads = {}, repos = {}, advisories = {}, repoAdvisories = {}, osv = {}, osvHits = {}, socket = {}, badges = {}, provenance = {} }) {
+  const asked = []
+  // Each by what it is asked for, that said by the end of its URL.
+  const sources = [
+    ['osv', /^https:\/\/api\.osv\.dev\/v1\/vulns\/(.+)$/u, id => osv[id] && { id, ...typeof osv[id] === 'string' ? { details: osv[id] } : osv[id] }],
+    ['provenance', /^https:\/\/registry\.npmjs\.org\/-\/npm\/v1\/attestations\/(.+)$/u, id => provenance[id]],
+    ['badge', /^https:\/\/badge\.socket\.dev\/npm\/package\/(.+)$/u, id => badges[id] instanceof Response ? badges[id]
+      : new Response(`<svg role="img" aria-label="Socket: ${badges[id] ?? 'not found'}"><title>Socket: ${badges[id] ?? 'not found'}</title></svg>`,
+        { status: badges[id] === undefined ? 404 : 200, headers: { 'content-type': 'image/svg+xml' } })],
+    ['socket', /^https:\/\/firewall-api\.socket\.dev\/purl\/(.+)$/u, id => new Response(socket[id] ? `${JSON.stringify(socket[id])}\n` : '',
+      { status: socket[id] ? 200 : 500, headers: { 'content-type': 'application/x-ndjson' } })],
+    ['repository', /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/]+)\/security-advisories\?/u, repo => repoAdvisories[repo] ?? []],
+    ['downloads', /^https:\/\/api\.npmjs\.org\/downloads\/range\/(.+)$/u, id => downloads[id]],
+    ['pulls', /^https:\/\/api\.github\.com\/repos\/([^/]+\/[^/?]+)\/pulls\?state=open&per_page=1$/u, repo => {
+      const pulls = repos[repo]?.pulls
+      return pulls === undefined ? null : Response.json(pulls > 0 ? [{}] : [],
+        { headers: pulls > 1 ? { link: `<https://api.github.com/repositories/1/pulls?state=open&per_page=1&page=${pulls}>; rel="last"` } : {} })
+    }],
     // A repository by its name, or by its id, where GitHub redirects one
-    // renamed or transferred (`location`, with a 301 or its `status`).
-    const repo = url.match(/^https:\/\/api\.github\.com\/(?:repos\/([^/]+\/[^/?]+)|repositories\/(\d+))$/u)
-    if (repo) {
-      const [, name, id] = repo
-      asked.push(['github', name ?? `repositories/${id}`, auth])
-      const answer = name === undefined ? Object.values(repos).find(found => found.id === Number(id)) : repos[name]
-      if (answer?.location) return Promise.resolve(Response.json({ message: 'Moved', url: answer.location }, { status: answer.status ?? 301, headers: { location: answer.location } }))
-      return Promise.resolve(answer ? Response.json(answer) : Response.json({ message: 'Not Found' }, { status: 404 }))
+    // renamed or transferred (`location`, with a 301 or its `status`); public
+    // unless it says.
+    ['github', /^https:\/\/api\.github\.com\/(?:repos\/)?([^/]+\/[^/?]+)$/u, repo => {
+      const [name, answer] = Object.entries(repos).find(([known, { id }]) => repo === known || repo === `repositories/${id}`) ?? []
+      if (answer?.location) return Response.json({ message: 'Moved', url: answer.location }, { status: answer.status ?? 301, headers: { location: answer.location } })
+      return answer && { full_name: name, private: false, visibility: 'public', ...answer }
+    }],
+  ]
+  intercept(t, (url, init) => {
+    const auth = new Headers(init.headers).get('authorization')
+    if (url === OSV) {
+      return { results: JSON.parse(init.body).queries.map(({ package: { name }, version }) => {
+        const ids = osvHits[`${name}@${version}`]
+        return ids ? { vulns: ids.map(id => ({ id })) } : {}
+      }) }
     }
-    if (url === `${REGISTRY}/-/npm/v1/security/advisories/bulk`) {
-      const body = JSON.parse(init.body)
-      asked.push(['advisories', Object.keys(body), auth])
-      return Promise.resolve(Response.json(Object.fromEntries(Object.keys(body).map(name => [name, advisories[name] ?? []]))))
+    if (url === ADVISORIES) {
+      const names = Object.keys(JSON.parse(init.body))
+      asked.push(['advisories', names, auth])
+      return Object.fromEntries(names.map(name => [name, advisories[name] ?? []]))
     }
-    return registryFetch(input, init)
+    for (const [what, pattern, answer] of sources) {
+      const [, id] = pattern.exec(url) ?? []
+      if (id === undefined) continue
+      asked.push([what, decodeURIComponent(id), auth])
+      return answer(decodeURIComponent(id)) ?? Response.json({ message: 'Not Found' }, { status: 404 })
+    }
+    return null
   })
   return asked
 }
+const askedOf = (asked, ...kinds) => asked.filter(([what]) => kinds.includes(what))
+// An advisory as npm's audit has it; as the repository that publishes it does,
+// `affecting` packages; and one of npm's as our server tells it.
+const npmAdvisory = (ghsa, more = {}) => ({ id: 1, url: `https://github.com/advisories/${ghsa}`, title: 'Reviewed', severity: 'low', vulnerable_versions: '*', cwe: [], ...more })
+const affecting = (name, range, more = {}) => ({ package: { ecosystem: 'npm', name }, vulnerable_version_range: range, ...more })
+const repoAdvisory = (ghsa, vulnerabilities, more = {}) => ({ ghsa_id: ghsa, state: 'published', summary: 'Unreviewed', severity: 'high', cwe_ids: [], vulnerabilities, ...more })
+const toldOf = (ghsa, more) => ({ id: ghsa, source: 'registry', ghsa, url: `https://github.com/advisories/${ghsa}`, ...more })
+const rateLimited = () => Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
+// Every request for `failed` answered `status` from here on.
+const failing = (t, failed, status) => intercept(t, url => url === failed ? Response.json({ message: 'unavailable' }, { status }) : null)
 
 test('a package\'s figures: its downloads, and its public repository\'s, asked without credentials', async t => {
   const h = await setup(t)
   withToken(t)
-  const pkg = packageOf('@pub/figures', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/figures.git' } })
-  const calls = registry(t, [pkg])
+  const calls = registry(t, [empty('@pub/figures', '1.0.0', ofRepo('org/figures'))])
   const asked = insights(t, {
-    downloads: { '@pub/figures': { start: '2026-01-01', end: '2026-01-04', package: '@pub/figures', downloads: [{ day: '2026-01-01', downloads: 5 }, { day: '2026-01-03', downloads: 7 }, { day: '2026-01-04', downloads: 9 }] } },
-    repos: { 'org/figures': { full_name: 'org/figures', private: false, visibility: 'public', stargazers_count: 1200, forks_count: 30, open_issues_count: 4, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 3 } },
+    downloads: { 'last-year/@pub/figures': dailyDownloads('@pub/figures', { '2026-01-01': 5, '2026-01-03': 7, '2026-01-04': 9 }) },
+    repos: { 'org/figures': { stargazers_count: 1200, forks_count: 30, open_issues_count: 4, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 3 } },
   })
   const res = await h.send('/api/npm/stats?name=%40pub%2Ffigures')
   assert.equal(res.status, 200)
@@ -1517,7 +1304,7 @@ test('a package\'s figures: its downloads, and its public repository\'s, asked w
     downloads: { start: '2026-01-01', end: '2026-01-04', days: [5, 0, 7, 9] },
     github: { repo: 'org/figures', stars: 1200, forks: 30, openIssues: 4, openPulls: 3, archived: false, pushedAt: '2026-09-01T00:00:00Z' },
   }, 'a day npm leaves out counts none')
-  assert.deepEqual(asked, [['downloads', '@pub/figures', null], ['github', 'org/figures', null], ['pulls', 'org/figures', null]])
+  assert.deepEqual(asked, [['downloads', 'last-year/@pub/figures', null], ['github', 'org/figures', null], ['pulls', 'org/figures', null]])
   // Kept an hour; the access check is not.
   calls.length = 0
   assert.equal((await h.send('/api/npm/stats?name=%40pub%2Ffigures')).status, 200)
@@ -1527,47 +1314,42 @@ test('a package\'s figures: its downloads, and its public repository\'s, asked w
 
 test('a year of downloads reaches back to the first of the month it starts in, so that month is whole', async t => {
   const h = await setup(t)
-  registry(t, [packageOf('monthly', '1.0.0', { 'index.js': '' }), packageOf('half-month', '1.0.0', { 'index.js': '' })])
-  const year = name => ({ start: '2026-01-03', end: '2026-01-05', package: name, downloads: [{ day: '2026-01-03', downloads: 3 }, { day: '2026-01-04', downloads: 4 }, { day: '2026-01-05', downloads: 5 }] })
-  const asked = insights(t, {
-    downloads: { monthly: year('monthly'), 'half-month': year('half-month') },
-    ranges: { 'monthly 2026-01-01:2026-01-02': { start: '2026-01-01', end: '2026-01-02', package: 'monthly', downloads: [{ day: '2026-01-01', downloads: 1 }, { day: '2026-01-02', downloads: 2 }] } },
-  })
-  assert.deepEqual((await h.send('/api/npm/stats?name=monthly')).json().downloads, { start: '2026-01-01', end: '2026-01-05', days: [1, 2, 3, 4, 5] })
-  assert.deepEqual((await h.send('/api/npm/stats?name=half-month')).json().downloads, { start: '2026-01-03', end: '2026-01-05', days: [3, 4, 5] },
+  registry(t, [empty('monthly'), empty('half-month')])
+  const year = name => dailyDownloads(name, { '2026-01-03': 3, '2026-01-04': 4, '2026-01-05': 5 })
+  const asked = insights(t, { downloads: { 'last-year/monthly': year('monthly'), 'last-year/half-month': year('half-month'),
+    '2026-01-01:2026-01-02/monthly': dailyDownloads('monthly', { '2026-01-01': 1, '2026-01-02': 2 }) } })
+  assert.deepEqual((await h.json('/api/npm/stats?name=monthly')).downloads, { start: '2026-01-01', end: '2026-01-05', days: [1, 2, 3, 4, 5] })
+  assert.deepEqual((await h.json('/api/npm/stats?name=half-month')).downloads, { start: '2026-01-03', end: '2026-01-05', days: [3, 4, 5] },
     'without the days before it, the year as npm has it')
-  assert.deepEqual(asked.filter(([what]) => what === 'downloads').map(([, name]) => name),
-    ['monthly', 'monthly 2026-01-01:2026-01-02', 'half-month', 'half-month 2026-01-01:2026-01-02'])
+  assert.deepEqual(askedOf(asked, 'downloads').map(([, name]) => name),
+    ['last-year/monthly', '2026-01-01:2026-01-02/monthly', 'last-year/half-month', '2026-01-01:2026-01-02/half-month'])
 })
 
 test('a private repository, or a package npm has no downloads for, has no figures', async t => {
   const h = await setup(t)
-  const pkg = packageOf('quiet-figures', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/hidden.git' } })
-  const internal = packageOf('internal-figures', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/internal.git' } })
-  registry(t, [pkg, internal])
+  registry(t, [empty('quiet-figures', '1.0.0', ofRepo('org/hidden')), empty('internal-figures', '1.0.0', ofRepo('org/internal'))])
   insights(t, { repos: {
-    'org/hidden': { full_name: 'org/hidden', private: true, visibility: 'private', stargazers_count: 9 },
-    'org/internal': { full_name: 'org/internal', private: false, visibility: 'internal', stargazers_count: 9 },
+    'org/hidden': { private: true, visibility: 'private', stargazers_count: 9 },
+    'org/internal': { visibility: 'internal', stargazers_count: 9 },
   } })
-  assert.deepEqual((await h.send('/api/npm/stats?name=quiet-figures')).json(), { name: 'quiet-figures', downloads: null, github: null })
-  assert.equal((await h.send('/api/npm/stats?name=internal-figures')).json().github, null, 'an internal repository answers private: false, and is no more public')
+  assert.deepEqual(await h.json('/api/npm/stats?name=quiet-figures'), { name: 'quiet-figures', downloads: null, github: null })
+  assert.equal((await h.json('/api/npm/stats?name=internal-figures')).github, null, 'an internal repository answers private: false, and is no more public')
 })
 
 test('advisories cover every published version, each naming the versions it affects', async t => {
   const h = await setup(t)
-  const pkg = packageOf('advised', '1.2.0', { 'index.js': '' })
-  registry(t, [{ ...pkg, versions: ['1.0.0', '1.1.0', '1.2.0'] }])
-  const asked = insights(t, { repos: { 'org/repo': { full_name: 'org/repo', private: false, visibility: 'public' } }, advisories: { advised: [
-    { id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Prototype pollution', severity: 'high', vulnerable_versions: '<1.1.0', cwe: ['CWE-1321'], cvss: { score: 7.5, vectorString: 'CVSS:3.1/AV:N' } },
-    { id: 2, url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff', title: 'ReDoS', severity: 'moderate', vulnerable_versions: '>=1.1.0 <1.3.0', cwe: [], cvss: { score: 0 } },
+  registry(t, [{ ...empty('advised', '1.2.0'), versions: ['1.0.0', '1.1.0', '1.2.0'] }])
+  const asked = insights(t, { repos: { 'org/repo': {} }, advisories: { advised: [
+    npmAdvisory('GHSA-aaaa-bbbb-cccc', { title: 'Prototype pollution', severity: 'high', vulnerable_versions: '<1.1.0', cwe: ['CWE-1321'], cvss: { score: 7.5, vectorString: 'CVSS:3.1/AV:N' } }),
+    npmAdvisory('GHSA-dddd-eeee-ffff', { id: 2, title: 'ReDoS', severity: 'moderate', vulnerable_versions: '>=1.1.0 <1.3.0', cvss: { score: 0 } }),
   ] } })
   const res = await h.send('/api/npm/advisories?name=advised')
   assert.equal(res.status, 200)
   const body = res.json()
   assert.deepEqual(body.versions, ['1.2.0', '1.1.0', '1.0.0'], 'newest first, as the version list has them')
   assert.deepEqual(body.advisories, [
-    { id: 'GHSA-aaaa-bbbb-cccc', source: 'registry', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Prototype pollution', severity: 'high', cvss: 7.5, cwe: ['CWE-1321'], range: '<1.1.0', affected: [2] },
-    { id: 'GHSA-dddd-eeee-ffff', source: 'registry', ghsa: 'GHSA-dddd-eeee-ffff', url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff', title: 'ReDoS', severity: 'moderate', cwe: [], range: '>=1.1.0 <1.3.0', affected: [0, 1] },
+    toldOf('GHSA-aaaa-bbbb-cccc', { title: 'Prototype pollution', severity: 'high', cvss: 7.5, cwe: ['CWE-1321'], range: '<1.1.0', affected: [2] }),
+    toldOf('GHSA-dddd-eeee-ffff', { title: 'ReDoS', severity: 'moderate', cwe: [], range: '>=1.1.0 <1.3.0', affected: [0, 1] }),
   ])
   assert.equal(body.repository, true)
   assert.deepEqual(asked.filter(([what]) => what !== 'pulls'), [['github', 'org/repo', null], ['advisories', ['advised'], null],
@@ -1577,121 +1359,107 @@ test('advisories cover every published version, each naming the versions it affe
 
 test('an advisory npm answers once a range it covers is one row, its ranges, versions and CWEs together', async t => {
   const h = await setup(t)
-  const pkg = packageOf('ranged', '4.5.0', { 'index.js': '' })
-  registry(t, [{ ...pkg, versions: ['3.10.0', '4.0.0', '4.4.0', '4.5.0'] }])
+  registry(t, [{ ...empty('ranged', '4.5.0'), versions: ['3.10.0', '4.0.0', '4.4.0', '4.5.0'] }])
   insights(t, { advisories: { ranged: [
-    { id: 1, url: 'https://github.com/advisories/GHSA-gpvr-g6gh-9mc2', title: 'No charset', severity: 'moderate', vulnerable_versions: '>=4.0.0 <4.5.0', cwe: ['CWE-79'], cvss: { score: 6.1 } },
-    { id: 2, url: 'https://github.com/advisories/GHSA-gpvr-g6gh-9mc2', title: 'No charset', severity: 'moderate', vulnerable_versions: '<3.11.0', cwe: ['CWE-79', 'CWE-20'], cvss: { score: 0 } },
+    npmAdvisory('GHSA-gpvr-g6gh-9mc2', { title: 'No charset', severity: 'moderate', vulnerable_versions: '>=4.0.0 <4.5.0', cwe: ['CWE-79'], cvss: { score: 6.1 } }),
+    npmAdvisory('GHSA-gpvr-g6gh-9mc2', { id: 2, title: 'No charset', severity: 'moderate', vulnerable_versions: '<3.11.0', cwe: ['CWE-79', 'CWE-20'], cvss: { score: 0 } }),
   ] } })
-  const body = (await h.send('/api/npm/advisories?name=ranged')).json()
-  assert.deepEqual(body.advisories, [{ id: 'GHSA-gpvr-g6gh-9mc2', source: 'registry', ghsa: 'GHSA-gpvr-g6gh-9mc2', url: 'https://github.com/advisories/GHSA-gpvr-g6gh-9mc2',
-    title: 'No charset', severity: 'moderate', cvss: 6.1, cwe: ['CWE-79', 'CWE-20'], range: '>=4.0.0 <4.5.0 || <3.11.0', affected: [1, 2, 3] }])
+  const body = await h.json('/api/npm/advisories?name=ranged')
+  assert.deepEqual(body.advisories, [toldOf('GHSA-gpvr-g6gh-9mc2', { title: 'No charset', severity: 'moderate', cvss: 6.1, cwe: ['CWE-79', 'CWE-20'],
+    range: '>=4.0.0 <4.5.0 || <3.11.0', affected: [1, 2, 3] })])
 })
 
 test('an advisory OSV\'s record covers beyond npm\'s range for it is still one row, npm\'s, with the versions either covers', async t => {
   const h = await setup(t)
-  const pkg = packageOf('hermes-like', '0.5.2', { 'index.js': '' })
-  registry(t, [{ ...pkg, versions: ['0.4.3', '0.5.0', '0.5.2'] }])
+  registry(t, [{ ...empty('hermes-like', '0.5.2'), versions: ['0.4.3', '0.5.0', '0.5.2'] }])
   // As hermes-engine's: npm's range ends at the last version known affected,
   // OSV's record of the same GHSA at the one fixed.
   const asked = insights(t, {
-    advisories: { 'hermes-like': [{ id: 1, url: 'https://github.com/advisories/GHSA-f5x2-xv93-4p23', title: 'Type confusion', severity: 'critical',
-      vulnerable_versions: '<=0.4.3', cwe: ['CWE-843'], cvss: { score: 9.8 } }] },
+    advisories: { 'hermes-like': [npmAdvisory('GHSA-f5x2-xv93-4p23', { title: 'Type confusion', severity: 'critical',
+      vulnerable_versions: '<=0.4.3', cwe: ['CWE-843'], cvss: { score: 9.8 } })] },
     osvHits: { 'hermes-like@0.4.3': ['GHSA-f5x2-xv93-4p23'], 'hermes-like@0.5.0': ['GHSA-f5x2-xv93-4p23'] },
     osv: { 'GHSA-f5x2-xv93-4p23': 'Prior to commit fe52854.' },
   })
-  const body = (await h.send('/api/npm/advisories?name=hermes-like')).json()
+  const body = await h.json('/api/npm/advisories?name=hermes-like')
   assert.deepEqual(body.versions, ['0.5.2', '0.5.0', '0.4.3'])
-  assert.deepEqual(body.advisories, [{ id: 'GHSA-f5x2-xv93-4p23', source: 'registry', ghsa: 'GHSA-f5x2-xv93-4p23', url: 'https://github.com/advisories/GHSA-f5x2-xv93-4p23',
-    title: 'Type confusion', severity: 'critical', cvss: 9.8, cwe: ['CWE-843'], range: '<=0.4.3', details: 'Prior to commit fe52854.', affected: [1, 2] }])
-  assert.deepEqual(asked.filter(([what]) => what === 'osv'), [['osv', 'GHSA-f5x2-xv93-4p23', null]], 'its record read once')
+  assert.deepEqual(body.advisories, [toldOf('GHSA-f5x2-xv93-4p23', { title: 'Type confusion', severity: 'critical', cvss: 9.8, cwe: ['CWE-843'],
+    range: '<=0.4.3', details: 'Prior to commit fe52854.', affected: [1, 2] })])
+  assert.deepEqual(askedOf(asked, 'osv'), [['osv', 'GHSA-f5x2-xv93-4p23', null]], 'its record read once')
 })
 
 test('an advisory of npm\'s an OSV record of malware names is told of malware, as upstream tells it, whatever its title and CWEs', async t => {
   const h = await setup(t)
-  const pkg = packageOf('nx-like', '21.5.0', { 'index.js': '' })
-  registry(t, [{ ...pkg, versions: ['21.4.0', '21.5.0'] }])
+  registry(t, [{ ...empty('nx-like', '21.5.0'), versions: ['21.4.0', '21.5.0'] }])
   // As nx's: npm's advisory names no malware, OSV's MAL- record names it.
   insights(t, {
-    advisories: { 'nx-like': [{ id: 1, url: 'https://github.com/advisories/GHSA-cxm3-wv7p-598c', title: 'Malicious versions of nx-like', severity: 'critical',
-      vulnerable_versions: '=21.5.0', cwe: [] }] },
+    advisories: { 'nx-like': [npmAdvisory('GHSA-cxm3-wv7p-598c', { title: 'Malicious versions of nx-like', severity: 'critical', vulnerable_versions: '=21.5.0' })] },
     osvHits: { 'nx-like@21.5.0': ['MAL-2025-41443'] },
     osv: { 'MAL-2025-41443': { summary: 'Malicious code in nx-like (npm)', aliases: ['GHSA-cxm3-wv7p-598c'] } },
   })
-  const body = (await h.send('/api/npm/advisories?name=nx-like')).json()
+  const body = await h.json('/api/npm/advisories?name=nx-like')
   assert.deepEqual(body.advisories.map(({ id, malware, affected }) => ({ id, malware, affected })), [{ id: 'GHSA-cxm3-wv7p-598c', malware: true, affected: [0] }])
 })
 
 test('advisories its repository publishes on GitHub join npm\'s, its listing kept as bundle advisories keep it', async t => {
   const h = await setup(t)
-  const pkg = packageOf('repo-advised', '1.2.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/advised.git' } })
-  registry(t, [{ ...pkg, versions: ['1.0.0', '1.1.0', '1.2.0'] }])
-  const repoAdvisory = (ghsa, name, range) => ({ ghsa_id: ghsa, state: 'published', summary: `Unreviewed ${ghsa}`, severity: 'medium', cwe_ids: ['CWE-79'],
-    vulnerabilities: [{ package: { ecosystem: 'npm', name }, vulnerable_version_range: range }] })
+  registry(t, [{ ...empty('repo-advised', '1.2.0', ofRepo('org/advised')), versions: ['1.0.0', '1.1.0', '1.2.0'] }])
+  const unreviewed = (ghsa, name, range) => repoAdvisory(ghsa, [affecting(name, range)], { summary: `Unreviewed ${ghsa}`, severity: 'medium', cwe_ids: ['CWE-79'] })
   const asked = insights(t, {
-    repos: { 'org/advised': { full_name: 'org/advised', private: false, visibility: 'public' } },
-    advisories: { 'repo-advised': [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'high', vulnerable_versions: '<1.1.0', cwe: [] }] },
+    repos: { 'org/advised': {} },
+    advisories: { 'repo-advised': [npmAdvisory('GHSA-aaaa-bbbb-cccc', { severity: 'high', vulnerable_versions: '<1.1.0' })] },
     repoAdvisories: { 'org/advised': [
-      repoAdvisory('GHSA-gggg-hhhh-jjjj', 'repo-advised', '< 1.2.0'), repoAdvisory('GHSA-kkkk-mmmm-pppp', 'other-package', '< 9.0.0'),
+      unreviewed('GHSA-gggg-hhhh-jjjj', 'repo-advised', '< 1.2.0'), unreviewed('GHSA-kkkk-mmmm-pppp', 'other-package', '< 9.0.0'),
       // Already reviewed into npm's for the versions npm reports it on.
-      repoAdvisory('GHSA-aaaa-bbbb-cccc', 'repo-advised', '< 1.1.0'),
+      unreviewed('GHSA-aaaa-bbbb-cccc', 'repo-advised', '< 1.1.0'),
     ] },
   })
-  const body = (await h.send('/api/npm/advisories?name=repo-advised')).json()
+  const body = await h.json('/api/npm/advisories?name=repo-advised')
   assert.deepEqual(body.advisories, [
-    { id: 'GHSA-aaaa-bbbb-cccc', source: 'registry', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'high', cwe: ['CWE-79'], range: '<1.1.0', affected: [2] },
-    { id: 'GHSA-gggg-hhhh-jjjj', source: 'repository', ghsa: 'GHSA-gggg-hhhh-jjjj', url: 'https://github.com/org/advised/security/advisories/GHSA-gggg-hhhh-jjjj', title: 'Unreviewed GHSA-gggg-hhhh-jjjj', severity: 'moderate', cwe: ['CWE-79'], range: '< 1.2.0', affected: [1, 2] },
+    toldOf('GHSA-aaaa-bbbb-cccc', { title: 'Reviewed', severity: 'high', cwe: ['CWE-79'], range: '<1.1.0', affected: [2] }),
+    toldOf('GHSA-gggg-hhhh-jjjj', { source: 'repository', url: 'https://github.com/org/advised/security/advisories/GHSA-gggg-hhhh-jjjj', title: 'Unreviewed GHSA-gggg-hhhh-jjjj',
+      severity: 'moderate', cwe: ['CWE-79'], range: '< 1.2.0', affected: [1, 2] }),
   ], 'only those naming the package, and only versions npm does not report under the same GHSA, whose CWEs its record gives npm\'s')
   assert.equal(body.repository, true)
-  assert.deepEqual(asked.filter(([what]) => what === 'repository'), [['repository', 'org/advised', null]])
+  assert.deepEqual(askedOf(asked, 'repository'), [['repository', 'org/advised', null]])
   assert.ok(await h.db.getUpstreamCacheEntry('github/advisories/org/advised'), 'the listing is kept where bundle advisories keep it')
 })
 
 test('an advisory its repository rates worse for versions beyond npm\'s range is one row, as the worse of the two', async t => {
   const h = await setup(t)
-  const pkg = packageOf('rated-advised', '1.2.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/rated.git' } })
-  registry(t, [{ ...pkg, versions: ['1.0.0', '1.1.0', '1.2.0'] }])
+  registry(t, [{ ...empty('rated-advised', '1.2.0', ofRepo('org/rated')), versions: ['1.0.0', '1.1.0', '1.2.0'] }])
   insights(t, {
-    repos: { 'org/rated': { full_name: 'org/rated', private: false, visibility: 'public' } },
-    advisories: { 'rated-advised': [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'moderate', vulnerable_versions: '<1.1.0', cwe: [], cvss: { score: 5.3 } }] },
-    repoAdvisories: { 'org/rated': [{ ghsa_id: 'GHSA-aaaa-bbbb-cccc', state: 'published', summary: 'Unreviewed', severity: 'critical', cwe_ids: [],
-      vulnerabilities: [{ package: { ecosystem: 'npm', name: 'rated-advised' }, vulnerable_version_range: '< 1.2.0' }] }] },
+    repos: { 'org/rated': {} },
+    advisories: { 'rated-advised': [npmAdvisory('GHSA-aaaa-bbbb-cccc', { severity: 'moderate', vulnerable_versions: '<1.1.0', cvss: { score: 5.3 } })] },
+    repoAdvisories: { 'org/rated': [repoAdvisory('GHSA-aaaa-bbbb-cccc', [affecting('rated-advised', '< 1.2.0')], { severity: 'critical' })] },
   })
-  const body = (await h.send('/api/npm/advisories?name=rated-advised')).json()
+  const body = await h.json('/api/npm/advisories?name=rated-advised')
   // 1.1.0 is the repository's alone, critical by it: the row says so.
-  assert.deepEqual(body.advisories, [{ id: 'GHSA-aaaa-bbbb-cccc', source: 'registry', ghsa: 'GHSA-aaaa-bbbb-cccc', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc',
-    title: 'Reviewed', severity: 'critical', cvss: 5.3, cwe: [], range: '<1.1.0 || < 1.2.0', affected: [1, 2] }])
+  assert.deepEqual(body.advisories, [toldOf('GHSA-aaaa-bbbb-cccc', { title: 'Reviewed', severity: 'critical', cvss: 5.3, cwe: [], range: '<1.1.0 || < 1.2.0', affected: [1, 2] })])
 })
 
 test('advisories carry their text where their source has one: OSV\'s record of npm\'s, the repository\'s own', async t => {
   const h = await setup(t)
-  const pkg = packageOf('texted', '1.1.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/texted.git' } })
-  registry(t, [{ ...pkg, versions: ['1.0.0', '1.1.0'] }])
+  registry(t, [{ ...empty('texted', '1.1.0', ofRepo('org/texted')), versions: ['1.0.0', '1.1.0'] }])
   const asked = insights(t, {
-    repos: { 'org/texted': { full_name: 'org/texted', private: false, visibility: 'public' } },
+    repos: { 'org/texted': {} },
     advisories: { texted: [
-      { id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Described', severity: 'high', vulnerable_versions: '<1.1.0', cwe: [] },
-      { id: 2, url: 'https://github.com/advisories/GHSA-dddd-eeee-ffff', title: 'Undescribed', severity: 'low', vulnerable_versions: '<1.1.0', cwe: [] },
+      npmAdvisory('GHSA-aaaa-bbbb-cccc', { title: 'Described', severity: 'high', vulnerable_versions: '<1.1.0' }),
+      npmAdvisory('GHSA-dddd-eeee-ffff', { id: 2, title: 'Undescribed', vulnerable_versions: '<1.1.0' }),
     ] },
     osv: { 'GHSA-aaaa-bbbb-cccc': '## Impact\n\nPrototype pollution.' },
-    repoAdvisories: { 'org/texted': [{ ghsa_id: 'GHSA-gggg-hhhh-jjjj', state: 'published', summary: 'Unreviewed', description: 'Found in `parse`.', severity: 'low', cwe_ids: [],
-      vulnerabilities: [{ package: { ecosystem: 'npm', name: 'texted' }, vulnerable_version_range: '< 1.2.0' }] }] },
+    repoAdvisories: { 'org/texted': [repoAdvisory('GHSA-gggg-hhhh-jjjj', [affecting('texted', '< 1.2.0')], { description: 'Found in `parse`.', severity: 'low' })] },
   })
-  const { advisories } = (await h.send('/api/npm/advisories?name=texted')).json()
+  const { advisories } = await h.json('/api/npm/advisories?name=texted')
   assert.deepEqual(advisories.map(({ id, details }) => [id, details]), [
     ['GHSA-aaaa-bbbb-cccc', '## Impact\n\nPrototype pollution.'], ['GHSA-dddd-eeee-ffff', undefined], ['GHSA-gggg-hhhh-jjjj', 'Found in `parse`.'],
   ], 'none where OSV has no record')
-  assert.ok(asked.filter(([what]) => what === 'osv').every(([, , auth]) => auth === null), 'OSV asked without credentials')
+  assert.ok(askedOf(asked, 'osv').every(([, , auth]) => auth === null), 'OSV asked without credentials')
 })
 
 test('Socket\'s scores and alerts for a public version, the file each names as the package has it', async t => {
   const h = await setup(t)
   withToken(t)
-  const pkg = packageOf('scored', '1.0.0', { 'index.js': '' })
-  const scope = packageOf('@pub/scored', '2.0.0', { 'index.js': '' })
-  const unseen = packageOf('unseen', '1.0.0', { 'index.js': '' })
-  const capped = packageOf('capped', '1.0.0', { 'index.js': '' })
-  registry(t, [pkg, scope, unseen, capped])
+  registry(t, [empty('scored'), empty('@pub/scored', '2.0.0'), empty('unseen'), empty('capped')])
   const score = { overall: 0.5, supplyChain: 0.25, vulnerability: 1, quality: 0.86, maintenance: 0.8, license: 1 }
   const asked = insights(t, { badges: { 'scored/1.0.0': 26, '@pub/scored/2.0.0': 10, 'capped/1.0.0': 40 }, socket: {
     'pkg:npm/scored@1.0.0': { id: '1', type: 'npm', name: 'scored', version: '1.0.0', score, alerts: [
@@ -1703,67 +1471,58 @@ test('Socket\'s scores and alerts for a public version, the file each names as t
     'pkg:npm/unseen@1.0.0': { id: 'synthetic:notFound:1', type: 'npm', name: 'unseen', version: '1.0.0', alerts: [] },
     'pkg:npm/capped@1.0.0': { id: '3', type: 'npm', name: 'capped', version: '1.0.0', score, alerts: [] },
   } })
-  assert.deepEqual((await h.send('/api/npm/socket?name=scored&version=1.0.0')).json(), { name: 'scored', version: '1.0.0', socket: { scores: { ...score, supplyChain: 0.26 }, alerts: [
+  assert.deepEqual(await h.json('/api/npm/socket?name=scored&version=1.0.0'), { name: 'scored', version: '1.0.0', socket: { scores: { ...score, supplyChain: 0.26 }, alerts: [
     { type: 'malware', severity: 'critical', category: 'supplyChainRisk', file: 'lib/index.js', note: 'Steals tokens.' },
     { type: 'installScripts', severity: 'middle', category: 'supplyChainRisk', file: null, note: null },
   ] } }, 'most severe first; one of a severity Socket doesn\'t name left out; supply chain as the badge rounds it')
-  assert.deepEqual((await h.send('/api/npm/socket?name=%40pub%2Fscored&version=2.0.0')).json().socket, { scores: { ...score, supplyChain: 0.1 }, alerts: [] },
+  assert.deepEqual((await h.json('/api/npm/socket?name=%40pub%2Fscored&version=2.0.0')).socket, { scores: { ...score, supplyChain: 0.1 }, alerts: [] },
     'a badge lower than the score wins')
-  assert.deepEqual((await h.send('/api/npm/socket?name=capped&version=1.0.0')).json().socket.scores.supplyChain, 0.26, 'one higher at most')
-  assert.equal((await h.send('/api/npm/socket?name=unseen&version=1.0.0')).json().socket, null, 'a version Socket hasn\'t seen')
+  assert.deepEqual((await h.json('/api/npm/socket?name=capped&version=1.0.0')).socket.scores.supplyChain, 0.26, 'one higher at most')
+  assert.equal((await h.json('/api/npm/socket?name=unseen&version=1.0.0')).socket, null, 'a version Socket hasn\'t seen')
   await h.send('/api/npm/socket?name=scored&version=1.0.0')
-  assert.deepEqual(asked.filter(([what]) => what === 'socket').map(([, id, auth]) => [id, auth]),
+  assert.deepEqual(askedOf(asked, 'socket').map(([, id, auth]) => [id, auth]),
     [['pkg:npm/scored@1.0.0', null], ['pkg:npm/@pub/scored@2.0.0', null], ['pkg:npm/capped@1.0.0', null], ['pkg:npm/unseen@1.0.0', null]], 'asked without credentials, and kept')
-  assert.deepEqual(asked.filter(([what]) => what === 'badge').map(([, id, auth]) => [id, auth]),
+  assert.deepEqual(askedOf(asked, 'badge').map(([, id, auth]) => [id, auth]),
     [['scored/1.0.0', null], ['@pub/scored/2.0.0', null], ['capped/1.0.0', null], ['unseen/1.0.0', null]], 'its badge too, kept with it')
 })
 
 test('a report whose badge couldn\'t be had is answered with Socket\'s own score, and asked again next time', async t => {
   const h = await setup(t)
-  registry(t, [packageOf('flaky', '1.0.0', { 'index.js': '' })])
+  registry(t, [empty('flaky')])
   const score = { overall: 0.79, supplyChain: 0.79, vulnerability: 1, quality: 0.99, maintenance: 0.82, license: 1 }
   const badges = { 'flaky/1.0.0': new Response('', { status: 429 }) }
   const asked = insights(t, { badges, socket: { 'pkg:npm/flaky@1.0.0': { id: '1', type: 'npm', name: 'flaky', version: '1.0.0', score, alerts: [] } } })
-  const supplyChain = async () => (await h.send('/api/npm/socket?name=flaky&version=1.0.0')).json().socket.scores.supplyChain
+  const supplyChain = async () => (await h.json('/api/npm/socket?name=flaky&version=1.0.0')).socket.scores.supplyChain
   assert.equal(await supplyChain(), 0.79, 'Socket\'s own, a point low at most')
   badges['flaky/1.0.0'] = 80
   assert.equal(await supplyChain(), 0.8, 'as the badge rounds it, once it answers')
   assert.equal(await supplyChain(), 0.8)
-  assert.equal(asked.filter(([what]) => what === 'socket').length, 2, 'kept from then on')
+  assert.equal(askedOf(asked, 'socket').length, 2, 'kept from then on')
 })
 
 test('a version carries what is kept about its package, each part as its own route answers it, and asks for the rest as it loads', async t => {
   const h = await setup(t)
   withToken(t)
-  const repository = { type: 'git', url: 'git+https://github.com/org/known.git' }
-  const pkg = packageOf('known-pkg', '1.1.0', { 'index.js': '' }, { repository })
-  const bare = packageOf('known-bare', '1.0.0', { 'index.js': '' }, { repository: undefined })
-  const secret = { ...packageOf('@acme/known', '1.0.0', { 'index.js': '' }), private: true }
-  registry(t, [{ ...pkg, versions: ['1.0.0', '1.1.0'] }, packageOf('known-pkg', '1.0.0', { 'index.js': '' }, { repository }), bare, secret])
+  const bare = empty('known-bare', '1.0.0', { repository: undefined }), secret = { ...empty('@acme/known'), private: true }
+  registry(t, [{ ...empty('known-pkg', '1.1.0', ofRepo('org/known')), versions: ['1.0.0', '1.1.0'] }, empty('known-pkg', '1.0.0', ofRepo('org/known')), bare, secret])
   const asked = insights(t, {
-    downloads: { 'known-pkg': { start: '2026-01-01', end: '2026-01-01', package: 'known-pkg', downloads: [{ day: '2026-01-01', downloads: 5 }] } },
-    repos: { 'org/known': { full_name: 'org/known', private: false, visibility: 'public', stargazers_count: 1, forks_count: 0, open_issues_count: 0, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 0 } },
+    downloads: { 'last-year/known-pkg': dailyDownloads('known-pkg', { '2026-01-01': 5 }) },
+    repos: { 'org/known': { stargazers_count: 1, forks_count: 0, open_issues_count: 0, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 0 } },
     advisories: { 'known-pkg': [] },
     socket: { 'pkg:npm/known-pkg@1.1.0': { id: '1', type: 'npm', name: 'known-pkg', version: '1.1.0', alerts: [{ type: 'malware', severity: 'critical', category: 'supplyChainRisk' }] } },
   })
   // The registry answers at once; npm's downloads and advisories, GitHub and
-  // Socket once the gate opens. Each URL is noted as it is asked.
-  const answer = globalThis.fetch, requested = []
+  // Socket once the gate opens.
   let gate = Promise.withResolvers()
-  t.mock.method(globalThis, 'fetch', async (input, init) => {
-    const url = String(input)
-    requested.push(url)
-    if (!url.startsWith(`${REGISTRY}/`) || url.includes('/-/npm/v1/security/')) await gate.promise
-    return answer(input, init)
-  })
-  const knownOf = async (name, version, who) => (await h.send(packagePath(name, version), who)).json().known
+  const requested = intercept(t, url => url.startsWith(`${REGISTRY}/`) && url !== ADVISORIES ? null : gate.promise)
+  const knownOf = async (name, version, who) => (await h.json(packagePath(name, version), who)).known
   assert.deepEqual(await knownOf('known-pkg', '1.1.0'), {}, 'nothing kept yet, nor answered before its files are')
   assert.ok(requested.some(url => url.includes('/downloads/range/last-year/known-pkg')) && requested.some(url => url.includes('pkg%3Anpm%2Fknown-pkg%401.1.0')),
     'its downloads and Socket\'s report asked for as it loaded')
   gate.resolve()
-  const stats = (await h.send('/api/npm/stats?name=known-pkg')).json()
-  const advisories = (await h.send('/api/npm/advisories?name=known-pkg')).json()
-  const socket = (await h.send('/api/npm/socket?name=known-pkg&version=1.1.0')).json()
+  const stats = await h.json('/api/npm/stats?name=known-pkg')
+  const advisories = await h.json('/api/npm/advisories?name=known-pkg')
+  const socket = await h.json('/api/npm/socket?name=known-pkg&version=1.1.0')
   assert.deepEqual(asked.map(([what]) => what).filter(what => ['downloads', 'advisories', 'socket'].includes(what)).toSorted(), ['advisories', 'downloads', 'socket'],
     'the viewer\'s own requests share what the version asked for')
   const answered = asked.length
@@ -1781,18 +1540,19 @@ test('a version carries what is kept about its package, each part as its own rou
 test('npm\'s provenance for a public version: where it was built, read only from a statement naming its tarball, never asked for a private one', async t => {
   const h = await setup(t)
   withToken(t)
-  const attested = extra => ({ dist: { ...extra.dist, attestations: { url: 'https://registry.npmjs.org/-/npm/v1/attestations/x', provenance: { predicateType: 'https://slsa.dev/provenance/v1' } } } })
-  const version = (name, files, extra = {}) => { const pkg = packageOf(name, '1.0.0', files, extra); Object.assign(pkg.doc, attested(pkg.doc)); return pkg }
-  const forged = version('forged', { 'index.js': '3' }), lab = version('attested-gitlab', { 'index.js': '6' }), old = version('attested-v02', { 'index.js': '2' })
-  const pkg = version('attested', { 'index.js': '1' })
-  const bare = packageOf('unattested', '1.0.0', { 'index.js': '4' })
-  const secret = { ...version('@acme/attested', { 'index.js': '5' }), private: true }
-  registry(t, [pkg, old, lab, forged, bare, secret])
-  const hex = doc => Buffer.from(doc.dist.integrity.slice('sha512-'.length), 'base64').toString('hex')
+  const version = (name, content) => {
+    const pkg = packageOf(name, '1.0.0', { 'index.js': content })
+    pkg.doc.dist.attestations = { url: 'https://registry.npmjs.org/-/npm/v1/attestations/x', provenance: { predicateType: 'https://slsa.dev/provenance/v1' } }
+    return pkg
+  }
+  const forged = version('forged', '3'), lab = version('attested-gitlab', '6'), old = version('attested-v02', '2')
+  const pkg = version('attested', '1')
+  const secret = { ...version('@acme/attested', '5'), private: true }
+  registry(t, [pkg, old, lab, forged, packageOf('unattested', '1.0.0', { 'index.js': '4' }), secret])
   // A signing certificate's DER, around Fulcio's Runner Environment extension.
   const certificate = runner => Buffer.concat([Buffer.from('3082ffff', 'hex'), Buffer.from('060a2b0601040183bf30010b', 'hex'),
     Buffer.from([0x04, runner.length + 2, 0x0c, runner.length]), Buffer.from(runner), Buffer.from('3000', 'hex')]).toString('base64')
-  const envelope = (doc, predicateType, predicate, digest = hex(doc), material = {}) => ({ attestations: [
+  const envelope = (doc, predicateType, predicate, digest = sha512Hex(doc), material = {}) => ({ attestations: [
     { predicateType: 'https://github.com/npm/attestation/tree/main/specs/publish/v0.1', bundle: {} },
     { predicateType, bundle: { verificationMaterial: { tlogEntries: [{ logIndex: '42' }], ...material }, dsseEnvelope: { payload: Buffer.from(JSON.stringify({
       subject: [{ name: `pkg:npm/${doc.name.replace(/^@/u, '%40')}@${doc.version}`, digest: { sha512: digest } }], predicate })).toString('base64') } } },
@@ -1816,9 +1576,9 @@ test('npm\'s provenance for a public version: where it was built, read only from
     'forged@1.0.0': envelope(forged.doc, 'https://slsa.dev/provenance/v1', v1, '00'.repeat(64)),
     '@acme/attested@1.0.0': envelope(secret.doc, 'https://slsa.dev/provenance/v1', v1),
   } })
-  const provenanceOf = async (name, who) => (await h.send(`/api/npm/provenance?name=${encodeURIComponent(name)}&version=1.0.0`, who)).json()
-  assert.equal((await h.send(packagePath('attested', '1.0.0'))).json().manifest.provenance, true, 'its manifest says npm keeps provenance for it')
-  assert.equal((await h.send(packagePath('unattested', '1.0.0'))).json().manifest.provenance, undefined)
+  const provenanceOf = (name, who) => h.json(`/api/npm/provenance?name=${encodeURIComponent(name)}&version=1.0.0`, who)
+  assert.equal((await h.json(packagePath('attested', '1.0.0'))).manifest.provenance, true, 'its manifest says npm keeps provenance for it')
+  assert.equal((await h.json(packagePath('unattested', '1.0.0'))).manifest.provenance, undefined)
   assert.ok(envelope(pkg.doc, 'https://slsa.dev/provenance/v1', v1).attestations[1].bundle.dsseEnvelope.payload.length > 2048)
   assert.deepEqual(await provenanceOf('attested'), { name: 'attested', version: '1.0.0', provenance: {
     repository: 'https://github.com/org/repo', commit: 'b'.repeat(40), workflow: '.github/workflows/release.yml', ref: 'refs/tags/v1.0.0',
@@ -1834,7 +1594,7 @@ test('npm\'s provenance for a public version: where it was built, read only from
   assert.equal((await provenanceOf('unattested')).provenance, null)
   assert.equal((await provenanceOf('@acme/attested', 'admin')).provenance, null, 'none for a private package')
   await provenanceOf('attested')
-  const provenanceAsked = asked.filter(([what]) => what === 'provenance')
+  const provenanceAsked = askedOf(asked, 'provenance')
   assert.deepEqual(provenanceAsked.map(([, id]) => id).toSorted(), ['attested-gitlab@1.0.0', 'attested-v02@1.0.0', 'attested@1.0.0', 'forged@1.0.0'],
     'asked once each, kept; not about a version npm keeps none for, nor a private one')
   assert.ok(provenanceAsked.every(([, , auth]) => auth === null), 'asked without credentials')
@@ -1843,10 +1603,10 @@ test('npm\'s provenance for a public version: where it was built, read only from
 test('Socket is never asked about a private package, whoever reads it', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [{ ...packageOf('@acme/secret', '1.0.0', { 'index.js': '' }), private: true }])
+  registry(t, [{ ...empty('@acme/secret'), private: true }])
   const asked = insights(t, {})
-  assert.deepEqual((await h.send('/api/npm/socket?name=%40acme%2Fsecret&version=1.0.0', 'view')).json(), { error: 'package-not-found' })
-  assert.deepEqual((await h.send('/api/npm/socket?name=%40acme%2Fsecret&version=1.0.0', 'admin')).json(), { name: '@acme/secret', version: '1.0.0', socket: null })
+  assert.deepEqual(await h.json('/api/npm/socket?name=%40acme%2Fsecret&version=1.0.0', 'view'), { error: 'package-not-found' })
+  assert.deepEqual(await h.json('/api/npm/socket?name=%40acme%2Fsecret&version=1.0.0', 'admin'), { name: '@acme/secret', version: '1.0.0', socket: null })
   assert.deepEqual(asked, [], 'its name never leaves for Socket')
 })
 
@@ -1860,17 +1620,14 @@ test('OSV is never asked about a private package\'s risk, whoever reads it, as a
 
 test('a repository advisory\'s range with no upper bound ends below the version GitHub names as patched', async t => {
   const h = await setup(t)
-  const pkg = packageOf('patched', '5.0.3', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/patched.git' } })
-  registry(t, [{ ...pkg, versions: ['4.1.10', '4.1.11', '5.0.0-beta.1', '5.0.0-rc.2', '5.0.3'] }])
+  registry(t, [{ ...empty('patched', '5.0.3', ofRepo('org/patched')), versions: ['4.1.10', '4.1.11', '5.0.0-beta.1', '5.0.0-rc.2', '5.0.3'] }])
   insights(t, {
-    repos: { 'org/patched': { full_name: 'org/patched', private: false, visibility: 'public' } },
-    repoAdvisories: { 'org/patched': [{ ghsa_id: 'GHSA-82fw-gwwq-j7x9', state: 'published', summary: 'Path traversal', severity: 'medium', cwe_ids: [],
-      vulnerabilities: [
-        { package: { ecosystem: 'npm', name: 'patched' }, vulnerable_version_range: '>= 2.1.0, < 4.1.11', patched_versions: '4.1.11' },
-        { package: { ecosystem: 'npm', name: 'patched' }, vulnerable_version_range: '>= 5.0.0-beta.1', patched_versions: '5.0.0-rc.2' },
-      ] }] },
+    repos: { 'org/patched': {} },
+    repoAdvisories: { 'org/patched': [repoAdvisory('GHSA-82fw-gwwq-j7x9', [
+      affecting('patched', '>= 2.1.0, < 4.1.11', { patched_versions: '4.1.11' }), affecting('patched', '>= 5.0.0-beta.1', { patched_versions: '5.0.0-rc.2' }),
+    ])] },
   })
-  const body = (await h.send('/api/npm/advisories?name=patched')).json()
+  const body = await h.json('/api/npm/advisories?name=patched')
   assert.deepEqual(body.versions, ['5.0.3', '5.0.0-rc.2', '5.0.0-beta.1', '4.1.11', '4.1.10'])
   assert.deepEqual(body.advisories.map(({ range, affected }) => [range, affected.map(at => body.versions[at])]),
     [['>= 2.1.0, < 4.1.11 || >= 5.0.0-beta.1, < 5.0.0-rc.2', ['5.0.0-beta.1', '4.1.10']]], '5.0.3 and the patched versions are not affected')
@@ -1878,53 +1635,50 @@ test('a repository advisory\'s range with no upper bound ends below the version 
 
 test('npm\'s advisories are answered while GitHub refuses, and its repository asked again next time', async t => {
   const h = await setup(t)
-  const pkg = packageOf('rate-limited', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/limited.git' } })
-  registry(t, [pkg])
-  const repoAdvisories = { 'org/limited': Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) }
-  const asked = insights(t, { repos: { 'org/limited': { full_name: 'org/limited', private: false, visibility: 'public' } },
-    advisories: { 'rate-limited': [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'low', vulnerable_versions: '*', cwe: [] }] }, repoAdvisories })
-  const refused = (await h.send('/api/npm/advisories?name=rate-limited')).json()
+  registry(t, [empty('rate-limited', '1.0.0', ofRepo('org/limited'))])
+  const repoAdvisories = { 'org/limited': rateLimited() }
+  const asked = insights(t, { repos: { 'org/limited': {} }, advisories: { 'rate-limited': [npmAdvisory('GHSA-aaaa-bbbb-cccc')] }, repoAdvisories })
+  const refused = await h.json('/api/npm/advisories?name=rate-limited')
   assert.equal(refused.repository, false)
   assert.deepEqual(refused.advisories.map(row => row.id), ['GHSA-aaaa-bbbb-cccc'])
   repoAdvisories['org/limited'] = []
-  const answered = (await h.send('/api/npm/advisories?name=rate-limited')).json()
+  const answered = await h.json('/api/npm/advisories?name=rate-limited')
   assert.equal(answered.repository, true)
-  assert.equal(asked.filter(([what]) => what === 'repository').length, 2)
+  assert.equal(askedOf(asked, 'repository').length, 2)
 })
 
 test('where GitHub refuses the listing, or can\'t say whether the repository is public, its listing as last kept is shown, however old', async t => {
   const h = await setup(t)
   const names = ['kept-a', 'kept-b', 'kept-c', 'kept-d']
-  registry(t, names.map(name => packageOf(name, '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/kept.git' } })))
-  const repos = { 'org/kept': { full_name: 'org/kept', private: false, visibility: 'public' } }
-  const repoAdvisories = { 'org/kept': [{ ghsa_id: 'GHSA-gggg-hhhh-jjjj', state: 'published', summary: 'Unreviewed', severity: 'high', cwe_ids: [],
-    vulnerabilities: names.map(name => ({ package: { ecosystem: 'npm', name }, vulnerable_version_range: '< 2.0.0' })) }] }
+  registry(t, names.map(name => empty(name, '1.0.0', ofRepo('org/kept'))))
+  const repos = { 'org/kept': {} }
+  const repoAdvisories = { 'org/kept': [repoAdvisory('GHSA-gggg-hhhh-jjjj', names.map(name => affecting(name, '< 2.0.0')))] }
   const asked = insights(t, { repos, repoAdvisories })
-  const listings = () => asked.filter(([what]) => what === 'repository').length
+  const listings = () => askedOf(asked, 'repository').length
   const ids = body => body.advisories.map(row => `${row.source} ${row.id}`)
-  const fresh = (await h.send('/api/npm/advisories?name=kept-a')).json()
+  const fresh = await h.json('/api/npm/advisories?name=kept-a')
   assert.deepEqual([fresh.repository, fresh.keptAt, ids(fresh)], [true, undefined, ['repository GHSA-gggg-hhhh-jjjj']])
   // Three hours on, past the 90 minutes upstream takes a listing for, GitHub refuses it.
-  const at = Date.now() - 3 * 60 * 60_000, key = 'github/advisories/org/kept'
+  const at = Date.now() - 3 * HOUR, key = 'github/advisories/org/kept'
   await h.db.setUpstreamCacheEntry(key, JSON.stringify({ ...JSON.parse(await h.db.getUpstreamCacheEntry(key)), at }), Date.now())
-  const refuse = () => { repoAdvisories['org/kept'] = Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } }) }
-  refuse()
-  const refused = (await h.send('/api/npm/advisories?name=kept-b')).json()
+  repoAdvisories['org/kept'] = rateLimited()
+  const refused = await h.json('/api/npm/advisories?name=kept-b')
   assert.deepEqual([refused.repository, refused.keptAt, ids(refused)], [true, new Date(at).toISOString(), ['repository GHSA-gggg-hhhh-jjjj']])
   assert.equal(listings(), 2, 'GitHub refusing it once, the kept listing is taken without asking again')
   assert.equal(JSON.parse(await h.db.getUpstreamCacheEntry(key)).at, at, 'and left as it was kept')
-  refuse()
-  assert.equal((await h.send('/api/npm/advisories?name=kept-b')).json().keptAt, new Date(at).toISOString())
+  repoAdvisories['org/kept'] = rateLimited()
+  assert.equal((await h.json('/api/npm/advisories?name=kept-b')).keptAt, new Date(at).toISOString())
   assert.equal(listings(), 3, 'such a list isn\'t kept: GitHub is asked again next time')
   // GitHub's answer for the repository fails: it can't be told public.
-  t.mock.method(globalThis, 'fetch', ((fetch) => (input, init) => String(input) === 'https://api.github.com/repos/org/kept' && repos['org/kept'].visibility === 'public'
-    ? Promise.resolve(Response.json({ message: 'Server Error' }, { status: 500 })) : fetch(input, init))(globalThis.fetch))
-  const untold = (await h.send('/api/npm/advisories?name=kept-c')).json()
+  let unsaid = true
+  intercept(t, url => unsaid && url === 'https://api.github.com/repos/org/kept' ? Response.json({ message: 'Server Error' }, { status: 500 }) : null)
+  const untold = await h.json('/api/npm/advisories?name=kept-c')
   assert.deepEqual([untold.repository, untold.keptAt, ids(untold)], [true, new Date(at).toISOString(), ['repository GHSA-gggg-hhhh-jjjj']])
   assert.equal(listings(), 3)
   // GitHub says it isn't public: its kept listing is never taken.
+  unsaid = false
   Object.assign(repos['org/kept'], { private: true, visibility: 'private' })
-  const hidden = (await h.send('/api/npm/advisories?name=kept-d')).json()
+  const hidden = await h.json('/api/npm/advisories?name=kept-d')
   assert.deepEqual([hidden.repository, hidden.keptAt, ids(hidden)], [true, undefined, []])
   assert.equal(listings(), 3)
 })
@@ -1933,8 +1687,7 @@ test('where npm\'s audit fails, advisories and risk answer 502 with its code alo
   const h = await setup(t)
   registry(t, [packageOf('unlogged', '1.0.0', { 'package.json': '{}', 'index.js': '' }, { dependencies: {} })])
   insights(t, {})
-  t.mock.method(globalThis, 'fetch', ((fetch) => (input, init) => String(input) === `${REGISTRY}/-/npm/v1/security/advisories/bulk`
-    ? Promise.resolve(Response.json({ error: 'unavailable' }, { status: 503 })) : fetch(input, init))(globalThis.fetch))
+  failing(t, ADVISORIES, 503)
   const logged = t.mock.method(console, 'error', () => {}), warned = t.mock.method(console, 'warn', () => {})
   const advisories = await h.send('/api/npm/advisories?name=unlogged')
   assert.deepEqual([advisories.status, advisories.json()], [502, { error: 'upstream-unavailable' }])
@@ -1953,136 +1706,125 @@ test('where npm\'s audit fails, advisories and risk answer 502 with its code alo
 test('a kept listing asks GitHub nothing: where npm\'s audit fails, it isn\'t asked a third time, and where upstream won\'t take the listing, npm\'s are alone', async t => {
   const h = await setup(t)
   const names = { unaudited: 'org/unaudited', outdated: 'org/outdated' }
-  registry(t, Object.entries(names).map(([name, repo]) => packageOf(name, '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: `git+https://github.com/${repo}.git` } })))
-  const at = Date.now() - 3 * 60 * 60_000
+  registry(t, Object.entries(names).map(([name, repo]) => empty(name, '1.0.0', ofRepo(repo))))
+  const at = Date.now() - 3 * HOUR
   // Kept as upstream keeps a listing, but for `outdated` one kept differently, which upstream won't take.
   for (const [name, repo] of Object.entries(names)) {
     await h.db.setUpstreamCacheEntry(`github/advisories/${repo}`, JSON.stringify({ at, name: repo, v: name === 'outdated' ? 1 : 2, advisories: [] }), at)
   }
-  const refused = () => Response.json({ message: 'API rate limit exceeded' }, { status: 403, headers: { 'x-ratelimit-remaining': '0' } })
   const repoAdvisories = {}
-  const asked = insights(t, { repos: Object.fromEntries(Object.values(names).map(repo => [repo, { full_name: repo, private: false, visibility: 'public' }])), repoAdvisories,
-    advisories: { outdated: [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'low', vulnerable_versions: '*', cwe: [] }] } })
+  const asked = insights(t, { repos: { 'org/unaudited': {}, 'org/outdated': {} }, repoAdvisories, advisories: { outdated: [npmAdvisory('GHSA-aaaa-bbbb-cccc')] } })
   const audits = []
-  t.mock.method(globalThis, 'fetch', ((fetch) => (input, init) => {
-    if (String(input) !== `${REGISTRY}/-/npm/v1/security/advisories/bulk`) return fetch(input, init)
+  intercept(t, (url, init) => {
+    if (url !== ADVISORIES) return null
     const [name] = Object.keys(JSON.parse(init.body))
     audits.push(name)
-    return name === 'unaudited' ? Promise.resolve(Response.json({ error: 'unavailable' }, { status: 503 })) : fetch(input, init)
-  })(globalThis.fetch))
-  repoAdvisories['org/unaudited'] = refused()
+    return name === 'unaudited' ? Response.json({ error: 'unavailable' }, { status: 503 }) : null
+  })
+  repoAdvisories['org/unaudited'] = rateLimited()
   assert.equal((await h.send('/api/npm/advisories?name=unaudited')).status, 502)
   assert.deepEqual(audits, ['unaudited', 'unaudited'], 'with its repository\'s, then with the kept listing, and no more')
-  repoAdvisories['org/outdated'] = refused()
-  const alone = (await h.send('/api/npm/advisories?name=outdated')).json()
+  repoAdvisories['org/outdated'] = rateLimited()
+  const alone = await h.json('/api/npm/advisories?name=outdated')
   assert.deepEqual([alone.repository, alone.keptAt, alone.advisories.map(row => row.id)], [false, undefined, ['GHSA-aaaa-bbbb-cccc']])
   assert.deepEqual(audits.slice(2), ['outdated', 'outdated', 'outdated'], 'its kept listing not taken, npm\'s are asked for alone')
-  assert.deepEqual(asked.filter(([what]) => what === 'repository').map(([, repo]) => repo), ['org/outdated'], 'GitHub asked for a listing only once npm answered, and only by the reader\'s audit')
+  assert.deepEqual(askedOf(asked, 'repository').map(([, repo]) => repo), ['org/outdated'], 'GitHub asked for a listing only once npm answered, and only by the reader\'s audit')
 })
 
 test('advisories of a repository that isn\'t public, an internal one included, are not asked for, nor where GitHub can\'t say', async t => {
   const h = await setup(t)
-  const reviewed = [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'low', vulnerable_versions: '*', cwe: [] }]
-  const hidden = packageOf('hidden-advised', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/hidden.git' } })
-  const untold = packageOf('untold-advised', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/untold.git' } })
-  registry(t, [hidden, untold])
+  const reviewed = [npmAdvisory('GHSA-aaaa-bbbb-cccc')]
+  registry(t, [empty('hidden-advised', '1.0.0', ofRepo('org/hidden')), empty('untold-advised', '1.0.0', ofRepo('org/untold'))])
   const asked = insights(t, {
-    repos: { 'org/hidden': { full_name: 'org/hidden', private: false, visibility: 'internal' } },
+    repos: { 'org/hidden': { visibility: 'internal' } },
     advisories: { 'hidden-advised': reviewed, 'untold-advised': reviewed },
-    repoAdvisories: { 'org/hidden': [{ ghsa_id: 'GHSA-xxxx-yyyy-zzzz', state: 'published', summary: 'Private', severity: 'high', cwe_ids: [],
-      vulnerabilities: [{ package: { ecosystem: 'npm', name: 'hidden-advised' }, vulnerable_version_range: '< 2.0.0' }] }] },
+    repoAdvisories: { 'org/hidden': [repoAdvisory('GHSA-xxxx-yyyy-zzzz', [affecting('hidden-advised', '< 2.0.0')])] },
   })
-  const hiddenBody = (await h.send('/api/npm/advisories?name=hidden-advised')).json()
+  const hiddenBody = await h.json('/api/npm/advisories?name=hidden-advised')
   assert.deepEqual(hiddenBody.advisories.map(row => row.id), ['GHSA-aaaa-bbbb-cccc'], 'npm\'s alone')
   assert.equal(hiddenBody.repository, true, 'there is no public repository to ask')
-  assert.equal(asked.filter(([what]) => what === 'repository').length, 0, 'the internal repository\'s listing is never asked for, though it answers private: false')
+  assert.equal(askedOf(asked, 'repository').length, 0, 'the internal repository\'s listing is never asked for, though it answers private: false')
   // GitHub's answer for the repository fails: it can't be told public.
-  t.mock.method(globalThis, 'fetch', ((fetch) => (input, init) => String(input) === 'https://api.github.com/repos/org/untold'
-    ? Promise.resolve(Response.json({ message: 'Server Error' }, { status: 500 })) : fetch(input, init))(globalThis.fetch))
-  const untoldBody = (await h.send('/api/npm/advisories?name=untold-advised')).json()
+  failing(t, 'https://api.github.com/repos/org/untold', 500)
+  const untoldBody = await h.json('/api/npm/advisories?name=untold-advised')
   assert.deepEqual(untoldBody.advisories.map(row => row.id), ['GHSA-aaaa-bbbb-cccc'])
   assert.equal(untoldBody.repository, false, 'not kept, so asked again next time')
-  assert.equal(asked.filter(([what]) => what === 'repository').length, 0)
+  assert.equal(askedOf(asked, 'repository').length, 0)
 })
 
 test('a repository\'s visibility is asked afresh for its advisories, not taken from its kept figures', async t => {
   const h = await setup(t)
-  const pkg = packageOf('turned-private', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/org/turned.git' } })
-  registry(t, [pkg])
-  const repos = { 'org/turned': { full_name: 'org/turned', private: false, visibility: 'public' } }
+  registry(t, [empty('turned-private', '1.0.0', ofRepo('org/turned'))])
+  const repos = { 'org/turned': {} }
   const asked = insights(t, { repos, repoAdvisories: { 'org/turned': [] } })
-  assert.equal((await h.send('/api/npm/stats?name=turned-private')).json().github.repo, 'org/turned', 'kept as public')
+  assert.equal((await h.json('/api/npm/stats?name=turned-private')).github.repo, 'org/turned', 'kept as public')
   Object.assign(repos['org/turned'], { private: true, visibility: 'private' })
-  const body = (await h.send('/api/npm/advisories?name=turned-private')).json()
+  const body = await h.json('/api/npm/advisories?name=turned-private')
   assert.equal(body.repository, true)
   assert.equal(asked.filter(([what, repo]) => what === 'github' && repo === 'org/turned').length, 2, 'GitHub asked again')
-  assert.equal(asked.filter(([what]) => what === 'repository').length, 0, 'and the now private repository\'s listing never asked for')
+  assert.equal(askedOf(asked, 'repository').length, 0, 'and the now private repository\'s listing never asked for')
 })
 
 test('a repository renamed or transferred is followed once, by its id, to its name now: its figures, and its listing asked under that name', async t => {
   const h = await setup(t)
-  const pkg = packageOf('moved', '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: 'git+https://github.com/old/name.git' } })
-  registry(t, [pkg])
+  registry(t, [empty('moved', '1.0.0', ofRepo('old/name'))])
   const asked = insights(t, {
     repos: {
       'old/name': { location: 'https://api.github.com/repositories/1' },
-      'new/name': { id: 1, full_name: 'new/name', private: false, visibility: 'public', stargazers_count: 40, forks_count: 2, open_issues_count: 3, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 1 },
+      'new/name': { id: 1, stargazers_count: 40, forks_count: 2, open_issues_count: 3, archived: false, pushed_at: '2026-09-01T00:00:00Z', pulls: 1 },
     },
-    repoAdvisories: { 'new/name': [{ ghsa_id: 'GHSA-gggg-hhhh-jjjj', state: 'published', summary: 'Unreviewed', severity: 'high', cwe_ids: [],
-      vulnerabilities: [{ package: { ecosystem: 'npm', name: 'moved' }, vulnerable_version_range: '< 2.0.0' }] }] },
+    repoAdvisories: { 'new/name': [repoAdvisory('GHSA-gggg-hhhh-jjjj', [affecting('moved', '< 2.0.0')])] },
   })
-  assert.deepEqual((await h.send('/api/npm/stats?name=moved')).json().github,
+  assert.deepEqual((await h.json('/api/npm/stats?name=moved')).github,
     { repo: 'new/name', stars: 40, forks: 2, openIssues: 3, openPulls: 1, archived: false, pushedAt: '2026-09-01T00:00:00Z' })
-  assert.deepEqual(asked.filter(([what]) => what === 'github' || what === 'pulls'),
+  assert.deepEqual(askedOf(asked, 'github', 'pulls'),
     [['github', 'old/name', null], ['github', 'repositories/1', null], ['pulls', 'new/name', null]], 'then by its id, and by its name now')
-  const body = (await h.send('/api/npm/advisories?name=moved')).json()
+  const body = await h.json('/api/npm/advisories?name=moved')
   assert.equal(body.repository, true)
   assert.deepEqual(body.advisories.map(row => [row.source, row.url]), [['repository', 'https://github.com/new/name/security/advisories/GHSA-gggg-hhhh-jjjj']])
-  assert.deepEqual(asked.filter(([what]) => what === 'repository'), [['repository', 'new/name', null]], 'its listing asked under its name now')
+  assert.deepEqual(askedOf(asked, 'repository'), [['repository', 'new/name', null]], 'its listing asked under its name now')
   assert.ok(await h.db.getUpstreamCacheEntry('github/advisories/new/name'), 'and kept so')
 })
 
 test('a redirect to a repository that isn\'t public, anywhere but a repository by its id on GitHub\'s API, or on again, leaves no figures, and npm\'s advisories alone', async t => {
   const h = await setup(t)
   const names = { 'moved-private': 'old/private', 'moved-elsewhere': 'old/elsewhere', 'moved-twice': 'old/twice' }
-  const calls = registry(t, Object.entries(names).map(([name, repo]) => packageOf(name, '1.0.0', { 'index.js': '' }, { repository: { type: 'git', url: `git+https://github.com/${repo}.git` } })))
-  const reviewed = [{ id: 1, url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc', title: 'Reviewed', severity: 'low', vulnerable_versions: '*', cwe: [] }]
-  const listing = name => [{ ghsa_id: 'GHSA-xxxx-yyyy-zzzz', state: 'published', summary: 'Moved', severity: 'high', cwe_ids: [],
-    vulnerabilities: [{ package: { ecosystem: 'npm', name }, vulnerable_version_range: '< 2.0.0' }] }]
+  const calls = registry(t, Object.entries(names).map(([name, repo]) => empty(name, '1.0.0', ofRepo(repo))))
+  const reviewed = [npmAdvisory('GHSA-aaaa-bbbb-cccc')]
+  const listing = name => [repoAdvisory('GHSA-xxxx-yyyy-zzzz', [affecting(name, '< 2.0.0')])]
   const asked = insights(t, {
     repos: {
       'old/private': { location: 'https://api.github.com/repositories/1' },
-      'new/private': { id: 1, full_name: 'new/private', private: true, visibility: 'private', stargazers_count: 9 },
+      'new/private': { id: 1, private: true, visibility: 'private', stargazers_count: 9 },
       'old/elsewhere': { location: 'https://example.com/repositories/2', status: 307 },
       'old/twice': { location: 'https://api.github.com/repositories/3' },
       'new/twice': { id: 3, location: 'https://api.github.com/repositories/4' },
-      'newer/twice': { id: 4, full_name: 'newer/twice', private: false, visibility: 'public', stargazers_count: 9 },
+      'newer/twice': { id: 4, stargazers_count: 9 },
     },
     advisories: Object.fromEntries(Object.keys(names).map(name => [name, reviewed])),
     repoAdvisories: { 'new/private': listing('moved-private'), 'newer/twice': listing('moved-twice') },
   })
   for (const name of Object.keys(names)) {
-    assert.equal((await h.send(`/api/npm/stats?name=${name}`)).json().github, null, name)
-    const body = (await h.send(`/api/npm/advisories?name=${name}`)).json()
+    assert.equal((await h.json(`/api/npm/stats?name=${name}`)).github, null, name)
+    const body = await h.json(`/api/npm/advisories?name=${name}`)
     assert.deepEqual([body.repository, body.advisories.map(row => row.id)], [true, ['GHSA-aaaa-bbbb-cccc']], `${name}: there is no public repository to ask`)
   }
-  assert.deepEqual(asked.filter(([what]) => what === 'github').map(([, repo]) => repo), [
+  assert.deepEqual(askedOf(asked, 'github').map(([, repo]) => repo), [
     'old/private', 'repositories/1', 'old/private', 'repositories/1', 'old/elsewhere', 'old/elsewhere', 'old/twice', 'repositories/3', 'old/twice', 'repositories/3',
   ], 'for its figures, then afresh for its advisories, a second redirect never followed')
   assert.ok(!calls.some(call => call.url.startsWith('https://example.com/')), 'nor one off GitHub\'s API')
-  assert.equal(asked.filter(([what]) => what === 'repository').length, 0, 'no listing asked for')
+  assert.equal(askedOf(asked, 'repository').length, 0, 'no listing asked for')
 })
 
 test('a redirect is followed with the reader\'s token where GitHub takes it, and without where it refuses it', async t => {
   registry(t, [])
-  const repos = { 'new/tokened': { id: 5, full_name: 'new/tokened', private: false, visibility: 'public', stargazers_count: 5 } }
+  const repos = { 'new/tokened': { id: 5, stargazers_count: 5 } }
   for (const repo of ['old/tokened', 'old/revoked']) repos[repo] = { location: 'https://api.github.com/repositories/5' }
   const asked = insights(t, { repos })
-  t.mock.method(globalThis, 'fetch', ((fetch) => (input, init = {}) => new Headers(init.headers).get('authorization') === 'Bearer revoked'
-    ? Promise.resolve(Response.json({ message: 'Bad credentials' }, { status: 401 })) : fetch(input, init))(globalThis.fetch))
+  intercept(t, (_url, init) => new Headers(init.headers).get('authorization') === 'Bearer revoked' ? Response.json({ message: 'Bad credentials' }, { status: 401 }) : null)
   assert.equal((await npmGithubStats('old/tokened', () => Promise.resolve('user-token')))?.repo, 'new/tokened')
   assert.equal((await npmGithubStats('old/revoked', () => Promise.resolve('revoked')))?.repo, 'new/tokened')
-  assert.deepEqual(asked.filter(([what]) => what === 'github'), [
+  assert.deepEqual(askedOf(asked, 'github'), [
     ['github', 'old/tokened', 'Bearer user-token'], ['github', 'repositories/5', 'Bearer user-token'],
     ['github', 'old/revoked', null], ['github', 'repositories/5', null],
   ])
@@ -2130,42 +1872,40 @@ test('a version\'s publish commit\'s tags, from a public repository, asked with 
 
 test('the tags route reads the version as the reader may, and asks GitHub only with their token', async t => {
   const h = await setup(t)
-  const pkg = packageOf('tagged-route', '1.0.0', { 'index.js': '' })
-  const calls = registry(t, [pkg])
+  const calls = registry(t, [empty('tagged-route')])
   const res = await h.send('/api/npm/tags?name=tagged-route&version=1.0.0')
   assert.equal(res.status, 200)
   assert.deepEqual(res.json(), { name: 'tagged-route', version: '1.0.0', tags: [] })
   assert.ok(!calls.some(call => call.url.includes('api.github.com')), 'a reader without a GitHub token asks GitHub nothing')
-  assert.deepEqual((await h.send('/api/npm/tags?name=missing-package&version=1.0.0')).json(), { error: 'package-not-found' })
+  assert.deepEqual(await h.json('/api/npm/tags?name=missing-package&version=1.0.0'), { error: 'package-not-found' })
 })
 
 test('figures and advisories of a private package stay closed to readers without private access', async t => {
   const h = await setup(t)
   withToken(t)
-  const pkg = { ...packageOf('@acme/insight', '1.0.0', { 'index.js': '' }), private: true }
-  registry(t, [pkg])
-  const asked = insights(t, { downloads: { '@acme/insight': { start: '2026-01-01', end: '2026-01-01', downloads: [] } } })
+  registry(t, [{ ...empty('@acme/insight'), private: true }])
+  const asked = insights(t, { downloads: { 'last-year/@acme/insight': { start: '2026-01-01', end: '2026-01-01', downloads: [] } } })
   for (const path of ['/api/npm/stats?name=%40acme%2Finsight', '/api/npm/advisories?name=%40acme%2Finsight', '/api/npm/tags?name=%40acme%2Finsight&version=1.0.0']) {
-    assert.deepEqual((await h.send(path, 'view')).json(), { error: 'package-not-found' }, path)
+    assert.deepEqual(await h.json(path, 'view'), { error: 'package-not-found' }, path)
     assert.equal((await h.send(path, 'admin')).status, 200, path)
   }
   assert.ok(asked.every(([, , auth]) => auth === null), 'never with the server\'s token')
-  assert.deepEqual((await h.send('/api/npm/stats?name=..%2Fx')).json(), { error: 'bad-package' })
+  assert.deepEqual(await h.json('/api/npm/stats?name=..%2Fx'), { error: 'bad-package' })
 })
 
 test('team npm scopes are admin-only, normalized, listed with teams and recorded', async t => {
   const h = await setup(t)
   const path = '/api/admin/teams/set-npm-scopes'
-  assert.equal((await h.send(path, 'manage', { method: 'POST', body: { teamId: 'team', scopes: ['@a'] } })).status, 403)
-  assert.equal((await h.send(path, 'admin', { method: 'POST', body: { teamId: 'team', scopes: ['@a'] }, csrf: false })).status, 403)
+  const set = (scopes, { who = 'admin', teamId = 'team', ...options } = {}) => h.send(path, who, { method: 'POST', body: { teamId, scopes }, ...options })
+  assert.equal((await set(['@a'], { who: 'manage' })).status, 403)
+  assert.equal((await set(['@a'], { csrf: false })).status, 403)
   assert.equal((await h.send(path, 'admin', { method: 'GET' })).status, 405)
-  assert.deepEqual((await h.send(path, 'admin', { method: 'POST', body: { teamId: 'team', scopes: ['@bad scope'] } })).json(), { error: 'bad-scope' })
-  assert.deepEqual((await h.send(path, 'admin', { method: 'POST', body: { teamId: 'missing', scopes: [] } })).json(), { error: 'no-team' })
-  const res = await h.send(path, 'admin', { method: 'POST', body: { teamId: 'team', scopes: ['Tools', '@acme'] } })
-  assert.deepEqual(res.json(), { ok: true, scopes: ['@acme', '@tools'] })
-  const teams = (await h.send('/api/admin/teams', 'admin')).json().teams
+  assert.deepEqual((await set(['@bad scope'])).json(), { error: 'bad-scope' })
+  assert.deepEqual((await set([], { teamId: 'missing' })).json(), { error: 'no-team' })
+  assert.deepEqual((await set(['Tools', '@acme'])).json(), { ok: true, scopes: ['@acme', '@tools'] })
+  const teams = (await h.json('/api/admin/teams', 'admin')).teams
   assert.deepEqual(teams.map(team => [team.id, team.npmScopes]), [['team', ['@acme', '@tools']]])
-  await h.send(path, 'admin', { method: 'POST', body: { teamId: 'team', scopes: ['@acme', '@new'] } })
+  await set(['@acme', '@new'])
   const history = await h.db.listActivity({ page: 1, limit: 10, kind: 'all', query: '', contexts: null })
   assert.deepEqual(history.history.map(row => row.action).filter(action => action.includes('npm')), [
     "changed team Team's npm scopes: added @new; removed @tools",
@@ -2174,9 +1914,7 @@ test('team npm scopes are admin-only, normalized, listed with teams and recorded
 })
 
 test('SQLite team npm scopes normalize, follow membership and hidden teams, and need an admin', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkTeamNpmScopes(db)
+  await checkTeamNpmScopes(openDb(t))
 })
 
 test('a homepage that leads only where the repository does is left out of the manifest', () => {
@@ -2223,14 +1961,15 @@ test('the accounts known to publish one of npm\'s most downloaded packages are n
 
 test('an author is named, with their npm account where the publisher or a maintainer is them, and no email kept', () => {
   const people = json => { const { author, authorAccount, publisher } = npmManifest(json); return { author, authorAccount, publisher } }
-  const maintainers = [{ name: 'substack', email: 'mail@substack.net' }, { name: 'maxogden', email: 'max@example.com' }]
-  assert.deepEqual(people({ author: 'James Halliday <mail@substack.net> (http://substack.net)', _npmUser: { name: 'maxogden', email: 'max@example.com' }, maintainers }),
+  const _npmUser = { name: 'maxogden', email: 'max@example.com' }
+  const maintainers = [{ name: 'substack', email: 'mail@substack.net' }, _npmUser]
+  assert.deepEqual(people({ author: 'James Halliday <mail@substack.net> (http://substack.net)', _npmUser, maintainers }),
     { author: 'James Halliday', authorAccount: 'substack', publisher: 'maxogden' }, 'a maintainer by their email, published by another')
-  assert.deepEqual(people({ author: 'substack', _npmUser: { name: 'maxogden', email: 'max@example.com' }, maintainers }),
+  assert.deepEqual(people({ author: 'substack', _npmUser, maintainers }),
     { author: 'substack', authorAccount: 'substack', publisher: 'maxogden' }, 'a maintainer by their account\'s name')
-  assert.deepEqual(people({ author: { name: 'Max', email: 'MAX@example.com' }, _npmUser: { name: 'maxogden', email: 'max@example.com' } }),
+  assert.deepEqual(people({ author: { name: 'Max', email: 'MAX@example.com' }, _npmUser }),
     { author: 'Max', authorAccount: 'maxogden', publisher: 'maxogden' }, 'the publisher, emails told apart regardless of case')
-  assert.deepEqual(people({ author: 'Someone Else', _npmUser: { name: 'maxogden', email: 'max@example.com' }, maintainers }),
+  assert.deepEqual(people({ author: 'Someone Else', _npmUser, maintainers }),
     { author: 'Someone Else', authorAccount: undefined, publisher: 'maxogden' }, 'no account where none is theirs')
   assert.ok(!JSON.stringify(npmManifest({ author: 'A <a@example.com>', _npmUser: { name: 'a', email: 'a@example.com' }, maintainers })).includes('@example.com'))
 })

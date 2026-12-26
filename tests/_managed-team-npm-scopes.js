@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
-import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
 import { setup } from './_managed-mutation-safety.js'
-
-const config = { sessionCookieName: 'sid', sessionTtlMs: 3_600_000 }
+import { sidOf } from './_managed-reviewers.js'
+import { signIn } from './_managed-server.js'
 
 export async function checkTeamNpmScopes(db) {
-  const admin = await setup(db), sid = hashToken(admin.setCookie.split(';')[0].slice(4))
-  const member = await createSession(config, db, { githubUserId: 2, login: 'member', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(member.userId, 'view')
+  const admin = await setup(db), sid = sidOf(admin)
+  const member = await signIn(db, 'member', { role: 'view', githubUserId: 2 })
   await db.createTeam('team-a', 'Team A', Date.now())
   await db.createTeam('team-b', 'Team B', Date.now())
   await db.setTeamMember('team-a', member.userId, { dependencies: false, security: false })

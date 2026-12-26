@@ -16,12 +16,27 @@ const teams = [
   { id: 'uuid-other', slug: 'other', bundles: [c] },
 ]
 
+const parse = path => parseManagedRoute(new URL(path, 'https://triage.test'))
+// Where `one`, opened from a team or from Manage (null), opens.
+const routeOf = (one, teamId, ...rest) => managedBundleRoute(teams, managedBundleEntry(one), teamId, ...rest)
+// A history over `browser`, started; `show` is given each route it restores.
+async function historyOf(browser, show) {
+  const nav = createManagedHistory(browser)
+  await nav.start(route => {
+    const resolved = resolveManagedRoute(route, teams)
+    if (!resolved) return false
+    show(resolved)
+    return managedRouteForIds(resolved, teams)
+  })
+  return nav
+}
+
 for (const kind of ['reports', 'bundles']) {
   test(`team ${kind} lists round-trip their route and require an unambiguous current team`, () => {
     const view = `workspace-${kind}`
     const route = managedRouteForIds({ view, teamId: 'uuid-first' }, teams)
     assert.equal(managedRoutePath(route), `/team/first/${kind}`)
-    const parsed = parseManagedRoute(new URL(`/team/first/${kind}`, 'https://triage.test'))
+    const parsed = parse(`/team/first/${kind}`)
     assert.deepEqual(resolveManagedRoute(parsed, teams), { view, teamId: 'uuid-first' })
     assert.equal(resolveManagedRoute(parsed, []), null)
     assert.equal(resolveManagedRoute(parsed, [...teams, { id: 'duplicate', slug: 'first' }]), null)
@@ -44,17 +59,17 @@ test('cold managed catalogue offers every same-repository bundle, deduplicated a
 test('all bundle tabs round-trip exact slugs and the clicked team, including Manage without a team', () => {
   for (const team of [...teams.slice(0, 2), null]) {
     for (const tab of BUNDLE_TABS) {
-      const route = managedBundleRoute(teams, managedBundleEntry(a), team?.id, tab)
+      const route = routeOf(a, team?.id, tab)
       const path = managedRoutePath(route)
       assert.equal(path, `${team ? `/team/${team.slug}` : '/manage'}/bundle/a${tab === 'overview' ? '' : `/${tab}`}`)
-      assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams, [a]),
+      assert.deepEqual(resolveManagedRoute(parse(path), teams, [a]),
         { view: 'bundles', bundleTab: tab, teamId: team?.id ?? null, bundleId: a.id })
     }
     // Code numbers its open file from 1, never naming its path.
-    const route = managedBundleRoute(teams, managedBundleEntry(a), team?.id, 'code', { file: 4, line: 42, endLine: 69 })
+    const route = routeOf(a, team?.id, 'code', { file: 4, line: 42, endLine: 69 })
     const path = managedRoutePath(route)
     assert.equal(path, `${team ? `/team/${team.slug}` : '/manage'}/bundle/a/code/4#L42-L69`)
-    assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams, [a]),
+    assert.deepEqual(resolveManagedRoute(parse(path), teams, [a]),
       { view: 'bundles', bundleTab: 'code', file: 4, line: 42, endLine: 69, teamId: team?.id ?? null, bundleId: a.id })
   }
   assert.equal(resolveManagedRoute({ view: 'bundles', teamSlug: 'first', bundleSlug: a.id }, teams), null, 'UUIDs are not slug aliases')
@@ -65,7 +80,7 @@ test('all bundle tabs round-trip exact slugs and the clicked team, including Man
   assert.equal(resolveManagedRoute({ view: 'bundles', teamSlug: null, bundleSlug: a.slug }, teams), null, 'Manage requires its own authorized catalogue')
   for (const path of ['/team/first/bundle/a/invalid', '/team/first/bundle/%2F/code', '/team/first/bundle/a/code/extra', '/bundle/uuid-a',
     '/team/first/bundle/a/code/04', '/team/first/bundle/a/code/4/code', '/team/first/bundle/a/graph/b', '/team/first/bundle/a/compare/b/split']) {
-    assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null)
+    assert.equal(parse(path), null)
   }
 })
 
@@ -100,24 +115,17 @@ test('tab links survive reload, bundle switches, Compare swaps and Back/Forward 
   const hash = `#public=link0001.${'A'.repeat(43)}`
   const { browser } = browserAt(`/team/second/bundle/a/code${hash}`)
   let shown
-  const restore = route => {
-    const resolved = resolveManagedRoute(route, teams)
-    if (!resolved) return false
-    shown = resolved
-    return managedRouteForIds(resolved, teams)
-  }
-  let nav = createManagedHistory(browser)
-  await nav.start(restore)
+  const show = route => { shown = route }
+  let nav = await historyOf(browser, show)
   assert.equal(shown.bundleTab, 'code')
   assert.equal(shown.teamId, 'uuid-second')
-  nav.replaceRoute(managedBundleRoute(teams, managedBundleEntry(a), shown.teamId, 'graph'))
-  nav = createManagedHistory(browser)
-  await nav.start(restore)
+  nav.replaceRoute(routeOf(a, shown.teamId, 'graph'))
+  nav = await historyOf(browser, show)
   assert.equal(shown.bundleTab, 'graph')
-  await nav.navigate(managedBundleRoute(teams, managedBundleEntry(b), shown.teamId, shown.bundleTab))
+  await nav.navigate(routeOf(b, shown.teamId, shown.bundleTab))
   assert.equal(browser.location.pathname, '/team/second/bundle/b/graph')
-  nav.replaceRoute(managedBundleRoute(teams, managedBundleEntry(b), shown.teamId, 'compare'))
-  await nav.navigate(managedBundleRoute(teams, managedBundleEntry(a), shown.teamId, 'compare'))
+  nav.replaceRoute(routeOf(b, shown.teamId, 'compare'))
+  await nav.navigate(routeOf(a, shown.teamId, 'compare'))
   assert.equal(browser.location.pathname, '/team/second/bundle/a/compare')
   await browser.move(-1)
   assert.equal(shown.bundleId, b.id)
@@ -156,10 +164,10 @@ test('Compare links name the bundle compared with by slug, then /code while it r
     const route = mode => managedBundleRoute(teams, entries[0], team?.id, 'compare', { compareId: b.id, ...mode }, entries)
     assert.equal(managedRoutePath(route()), `${prefix}/bundle/a/compare/b`)
     assert.equal(managedRoutePath(route({ compareMode: 'code' })), `${prefix}/bundle/a/compare/b/code`)
-    assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(`${prefix}/bundle/a/compare/b/code`, 'https://triage.test')), teams, [a, b]),
+    assert.deepEqual(resolveManagedRoute(parse(`${prefix}/bundle/a/compare/b/code`), teams, [a, b]),
       { view: 'bundles', bundleTab: 'compare', teamId: team?.id ?? null, bundleId: a.id, compareId: b.id, compareMode: 'code' })
     assert.equal(managedRoutePath(route({ compareMode: 'diff' })), `${prefix}/bundle/a/compare/b/code`)
-    assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(`${prefix}/bundle/a/compare/b/diff`, 'https://triage.test')), teams, [a, b]),
+    assert.deepEqual(resolveManagedRoute(parse(`${prefix}/bundle/a/compare/b/diff`), teams, [a, b]),
       { view: 'bundles', bundleTab: 'compare', teamId: team?.id ?? null, bundleId: a.id, compareId: b.id, compareMode: 'code' })
     assert.equal(managedRoutePath(route({ compareMode: 'split' })), `${prefix}/bundle/a/compare/b`, 'no mode it does not know')
   }
@@ -167,10 +175,10 @@ test('Compare links name the bundle compared with by slug, then /code while it r
     'only Compare names one')
   // One no longer listed, or a slug that names more than one, leaves the
   // bundle's Compare to pick again.
-  assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL('/team/first/bundle/a/compare/gone/code', 'https://triage.test')), teams),
+  assert.deepEqual(resolveManagedRoute(parse('/team/first/bundle/a/compare/gone/code'), teams),
     { view: 'bundles', bundleTab: 'compare', teamId: 'uuid-first', bundleId: a.id })
   const ambiguous = [...teams, { id: 'uuid-ambiguous', slug: 'ambiguous', bundles: [{ id: 'different', slug: b.slug }] }]
-  assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL('/team/first/bundle/a/compare/b', 'https://triage.test')), ambiguous),
+  assert.deepEqual(resolveManagedRoute(parse('/team/first/bundle/a/compare/b'), ambiguous),
     { view: 'bundles', bundleTab: 'compare', teamId: 'uuid-first', bundleId: a.id })
   assert.equal(managedRoutePath(managedBundleRoute(ambiguous, entries[0], 'uuid-first', 'compare', { compareId: b.id }, entries)), '/team/first/bundle/a/compare')
   assert.equal(managedRoutePath(managedBundleRoute(teams, entries[0], null, 'compare', { compareId: b.id })), '/manage/bundle/a/compare',
@@ -197,18 +205,12 @@ test('route rewrites locate Compare\'s bundle and mode for the open bundle only'
 test('a Compare link reloads to its bundle and mode, and Compare\'s own changes replace it', async () => {
   const { browser } = browserAt('/team/first/bundle/a/compare/b/code')
   let shown
-  const nav = createManagedHistory(browser)
-  await nav.start(route => {
-    const resolved = resolveManagedRoute(route, teams)
-    if (!resolved) return false
-    shown = resolved
-    return managedRouteForIds(resolved, teams)
-  })
+  const nav = await historyOf(browser, route => { shown = route })
   assert.deepEqual(shown, { view: 'bundles', bundleTab: 'compare', teamId: 'uuid-first', bundleId: a.id, compareId: b.id, compareMode: 'code' })
   assert.equal(browser.location.pathname, '/team/first/bundle/a/compare/b/code')
-  nav.replaceRoute(managedBundleRoute(teams, managedBundleEntry(a), 'uuid-first', 'compare', { compareId: b.id }))
+  nav.replaceRoute(routeOf(a, 'uuid-first', 'compare', { compareId: b.id }))
   assert.equal(browser.location.pathname, '/team/first/bundle/a/compare/b')
-  nav.replaceRoute(managedBundleRoute(teams, managedBundleEntry(a), 'uuid-first', 'compare'))
+  nav.replaceRoute(routeOf(a, 'uuid-first', 'compare'))
   assert.equal(browser.location.pathname, '/team/first/bundle/a/compare')
 })
 
@@ -222,11 +224,13 @@ test('the shown managed bundle comes from its details, or its catalogue entry wh
   assert.equal(shown({ currentView: 'findings' }), null)
 })
 
+// @scope/pkg@3.0.0 open at `tab`.
+const npmAt = (tab, fields = {}) => ({ selectedBundle: 'npm', bundleDetailsTab: tab, managedSession: { id: 'alice' },
+  bundles: [{ integrity: 'npm', npm: { name: '@scope/pkg', version: '3.0.0' } }], bundleCompare: null, npmReview: null, ...fields })
+const comparedWith = (target, mode) => ({ bundleCompare: { bundle: 'npm', target, mode } })
 
 test('Compare and Review keep the selected base until a review has started on another base', () => {
-  const state = { selectedBundle: 'npm', bundleDetailsTab: 'compare', managedSession: { id: 'alice' },
-    bundles: [{ integrity: 'npm', npm: { name: '@scope/pkg', version: '3.0.0' } }],
-    bundleCompare: { bundle: 'npm', target: '1.0.0', mode: 'diff' } }
+  const state = npmAt('compare', comparedWith('1.0.0', 'diff'))
   prepareNpmReviewTab(state, 'review')
   assert.deepEqual(state.npmReview, { bundle: 'npm', reviewPackage: '@scope/pkg', reviewSpec: '1.0.0', resume: true })
   state.bundleCompare.target = '2.0.0'
@@ -251,8 +255,7 @@ test('Compare and Review keep the selected base until a review has started on an
 
 test('the Review tab\'s URL keeps how its diff is drawn, as Compare drew it or as it does, apart from the review it names', t => {
   t.after(() => { prefs.ignoreWhitespace = false; prefs.ignoreTypes = false })
-  const state = { selectedBundle: 'npm', bundleDetailsTab: 'compare', managedSession: { id: 'alice' }, bundleSourcePretty: 'indented',
-    bundles: [{ integrity: 'npm', npm: { name: '@scope/pkg', version: '3.0.0' } }], bundleCompare: { bundle: 'npm', target: '1.0.0', mode: 'code' } }
+  const state = npmAt('compare', { ...comparedWith('1.0.0', 'code'), bundleSourcePretty: 'indented' })
   prefs.ignoreWhitespace = true
   assert.deepEqual(managedTabLocation(state, 'review'), { reviewPackage: '@scope/pkg', reviewSpec: '1.0.0', hideWhitespace: true, pretty: 'indented' }, 'from Compare')
   prepareNpmReviewTab(state, 'review')
@@ -265,27 +268,25 @@ test('the Review tab\'s URL keeps how its diff is drawn, as Compare drew it or a
 
 test('a Compare click starts from the version Compare or Review chose, else the one risk picked where it picked one; a Review click never from that', () => {
   const picked = npm => npm.name === '@scope/pkg' && npm.version === '3.0.0' ? '2.5.0' : null
-  const at = (tab, fields = {}) => ({ selectedBundle: 'npm', bundleDetailsTab: tab, managedSession: { id: 'alice' },
-    bundles: [{ integrity: 'npm', npm: { name: '@scope/pkg', version: '3.0.0' } }], bundleCompare: null, npmReview: null, ...fields })
   const compared = (state, chosen = picked) => { prepareNpmReviewTab(state, 'compare', chosen); return state.bundleCompare }
-  const fresh = at('overview')
+  const fresh = npmAt('overview')
   assert.deepEqual(compared(fresh), { bundle: 'npm', target: '2.5.0', mode: 'overview' }, 'the version risk compares the open one with')
   assert.deepEqual(managedTabLocation({ ...fresh, bundleDetailsTab: 'compare' }), { compareSpec: '2.5.0' }, 'in its URL')
-  assert.equal(compared(at('code'), () => null), null, 'none where risk picked none, or hasn\'t arrived')
-  assert.equal(compared(at('code')).target, '2.5.0', 'from any tab')
-  assert.deepEqual(compared(at('code', { bundleCompare: { bundle: 'npm', target: '1.0.0', mode: 'code' } })), { bundle: 'npm', target: '1.0.0', mode: 'code' },
+  assert.equal(compared(npmAt('code'), () => null), null, 'none where risk picked none, or hasn\'t arrived')
+  assert.equal(compared(npmAt('code')).target, '2.5.0', 'from any tab')
+  assert.deepEqual(compared(npmAt('code', comparedWith('1.0.0', 'code'))), { bundle: 'npm', target: '1.0.0', mode: 'code' },
     'what Compare compared with kept')
-  assert.equal(compared(at('overview', { bundleCompare: { bundle: 'other', target: '1.0.0', mode: 'code' } })).target, '2.5.0', 'not another version\'s')
+  assert.equal(compared(npmAt('overview', { bundleCompare: { bundle: 'other', target: '1.0.0', mode: 'code' } })).target, '2.5.0', 'not another version\'s')
   // A base picked in Review, of the same package, over what Compare had.
   const reviewed = { bundle: 'npm', reviewPackage: '@scope/pkg', reviewSpec: '1.2.0' }
-  assert.equal(compared(at('review', { npmReview: reviewed, bundleCompare: { bundle: 'npm', target: '2.5.0', mode: 'overview' } })).target, '1.2.0', 'switching from Review')
-  assert.equal(compared(at('overview', { npmReview: reviewed })).target, '1.2.0', 'or from another tab, Compare having none')
-  assert.equal(compared(at('overview', { npmReview: { ...reviewed, bundle: 'other' } })).target, '2.5.0', 'not another version\'s review')
-  assert.equal(compared(at('review', { npmReview: { bundle: 'npm', reviewPackage: 'other-pkg', reviewSpec: '1.0.0' } })).target, '2.5.0', 'not another package\'s')
-  assert.equal(compared(at('review', { npmReview: { bundle: 'npm' } })).target, '2.5.0', 'nor a review from no package')
-  const review = at('overview')
+  assert.equal(compared(npmAt('review', { npmReview: reviewed, ...comparedWith('2.5.0', 'overview') })).target, '1.2.0', 'switching from Review')
+  assert.equal(compared(npmAt('overview', { npmReview: reviewed })).target, '1.2.0', 'or from another tab, Compare having none')
+  assert.equal(compared(npmAt('overview', { npmReview: { ...reviewed, bundle: 'other' } })).target, '2.5.0', 'not another version\'s review')
+  assert.equal(compared(npmAt('review', { npmReview: { bundle: 'npm', reviewPackage: 'other-pkg', reviewSpec: '1.0.0' } })).target, '2.5.0', 'not another package\'s')
+  assert.equal(compared(npmAt('review', { npmReview: { bundle: 'npm' } })).target, '2.5.0', 'nor a review from no package')
+  const review = npmAt('overview')
   prepareNpmReviewTab(review, 'review', picked)
   assert.deepEqual(review.npmReview, { bundle: 'npm', resume: true }, 'Review looks up the saved review alone')
   assert.equal(review.bundleCompare, null)
-  assert.equal(compared(at('overview', { bundles: [{ integrity: 'npm' }] }), () => { throw new Error('asked') }), null, 'a bundle not npm\'s')
+  assert.equal(compared(npmAt('overview', { bundles: [{ integrity: 'npm' }] }), () => { throw new Error('asked') }), null, 'a bundle not npm\'s')
 })

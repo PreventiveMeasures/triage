@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict'
-import { hashToken } from '../server-managed/crypto.ts'
-import { setup } from './_managed-mutation-safety.js'
+import { joinTeam, setup } from './_managed-mutation-safety.js'
+import { sidOf } from './_managed-reviewers.js'
 
 export async function checkManagedIssueFixes(db) {
-  const session = await setup(db), sessionId = hashToken(session.setCookie.split(';')[0].slice(4))
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, '')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
+  const session = await setup(db), sessionId = sidOf(session)
+  await joinTeam(db, session)
   const snapshot = await db.getTeamReportAccessSnapshot(sessionId, Date.now(), 'team')
   const issueUrl = 'https://github.com/org/repo1/issues/1', next = 'https://github.com/org/repo1/pull/2'
   const revision = await db.getAnnotationRevision(['finding'])

@@ -2,12 +2,13 @@ import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import '../ui/managed/repository-risk.js'
 import { dosOnlyOf, fetchRiskReports, lockfilesAt, proofsByPlace, proofsOf, readFindingTriage, reportProofs } from '../ui/managed/repository-risk-reports.js'
 import { managedReportRows } from '../client/managed/workspace.js'
 import { findingTip } from '../ui/managed/repository-risk-finding.js'
 import { templateText } from './_lit.js'
+import { LOCK, advisoriesLine, advisoryOf, dependabotLine, drawn, locked, lockfileLine, oneLockfile, repoLine, reposLine, riskPage, rowOf, stasisLine } from './_managed-repository-risk-ui.js'
 
+// A repository as the page keeps one, of lockfiles at `paths`.
 const repoOf = (id, fullName, paths, configs = []) => ({ id, fullName, lockfiles: new Map(paths.map(path => [path, { path }])),
   stasis: { configs: new Map(configs.map(config => [config.path, { lockfiles: null, ...config }])) } })
 
@@ -28,8 +29,29 @@ test('a directory installs from the lockfiles a stasis.config.json there names, 
 const finding = (id, more = {}) => ({ id, file: 'node_modules/qs/lib/parse.js', title: `Finding ${id}`, severity: 'high', package: { npm: { name: 'qs', version: '6.5.2' } }, ...more })
 const ONE = { github: 'org/one', directory: '' }
 const report = (id, uploadedAt, data, repo = ONE) => ({ id, filename: `${id}.json`, uploadedAt, repo, data: { type: 'dependencies', repo, ...data } })
+// `page` once it read `reports`.
+function readReports(page, ...reports) {
+  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs(reports) }
+  page._changed()
+}
+// A report as the catalog lists it.
+const listed = (id, more = {}) => ({ id, filename: `${id}.json`, repoId: 1, visible: true, byteSize: 1, uploadedAt: 1, ...more })
+// The server telling `catalog` of its reports, and of those asked for by id the `data` of each; its triage as `triageOf` tells a report's.
+const reportsServed = (t, catalog, data, triageOf = () => ({})) => {
+  const asked = []
+  t.mock.method(globalThis, 'fetch', (url, init) => {
+    const [, triaged] = /^\/api\/reports\/(\w+)\/triage$/u.exec(String(url)) ?? []
+    if (triaged) return Promise.resolve(Response.json({ entries: triageOf(triaged) }))
+    if (String(url) === '/api/admin/reports') return Promise.resolve(Response.json({ reports: catalog }))
+    asked.push(JSON.parse(init.body).ids)
+    return Promise.resolve(Response.json({ reports: asked.at(-1).map(id => ({ id, data, repo: ONE })) }))
+  })
+  return asked
+}
 const row = (advisory, more = {}) => ({ advisory, reachable: true, triggerable: true, significant: true, verdict: 'reached', ...more })
 const QS = { ecosystem: 'npm', name: 'qs', source: 'osv', id: 'GHSA-6rw7-vpxm-498p' }
+const LODASH = { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }
+const DEBUG = { ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }
 const advisoryRow = (id, name, more = {}) => ({ id, name, aliases: [], ...more })
 
 test('a finding on an advisory, or one a dependencies row names, proves it reached where the report is; a row\'s verdict may prove it isn\'t, the latest report\'s deciding', () => {
@@ -39,8 +61,7 @@ test('a finding on an advisory, or one a dependencies row names, proves it reach
       finding('cargo', { advisory: { ecosystem: 'cargo', name: 'qs', id: 'GHSA-6rw7-vpxm-498p' } })],
     dependencies: [row({ ecosystem: 'npm', name: 'minimist', id: 'GHSA-xvch-5gv4-984h' }, { finding: 'named' }),
       row({ ecosystem: 'npm', name: 'lodash', id: 'CVE-2021-23337' }, { reachable: false, verdict: 'nothing imports it' }),
-      row({ ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, { reachable: false, repo: { github: 'org/two', directory: 'web' } }),
-      row({ ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, { significant: false, repo: { github: 'debug-js/debug' } }),
+      row(LODASH, { reachable: false, repo: { github: 'org/two', directory: 'web' } }), row(DEBUG, { significant: false, repo: { github: 'debug-js/debug' } }),
       row({ ecosystem: 'npm', name: 'ms', id: 'GHSA-ms' }, { triggerable: false, repo: { github: 'org/gone' } })] }),
     // Later: lodash's reached after all at the root, and qs's said unreachable where a finding proves it reached.
     report('second', 2, { findings: [], dependencies: [row({ ecosystem: 'npm', name: 'lodash', id: 'CVE-2021-23337' }),
@@ -85,43 +106,24 @@ test('a dependencies row on another ecosystem\'s advisory tells of it at the sta
 })
 
 test('another ecosystem\'s advisory a verdict rules out at its config is crossed out there, on every kind, as all of it is Stasis\'s', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _showCrossed: true })
-  const paste = { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0436', name: 'paste', title: 'paste - no longer maintained', severity: 'low', url: null, range: '>= 0.0.0-0',
-    versions: ['1.0.15'], malware: false }
-  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/rust' }] }, { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
-    { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'left-pad', version: '1.3.0', source: 'registry' }] },
-    { type: 'stasis', repo: 1, configs: [{ path: 'a/b/stasis.config.json', dependencies: [], advised: [{ ecosystem: 'cargo', name: 'paste', version: '1.0.15' }] }] },
-    { type: 'advisories', repo: 1, path: 'a/b/stasis.config.json', advisories: [paste] }]) page._apply(line)
-  const deps = report('deps', 1, { findings: [], dependencies: [row({ ecosystem: 'cargo', name: 'paste', id: 'RUSTSEC-2024-0436' }, { significant: false })] },
-    { github: 'org/rust', directory: 'a/b' })
-  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([deps]) }
-  page._changed()
+  const page = riskPage({ _tab: 'advisories', _showCrossed: true }, [reposLine('org/rust'), repoLine([LOCK]), lockfileLine(LOCK, [locked('left-pad', '1.3.0')]),
+    stasisLine({ path: 'a/b/stasis.config.json', dependencies: [], advised: [{ ecosystem: 'cargo', name: 'paste', version: '1.0.15' }] }),
+    advisoriesLine('a/b/stasis.config.json', [advisoryOf('paste', ['1.0.15'], { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0436' })])])
+  readReports(page, report('deps', 1, { findings: [], dependencies: [row({ ecosystem: 'cargo', name: 'paste', id: 'RUSTSEC-2024-0436' }, { significant: false })] },
+    { github: 'org/rust', directory: 'a/b' }))
   for (const kind of ['all', 'stasis']) {
     page._kind = kind
     assert.deepEqual([...page._crossedRows()].map(each => each.id), ['RUSTSEC-2024-0436'], kind)
   }
-  assert.match(templateText(page.render()), /class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/rust\/blob\/a{40}\/a\/b\/stasis\.config\.json[^>]*>[^]*?data-tooltip=org\/rust\/a\/b\/stasis\.config\.json\nInsignificant, as deps\.json tells/u,
+  assert.match(drawn(page), /class=risk-name risk-used is-dismissed href=https:\/\/github\.com\/org\/rust\/blob\/a{40}\/a\/b\/stasis\.config\.json[^>]*>[^]*?data-tooltip=org\/rust\/a\/b\/stasis\.config\.json\nInsignificant, as deps\.json tells/u,
     'its config struck through, its verdict said')
 })
 
 test('the reports read are those of the repositories listed, visible to teams, but links files, asked for in batches of their stored bytes', async t => {
-  const catalog = [
-    { id: 'a', filename: 'a.json', repoId: 1, visible: true, byteSize: 40 * 1024 * 1024, uploadedAt: 1 },
-    { id: 'b', filename: 'b.json', repoId: 1, visible: true, analyzer: 'claude-security', byteSize: 40 * 1024 * 1024, uploadedAt: 2 },
-    { id: 'c', filename: 'c.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 3 },
-    { id: 'hidden', filename: 'hidden.json', repoId: 1, visible: false, byteSize: 1, uploadedAt: 4 },
-    { id: 'other', filename: 'other.json', repoId: 2, visible: true, byteSize: 1, uploadedAt: 5 },
-    { id: 'unassigned', filename: 'unassigned.json', repoId: null, visible: true, byteSize: 1, uploadedAt: 6 },
-    { id: 'links', filename: 'links.json', repoId: 1, visible: true, analyzer: 'links', byteSize: 1, uploadedAt: 7 },
-  ]
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (url, init) => {
-    if (String(url) === '/api/admin/reports') return Promise.resolve(Response.json({ reports: catalog }))
-    const { ids } = JSON.parse(init.body)
-    asked.push(ids)
-    return Promise.resolve(Response.json({ reports: ids.map(id => ({ id, data: { findings: [] }, repo: { github: 'org/one', directory: '' } })) }))
-  })
+  const asked = reportsServed(t, [
+    listed('a', { byteSize: 40 * 1024 * 1024, uploadedAt: 1 }), listed('b', { analyzer: 'claude-security', byteSize: 40 * 1024 * 1024, uploadedAt: 2 }), listed('c', { uploadedAt: 3 }),
+    listed('hidden', { visible: false }), listed('other', { repoId: 2 }), listed('unassigned', { repoId: null }), listed('links', { analyzer: 'links' }),
+  ], { findings: [] })
   const reports = await fetchRiskReports(new Set([1]))
   assert.deepEqual(asked, [['a'], ['b', 'c']])
   assert.deepEqual(reports.map(({ id, filename, analyzer, uploadedAt, repo }) => [id, filename, analyzer, uploadedAt, repo.github]),
@@ -131,23 +133,24 @@ test('the reports read are those of the repositories listed, visible to teams, b
 // Lines of a scan of one repository: a lockfile locking qs, lodash and debug,
 // a Stasis build of it installing qs and lodash.
 const scan = [
-  { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
-  { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }] },
-  { type: 'lockfile', repo: 1, path: 'package-lock.json', format: 'npm', packages: [{ name: 'qs', version: '6.5.2', source: 'registry' },
-    { name: 'lodash', version: '4.17.20', source: 'registry' }, { name: 'debug', version: '4.4.0', source: 'registry' }] },
-  { type: 'stasis', repo: 1, configs: [{ path: 'stasis.config.json', dependencies: [{ name: 'qs', version: '6.5.2' }, { name: 'lodash', version: '4.17.20' }] }] },
-  { type: 'advisories', repo: 1, path: 'package-lock.json', advisories: [
-    { id: 'GHSA-6rw7-vpxm-498p', name: 'qs', title: 'qs vulnerable to Prototype Pollution', severity: 'high', url: null, range: '<6.10.3', versions: ['6.5.2'], malware: false },
-    { id: 'GHSA-35jh-r3h4-6jhm', name: 'lodash', title: 'Command Injection in lodash', severity: 'high', url: null, range: '<4.17.21', versions: ['4.17.20'], malware: false, aliases: ['CVE-2021-23337'] },
-    { id: 'GHSA-gxpj-cx7g-858c', name: 'debug', title: 'Regular Expression Denial of Service in debug', severity: 'moderate', url: null, range: '<4.4.1', versions: ['4.4.0'], malware: false }] },
+  ...oneLockfile(locked('qs', '6.5.2'), locked('lodash', '4.17.20'), locked('debug', '4.4.0')),
+  stasisLine({ path: 'stasis.config.json', dependencies: [{ name: 'qs', version: '6.5.2' }, { name: 'lodash', version: '4.17.20' }] }),
+  advisoriesLine(LOCK, [
+    advisoryOf('qs', ['6.5.2'], { id: 'GHSA-6rw7-vpxm-498p' }), advisoryOf('lodash', ['4.17.20'], { id: 'GHSA-35jh-r3h4-6jhm', aliases: ['CVE-2021-23337'] }),
+    advisoryOf('debug', ['4.4.0'], { id: 'GHSA-gxpj-cx7g-858c', title: 'Regular Expression Denial of Service in debug', severity: 'moderate' })]),
 ]
 const deps = report('deps', 3, {
   findings: [finding('32c09665', { advisory: QS })],
   dependencies: [row(QS, { finding: '32c09665', verdict: 'get() takes a caller path' }),
     row({ ecosystem: 'npm', name: 'lodash', id: 'CVE-2021-23337' }, { significant: false, severity: 'none', title: 'ReDoS with no server to stall',
       description: 'only ever the app\'s own strings', verdict: 'nothing the server runs reaches it' }),
-    row({ ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, { reachable: false, triggerable: false, verdict: 'nothing the app runs imports it' })],
+    row(DEBUG, { reachable: false, triggerable: false, verdict: 'nothing the app runs imports it' })],
 })
+
+const proofsRead = async page => {
+  while (!page._reports.proofs && !page._reports.error) await setImmediate()
+  assert.equal(page._reports.error, null)
+}
 
 // The value a template binds to `.name=`, wherever in it.
 function bound(value, name) {
@@ -162,22 +165,19 @@ function bound(value, name) {
 }
 
 test('the reports\' findings are told where an advisory is used, on every kind, opening in place; their verdicts cross out where it is on Stasis\'s alone', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _showCrossed: true })
-  for (const line of scan) page._apply(line)
+  const page = riskPage({ _tab: 'advisories', _showCrossed: true }, scan)
   page._reports = { key: '1', controller: new AbortController(), proofs: null, error: null }
-  assert.match(templateText(page.render()), /<p class="risk-reports" role="status">[^]*?<span class="risk-pending">Reading reports…<\/span><\/p>/u, 'said while being read')
+  assert.match(drawn(page), /<p class="risk-reports" role="status">[^]*?<span class="risk-pending">Reading reports…<\/span><\/p>/u, 'said while being read')
   page._reports.proofs = reportProofs([deps])
   page._changed()
-  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
   page._kind = 'production'
-  let text = templateText(page.render())
+  let text = drawn(page)
   assert.doesNotMatch(text, /risk-reports/u, 'nothing said once read')
   assert.match(rowOf(text, 'qs'), /<span class="risk-used-line"><span class="risk-used">[^]*?<\/a><\/span><span class="risk-proofs"><button type="button" class="risk-proof" data-finding-preview aria-haspopup="dialog" aria-label=Finding: Finding 32c09665, in deps\.json\s+data-tooltip=32c09665 · High\nFinding 32c09665\nReport: deps\.json\nFile: node_modules\/qs\/lib\/parse\.js \.tooltipContent=[^]*?<span class=advisory-tip-chip is-high>High<\/span>[^]*?<span class="advisory-tip-source-icon" aria-hidden="true">[^]*?<\/span>deps\.json<\/span>[^]*?<code>node_modules\/qs\/lib\/parse\.js<\/code>[^]*? \.findingPreview=[^]*?<span class="risk-icon" aria-hidden="true">\[object Object\]<\/span><\/button><\/span><\/span>/u,
     'its finding after its place, on one line with it, its id, severity, title, report and file in its tooltip')
   assert.doesNotMatch(text, /is-dismissed/u, 'no verdict but on Stasis\'s kinds')
   page._kind = 'stasis'
-  text = templateText(page.render())
+  text = drawn(page)
   assert.match(rowOf(text, 'qs'), /class="risk-proof"/u, 'on Stasis\'s too')
   assert.doesNotMatch(rowOf(text, 'qs'), /is-dismissed/u)
   assert.match(rowOf(text, 'lodash'), /<span class="risk-used is-dismissed"><button [^]*?data-tooltip=org\/one\/package-lock\.json\nInsignificant, as deps\.json tells\nReDoS with no server to stall\nSeverity: none\nonly ever the app's own strings\nnothing the server runs reaches it [^]*?<span class="sr-only"> \(insignificant\)<\/span><\/button>/u,
@@ -185,9 +185,9 @@ test('the reports\' findings are told where an advisory is used, on every kind, 
   assert.match(rowOf(text, 'lodash'), /<span class="risk-alert-dismissed"><strong>Insignificant<\/strong><span>deps\.json<\/span><span>Severity: none<\/span><\/span>\s*<strong>ReDoS with no server to stall<\/strong><span>only ever the app's own strings<\/span><span class="risk-alert-comment">nothing the server runs reaches it<\/span>/u)
   assert.doesNotMatch(text, /Regular Expression Denial of Service in debug/u, 'debug\'s no Stasis build installs')
   page._kind = 'all'
-  assert.doesNotMatch(templateText(page.render()), /is-dismissed/u)
+  assert.doesNotMatch(drawn(page), /is-dismissed/u)
   page._kind = 'production'
-  assert.doesNotMatch(rowOf(templateText(page.render()), 'debug'), /is-dismissed|risk-proof/u, 'unreachable told of the Stasis build alone')
+  assert.doesNotMatch(rowOf(drawn(page), 'debug'), /is-dismissed|risk-proof/u, 'unreachable told of the Stasis build alone')
   // What a chip hands openFindingPreview (ui/view/links-preview.js).
   const qs = page._advisoryKinds().production.find(each => each.name === 'qs')
   const shown = bound(page._advisoryRow(qs, page._lockfileLinks(), null, proofsOf(page._proofs(), qs, false)), 'findingPreview')
@@ -197,7 +197,7 @@ test('the reports\' findings are told where an advisory is used, on every kind, 
   page._reports.error = 'The reports couldn’t be had.'
   page._reports.proofs = null
   page._changed()
-  assert.match(templateText(page.render()), /<span class="risk-dependabot-failed" data-tooltip=The reports couldn’t be had\.>Reports couldn’t be read<\/span>/u)
+  assert.match(drawn(page), /<span class="risk-dependabot-failed" data-tooltip=The reports couldn’t be had\.>Reports couldn’t be read<\/span>/u)
 })
 
 test('a finding told of no severity has no chip', () => {
@@ -206,24 +206,20 @@ test('a finding told of no severity has no chip', () => {
   assert.doesNotMatch(templateText(tip), /advisory-tip-chip /u)
 })
 
-// A Dependabot alert in org/one's package-lock.json, dismissed.
-const dismissedAlert = (name, ghsa, version) => ({ number: 1, url: 'https://github.com/org/one/security/dependabot/1', manifest: 'package-lock.json', name, ghsa, aliases: [],
-  title: `${name} advisory`, severity: 'high', range: '*', cwe: [], versions: [version], malware: false, dismissed: { reason: 'tolerable_risk' } })
+// A Dependabot alert in org/one's lockfile, dismissed.
+const dismissedAlert = (name, ghsa, version, manifest = LOCK) => ({ ...advisoryOf(name, [version]), id: undefined, ghsa, number: 1, url: 'https://github.com/org/one/security/dependabot/1',
+  manifest, aliases: [], cwe: [], dismissed: { reason: 'tolerable_risk' } })
 
 test('of several places, those a verdict rules out are left out while dismissed ones are hidden, else said with how many a report found it in; one an open finding is at, not dismissed', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis' })
-  const paths = ['package-lock.json', 'a/package-lock.json', 'b/package-lock.json']
-  for (const line of [scan[0], { ...scan[1], lockfiles: paths.map(path => ({ path, format: 'npm' })) },
-    ...paths.map(path => ({ ...scan[2], path })), { ...scan[3], configs: ['', 'a/', 'b/'].map(dir => ({ ...scan[3].configs[0], path: `${dir}stasis.config.json` })) },
-    ...paths.map(path => ({ ...scan[4], path })), { type: 'dependabot', repo: 1, alerts: [{ ...dismissedAlert('lodash', 'GHSA-35jh-r3h4-6jhm', '4.17.20'), manifest: 'b/package-lock.json' }] }]) page._apply(line)
-  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([
-    report('root', 1, { findings: [], dependencies: [row({ ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, { reachable: false })] }),
-    report('a', 1, { findings: [], dependencies: [row({ ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }, { triggerable: false })] }, { github: 'org/one', directory: 'a' }),
-    report('b', 1, { findings: [finding('in-b', { advisory: { package: 'lodash', ghsa: 'GHSA-35jh-r3h4-6jhm' } })] }, { github: 'org/one', directory: 'b' }),
-  ]) }
-  page._changed()
-  const lodash = () => templateText(page.render()).split('<tr ').find(each => each.includes('>lodash</a></span></td>'))
+  const [repos, , lockfile, stasis, advisories] = scan, paths = [LOCK, `a/${LOCK}`, `b/${LOCK}`]
+  const page = riskPage({ _tab: 'advisories', _kind: 'stasis' }, [repos, repoLine(paths),
+    ...paths.map(path => ({ ...lockfile, path })), stasisLine(...['', 'a/', 'b/'].map(dir => ({ ...stasis.configs[0], path: `${dir}stasis.config.json` }))),
+    ...paths.map(path => ({ ...advisories, path })), dependabotLine([dismissedAlert('lodash', LODASH.id, '4.17.20', `b/${LOCK}`)])])
+  readReports(page,
+    report('root', 1, { findings: [], dependencies: [row(LODASH, { reachable: false })] }),
+    report('a', 1, { findings: [], dependencies: [row(LODASH, { triggerable: false })] }, { github: 'org/one', directory: 'a' }),
+    report('b', 1, { findings: [finding('in-b', { advisory: { package: 'lodash', ghsa: LODASH.id } })] }, { github: 'org/one', directory: 'b' }))
+  const lodash = () => rowOf(drawn(page), 'lodash')
   assert.doesNotMatch(lodash(), /<summary>|is-dismissed|>\/one\/package-lock\.json<|\/a\/package-lock\.json/u)
   assert.match(lodash(), /<span class="risk-used-line"><span class="risk-used"><button [^]*?\/b\/package-lock\.json[^]*?<span class="risk-proofs">/u, 'b\'s alone, its finding with it')
   page._showCrossed = true
@@ -242,64 +238,53 @@ test('a finding triaged Fixed, Invalid, Deleted or Ignored is resolved; In progr
 })
 
 test('a place Dependabot dismissed an advisory at is crossed out but where an open finding proves it reached; a dismissed alert of no advisory npm tells listed there alone', async t => {
-  const found = report('found', 1, { findings: [finding('on-lodash', { advisory: { package: 'lodash', ghsa: 'GHSA-35jh-r3h4-6jhm' } }),
+  const found = report('found', 1, { findings: [finding('on-lodash', { advisory: { package: 'lodash', ghsa: LODASH.id } }),
     finding('on-minimist', { advisory: { package: 'minimist', ghsa: 'GHSA-xvch-5gv4-984h' }, package: { npm: { name: 'minimist', version: '1.2.5' } } })] })
   let entries = {}
-  t.mock.method(globalThis, 'fetch', (url, init) => Promise.resolve(Response.json(String(url) === '/api/admin/reports'
-    ? { reports: [{ id: 'found', filename: 'found.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 1 }] }
-    : String(url) === '/api/reports/found/triage' ? { entries } : { reports: JSON.parse(init.body).ids.map(id => ({ id, data: found.data, repo: ONE })) })))
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
-  const minimist = { name: 'minimist', version: '1.2.5', source: 'registry' }
-  for (const line of [...scan.slice(0, 2), { ...scan[2], packages: [...scan[2].packages, minimist] }, ...scan.slice(3),
-    { type: 'dependabot', repo: 1, alerts: [dismissedAlert('lodash', 'GHSA-35jh-r3h4-6jhm', '4.17.20'), dismissedAlert('minimist', 'GHSA-xvch-5gv4-984h', '1.2.5')] }]) page._apply(line)
+  reportsServed(t, [listed('found')], found.data, () => entries)
+  const page = riskPage({ _tab: 'advisories', _kind: 'all' }, [...oneLockfile(...scan[2].packages, locked('minimist', '1.2.5')), ...scan.slice(3),
+    dependabotLine([dismissedAlert('lodash', LODASH.id, '4.17.20'), dismissedAlert('minimist', 'GHSA-xvch-5gv4-984h', '1.2.5')])])
   const ids = () => page._advisoryKinds().all.map(each => each.id)
   const crossed = () => [...page._crossedRows()].map(each => each.id)
   const read = async () => {
     page._forgetReports()
     page._readReports()
-    while (!page._reports.proofs) await setImmediate()
+    await proofsRead(page)
   }
   assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [false, ['GHSA-35jh-r3h4-6jhm']], 'dismissed: crossed out, or not listed alone')
   await read()
   assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [true, []], 'open findings: neither crossed out, minimist listed')
-  assert.doesNotMatch(templateText(page.render()), /is-dismissed/u)
+  assert.doesNotMatch(drawn(page), /is-dismissed/u)
   entries = { 'on-lodash': { triage: 'fixed' }, 'on-minimist': { triage: 'invalid' } }
   await read()
   assert.deepEqual([ids().includes('GHSA-xvch-5gv4-984h'), crossed()], [false, ['GHSA-35jh-r3h4-6jhm']], 'resolved: as Dependabot says')
 })
 
 test('an advisory its verdicts cross out wherever it is used is hidden once the reports are read, and muted while shown', async t => {
-  t.mock.method(globalThis, 'fetch', (url, init) => Promise.resolve(Response.json(String(url) === '/api/admin/reports'
-    ? { reports: [{ id: 'muting', filename: 'deps.json', repoId: 1, visible: true, byteSize: 1, uploadedAt: 3 }] }
-    : { reports: JSON.parse(init.body).ids.map(id => ({ id, data: deps.data, repo: ONE })) })))
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'stasis' })
-  for (const line of scan) page._apply(line)
-  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
+  reportsServed(t, [listed('deps')], deps.data)
+  const page = riskPage({ _tab: 'advisories', _kind: 'stasis' }, scan)
   page._readReports()
-  let text = templateText(page.render())
+  let text = drawn(page)
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'shown till the reports are read')
   assert.doesNotMatch(text, /class="switch"/u)
-  while (!page._reports.proofs) await setImmediate()
-  text = templateText(page.render())
+  await proofsRead(page)
+  text = drawn(page)
   assert.equal(rowOf(text, 'lodash'), '')
   assert.match(rowOf(text, 'qs'), /^class=>/u, 'reached: shown')
   assert.match(text, /<span class="result-count">1 of 2 advisories<\/span>/u)
   assert.match(text, /<label class="switch"><input type="checkbox" role="switch" \.checked=false\s+@change=[^]*?<\/span>Dismissed<span class="n">1<\/span><\/label>/u)
   page._showCrossed = true
-  text = templateText(page.render())
+  text = drawn(page)
   assert.match(rowOf(text, 'lodash'), /^class=is-muted>/u)
   assert.match(rowOf(text, 'qs'), /^class=>/u)
   page._kind = 'production'
-  text = templateText(page.render())
+  text = drawn(page)
   assert.match(rowOf(text, 'lodash'), /^class=>/u, 'verdicts on Stasis\'s kinds alone')
   assert.match(text, /<label class="switch"><input type="checkbox" role="switch" \.checked=true[^]*?Dismissed<span class="n">0<\/span>/u, 'kept while on')
 })
 
 test('an advisory is of denial of service alone where a finding or dependencies row on it where it is used says, any saying not overruling, else as the advisory says', () => {
   const repos = [repoOf(1, 'org/one', ['package-lock.json', 'web/package-lock.json'])]
-  const DEBUG = { ecosystem: 'npm', name: 'debug', id: 'GHSA-gxpj-cx7g-858c' }, LODASH = { ecosystem: 'npm', name: 'lodash', id: 'GHSA-35jh-r3h4-6jhm' }
   const index = proofsByPlace(reportProofs([
     report('first', 1, { findings: [finding('dos', { advisory: QS, dosOnly: true }), finding('named', { file: 'src/app.js', package: undefined, dosOnly: true })],
       dependencies: [row(QS, { dosOnly: false }), row(LODASH, { finding: 'named' }), row(DEBUG, { dosOnly: false, repo: { github: 'org/one', directory: 'web' } }),
@@ -319,37 +304,32 @@ test('an advisory is of denial of service alone where a finding or dependencies 
 })
 
 test('the DoS switch, on, shows advisories of denial of service alone, tagged by who says so; off, hides them; it shows only where it shows or hides some', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'production' })
-  const lines = structuredClone(scan)
-  for (const line of lines) page._apply(line)
-  assert.doesNotMatch(templateText(page.render()), />DoS</u, 'none of denial of service alone: no switch')
-  page._apply({ ...lines[4], advisories: lines[4].advisories.map(each => (each.name === 'debug' ? { ...each, dosOnly: true } : each)) })
-  page._reports = { key: '1', controller: new AbortController(), error: null, proofs: reportProofs([{ ...deps, data: { ...deps.data,
-    findings: deps.data.findings.map(each => ({ ...each, dosOnly: true })),
-    dependencies: deps.data.dependencies.map(each => (each.advisory.name === 'qs' ? { ...each, dosOnly: false } : each.advisory.name === 'lodash' ? { ...each, dosOnly: true } : each)) } }]) }
-  page._changed()
-  const rowOf = (text, name) => text.split('<tr ').find(each => each.includes(`>${name}</a></span></td>`)) ?? ''
-  let text = templateText(page.render())
+  const page = riskPage({ _tab: 'advisories', _kind: 'production' }, scan)
+  assert.doesNotMatch(drawn(page), />DoS</u, 'none of denial of service alone: no switch')
+  const [qs, lodash, debug] = scan.at(-1).advisories, { findings, dependencies } = deps.data
+  page._apply(advisoriesLine(LOCK, [qs, lodash, { ...debug, dosOnly: true }]))
+  readReports(page, { ...deps, data: { ...deps.data, findings: [{ ...findings[0], dosOnly: true }],
+    dependencies: [{ ...dependencies[0], dosOnly: false }, { ...dependencies[1], dosOnly: true }, dependencies[2]] } })
+  let text = drawn(page)
   assert.match(text, /<label class="switch"><input type="checkbox"\s+role="switch" \.checked=true\s+@change=[^]*?<\/span>DoS<span\s+class="n">2<\/span><\/label>/u)
   assert.match(rowOf(text, 'lodash'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as a report on it says>DoS<\/span><\/td>/u)
   assert.match(rowOf(text, 'debug'), /<span class="risk-dos" data-tooltip=Its only impact is denial of service, as the advisory says>DoS<\/span><\/td>/u)
   assert.doesNotMatch(rowOf(text, 'qs'), /risk-dos/u, 'a row saying not overrules its finding')
   page._showDos = false
-  text = templateText(page.render())
+  text = drawn(page)
   assert.deepEqual(['qs', 'lodash', 'debug'].map(name => rowOf(text, name) !== ''), [true, false, false])
   assert.match(text, /<span class="result-count">1 of 3 advisories<\/span>/u)
   page._query = 'lodash'
-  assert.match(templateText(page.render()), /<p class="msg">Each is of denial of service alone\.<\/p>/u)
+  assert.match(drawn(page), /<p class="msg">Each is of denial of service alone\.<\/p>/u)
   page._query = ''
   // On Stasis's kind, lodash is crossed out: hidden as dismissed, the switch has nothing to do.
   page._kind = 'stasis'
-  assert.doesNotMatch(templateText(page.render()), />DoS</u, 'what it would hide already hidden')
+  assert.doesNotMatch(drawn(page), />DoS</u, 'what it would hide already hidden')
   page._showCrossed = true
-  text = templateText(page.render())
+  text = drawn(page)
   assert.match(text, /<\/span>DoS<span\s+class="n">1<\/span><\/label>/u, 'dismissed ones shown: it hides lodash')
   assert.equal(rowOf(text, 'lodash'), '')
   page._showDos = true
-  assert.match(rowOf(templateText(page.render()), 'lodash'), /^class=is-muted>[^]*?risk-dos/u)
+  assert.match(rowOf(drawn(page), 'lodash'), /^class=is-muted>[^]*?risk-dos/u)
 })
 

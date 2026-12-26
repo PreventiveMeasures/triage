@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createServer, request } from 'node:http'
 import { test } from 'node:test'
 import { setTimeout as delay, setImmediate } from 'node:timers/promises'
 import { brotliDecompressSync } from 'node:zlib'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
 import { RISK_KEPT_MS, SCAN_READ_KEPT_MS, highestSeverity, repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
 import { TOLD_HOSTS, TOLD_ROWS, toldFinding } from '../server-managed/repository-risk-assess.ts'
+import { keptRepositories } from '../server-managed/repository-risk-kept.ts'
 import { namedLockfiles, stasisBuilding, stasisConfigRow, stasisVersions } from '../server-managed/repository-risk-read.ts'
 import { queue } from '../server-managed/queue.ts'
 import { readyingDownloads } from '../server-managed/scan-downloads.ts'
@@ -20,52 +17,52 @@ import { NpmRiskError } from '../risk/index.js'
 import { CODE_FINDINGS } from '../risk/files/runs-code.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 import { sri, tarballUrl } from './_managed-npm.js'
+import { mockGithub, repo as orgRepo, publicMetadata } from './_managed-repository.js'
+import { cookieOf, openDb, ask as request, routesOf, signIn } from './_managed-server.js'
+import { readLines } from './_managed-lines.js'
 
 const sha1 = text => createHash('sha1').update(text).digest('hex')
 
-const npmLockfile = `${JSON.stringify({
-  name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true,
-  packages: {
-    '': { name: 'app', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0', mine: 'github:org/mine', mirrored: '^2.0.0' } },
-    'node_modules/left-pad': { version: '1.3.0', resolved: 'https://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz', integrity: sri('left-pad'), license: 'WTFPL' },
-    'node_modules/mine': { version: '1.0.0', resolved: `git+ssh://git@github.com/org/mine.git#${'c'.repeat(40)}`, license: 'MIT' },
-    'node_modules/mirrored': { version: '2.0.0', resolved: 'https://user:secret@npm.example.com/api/npm/remote/mirrored/-/mirrored-2.0.0.tgz', integrity: sri('mirrored'), license: 'MIT' },
-  },
-}, null, 2)}\n`
+// An npm lockfile of an app whose package.json says `root`, each package by its
+// path under node_modules and its version, npm's unless `more` says.
+const npmLockfileOf = (root, packages) => `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {
+  '': { name: 'app', version: '1.0.0', ...root },
+  ...Object.fromEntries(packages.map(([path, version, more]) => {
+    const name = path.split('/node_modules/').at(-1)
+    return [`node_modules/${path}`, { version, resolved: tarballUrl(name, version), integrity: sri(name), ...more }]
+  })),
+} }, null, 2)}\n`
+// One of `specs` (`name@version`), the root's dependencies, those of `dev` its devDependencies.
+const lockfileOf = (specs, dev = []) => {
+  const parsed = specs.map(spec => ({ isDev: dev.includes(spec), name: spec.slice(0, spec.lastIndexOf('@')), version: spec.slice(spec.lastIndexOf('@') + 1) }))
+  const ranges = keep => Object.fromEntries(parsed.filter(({ isDev }) => isDev === keep).map(({ name, version }) => [name, `^${version}`]))
+  return npmLockfileOf({ dependencies: ranges(false), devDependencies: ranges(true) }, parsed.map(({ name, version, isDev }) => [name, version, isDev ? { dev: true } : {}]))
+}
+const npmLockfile = npmLockfileOf({ dependencies: { 'left-pad': '^1.3.0', mine: 'github:org/mine', mirrored: '^2.0.0' } }, [
+  ['left-pad', '1.3.0', { license: 'WTFPL' }],
+  ['mine', '1.0.0', { resolved: `git+ssh://git@github.com/org/mine.git#${'c'.repeat(40)}`, integrity: undefined }],
+  ['mirrored', '2.0.0', { resolved: 'https://user:secret@npm.example.com/api/npm/remote/mirrored/-/mirrored-2.0.0.tgz' }],
+])
 
-const pnpmLockfile = `lockfileVersion: '9.0'
-
-settings:
-  autoInstallPeers: true
-  excludeLinksFromLockfile: false
-
-importers:
-
-  .:
-    dependencies:
-      is-number:
-        specifier: ^7.0.0
-        version: 7.0.0
-      left-pad:
-        specifier: ^1.3.0
-        version: 1.3.0
-
-packages:
-
-  is-number@7.0.0:
-    resolution: {integrity: ${sri('is-number')}}
-    engines: {node: '>=0.12.0'}
-
-  left-pad@1.3.0:
-    resolution: {integrity: ${sri('left-pad')}}
-    deprecated: use String.prototype.padStart()
-
-snapshots:
-
-  is-number@7.0.0: {}
-
-  left-pad@1.3.0: {}
-`
+// A pnpm lockfile of `importers`, each its packages' versions by kind of
+// dependency and name; `said` of a package, a line more.
+const pnpmLockfileOf = (importers, said = {}) => {
+  const versions = Object.assign({}, ...Object.values(importers).flatMap(kinds => Object.values(kinds)))
+  const names = Object.keys(versions).toSorted()
+  return [
+    'lockfileVersion: \'9.0\'', '',
+    'settings:', '  autoInstallPeers: true', '  excludeLinksFromLockfile: false', '',
+    'importers:', '',
+    ...Object.entries(importers).flatMap(([path, kinds]) => [`  ${path}:`, ...Object.entries(kinds).flatMap(([kind, dependencies]) => [`    ${kind}:`,
+      ...Object.entries(dependencies).flatMap(([name, version]) => [`      ${name}:`, `        specifier: ^${version}`, `        version: ${version}`])]), '']),
+    'packages:', '',
+    ...names.flatMap(name => [`  ${name}@${versions[name]}:`, `    resolution: {integrity: ${sri(name)}}`, ...said[name] ? [`    ${said[name]}`] : [], '']),
+    'snapshots:', '',
+    ...names.flatMap(name => [`  ${name}@${versions[name]}: {}`, '']),
+  ].join('\n')
+}
+const pnpmLockfile = pnpmLockfileOf({ '.': { dependencies: { 'is-number': '7.0.0', 'left-pad': '1.3.0' } } },
+  { 'is-number': 'engines: {node: \'>=0.12.0\'}', 'left-pad': 'deprecated: use String.prototype.padStart()' })
 
 // npm 6's: a dev dependency, and a git one, which it names by its folder alone.
 const npm6Lockfile = `{
@@ -107,71 +104,21 @@ const yarnLockfile = `# THIS IS AN AUTOGENERATED FILE. DO NOT EDIT THIS FILE DIR
   resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#${sha1('left-pad')}"
   integrity ${sri('left-pad')}
 `
+// Its package.json: an alias of left-pad only devDependencies ask for.
+const yarnManifest = { dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } }
 
 // devDependencies, is-number and mocha, and what they alone need, ms@2.1.2;
 // ms@2.1.3 is installed twice, where mocha needs it and where wrap does.
-const devNpmLockfile = `${JSON.stringify({
-  name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true,
-  packages: {
-    '': { name: 'app', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0', wrap: '^1.0.0' }, devDependencies: { 'is-number': '^7.0.0', mocha: '^10.0.0' } },
-    'node_modules/is-number': { version: '7.0.0', resolved: tarballUrl('is-number', '7.0.0'), integrity: sri('is-number'), dev: true, dependencies: { ms: '2.1.2' } },
-    'node_modules/left-pad': { version: '1.3.0', resolved: tarballUrl('left-pad', '1.3.0'), integrity: sri('left-pad') },
-    'node_modules/mocha': { version: '10.0.0', resolved: tarballUrl('mocha', '10.0.0'), integrity: sri('mocha'), dev: true, dependencies: { ms: '2.1.3' } },
-    'node_modules/mocha/node_modules/ms': { version: '2.1.3', resolved: tarballUrl('ms', '2.1.3'), integrity: sri('ms'), dev: true },
-    'node_modules/ms': { version: '2.1.2', resolved: tarballUrl('ms', '2.1.2'), integrity: sri('ms'), dev: true },
-    'node_modules/wrap': { version: '1.0.0', resolved: tarballUrl('wrap', '1.0.0'), integrity: sri('wrap'), dependencies: { ms: '2.1.3' } },
-    'node_modules/wrap/node_modules/ms': { version: '2.1.3', resolved: tarballUrl('ms', '2.1.3'), integrity: sri('ms') },
-  },
-}, null, 2)}\n`
+const devNpmLockfile = npmLockfileOf({ dependencies: { 'left-pad': '^1.3.0', wrap: '^1.0.0' }, devDependencies: { 'is-number': '^7.0.0', mocha: '^10.0.0' } }, [
+  ['is-number', '7.0.0', { dev: true, dependencies: { ms: '2.1.2' } }], ['left-pad', '1.3.0'],
+  ['mocha', '10.0.0', { dev: true, dependencies: { ms: '2.1.3' } }], ['mocha/node_modules/ms', '2.1.3', { dev: true }], ['ms', '2.1.2', { dev: true }],
+  ['wrap', '1.0.0', { dependencies: { ms: '2.1.3' } }], ['wrap/node_modules/ms', '2.1.3'],
+])
 
 // is-number a devDependency; mocha one of the root's, but a dependency of
 // web's.
-const devPnpmLockfile = `lockfileVersion: '9.0'
-
-settings:
-  autoInstallPeers: true
-  excludeLinksFromLockfile: false
-
-importers:
-
-  .:
-    dependencies:
-      left-pad:
-        specifier: ^1.3.0
-        version: 1.3.0
-    devDependencies:
-      is-number:
-        specifier: ^7.0.0
-        version: 7.0.0
-      mocha:
-        specifier: ^10.0.0
-        version: 10.0.0
-
-  web:
-    dependencies:
-      mocha:
-        specifier: ^10.0.0
-        version: 10.0.0
-
-packages:
-
-  is-number@7.0.0:
-    resolution: {integrity: ${sri('is-number')}}
-
-  left-pad@1.3.0:
-    resolution: {integrity: ${sri('left-pad')}}
-
-  mocha@10.0.0:
-    resolution: {integrity: ${sri('mocha')}}
-
-snapshots:
-
-  is-number@7.0.0: {}
-
-  left-pad@1.3.0: {}
-
-  mocha@10.0.0: {}
-`
+const devRoot = { dependencies: { 'left-pad': '1.3.0' }, devDependencies: { 'is-number': '7.0.0', mocha: '10.0.0' } }
+const devPnpmLockfile = pnpmLockfileOf({ '.': devRoot, web: { dependencies: { mocha: '10.0.0' } } })
 
 test('lockfiles of npm, pnpm and Yarn 1 give their packages, each once, with where they come from', () => {
   assert.deepEqual(lockedPackages('npm', npmLockfile), [
@@ -225,11 +172,9 @@ test('a package only devDependencies need is told so where it is so wherever it 
     ['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', true], ['ms@2.1.3', false], ['ms@2.1.2', true], ['wrap@1.0.0', false],
   ])
   assert.deepEqual(devOf(lockedPackages('pnpm', devPnpmLockfile)), [['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', false]])
-  assert.deepEqual(devOf(lockedPackages('pnpm', devPnpmLockfile.replace(/\n {2}web:\n[^]*?\n\n/u, '\n'))), [['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', true]], 'web\'s gone')
+  assert.deepEqual(devOf(lockedPackages('pnpm', pnpmLockfileOf({ '.': devRoot }))), [['is-number@7.0.0', true], ['left-pad@1.3.0', false], ['mocha@10.0.0', true]], 'web\'s gone')
   assert.ok(lockedPackages('yarn', yarnLockfile).every(pkg => !('dev' in pkg)))
-  // Yarn 1's with its package.json: an alias of left-pad only devDependencies ask for.
-  const manifests = { '.': { dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } } }
-  assert.deepEqual(devOf(lockedPackages('yarn', yarnLockfile, { manifests })), [['@scope/thing@1.0.0', false], ['left-pad@1.3.0', true]])
+  assert.deepEqual(devOf(lockedPackages('yarn', yarnLockfile, { manifests: { '.': yarnManifest } })), [['@scope/thing@1.0.0', false], ['left-pad@1.3.0', true]])
   assert.deepEqual(devOf(lockedPackages('yarn', yarnLockfile, { manifests: { '.': { dependencies: { other: '^1.0.0' } } } })), [['@scope/thing@1.0.0', false], ['left-pad@1.3.0', false]],
     'ones its reader refuses read as without them, none dev, none lost')
 })
@@ -257,19 +202,20 @@ test('a package’s risk is its most severe finding', () => {
 // A scan's source of repositories and assessments, as the server's is, from
 // what a test holds: `repos` by id, each `{ fullName, lockfiles, files }`,
 // or `{ fullName, error }` where it can't be opened, `{ fullName, archived:
-// true }` where GitHub has it archived, `{ fullName,
-// lockfilesError }` where its lockfiles can't be listed and `revoked: true`
-// where access to it is gone once they are read, `paths` where a team's
-// directories in it are, and `dependabot` where its Dependabot alerts are
-// asked, as they are had or an error why not; `assess` answering a version's document, npm's
-// integrity of each package its own name's sri, but those npm has no
-// document of (`gone`, by name and version, each risk's assessment of one
-// npm removed, or null for none); and npm's `advisories` by package name,
-// each row's `versions` those it covers, or none where `advisoriesFail`. Each lockfile's blob is its repository's id and its
-// path. The packages a team lists the scope of are `scoped`; what was asked
-// of GitHub and npm is noted, each advisories request's packages in
-// `audited`.
-function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone = {} } = {}) {
+// true }` where GitHub has it archived, `{ fullName, lockfilesError }` where
+// its lockfiles can't be listed and `revoked: true` where access to it is
+// gone once they are read, `paths` where a team's directories in it are, and
+// `dependabot` where its Dependabot alerts are asked, as they are had or an
+// error why not; `assess` answering a version's document, unless given
+// finding nothing, npm's integrity of each package its own name's sri, but
+// those npm has no document of (`gone`, by name and version, each risk's
+// assessment of one npm removed, or null for none); npm's `advisories` by
+// package name, each row's `versions` those it covers, or none where
+// `advisoriesFail`; and whatever else of a source `more` has, as its stores.
+// Each lockfile's blob is its repository's id and its path. The packages a
+// team lists the scope of are `scoped`; what was asked of GitHub and npm is
+// noted, each advisories request's packages in `audited`.
+function sourceOf(repos, { assess = () => Promise.resolve(noneFound), advisories = {}, advisoriesFail = false, gone = {}, ...more } = {}) {
   const audited = [], listed = [], opened = [], read = [], scoped = new Set(), stasisAsked = [], versions = []
   return {
     opened, listed, read, versions, scoped, audited, stasisAsked,
@@ -317,94 +263,93 @@ function sourceOf(repos, assess, { advisories = {}, advisoriesFail = false, gone
         .map(row => ({ ecosystem: 'npm', source: 'registry', name, aliases: [], cwe: [], ...row, versions: row.versions.filter(version => asked.includes(version)) }))
         .filter(row => row.versions.length > 0)))
     },
+    ...more,
   }
 }
 
-// A scan's lines, read with caches of its own unless given.
-const scan = (source, signal = new AbortController().signal, caches = riskCaches()) => repositoryRiskLines(source, signal, caches)
+// A scan's lines, read with caches of its own unless given, and all of them once it ends.
+const scan = (source, { signal = new AbortController().signal, caches = riskCaches(), ...options } = {}) => repositoryRiskLines(source, signal, caches, options)
+const linesOf = (source, options) => Array.fromAsync(scan(source, options))
+const ofType = (lines, type) => lines.filter(line => line.type === type)
 
 // An assessment that finds nothing, its score none (assessNpm `score`).
 const noneFound = { published: null, findings: [], score: { score: 0 } }
-const onePnpmRepo = { 1: { fullName: 'org/one', lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }], files: { 'pnpm-lock.yaml': pnpmLockfile } } }
+// A repository holding `files` by path, those of them lockfiles its lockfiles.
+const FORMATS = { 'package-lock.json': 'npm', 'pnpm-lock.yaml': 'pnpm', 'yarn.lock': 'yarn' }
+const formatOf = path => FORMATS[path.split('/').at(-1)]
+const repoOf = (files, more = {}) => ({ fullName: 'org/one', files, lockfiles: Object.keys(files).filter(formatOf).map(path => ({ path, format: formatOf(path) })), ...more })
+const pnpmRepoAt = (paths, more) => repoOf(Object.fromEntries(paths.map(path => [path, pnpmLockfile])), more)
+const pnpmRepo = more => pnpmRepoAt(['pnpm-lock.yaml'], more)
+const onePnpmRepo = { 1: pnpmRepo() }
+const manyPnpmRepos = count => Object.fromEntries(Array.from({ length: count }, (_, at) => [at + 1, pnpmRepo({ fullName: `org/r${at + 1}` })]))
 const devOf = lines => lines.find(line => line.type === 'lockfile').packages.map(({ name, dev }) => `${name}${dev ? ' (dev)' : ''}`)
-const risksOf = lines => lines.filter(line => line.type === 'risk').toSorted((a, b) => a.name.localeCompare(b.name) || (a.integrity ?? '').localeCompare(b.integrity ?? ''))
+const risksOf = lines => ofType(lines, 'risk').toSorted((a, b) => a.name.localeCompare(b.name) || (a.integrity ?? '').localeCompare(b.integrity ?? ''))
 
 test('a scan reads a yarn.lock with the package.json beside it, as it alone tells what only devDependencies need, and keeps it by both', async () => {
-  const manifest = JSON.stringify({ dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } })
-  const repo = (files, commit) => ({ 1: { fullName: 'org/one', commit, lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], files: { 'web/yarn.lock': yarnLockfile, ...files } } })
   const caches = riskCaches()
-  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({ 'web/package.json': manifest }), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad (dev)'])
-  assert.deepEqual(devOf(await Array.fromAsync(scan(sourceOf(repo({}, 'b'.repeat(40)), () => Promise.resolve(noneFound)), undefined, caches))), ['@scope/thing', 'left-pad'],
-    'none told dev with none beside it: not kept by the lockfile alone')
+  const read = async (files, commit) => devOf(await linesOf(sourceOf({ 1: repoOf({ 'web/yarn.lock': yarnLockfile, ...files }, { commit }) }), { caches }))
+  assert.deepEqual(await read({ 'web/package.json': JSON.stringify(yarnManifest) }), ['@scope/thing', 'left-pad (dev)'])
+  assert.deepEqual(await read({}, 'b'.repeat(40)), ['@scope/thing', 'left-pad'], 'none told dev with none beside it: not kept by the lockfile alone')
 })
 
 test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but where GitHub failed to give one', async () => {
-  const manifest = JSON.stringify({ dependencies: { '@scope/thing': '^1.0.0' }, devDependencies: { 'my-pad': 'npm:left-pad@^1.3.0' } })
   const caches = riskCaches()
   const scanned = async beside => {
-    const source = sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }],
-      files: { 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') } } }, () => Promise.resolve(noneFound))
-    const dev = devOf(await Array.fromAsync(scan(source, undefined, caches)))
+    const source = sourceOf({ 1: repoOf({ 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') }) })
+    const dev = devOf(await linesOf(source, { caches }))
     return [source.read.toSorted(), dev]
   }
-  const all = ['web/.yarnrc.yml', 'web/package.json', 'web/yarn.lock']
-  assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']])
+  const all = ['web/.yarnrc.yml', 'web/package.json', 'web/yarn.lock'], manifest = JSON.stringify(yarnManifest), unavailable = new GithubApiError(502, 'github-unavailable')
+  assert.deepEqual(await scanned(unavailable), [all, ['@scope/thing', 'left-pad']])
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'read again where GitHub failed')
   assert.deepEqual(await scanned(manifest), [[], ['@scope/thing', 'left-pad (dev)']], 'kept by commit, one GitHub has none of too')
   caches.lockfiles = riskCaches().lockfiles
-  assert.deepEqual(await scanned(new GithubApiError(502, 'github-unavailable')), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
+  assert.deepEqual(await scanned(unavailable), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
 })
 
 test('a scan reads npm 6’s and Yarn 4’s lockfiles for their packages, Yarn 4’s with its package.json files and .yarnrc.yml', async () => {
-  const files = { 'package-lock.json': npm6Lockfile, 'web/yarn.lock': yarn4CatalogLockfile, 'web/package.json': JSON.stringify({ dependencies: { 'left-pad': 'catalog:', debug: '4.3.4' } }),
-    'web/.yarnrc.yml': 'catalog:\n  left-pad: 1.3.0\n' }
-  const repo = more => ({ 1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/yarn.lock', format: 'yarn' }], files: { ...files, ...more } } })
-  const source = sourceOf(repo({}), () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type === 'lockfile').map(({ path, packages }) => [path, packages.map(({ name, version, dev }) => `${name}@${version ?? ''}${dev ? ' (dev)' : ''}`)]), [
+  const repo = more => ({ 1: repoOf({ 'package-lock.json': npm6Lockfile, 'web/yarn.lock': yarn4CatalogLockfile, 'web/.yarnrc.yml': 'catalog:\n  left-pad: 1.3.0\n',
+    'web/package.json': JSON.stringify({ dependencies: { 'left-pad': 'catalog:', debug: '4.3.4' } }), ...more }) })
+  const source = sourceOf(repo({}))
+  const lines = await linesOf(source)
+  assert.deepEqual(ofType(lines, 'lockfile').map(({ path, packages }) => [path, packages.map(({ name, version, dev }) => `${name}@${version ?? ''}${dev ? ' (dev)' : ''}`)]), [
     ['package-lock.json', ['left-pad@1.3.0', 'ms@2.1.3 (dev)', 'thing@']], ['web/yarn.lock', ['debug@4.3.4', 'left-pad@1.3.0', 'ms@2.1.2']]])
   assert.deepEqual(source.versions.toSorted(), ['debug@4.3.4', 'left-pad@1.3.0', 'ms@2.1.2', 'ms@2.1.3'], 'each of npm\'s registry assessed, the git one not')
   assert.deepEqual(source.audited.map(packages => packages.map(({ name }) => name)), [['left-pad', 'ms'], ['debug', 'left-pad', 'ms']], 'and asked of npm\'s advisories')
-  const unread = await Array.fromAsync(scan(sourceOf(repo({ 'web/.yarnrc.yml': undefined }), () => Promise.resolve(noneFound))))
-  assert.deepEqual(unread.filter(line => line.type === 'lockfile').map(({ path, packages, error }) => [path, packages?.length ?? error]),
-    [['package-lock.json', 3], ['web/yarn.lock', 'lockfile-unreadable']])
+  const told = scanned => ofType(scanned, 'lockfile').map(({ path, packages, error }) => [path, packages?.length ?? error])
+  const unread = await linesOf(sourceOf(repo({ 'web/.yarnrc.yml': undefined })))
+  assert.deepEqual(told(unread), [['package-lock.json', 3], ['web/yarn.lock', 'lockfile-unreadable']])
   assert.match(unread.find(line => line.type === 'lockfile' && line.path === 'web/yarn.lock').detail, /catalog/u, 'without its catalog, told why')
   // What an earlier reader refused, or was refused without the .yarnrc.yml, is read again.
   const lockfiles = lineStore()
   await lockfiles.write('npm\u00001:package-lock.json', { error: 'lockfile-unreadable', detail: 'unsupported version' }, Date.now())
-  const told = async more => (await Array.fromAsync(scan(Object.assign(sourceOf(repo(more), () => Promise.resolve(noneFound)), { lockfiles }))))
-    .filter(line => line.type === 'lockfile').map(({ path, packages, error }) => [path, packages?.length ?? error])
-  assert.deepEqual(await told({ 'web/.yarnrc.yml': undefined }), [['package-lock.json', 3], ['web/yarn.lock', 'lockfile-unreadable']])
-  assert.deepEqual(await told({}), [['package-lock.json', 3], ['web/yarn.lock', 3]])
+  assert.deepEqual(told(await linesOf(sourceOf(repo({ 'web/.yarnrc.yml': undefined }), { lockfiles }))), [['package-lock.json', 3], ['web/yarn.lock', 'lockfile-unreadable']])
+  assert.deepEqual(told(await linesOf(sourceOf(repo({}), { lockfiles }))), [['package-lock.json', 3], ['web/yarn.lock', 3]])
 })
 
 test('a scan tells each repository’s lockfiles and packages, and each registry package’s risk once', async () => {
+  const deprecated = [{ id: 'deprecated', severity: 'critical', message: 'use padStart' }, { id: 'popularity', severity: 'high', tier: 30000 }]
   const source = sourceOf({
-    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/bun.lock', format: 'bun' }, { path: 'Cargo.lock', format: 'cargo' }],
-      files: { 'package-lock.json': npmLockfile } },
-    2: { fullName: 'org/two', lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }, { path: 'old/package-lock.json', format: 'npm' }],
-      files: { 'pnpm-lock.yaml': pnpmLockfile, 'old/package-lock.json': `${JSON.stringify({ name: 'old', lockfileVersion: 4, requires: true, packages: {} }, null, 2)}\n` } },
+    1: repoOf({ 'package-lock.json': npmLockfile }, { lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/bun.lock', format: 'bun' }, { path: 'Cargo.lock', format: 'cargo' }] }),
+    2: repoOf({ 'pnpm-lock.yaml': pnpmLockfile, 'old/package-lock.json': `${JSON.stringify({ name: 'old', lockfileVersion: 4, requires: true, packages: {} }, null, 2)}\n` }, { fullName: 'org/two' }),
     3: { fullName: 'org/gone', error: 'no-repository' },
-  }, async ({ name }, _teamScoped, signal) => {
+  }, { async assess({ name }, _teamScoped, signal) {
     assert.equal(signal.aborted, false)
     await setImmediate()
     if (name === 'is-number') throw new NpmRiskError('package-not-found')
-    return { published: '2020-01-01T00:00:00.000Z', findings: name === 'left-pad'
-      ? [{ id: 'deprecated', severity: 'critical', message: 'use padStart' }, { id: 'popularity', severity: 'high', tier: 30000 }] : [],
-    score: { score: name === 'left-pad' ? 60 : 0 } }
-  })
-  const lines = await Array.fromAsync(scan(source))
-  const of = type => lines.filter(line => line.type === type)
+    return { published: '2020-01-01T00:00:00.000Z', findings: name === 'left-pad' ? deprecated : [], score: { score: name === 'left-pad' ? 60 : 0 } }
+  } })
+  const lines = await linesOf(source)
   assert.deepEqual(lines[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }, { id: 3, fullName: 'org/gone' }] })
   assert.deepEqual(lines.at(-1), { type: 'done' })
   assert.deepEqual(source.opened, [1, 2, 3], 'repositories are opened in turn')
-  assert.deepEqual(of('repo'), [
+  assert.deepEqual(ofType(lines, 'repo'), [
     { type: 'repo', id: 1, commit: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/bun.lock', format: 'bun' }] },
     { type: 'repo', id: 2, commit: 'a'.repeat(40), lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }, { path: 'old/package-lock.json', format: 'npm' }] },
     { type: 'repo', id: 3, error: 'no-repository' },
   ])
-  const lockfiles = of('lockfile')
+  const lockfiles = ofType(lines, 'lockfile')
   assert.deepEqual(lockfiles.map(({ repo, path, packages, error }) => [repo, path, packages?.length ?? error]), [
     [1, 'package-lock.json', 3], [1, 'web/bun.lock', 'unsupported-format'], [2, 'pnpm-lock.yaml', 2], [2, 'old/package-lock.json', 'lockfile-unreadable'],
   ])
@@ -414,25 +359,15 @@ test('a scan tells each repository’s lockfiles and packages, and each registry
   assert.deepEqual(source.versions.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mirrored@2.0.0'])
   assert.deepEqual(risksOf(lines), [
     { type: 'risk', name: 'is-number', version: '7.0.0', error: 'package-not-found' },
-    { type: 'risk', name: 'left-pad', version: '1.3.0', published: '2020-01-01T00:00:00.000Z', severity: 'critical', score: 60,
-      findings: [{ id: 'deprecated', severity: 'critical', message: 'use padStart' }, { id: 'popularity', severity: 'high', tier: 30000 }] },
+    { type: 'risk', name: 'left-pad', version: '1.3.0', published: '2020-01-01T00:00:00.000Z', severity: 'critical', score: 60, findings: deprecated },
     { type: 'risk', name: 'mirrored', version: '2.0.0', integrity: sri('mirrored'), published: '2020-01-01T00:00:00.000Z', severity: null, score: 0, findings: [] },
   ])
 })
 
 test('a mirror’s copy of a package npm’s registry gives too is held to npm’s integrity on its own', async () => {
-  const tampered = `${JSON.stringify({
-    name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true,
-    packages: {
-      '': { name: 'app', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0' } },
-      'node_modules/left-pad': { version: '1.3.0', resolved: 'https://npm.example.com/left-pad/-/left-pad-1.3.0.tgz', integrity: sri('tampered'), license: 'WTFPL' },
-    },
-  }, null, 2)}\n`
-  const source = sourceOf({
-    ...onePnpmRepo,
-    2: { fullName: 'org/two', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': tampered } },
-  }, () => Promise.resolve(noneFound))
-  assert.deepEqual(risksOf(await Array.fromAsync(scan(source))), [
+  const tampered = npmLockfileOf({ dependencies: { 'left-pad': '^1.3.0' } },
+    [['left-pad', '1.3.0', { resolved: 'https://npm.example.com/left-pad/-/left-pad-1.3.0.tgz', integrity: sri('tampered') }]])
+  assert.deepEqual(risksOf(await linesOf(sourceOf({ ...onePnpmRepo, 2: repoOf({ 'package-lock.json': tampered }, { fullName: 'org/two' }) }))), [
     { type: 'risk', name: 'is-number', version: '7.0.0', published: null, severity: null, score: 0, findings: [] },
     { type: 'risk', name: 'left-pad', version: '1.3.0', published: null, severity: null, score: 0, findings: [] },
     { type: 'risk', name: 'left-pad', version: '1.3.0', integrity: sri('tampered'), error: 'integrity-mismatch' },
@@ -440,19 +375,17 @@ test('a mirror’s copy of a package npm’s registry gives too is held to npm�
 })
 
 test('a repository whose lockfiles can’t be listed is told so, and the rest are read', async () => {
-  const source = sourceOf({ 1: { fullName: 'org/limited', lockfilesError: 'github-rate-limited' }, 2: onePnpmRepo[1] },
-    () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type === 'repo').map(({ id, error }) => [id, error]), [[1, 'github-rate-limited'], [2, undefined]])
+  const lines = await linesOf(sourceOf({ 1: { fullName: 'org/limited', lockfilesError: 'github-rate-limited' }, 2: pnpmRepo() }))
+  assert.deepEqual(ofType(lines, 'repo').map(({ id, error }) => [id, error]), [[1, 'github-rate-limited'], [2, undefined]])
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
 test('a repository GitHub isn’t reached for is told what failed, while doing what of it', async () => {
   const closed = () => githubUnreachable(new TypeError('fetch failed', { cause: Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' }) }), Date.now())
-  const source = sourceOf({ 1: { fullName: 'org/opened', error: closed() }, 2: { ...onePnpmRepo[1], fullName: 'org/listed', lockfilesError: closed() },
-    3: { ...onePnpmRepo[1], fullName: 'org/rechecked', revoked: closed() } }, assert.fail)
+  const source = sourceOf({ 1: { fullName: 'org/opened', error: closed() }, 2: pnpmRepo({ fullName: 'org/listed', lockfilesError: closed() }),
+    3: pnpmRepo({ fullName: 'org/rechecked', revoked: closed() }) }, { assess: assert.fail })
   const told = 'TypeError: fetch failed; SocketError UND_ERR_SOCKET: other side closed, after 0.0s'
-  assert.deepEqual((await Array.fromAsync(scan(source))).filter(line => line.type === 'repo'), [
+  assert.deepEqual(ofType(await linesOf(source), 'repo'), [
     { type: 'repo', id: 1, error: 'github-unreachable', detail: `opening it: ${told}` },
     { type: 'repo', id: 2, error: 'github-unreachable', detail: `listing its lockfiles: ${told}` },
     { type: 'repo', id: 3, error: 'github-unreachable', detail: `checking access to it again: ${told}` },
@@ -460,8 +393,8 @@ test('a repository GitHub isn’t reached for is told what failed, while doing w
 })
 
 test('a repository whose access is gone once it is read tells nothing of it', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], revoked: true } }, assert.fail)
-  assert.deepEqual(await Array.fromAsync(scan(source)), [
+  const source = sourceOf({ 1: pnpmRepo({ revoked: true }) }, { assess: assert.fail })
+  assert.deepEqual(await linesOf(source), [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] }, { type: 'repo', id: 1, error: 'no-repository' }, { type: 'done' },
   ])
   assert.deepEqual(source.versions, [])
@@ -469,9 +402,9 @@ test('a repository whose access is gone once it is read tells nothing of it', as
 
 test('an assessment refused as busy is asked again, its version read once', async () => {
   let asked = 0
-  const source = sourceOf(onePnpmRepo, ({ name }) => name === 'left-pad' && asked++ === 0
-    ? Promise.reject(new NpmPackageError(429, 'npm-busy')) : Promise.resolve(noneFound))
-  const risks = risksOf(await Array.fromAsync(scan(source)))
+  const source = sourceOf(onePnpmRepo, { assess: ({ name }) => name === 'left-pad' && asked++ === 0
+    ? Promise.reject(new NpmPackageError(429, 'npm-busy')) : Promise.resolve(noneFound) })
+  const risks = risksOf(await linesOf(source))
   assert.equal(asked, 2)
   assert.deepEqual(source.versions.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0'])
   assert.deepEqual(risks.map(line => [line.name, line.error ?? line.severity]), [['is-number', null], ['left-pad', null]])
@@ -479,24 +412,23 @@ test('an assessment refused as busy is asked again, its version read once', asyn
 
 test('a package npm asks to ask later is asked again; risk\'s failure told with what it asked of npm', async () => {
   let asked = 0
-  const source = sourceOf(onePnpmRepo, ({ name }) => {
+  const source = sourceOf(onePnpmRepo, { assess: ({ name }) => {
     if (name === 'left-pad' && asked++ === 0) return Promise.reject(new NpmRiskError('upstream-busy', 'npm answered 429 for left-pad\'s downloads'))
     if (name === 'is-number') return Promise.reject(new NpmRiskError('upstream-unavailable', 'npm couldn\'t be asked for is-number: fetch failed'))
     return Promise.resolve(noneFound)
-  })
-  const risks = risksOf(await Array.fromAsync(scan(source)))
+  } })
+  const risks = risksOf(await linesOf(source))
   assert.equal(asked, 2)
   assert.deepEqual(risks.map(line => [line.name, line.error ?? line.severity, line.detail]), [
     ['is-number', 'upstream-unavailable', 'npm couldn\'t be asked for is-number: fetch failed'], ['left-pad', null, undefined],
   ])
 })
 
-// A source whose assessments wait until they are given up on, each one's
-// signal kept in `signals`.
-const hangingSource = signals => sourceOf(onePnpmRepo, (_doc, _teamScoped, signal) => new Promise((_resolve, reject) => {
-  signals.push(signal)
-  signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true })
-}))
+// What never comes, given up on as `signal` says; an assessment that never does.
+const never = signal => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
+const neverAssessed = (_doc, _teamScoped, signal) => never(signal)
+// A source whose assessments never come, each one's signal kept in `signals`.
+const hangingSource = signals => sourceOf(onePnpmRepo, { assess(_doc, _teamScoped, signal) { signals.push(signal); return never(signal) } })
 
 test('a scan whose lines are no longer read gives up the assessments under way', async () => {
   const signals = []
@@ -514,7 +446,7 @@ test('a scan whose lines are no longer read gives up the assessments under way',
 test('a scan stopped ends its lines at once and gives up the assessments under way', async () => {
   const signals = []
   const stop = new AbortController()
-  const reading = Array.fromAsync(scan(hangingSource(signals), stop.signal))
+  const reading = linesOf(hangingSource(signals), { signal: stop.signal })
   while (signals.length < 2) await setImmediate()
   stop.abort()
   assert.deepEqual((await reading).map(line => line.type), ['repos', 'repo', 'lockfile', 'advisories'])
@@ -523,113 +455,121 @@ test('a scan stopped ends its lines at once and gives up the assessments under w
 
 test('a team’s repository is read for the lockfiles in its directories, or above them', async () => {
   const paths = ['pnpm-lock.yaml', 'packages/pnpm-lock.yaml', 'packages/app/pnpm-lock.yaml', 'packages/app/deep/pnpm-lock.yaml', 'packages/other/pnpm-lock.yaml', 'packages/application/pnpm-lock.yaml']
-  const source = sourceOf({ 1: { fullName: 'org/mono', paths: ['packages/app'], lockfiles: paths.map(path => ({ path, format: 'pnpm' })),
-    files: Object.fromEntries(paths.map(path => [path, pnpmLockfile])) } }, () => Promise.resolve(noneFound))
-  const repo = (await Array.fromAsync(scan(source))).find(line => line.type === 'repo')
-  assert.deepEqual(repo.lockfiles.map(({ path }) => path), paths.slice(0, 4))
+  const lines = await linesOf(sourceOf({ 1: pnpmRepoAt(paths, { paths: ['packages/app'] }) }))
+  assert.deepEqual(lines.find(line => line.type === 'repo').lockfiles.map(({ path }) => path), paths.slice(0, 4))
 })
 
 test('a scan again reads what one before it kept: lockfiles by commit and blob, and a package’s risk and a lockfile’s advisories for the hour', async () => {
   const caches = riskCaches()
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound))
-  const first = await Array.fromAsync(scan(source, undefined, caches))
+  const source = sourceOf(onePnpmRepo)
+  const first = await linesOf(source, { caches })
   assert.deepEqual([source.listed.length, source.read.length, source.versions.length, source.audited.length], [1, 1, 2, 1])
   for (const asked of [source.opened, source.listed, source.read, source.versions, source.audited]) asked.length = 0
-  const again = await Array.fromAsync(scan(source, undefined, caches))
+  const again = await linesOf(source, { caches })
   assert.deepEqual(again.filter(line => line.type !== 'risk'), first.filter(line => line.type !== 'risk'))
   assert.deepEqual(risksOf(again), risksOf(first))
   assert.deepEqual(source.opened, [1], 'its access checked again')
   assert.deepEqual([source.listed, source.read, source.versions, source.audited], [[], [], [], []], 'nothing asked of GitHub\'s listings and files, or of npm')
   // Trusted once a team lists its scope, it is assessed again.
   source.scoped.add('left-pad')
-  await Array.fromAsync(scan(source, undefined, caches))
+  await linesOf(source, { caches })
   assert.deepEqual(source.versions, ['left-pad@1.3.0'])
 })
 
+const takenDown = { published: '2018-04-09T01:10:45.796Z', findings: [{ id: 'malware', severity: 'critical', takenDown: true }], score: { score: 100 } }
+
 test('a version npm has no document of is told as risk tells one it removed: malware where its package was taken down, else not on npm', async () => {
-  const takenDown = { published: '2018-04-09T01:10:45.796Z', findings: [{ id: 'malware', severity: 'critical', takenDown: true }], score: { score: 100 } }
-  const source = sourceOf(onePnpmRepo, assert.fail, { gone: { 'left-pad@1.3.0': takenDown, 'is-number@7.0.0': null } })
-  assert.deepEqual(risksOf(await Array.fromAsync(scan(source))), [
+  const source = sourceOf(onePnpmRepo, { assess: assert.fail, gone: { 'left-pad@1.3.0': takenDown, 'is-number@7.0.0': null } })
+  assert.deepEqual(risksOf(await linesOf(source)), [
     { type: 'risk', name: 'is-number', version: '7.0.0', error: 'package-not-found' },
     { type: 'risk', name: 'left-pad', version: '1.3.0', published: '2018-04-09T01:10:45.796Z', severity: 'critical', score: 100, findings: [{ id: 'malware', severity: 'critical', takenDown: true }] },
   ])
 })
 
 test('a version whose document was kept, but that risk finds npm since removed, is told as one npm removed', async () => {
-  const takenDown = { published: '2018-04-09T01:10:45.796Z', findings: [{ id: 'malware', severity: 'critical', takenDown: true }], score: { score: 100 } }
-  const source = sourceOf(onePnpmRepo, ({ name, version }) => name === 'left-pad'
-    ? Promise.reject(new NpmRiskError('version-not-found', `npm has no ${name}@${version}`)) : Promise.resolve(noneFound))
+  const source = sourceOf(onePnpmRepo, { assess: ({ name, version }) => name === 'left-pad'
+    ? Promise.reject(new NpmRiskError('version-not-found', `npm has no ${name}@${version}`)) : Promise.resolve(noneFound) })
   source.removed = (name, version) => Promise.resolve({ ...takenDown, name, version })
-  assert.deepEqual(risksOf(await Array.fromAsync(scan(source))).map(line => [line.name, line.error ?? line.severity]), [['is-number', null], ['left-pad', 'critical']])
+  assert.deepEqual(risksOf(await linesOf(source)).map(line => [line.name, line.error ?? line.severity]), [['is-number', null], ['left-pad', 'critical']])
 })
 
 // Where risk lines are kept beyond an instance (npm-kept.ts riskLineStore),
-// in memory.
+// in memory; `forget` those of keys starting so.
 function lineStore() {
   const rows = new Map(), writes = []
-  return { rows, writes,
+  return { rows, writes, forget(start) { for (const key of rows.keys()) if (key.startsWith(start)) rows.delete(key) },
     read: key => Promise.resolve(rows.get(key) ?? null),
     readMany: keys => Promise.resolve(new Map(keys.flatMap(key => rows.has(key) ? [[key, rows.get(key)]] : []))),
     write(key, value, at) { writes.push(key); rows.set(key, { at, value: structuredClone(value) }); return Promise.resolve() } }
 }
 
+// Where a scan's parts keep what they told whole, in memory: what was `written`, the last read, else `kept` of a part before.
+function progressStore(kept = null, at = Date.now()) {
+  const written = []
+  return { written, read() { const value = written.at(-1) ?? kept; return Promise.resolve(value && { at, value }) },
+    write(value) { written.push(structuredClone(value)); return Promise.resolve() } }
+}
+
+// An assessment that finds nothing, each asked for noted in `order`.
+const noting = order => ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }
+// npm's advisory of is-number.
+const isNumberAdvised = { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', range: '<7.0.1', versions: ['7.0.0'] }] }
+const HOUR = 60 * 60_000
+const passed = (t, ms) => t.mock.timers.enable({ apis: ['Date'], now: Date.now() + ms })
+
 test('risk lines are kept where the source keeps them, beyond an instance, for as long as a scan keeps them', async t => {
-  const risks = lineStore()
-  const assessed = []
-  const assess = ({ name }) => { assessed.push(name); return Promise.resolve(noneFound) }
-  const first = risksOf(await Array.fromAsync(scan(Object.assign(sourceOf(onePnpmRepo, assess), { risks }))))
-  assert.deepEqual(assessed.toSorted(), ['is-number', 'left-pad'])
+  const assessed = [], risks = lineStore()
+  const source = () => sourceOf(onePnpmRepo, { assess: noting(assessed), risks })
+  const first = risksOf(await linesOf(source()))
+  assert.deepEqual(assessed.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0'])
   assert.equal(risks.writes.length, 2)
   // Another instance, or this one restarted: its own caches empty.
-  const again = Object.assign(sourceOf(onePnpmRepo, assess), { risks })
-  assert.deepEqual(risksOf(await Array.fromAsync(scan(again))), first)
+  const again = source()
+  assert.deepEqual(risksOf(await linesOf(again)), first)
   assert.deepEqual(again.versions, [], 'npm asked nothing')
   assert.equal(assessed.length, 2)
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 61 * 60_000 })
-  const later = Object.assign(sourceOf(onePnpmRepo, assess), { risks })
-  await Array.fromAsync(scan(later))
+  passed(t, 61 * 60_000)
+  await linesOf(source())
   assert.equal(assessed.length, 4, 'an hour on, assessed again')
 })
 
 test('a risk line kept before risk told a score is told stale, then assessed again', async () => {
-  const risks = lineStore()
-  const assessed = []
-  const assess = ({ name }) => { assessed.push(name); return Promise.resolve(noneFound) }
-  await Array.fromAsync(scan(Object.assign(sourceOf(onePnpmRepo, assess), { risks })))
+  const assessed = [], risks = lineStore()
+  const source = () => sourceOf(onePnpmRepo, { assess: noting(assessed), risks })
+  await linesOf(source())
   for (const kept of risks.rows.values()) delete kept.value.score
-  const again = Object.assign(sourceOf(onePnpmRepo, assess), { risks })
-  const told = (await Array.fromAsync(scan(again))).filter(line => line.type === 'risk')
+  const told = ofType(await linesOf(source()), 'risk')
   assert.deepEqual(told.slice(0, 2).map(line => [line.score, typeof line.stale?.assessedAt]), [[undefined, 'number'], [undefined, 'number']], 'told at once, stale')
   assert.deepEqual(told.slice(2).map(line => [line.name, line.score, line.stale]).toSorted(), [['is-number', 0, undefined], ['left-pad', 0, undefined]])
-  assert.deepEqual(assessed.toSorted(), ['is-number', 'is-number', 'left-pad', 'left-pad'])
+  assert.deepEqual(assessed.toSorted(), ['is-number@7.0.0', 'is-number@7.0.0', 'left-pad@1.3.0', 'left-pad@1.3.0'])
 })
 
 test('a scan given a part\'s time stops once past it, its last line continue, and one again goes on from what it kept', async () => {
-  const risks = lineStore()
-  const assessed = []
+  const assessed = [], risks = lineStore()
   // One within a part's time, the other past it, given up on as the scan stops, as risk's are.
-  const assess = ({ name }, _teamScoped, signal) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { assessed.push(name); resolve(noneFound) }, name === 'left-pad' ? 0 : 200)
-    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
-  })
-  const first = await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(onePnpmRepo, assess), { risks }), new AbortController().signal, riskCaches(), { partMs: 50 }))
+  const assess = async ({ name }, _teamScoped, signal) => {
+    await delay(name === 'left-pad' ? 0 : 200, null, { signal })
+    assessed.push(name)
+    return noneFound
+  }
+  const first = await linesOf(sourceOf(onePnpmRepo, { assess, risks }), { partMs: 50 })
   assert.deepEqual(first.at(-1), { type: 'continue' })
   assert.ok(!first.some(line => line.type === 'done'))
   assert.deepEqual(risksOf(first).map(line => line.name), ['left-pad'], 'what was assessed within the part told')
   assessed.length = 0
-  const again = await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(onePnpmRepo, assess), { risks }), new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  const again = await linesOf(sourceOf(onePnpmRepo, { assess, risks }), { partMs: 5000 })
   assert.deepEqual(again.at(-1), { type: 'done' })
   assert.deepEqual(risksOf(again).map(line => line.name), ['is-number', 'left-pad'])
   assert.ok(!assessed.includes('left-pad'), 'what the first part kept told again as kept')
 })
 
 test('a scan whose part\'s time is up while GitHub is still being asked tells what it found and continue at once, not waiting on it', async () => {
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound))
+  const source = sourceOf(onePnpmRepo)
   // Opening the repository outlasts the part, as a request to GitHub given no signal may.
   const opening = source.open
   source.open = async repo => { await delay(1000); return opening(repo) }
   const started = Date.now()
-  const lines = await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { partMs: 50 }))
+  const lines = await linesOf(source, { partMs: 50 })
   assert.ok(Date.now() - started < 500, 'not waiting on GitHub')
   assert.deepEqual(lines.map(line => line.type), ['repos', 'continue'])
 })
@@ -642,30 +582,26 @@ test('a test\'s fixture or example is a lockfile under a directory of tests, in 
 })
 
 test('a test\'s fixture or example its reader refuses is read, but not told; one read, or refused elsewhere, is', async () => {
-  const unreadable = '{ not a lockfile'
   const paths = ['package-lock.json', 'test/fixtures/old/package-lock.json', 'packages/a/__tests__/examples/package-lock.json', 'tests/fixtures/ok/package-lock.json',
     'fixtures/package-lock.json', 'tests/package-lock.json']
-  const files = Object.fromEntries(paths.map(path => [path, path === 'package-lock.json' || path.includes('/ok/') ? npmLockfile : unreadable]))
-  const source = sourceOf({ 1: { fullName: 'org/one', lockfiles: paths.map(path => ({ path, format: 'npm' })), files } }, () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
+  const source = sourceOf({ 1: repoOf(Object.fromEntries(paths.map(path => [path, path === 'package-lock.json' || path.includes('/ok/') ? npmLockfile : '{ not a lockfile']))) })
+  const lines = await linesOf(source)
   assert.deepEqual(source.read, paths, 'each read')
   const told = ['package-lock.json', 'tests/fixtures/ok/package-lock.json', 'fixtures/package-lock.json', 'tests/package-lock.json']
   assert.deepEqual(lines.find(line => line.type === 'repo').lockfiles.map(({ path }) => path), told)
-  assert.deepEqual(lines.filter(line => line.type === 'lockfile').map(line => [line.path, line.error ?? 'read']),
+  assert.deepEqual(ofType(lines, 'lockfile').map(line => [line.path, line.error ?? 'read']),
     [[told[0], 'read'], [told[1], 'read'], [told[2], 'lockfile-unreadable'], [told[3], 'lockfile-unreadable']])
 })
 
 test('repositories are read twelve at a time, as GitHub answers each slowly, each told as it is read, access to it checked again just before', async () => {
-  const repos = Object.fromEntries(Array.from({ length: 16 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }]))
-  const source = sourceOf(repos, () => Promise.resolve(noneFound))
+  const repos = manyPnpmRepos(16), source = sourceOf(repos)
   let most = 0, open = 0
   const opening = source.open, rechecked = [], told = []
   // The first long to be opened, as GitHub may answer: the others aren't held up.
-  let opened
-  const first = new Promise(resolve => { opened = resolve })
+  const first = Promise.withResolvers()
   source.open = async repo => {
     most = Math.max(most, ++open)
-    await (repo.repoId === 1 ? first : delay(5))
+    await (repo.repoId === 1 ? first.promise : delay(5))
     open--
     const each = await opening(repo)
     return { ...each, recheck: () => { rechecked.push(repo.repoId); return each.recheck() } }
@@ -674,53 +610,46 @@ test('repositories are read twelve at a time, as GitHub answers each slowly, eac
     if (line.type !== 'repo') continue
     assert.ok(rechecked.includes(line.id), 'access to it checked again first')
     told.push(line.id)
-    if (told.length === 15) opened()
+    if (told.length === 15) first.resolve()
   }
   assert.equal(most, 12, 'twelve at a time, not one after another')
   assert.deepEqual([told.at(-1), told.toSorted((x, y) => x - y)], [1, Object.keys(repos).map(Number)], 'each once, the slow one last')
 })
 
 test('neither npm slow over a repository\'s advisories nor GitHub over its alerts holds up what the others tell, nor its own lockfiles', async () => {
-  const lockfileOf = name => pnpmLockfile.replaceAll('is-number', name)
-  const repos = { 1: { ...onePnpmRepo[1], files: { 'pnpm-lock.yaml': lockfileOf('slow-one') }, dependabot: [] }, 2: { ...onePnpmRepo[1], fullName: 'org/two', dependabot: [] } }
-  const source = sourceOf(repos, () => Promise.resolve(noneFound)), { advisories, open } = source
-  let answer
-  const slow = new Promise(resolve => { answer = resolve })
-  source.advisories = async packages => { if (packages.some(({ name }) => name === 'slow-one')) await slow; return advisories(packages) }
+  const slowOne = pnpmLockfileOf({ '.': { dependencies: { 'slow-one': '7.0.0', 'left-pad': '1.3.0' } } })
+  const source = sourceOf({ 1: repoOf({ 'pnpm-lock.yaml': slowOne }, { dependabot: [] }), 2: pnpmRepo({ fullName: 'org/two', dependabot: [] }) }), { advisories, open } = source
+  const slow = Promise.withResolvers()
+  source.advisories = async packages => { if (packages.some(({ name }) => name === 'slow-one')) await slow.promise; return advisories(packages) }
   source.open = async repo => {
     const opened = await open(repo)
-    return repo.repoId === 1 ? { ...opened, dependabot: async () => { await slow; return opened.dependabot() } } : opened
+    return repo.repoId === 1 ? { ...opened, dependabot: async () => { await slow.promise; return opened.dependabot() } } : opened
   }
   const lines = []
   for await (const line of scan(source)) {
     lines.push(`${line.type} ${line.id ?? line.repo ?? ''}`.trim())
     // All of the second told, and the first's lockfile, before either answers of the first.
-    if (['lockfile 1', 'advisories 2', 'dependabot 2'].every(each => lines.includes(each))) answer()
+    if (['lockfile 1', 'advisories 2', 'dependabot 2'].every(each => lines.includes(each))) slow.resolve()
   }
   assert.deepEqual(lines.filter(line => /^(?:advisories|dependabot) 1$/u.test(line)).toSorted(), ['advisories 1', 'dependabot 1'], 'its own told once had')
   assert.equal(lines.at(-1), 'done', 'none left behind')
 })
 
 test('no more repositories are read while over thirty wait on npm for their advisories', async () => {
-  const source = sourceOf(Object.fromEntries(Array.from({ length: 60 }, (_, at) => [at + 1, { ...onePnpmRepo[1], fullName: `org/r${at + 1}` }])), () => Promise.resolve(noneFound))
-  const { advisories } = source
-  let answer
-  const slow = new Promise(resolve => { answer = resolve })
-  source.advisories = async packages => { await slow; return advisories(packages) }
-  const lines = []
-  const scanning = (async () => { for await (const line of scan(source)) lines.push(line.type) })()
+  const slow = Promise.withResolvers(), source = sourceOf(manyPnpmRepos(60)), { advisories } = source
+  source.advisories = async packages => { await slow.promise; return advisories(packages) }
+  const scanning = linesOf(source)
   // Till none is opened for long.
   for (let opened = -1; opened !== source.opened.length;) { opened = source.opened.length; await delay(50) }
   assert.ok(source.opened.length >= 32 && source.opened.length < 60, `${source.opened.length} read ahead of npm`)
-  answer()
-  await scanning
-  assert.deepEqual(['repo', 'advisories', 'done'].map(type => lines.filter(each => each === type).length), [60, 60, 1], 'the rest once it answers')
+  slow.resolve()
+  const lines = await scanning
+  assert.deepEqual(['repo', 'advisories', 'done'].map(type => ofType(lines, type).length), [60, 60, 1], 'the rest once it answers')
 })
 
 test('a repository\'s lockfiles are read, and their advisories asked of npm, four at a time, each told in turn', async () => {
   const paths = Array.from({ length: 9 }, (_, at) => `app${at}/pnpm-lock.yaml`)
-  const source = sourceOf({ 1: { fullName: 'org/many', lockfiles: paths.map(path => ({ path, format: 'pnpm' })), files: Object.fromEntries(paths.map(path => [path, pnpmLockfile])) } },
-    () => Promise.resolve(noneFound))
+  const source = sourceOf({ 1: pnpmRepoAt(paths) })
   const most = { file: 0, advisories: 0 }, open = { file: 0, advisories: 0 }
   // Each answered the slower the earlier it is asked, as GitHub and npm may answer.
   const slowly = (what, ask) => async (...args) => {
@@ -732,143 +661,123 @@ test('a repository\'s lockfiles are read, and their advisories asked of npm, fou
   const opening = source.open
   source.open = async repo => { const opened = await opening(repo); return { ...opened, file: slowly('file', path => opened.file(path)) } }
   source.advisories = slowly('advisories', source.advisories)
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(source)
   assert.deepEqual(most, { file: 4, advisories: 4 })
-  assert.deepEqual(lines.filter(line => line.type === 'lockfile').map(line => line.path), paths, 'told in turn')
-  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(line => line.path), paths)
+  assert.deepEqual(ofType(lines, 'lockfile').map(line => line.path), paths, 'told in turn')
+  assert.deepEqual(ofType(lines, 'advisories').map(line => line.path), paths)
 })
 
 test('a scan in parts goes on past the repositories a part before told whole, asking GitHub nothing of them, their packages still assessed', async () => {
-  const stores = { lockfiles: lineStore(), risks: lineStore() }
-  let kept = null
-  const progress = { read: () => Promise.resolve(kept && { at: Date.now(), value: kept }), write: value => { kept = structuredClone(value); return Promise.resolve() } }
+  const progress = progressStore(), stores = { lockfiles: lineStore(), risks: lineStore(), progress }
   // left-pad's assessment outlasts the first part, given up on as the scan stops.
-  const assess = ({ name }, _teamScoped, signal) => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { resolve(noneFound) }, name === 'left-pad' && kept === null ? 1000 : 0)
-    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
-  })
-  const first = await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(onePnpmRepo, assess), stores, { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
+  const assess = ({ name }, _teamScoped, signal) => delay(name === 'left-pad' && progress.written.length === 0 ? 1000 : 0, noneFound, { signal })
+  const first = await linesOf(sourceOf(onePnpmRepo, { assess, ...stores }), { partMs: 100 })
   assert.deepEqual([first.at(-1), risksOf(first).map(line => line.name)], [{ type: 'continue' }, ['is-number']])
-  assert.deepEqual(kept, { repos: [{ id: 1, name: 'org/one', paths: null, lockfiles: ['pnpm\u00001:pnpm-lock.yaml@2'] }] }, 'the repository told whole')
+  assert.deepEqual(progress.written, [{ repos: [{ id: 1, name: 'org/one', paths: null, lockfiles: ['pnpm\u00001:pnpm-lock.yaml@2'] }] }], 'the repository told whole')
   // Another instance: its own caches empty.
-  const again = Object.assign(sourceOf(onePnpmRepo, assess), stores, { progress })
-  const lines = await Array.fromAsync(repositoryRiskLines(again, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  const again = sourceOf(onePnpmRepo, { assess, ...stores })
+  const lines = await linesOf(again, { partMs: 5000 })
   assert.deepEqual(lines.map(line => line.type), ['repos', 'risk', 'risk', 'done'], 'none of its lines told again but its packages\' risks')
   assert.deepEqual(risksOf(lines).map(line => line.name), ['is-number', 'left-pad'])
   assert.deepEqual([again.opened, again.listed, again.read], [[], [], []], 'GitHub asked nothing')
 })
 
 test('a repository a part before told whole is read again where it is renamed, or a team\'s directories in it changed, since, or that part was a day before', async () => {
-  const told = { id: 1, name: 'org/one', paths: null, lockfiles: ['pnpm\u00001:pnpm-lock.yaml@2'] }
-  const stores = { lockfiles: lineStore() }
-  await Array.fromAsync(scan(Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound)), stores)))
-  for (const [then, why, at = Date.now()] of [[{ name: 'org/old' }, 'renamed'], [{ paths: ['web'] }, 'its directories changed'],
+  const lockfiles = lineStore(), told = { id: 1, name: 'org/one', paths: null, lockfiles: ['pnpm\u00001:pnpm-lock.yaml@2'] }
+  await linesOf(sourceOf(onePnpmRepo, { lockfiles }))
+  for (const [then, why, at] of [[{ name: 'org/old' }, 'renamed'], [{ paths: ['web'] }, 'its directories changed'],
     [{}, 'kept a day before', Date.now() - SCAN_READ_KEPT_MS], [{}, 'as it was']]) {
-    const progress = { read: () => Promise.resolve({ at, value: { repos: [{ ...told, ...then }] } }), write: () => Promise.resolve() }
-    const source = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound)), stores, { progress })
-    await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+    const source = sourceOf(onePnpmRepo, { lockfiles, progress: progressStore({ repos: [{ ...told, ...then }] }, at) })
+    await linesOf(source, { partMs: 5000 })
     assert.deepEqual(source.opened, why === 'as it was' ? [] : [1], why)
   }
 })
 
 test('a scan\'s progress keeps only the repositories still listed, one no longer listed read again should it be once more', async () => {
-  const written = []
-  const progress = { read: () => Promise.resolve({ at: Date.now(), value: { repos: [{ id: 2, name: 'org/two', paths: null, lockfiles: [] }] } }), write: value => { written.push(value); return Promise.resolve() } }
-  const assess = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
-  await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(onePnpmRepo, assess), { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
-  assert.deepEqual(written.map(({ repos }) => repos.map(({ id }) => id)), [[1]])
+  const progress = progressStore({ repos: [{ id: 2, name: 'org/two', paths: null, lockfiles: [] }] })
+  await linesOf(sourceOf(onePnpmRepo, { assess: neverAssessed, progress }), { partMs: 100 })
+  assert.deepEqual(progress.written.map(({ repos }) => repos.map(({ id }) => id)), [[1]])
 })
 
 test('a part ends, telling continue, though its progress isn\'t written within PROGRESS_WRITE_MS', async () => {
   const progress = { read: () => Promise.resolve(null), write: () => new Promise(() => {}) }
-  const assess = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
   const started = Date.now()
-  const lines = await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(onePnpmRepo, assess), { progress }), new AbortController().signal, riskCaches(), { partMs: 50 }))
+  const lines = await linesOf(sourceOf(onePnpmRepo, { assess: neverAssessed, progress }), { partMs: 50 })
   assert.equal(lines.at(-1).type, 'continue')
   assert.ok(Date.now() - started < 8000)
 })
 
 test('what a scan read of GitHub is kept where the source keeps it, beyond an instance, for a day: a part on another goes on from it', async t => {
   const stores = { listings: lineStore(), lockfiles: lineStore() }
-  const assess = () => Promise.resolve(noneFound)
-  const first = sourceOf(onePnpmRepo, assess)
-  const told = await Array.fromAsync(scan(Object.assign(first, stores)))
+  const source = () => sourceOf(onePnpmRepo, stores)
+  const first = source()
+  const told = await linesOf(first)
   assert.deepEqual([first.listed, first.read], [[1], ['pnpm-lock.yaml']])
   assert.deepEqual([stores.listings.writes.length, stores.lockfiles.writes.length], [1, 1])
   // Another instance: its own caches empty.
-  const again = Object.assign(sourceOf(onePnpmRepo, assess), stores)
-  assert.deepEqual(await Array.fromAsync(scan(again)), told)
+  const again = source()
+  assert.deepEqual(await linesOf(again), told)
   assert.deepEqual([again.opened, again.listed, again.read], [[1], [], []], 'opened, as access is checked, and nothing listed or read again')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + SCAN_READ_KEPT_MS })
-  const later = Object.assign(sourceOf(onePnpmRepo, assess), stores)
-  await Array.fromAsync(scan(later))
+  passed(t, SCAN_READ_KEPT_MS)
+  const later = source()
+  await linesOf(later)
   assert.deepEqual([later.listed, later.read], [[1], ['pnpm-lock.yaml']], 'a day on, listed and read again')
 })
 
 test('a lockfile\'s advisories are kept where the source keeps them, beyond an instance, for an hour', async t => {
   const audits = lineStore()
-  const assess = () => Promise.resolve(noneFound)
-  const advisories = { 'left-pad': [{ id: 'GHSA-1', severity: 'high', title: 'Bad', range: '<2', versions: ['1.3.0'] }] }
-  const first = Object.assign(sourceOf(onePnpmRepo, assess, { advisories }), { audits })
-  const told = (await Array.fromAsync(scan(first))).filter(line => line.type === 'advisories')
+  const source = () => sourceOf(onePnpmRepo, { advisories: isNumberAdvised, audits })
+  const first = source()
+  const told = ofType(await linesOf(first), 'advisories')
   assert.equal(first.audited.length, 1)
   assert.equal(audits.writes.length, 1)
   // Another instance: its own caches empty.
-  const again = Object.assign(sourceOf(onePnpmRepo, assess, { advisories }), { audits })
-  assert.deepEqual((await Array.fromAsync(scan(again))).filter(line => line.type === 'advisories'), told)
+  const again = source()
+  assert.deepEqual(ofType(await linesOf(again), 'advisories'), told)
   assert.deepEqual(again.audited, [], 'npm asked nothing')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + RISK_KEPT_MS })
-  const later = Object.assign(sourceOf(onePnpmRepo, assess, { advisories }), { audits })
-  await Array.fromAsync(scan(later))
+  passed(t, RISK_KEPT_MS)
+  const later = source()
+  await linesOf(later)
   assert.equal(later.audited.length, 1, 'an hour on, asked again')
 })
 
 test('a lockfile\'s advisories that couldn\'t be had are told so beyond an instance for a while, a scan\'s next parts not waiting on them again', async t => {
   const audits = lineStore()
-  const assess = () => Promise.resolve(noneFound)
-  const first = Object.assign(sourceOf(onePnpmRepo, assess, { advisoriesFail: true }), { audits })
-  const told = (await Array.fromAsync(scan(first))).filter(line => line.type === 'advisories')
+  const told = ofType(await linesOf(sourceOf(onePnpmRepo, { advisoriesFail: true, audits })), 'advisories')
   assert.deepEqual(told.map(line => line.error), ['upstream-unavailable'])
-  const again = Object.assign(sourceOf(onePnpmRepo, assess, { advisoriesFail: true }), { audits })
-  assert.deepEqual((await Array.fromAsync(scan(again))).filter(line => line.type === 'advisories'), told)
+  const again = sourceOf(onePnpmRepo, { advisoriesFail: true, audits })
+  assert.deepEqual(ofType(await linesOf(again), 'advisories'), told)
   assert.deepEqual(again.audited, [], 'npm asked nothing')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 10 * 60_000 })
-  const later = Object.assign(sourceOf(onePnpmRepo, assess), { audits })
-  assert.deepEqual((await Array.fromAsync(scan(later))).filter(line => line.type === 'advisories').map(line => line.advisories), [[]], 'ten minutes on, asked again')
+  passed(t, 10 * 60_000)
+  const later = sourceOf(onePnpmRepo, { audits })
+  assert.deepEqual(ofType(await linesOf(later), 'advisories').map(line => line.advisories), [[]], 'ten minutes on, asked again')
   assert.equal(later.audited.length, 1)
 })
 
 test('kept risk lines are told at once however old, an old one stale; those with none kept assessed first, the stale ones after', async t => {
-  const risks = lineStore()
-  const order = []
-  const assess = ({ name }) => { order.push(`assess ${name}`); return Promise.resolve(noneFound) }
-  await Array.fromAsync(scan(Object.assign(sourceOf(onePnpmRepo, assess), { risks })))
+  const order = [], risks = lineStore()
+  const source = () => sourceOf(onePnpmRepo, { assess: noting(order), risks })
+  await linesOf(source())
   // Two hours on, is-number's line gone (as a package new to the lockfile).
   const assessedAt = risks.rows.get([...risks.rows.keys()].find(key => key.startsWith('left-pad@'))).at
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
-  risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith('is-number@')))
+  passed(t, 2 * HOUR)
+  risks.forget('is-number@')
   order.length = 0
-  const told = []
-  for await (const line of scan(Object.assign(sourceOf(onePnpmRepo, assess), { risks }))) if (line.type === 'risk') told.push(line)
+  const told = ofType(await linesOf(source()), 'risk')
   assert.deepEqual(told.map(line => `${line.stale ? 'stale' : 'told'} ${line.name}`), ['stale left-pad', 'told is-number', 'told left-pad'])
   assert.deepEqual(told[0].stale, { assessedAt }, 'when it was assessed')
-  assert.deepEqual(order, ['assess is-number', 'assess left-pad'], 'the one with none kept first')
-  const lines = await Array.fromAsync(scan(Object.assign(sourceOf(onePnpmRepo, assess), { risks }), undefined, riskCaches()))
-  assert.ok(lines.filter(line => line.type === 'risk').every(line => !line.stale), 'once assessed again, fresh')
+  assert.deepEqual(order, ['is-number@7.0.0', 'left-pad@1.3.0'], 'the one with none kept first')
+  assert.ok(ofType(await linesOf(source()), 'risk').every(line => !line.stale), 'once assessed again, fresh')
 })
 
 // Two repositories: one whose lockfile's devDependencies alone need is-number,
 // mocha and ms@2.1.2, and another's that needs mocha otherwise.
-const devRepos = {
-  1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': devNpmLockfile } },
-  2: { fullName: 'org/two', lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }], files: { 'pnpm-lock.yaml': devPnpmLockfile } },
-}
+const devRepos = { 1: repoOf({ 'package-lock.json': devNpmLockfile }), 2: repoOf({ 'pnpm-lock.yaml': devPnpmLockfile }, { fullName: 'org/two' }) }
 
 test('packages only devDependencies need are told so, and assessed once all the rest are; one another lockfile needs otherwise with the rest', async () => {
   const order = []
-  const source = sourceOf(devRepos, ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) })
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type === 'lockfile').map(({ packages }) => packages.filter(pkg => pkg.dev).map(pkg => pkg.name)),
+  const lines = await linesOf(sourceOf(devRepos, { assess: noting(order) }))
+  assert.deepEqual(ofType(lines, 'lockfile').map(({ packages }) => packages.filter(pkg => pkg.dev).map(pkg => pkg.name)),
     [['is-number', 'mocha', 'ms'], ['is-number']])
   assert.deepEqual(order.slice(0, -2).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'])
   assert.deepEqual(order.slice(-2).toSorted(), ['is-number@7.0.0', 'ms@2.1.2'], 'last')
@@ -877,14 +786,13 @@ test('packages only devDependencies need are told so, and assessed once all the 
 })
 
 test('stale packages are assessed again once those with none kept are, those only devDependencies need among them too; those more than devDependencies need first', async t => {
-  const risks = lineStore()
-  const order = []
-  const assess = ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }
-  await Array.fromAsync(scan(Object.assign(sourceOf(devRepos, assess), { risks })))
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
-  risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith('is-number@')))
+  const order = [], risks = lineStore()
+  const source = () => sourceOf(devRepos, { assess: noting(order), risks })
+  await linesOf(source())
+  passed(t, 2 * HOUR)
+  risks.forget('is-number@')
   order.length = 0
-  await Array.fromAsync(scan(Object.assign(sourceOf(devRepos, assess), { risks })))
+  await linesOf(source())
   assert.equal(order[0], 'is-number@7.0.0', 'none kept, though only devDependencies need it')
   assert.deepEqual(order.slice(1, -1).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'], 'stale, and needed')
   assert.deepEqual(order.slice(-1), ['ms@2.1.2'], 'stale, and only devDependencies need it')
@@ -894,10 +802,10 @@ test('stale packages are assessed again once those with none kept are, those onl
 // what is told of them, those assessed since, and the source scanned.
 async function staleScan(t, repos, asKept, source = {}) {
   const assessed = [], risks = lineStore()
-  await Array.fromAsync(scan(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), { risks })))
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
-  const later = Object.assign(sourceOf(repos, ({ name, version }) => { assessed.push(`${name}@${version}`); return Promise.resolve(noneFound) }), { risks, asKept, ...source })
-  return { lines: await Array.fromAsync(scan(later, undefined, riskCaches())), assessed, risks, later }
+  await linesOf(sourceOf(repos, { risks }))
+  passed(t, 2 * HOUR)
+  const later = sourceOf(repos, { assess: noting(assessed), risks, asKept, ...source })
+  return { lines: await linesOf(later), assessed, risks, later }
 }
 
 test('stale packages npm says are unchanged are had again as kept, many at once, and kept fresh; only the rest are assessed', async t => {
@@ -914,7 +822,7 @@ test('stale packages npm says are unchanged are had again as kept, many at once,
   assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.2', 'ms@2.1.3', 'wrap@1.0.0'].map(id => [id, false]), 'each once')
   assert.deepEqual(later.versions, ['mocha@10.0.0'], 'no other\'s document read')
   assert.deepEqual(assessed, ['mocha@10.0.0'], 'the one changed alone')
-  const told = lines.filter(line => line.type === 'risk')
+  const told = ofType(lines, 'risk')
   assert.deepEqual([told.filter(line => line.stale).length, told.filter(line => !line.stale).length], [6, 6], 'each stale, then again')
   assert.deepEqual(told.filter(line => !line.stale && line.published === found.published).length, 5, 'as told now')
   assert.ok([...risks.rows.values()].every(({ at }) => at === Date.now()), 'kept as had now')
@@ -925,99 +833,75 @@ test('stale packages are asked of npm as unchanged once their downloads are read
   const asked = [], ready = []
   const downloads = { one: name => { ready.push(name); return Promise.resolve() },
     atOnce(names, tell) { for (const name of names) if (name !== 'ms') tell(name); return names.includes('ms') ? Promise.reject(new NpmPackageError(502, 'upstream-unavailable')) : Promise.resolve() } }
-  const { assessed } = await staleScan(t, devRepos, ({ name, version }) => { asked.push(`${name}@${version}`); return Promise.resolve(noneFound) }, { downloads })
+  const { assessed } = await staleScan(t, devRepos, noting(asked), { downloads })
   assert.deepEqual(assessed.toSorted(), ['ms@2.1.2', 'ms@2.1.3'])
   assert.deepEqual(asked.toSorted(), ['is-number@7.0.0', 'left-pad@1.3.0', 'mocha@10.0.0', 'wrap@1.0.0'])
 })
 
 test('npm failing to say whether stale packages are unchanged is asked no more, each assessed instead', async t => {
-  const names = Array.from({ length: 200 }, (_, i) => `pkg-${i}`)
-  const lockfile = `${JSON.stringify({ name: 'many', version: '1.0.0', lockfileVersion: 3, requires: true,
-    packages: { '': { name: 'many', version: '1.0.0', dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) },
-      ...Object.fromEntries(names.map(name => [`node_modules/${name}`, { version: '1.0.0', resolved: tarballUrl(name, '1.0.0'), integrity: sri(name) }])) } }, null, 2)}\n`
-  const many = { 1: { fullName: 'org/many', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': lockfile } } }
+  const many = { 1: repoOf({ 'package-lock.json': lockfileOf(Array.from({ length: 200 }, (_, i) => `pkg-${i}@1.0.0`)) }) }
   let asked = 0
   const { lines, assessed } = await staleScan(t, many, async () => { asked++; await delay(1); throw new NpmPackageError(502, 'upstream-unavailable') })
   assert.equal(assessed.length, 200, 'none told of the failure')
   assert.ok(asked < 100, `${asked} asked: those under way as it failed, at most`)
-  assert.equal(lines.filter(line => line.type === 'risk' && !line.stale && !line.error).length, 200)
+  assert.equal(ofType(lines, 'risk').filter(line => !line.stale && !line.error).length, 200)
 })
 
 test('a scan is told done, or to go on, once what its stores were given is written', async () => {
-  const order = []
-  const source = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound)), { written: async () => { await delay(5); order.push('written') } })
-  for await (const line of scan(source)) if (line.type === 'done') order.push('done')
+  const order = [], written = async () => { await delay(5); order.push('written') }
+  for await (const line of scan(sourceOf(onePnpmRepo, { written }))) if (line.type === 'done') order.push('done')
   assert.deepEqual(order, ['written', 'done'])
-  const parted = Object.assign(sourceOf(onePnpmRepo, (_, __, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }) })),
-    { progress: { read: () => Promise.resolve(null), write: () => { order.push('progress'); return Promise.resolve() } }, written: async () => { await delay(5); order.push('written') } })
   order.length = 0
-  for await (const line of repositoryRiskLines(parted, new AbortController().signal, riskCaches(), { partMs: 50 })) if (line.type === 'continue') order.push('continue')
+  const progress = { read: () => Promise.resolve(null), write: () => { order.push('progress'); return Promise.resolve() } }
+  for await (const line of scan(sourceOf(onePnpmRepo, { assess: neverAssessed, progress, written }), { partMs: 50 })) if (line.type === 'continue') order.push('continue')
   assert.deepEqual(order, ['progress', 'written', 'continue'])
 })
 
 // devNpmLockfile's repository, with a stasis.config.json whose build installs
 // wrap, which more than devDependencies need, and mocha, which only they do.
 const WRAP_AND_MOCHA = { status: 'ready', dependencies: [{ name: 'wrap', version: '1.0.0' }, { name: 'mocha', version: '10.0.0' }] }
-const stasisRepo = (stasis = WRAP_AND_MOCHA) => ({ 1: {
-  fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': devNpmLockfile },
-  tree: ['package-lock.json', 'stasis.config.json'], stasis: { 'stasis.config.json': stasis } } })
+const stasisRepo = (stasis = WRAP_AND_MOCHA, lockfile = devNpmLockfile, more = {}) => repoOf({ 'package-lock.json': lockfile },
+  { tree: ['package-lock.json', 'stasis.config.json'], stasis: { 'stasis.config.json': stasis }, ...more })
+const PENDING = { status: 'pending' }
 
 test('packages a Stasis build installs are assessed first, of those with none kept and of those stale alike, whatever needs them; then those more than devDependencies need, then those only devDependencies need', async t => {
-  const risks = lineStore()
-  const order = []
-  const assess = ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }
-  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo(), assess), { risks })))
+  const order = [], risks = lineStore()
+  const source = () => sourceOf({ 1: stasisRepo() }, { assess: noting(order), risks })
+  await linesOf(source())
   assert.deepEqual([order.slice(0, 2), order.slice(2, 4), order.slice(4)].map(tier => tier.toSorted()),
     [['mocha@10.0.0', 'wrap@1.0.0'], ['left-pad@1.3.0', 'ms@2.1.3'], ['is-number@7.0.0', 'ms@2.1.2']])
   // Two hours on, one of each kind's line gone, as packages new to the lockfile.
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
-  for (const name of ['mocha@', 'left-pad@', 'is-number@']) risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith(name)))
+  passed(t, 2 * HOUR)
+  for (const name of ['mocha@', 'left-pad@', 'is-number@']) risks.forget(name)
   order.length = 0
-  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo(), assess), { risks })))
+  await linesOf(source())
   assert.deepEqual(order, ['mocha@10.0.0', 'left-pad@1.3.0', 'is-number@7.0.0', 'wrap@1.0.0', 'ms@2.1.3', 'ms@2.1.2'],
     'none kept: Stasis\'s, needed, dev; then stale: Stasis\'s, needed, dev')
 })
 
 test('a Stasis build still to be made isn\'t waited for: the versions it is to install are assessed as the rest are', async () => {
   const order = []
-  const source = sourceOf(stasisRepo({ status: 'pending' }), ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) })
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(sourceOf({ 1: stasisRepo(PENDING) }, { assess: noting(order) }))
   assert.deepEqual([order.slice(0, 3), order.slice(3)].map(tier => tier.toSorted()), [['left-pad@1.3.0', 'ms@2.1.3', 'wrap@1.0.0'], ['is-number@7.0.0', 'mocha@10.0.0', 'ms@2.1.2']])
   assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', pending: true }])
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
-// An npm lockfile of `specs` (`name@version`), the root's dependencies, those
-// of `dev` its devDependencies.
-const lockfileOf = (specs, dev = []) => {
-  const parsed = specs.map(spec => ({ spec, name: spec.slice(0, spec.lastIndexOf('@')), version: spec.slice(spec.lastIndexOf('@') + 1) }))
-  const ranges = keep => Object.fromEntries(parsed.filter(({ spec }) => keep(dev.includes(spec))).map(({ name, version }) => [name, `^${version}`]))
-  return `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {
-    '': { name: 'app', version: '1.0.0', dependencies: ranges(isDev => !isDev), devDependencies: ranges(isDev => isDev) },
-    ...Object.fromEntries(parsed.map(({ spec, name, version }) => [`node_modules/${name}`,
-      { version, resolved: tarballUrl(name, version), integrity: sri(name), ...dev.includes(spec) && { dev: true } }])),
-  } }, null, 2)}\n`
-}
+const DELTA_AND_ECHO = [{ name: 'delta', version: '1.0.0' }, { name: 'echo', version: '1.0.0' }]
+const alphaToEcho = lockfileOf(['alpha@1.0.0', 'bravo@1.0.0', 'charlie@1.0.0', 'delta@1.0.0', 'echo@1.0.0'], ['echo@1.0.0'])
 
 test('a version a later repository\'s Stasis build installs is Stasis\'s wherever it is locked: hurried where it still waits, and one put off as only devDependencies need it assessed now', async () => {
-  const order = []
-  let open, taken
-  const gate = new Promise(resolve => { open = resolve }), twoTaken = new Promise(resolve => { taken = resolve })
+  const order = [], told = Promise.withResolvers(), twoTaken = Promise.withResolvers()
   // Every assessment held until the second repository is told, the first two taken meanwhile.
-  const assess = ({ name }) => { order.push(name); if (order.length === 2) taken(); return gate.then(() => noneFound) }
-  const later = ['delta@1.0.0', 'echo@1.0.0']
-  const source = sourceOf({
-    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }],
-      files: { 'package-lock.json': lockfileOf(['alpha@1.0.0', 'bravo@1.0.0', 'charlie@1.0.0', ...later], ['echo@1.0.0']) } },
-    2: { fullName: 'org/two', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': lockfileOf(later, ['echo@1.0.0']) },
-      tree: ['package-lock.json', 'stasis.config.json'], stasis: { 'stasis.config.json': { status: 'ready', dependencies: [{ name: 'delta', version: '1.0.0' }, { name: 'echo', version: '1.0.0' }] } } },
-  }, assess)
+  const assess = async ({ name }) => { order.push(name); if (order.length === 2) twoTaken.resolve(); await told.promise; return noneFound }
+  const source = sourceOf({ 1: repoOf({ 'package-lock.json': alphaToEcho }),
+    2: stasisRepo({ status: 'ready', dependencies: DELTA_AND_ECHO }, lockfileOf(['delta@1.0.0', 'echo@1.0.0'], ['echo@1.0.0']), { fullName: 'org/two' }) }, { assess })
   const opening = source.open
-  source.open = async repo => { if (repo.repoId === 2) await twoTaken; return opening(repo) }
+  source.open = async repo => { if (repo.repoId === 2) await twoTaken.promise; return opening(repo) }
   const lines = []
   for await (const line of scan(source)) {
     lines.push(line)
-    if (line.type === 'stasis') { await setImmediate(); open() }
+    if (line.type === 'stasis') { await setImmediate(); told.resolve() }
   }
   assert.deepEqual(order.slice(0, 2), ['alpha', 'bravo'], 'taken before the second repository is read')
   assert.deepEqual(order.slice(2, 4).toSorted(), ['delta', 'echo'], 'Stasis\'s, before charlie, which waited before them')
@@ -1026,16 +910,12 @@ test('a version a later repository\'s Stasis build installs is Stasis\'s whereve
 })
 
 test('a scan in parts tells the versions a repository\'s Stasis builds install with it, a part after assessing them first though it reads none of it', async () => {
-  const stores = { lockfiles: lineStore() }
-  const written = []
-  const progress = { read: () => Promise.resolve(null), write: value => { written.push(structuredClone(value)); return Promise.resolve() } }
-  const hold = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
-  await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(stasisRepo(), hold), stores, { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
-  assert.deepEqual(written.map(({ repos }) => repos.map(({ id, stasis }) => [id, stasis])), [[[1, ['wrap@1.0.0', 'mocha@10.0.0']]]])
+  const progress = progressStore(), stores = { lockfiles: lineStore(), progress }
+  await linesOf(sourceOf({ 1: stasisRepo() }, { assess: neverAssessed, ...stores }), { partMs: 100 })
+  assert.deepEqual(progress.written.map(({ repos }) => repos.map(({ id, stasis }) => [id, stasis])), [[[1, ['wrap@1.0.0', 'mocha@10.0.0']]]])
   const order = []
-  const again = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), ({ name, version }) => { order.push(`${name}@${version}`); return Promise.resolve(noneFound) }), stores,
-    { progress: { read: () => Promise.resolve({ at: Date.now(), value: written[0] }), write: () => Promise.resolve() } })
-  await Array.fromAsync(repositoryRiskLines(again, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  const again = sourceOf({ 1: stasisRepo(PENDING) }, { assess: noting(order), ...stores })
+  await linesOf(again, { partMs: 5000 })
   assert.deepEqual(again.opened, [], 'GitHub asked nothing')
   assert.deepEqual(order.slice(0, 2).toSorted(), ['mocha@10.0.0', 'wrap@1.0.0'])
 })
@@ -1055,16 +935,11 @@ function buildsOf(dependencies, onMade = () => {}) {
 }
 
 test('a Stasis build made while the scan goes on, never waited for, moves up what it installs that still waits: hurried, and one put off as only devDependencies need it assessed now', async () => {
-  const order = []
-  let open
-  const gate = new Promise(resolve => { open = resolve })
-  const builds = buildsOf([{ name: 'delta', version: '1.0.0' }, { name: 'echo', version: '1.0.0' }], () => { open() })
+  const order = [], told = Promise.withResolvers()
+  const builds = buildsOf(DELTA_AND_ECHO, told.resolve)
   // Every assessment held till the build is made, made once the first two are taken.
-  const assess = ({ name }) => { order.push(name); if (order.length === 2) builds.made(); return gate.then(() => noneFound) }
-  const source = Object.assign(sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }],
-    files: { 'package-lock.json': lockfileOf(['alpha@1.0.0', 'bravo@1.0.0', 'charlie@1.0.0', 'delta@1.0.0', 'echo@1.0.0'], ['echo@1.0.0']) },
-    tree: ['package-lock.json', 'stasis.config.json'] } }, assess), { stasisBuilt: builds.built })
-  const lines = await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { stasisEveryMs: 5 }))
+  const assess = async ({ name }) => { order.push(name); if (order.length === 2) builds.made(); await told.promise; return noneFound }
+  const lines = await linesOf(sourceOf({ 1: stasisRepo(PENDING, alphaToEcho) }, { assess, stasisBuilt: builds.built }), { stasisEveryMs: 5 })
   assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', pending: true }], 'told still to be made, as read')
   assert.deepEqual(order.slice(0, 2), ['alpha', 'bravo'])
   assert.deepEqual(order.slice(2, 4).toSorted(), ['delta', 'echo'], 'Stasis\'s once made, before charlie, which waited before them')
@@ -1075,39 +950,31 @@ test('a Stasis build made while the scan goes on, never waited for, moves up wha
 })
 
 test('a Stasis build made while those with none kept are assessed puts the stale versions it installs first among the stale', async t => {
-  const risks = lineStore()
-  await Array.fromAsync(scan(Object.assign(sourceOf(stasisRepo({ status: 'pending' }), () => Promise.resolve(noneFound)), { risks })))
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 2 * 60 * 60_000 })
-  risks.rows.delete([...risks.rows.keys()].find(key => key.startsWith('is-number@')))
-  const order = []
-  let open
-  const gate = new Promise(resolve => { open = resolve })
-  const builds = buildsOf([{ name: 'ms', version: '2.1.2' }], () => { open() })
+  const repos = { 1: stasisRepo(PENDING) }, risks = lineStore()
+  await linesOf(sourceOf(repos, { risks }))
+  passed(t, 2 * HOUR)
+  risks.forget('is-number@')
+  const order = [], told = Promise.withResolvers()
+  const builds = buildsOf([{ name: 'ms', version: '2.1.2' }], told.resolve)
   // is-number, the one with none kept, held till the build is made.
-  const assess = ({ name, version }) => {
+  const assess = async ({ name, version }) => {
     order.push(`${name}@${version}`)
-    if (name !== 'is-number') return Promise.resolve(noneFound)
-    builds.made()
-    return gate.then(() => noneFound)
+    if (name === 'is-number') { builds.made(); await told.promise }
+    return noneFound
   }
-  const source = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), assess), { risks, stasisBuilt: builds.built })
-  await Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, riskCaches(), { stasisEveryMs: 5 }))
+  await linesOf(sourceOf(repos, { assess, risks, stasisBuilt: builds.built }), { stasisEveryMs: 5 })
   assert.deepEqual(order.slice(0, 2), ['is-number@7.0.0', 'ms@2.1.2'], 'stale, and only devDependencies need it, but Stasis\'s once made')
   assert.deepEqual(order.slice(2).toSorted(), ['left-pad@1.3.0', 'mocha@10.0.0', 'ms@2.1.3', 'wrap@1.0.0'])
 })
 
 test('a scan in parts keeps a repository\'s Stasis builds still to be made with it, a part after watching them though it reads none of it', async () => {
-  const stores = { lockfiles: lineStore() }
-  const written = []
-  const progress = { read: () => Promise.resolve(null), write: value => { written.push(structuredClone(value)); return Promise.resolve() } }
-  const hold = (_pkg, _teamScoped, signal) => new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
-  await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(stasisRepo({ status: 'pending' }), hold), stores, { progress }), new AbortController().signal, riskCaches(), { partMs: 100 }))
-  assert.deepEqual(written[0].repos[0].building, { commit: 'a'.repeat(40), configs: ['stasis.config.json'] })
+  const progress = progressStore(), repos = { 1: stasisRepo(PENDING) }, stores = { lockfiles: lineStore(), progress }
+  await linesOf(sourceOf(repos, { assess: neverAssessed, ...stores }), { partMs: 100 })
+  assert.deepEqual(progress.written[0].repos[0].building, { commit: 'a'.repeat(40), configs: ['stasis.config.json'] })
   const builds = buildsOf([{ name: 'wrap', version: '1.0.0' }])
   builds.made()
-  const again = Object.assign(sourceOf(stasisRepo({ status: 'pending' }), () => delay(20).then(() => noneFound)), stores, { stasisBuilt: builds.built },
-    { progress: { read: () => Promise.resolve({ at: Date.now(), value: written[0] }), write: () => Promise.resolve() } })
-  await Array.fromAsync(repositoryRiskLines(again, new AbortController().signal, riskCaches(), { partMs: 5000, stasisEveryMs: 5 }))
+  const again = sourceOf(repos, { assess: () => delay(20, noneFound), ...stores, stasisBuilt: builds.built })
+  await linesOf(again, { partMs: 5000, stasisEveryMs: 5 })
   assert.deepEqual([again.opened, builds.asked], [[], [{ repoId: 1, commit: 'a'.repeat(40), config: 'stasis.config.json' }]], 'GitHub asked nothing; the build asked once, made')
 })
 
@@ -1146,20 +1013,11 @@ test('downloads of packages given first, or hurried once given, are readied befo
 })
 
 // A repository whose lockfile locks two unscoped packages and a scoped one.
-const scopedRepo = { 1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }], files: { 'package-lock.json': `${JSON.stringify({
-  name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true,
-  packages: {
-    '': { name: 'app', version: '1.0.0', dependencies: { 'left-pad': '^1.3.0', 'is-number': '^7.0.0', '@scope/slow': '^1.0.0' } },
-    ...Object.fromEntries(['left-pad@1.3.0', 'is-number@7.0.0', '@scope/slow@1.0.0'].map(spec => {
-      const at = spec.lastIndexOf('@'), name = spec.slice(0, at), version = spec.slice(at + 1)
-      return [`node_modules/${name}`, { version, resolved: `https://registry.npmjs.org/${name}/-/${name.split('/').at(-1)}-${version}.tgz`, integrity: sri(name) }]
-    })),
-  },
-}, null, 2)}\n` } } }
+const scopedRepo = { 1: repoOf({ 'package-lock.json': lockfileOf(['left-pad@1.3.0', 'is-number@7.0.0', '@scope/slow@1.0.0']) }) }
 
 test('a package is assessed once its downloads are readied, those readied at once going on while npm is waited on for another', async () => {
   const told = []
-  const source = sourceOf(scopedRepo, ({ name }) => { told.push(`assess ${name}`); return Promise.resolve(noneFound) })
+  const source = sourceOf(scopedRepo, { assess: ({ name }) => { told.push(`assess ${name}`); return Promise.resolve(noneFound) } })
   let busy = true
   source.downloads = {
     atOnce(names, ready) {
@@ -1173,7 +1031,7 @@ test('a package is assessed once its downloads are readied, those readied at onc
       return Promise.resolve()
     },
   }
-  const risks = risksOf(await Array.fromAsync(scan(source)))
+  const risks = risksOf(await linesOf(source))
   assert.deepEqual(risks.map(line => [line.name, line.error ?? line.score]), [['@scope/slow', 0], ['is-number', 0], ['left-pad', 0]])
   assert.deepEqual(told.slice(0, 3), ['at once left-pad is-number @scope/slow', 'ready left-pad', 'ready is-number'])
   const at = what => told.indexOf(what)
@@ -1183,30 +1041,30 @@ test('a package is assessed once its downloads are readied, those readied at onc
 })
 
 test('packages whose downloads couldn\'t be readied are assessed all the same, asking their own', async () => {
-  const assessed = []
-  const source = sourceOf(scopedRepo, ({ name }) => { assessed.push(name); return Promise.resolve(noneFound) })
-  source.downloads = { atOnce: () => Promise.reject(new NpmRiskError('upstream-unavailable')), one: () => Promise.reject(new NpmRiskError('upstream-unavailable')) }
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(assessed.toSorted(), ['@scope/slow', 'is-number', 'left-pad'])
+  const assessed = [], unavailable = () => Promise.reject(new NpmRiskError('upstream-unavailable'))
+  const lines = await linesOf(sourceOf(scopedRepo, { assess: noting(assessed), downloads: { atOnce: unavailable, one: unavailable } }))
+  assert.deepEqual(assessed.toSorted(), ['@scope/slow@1.0.0', 'is-number@7.0.0', 'left-pad@1.3.0'])
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
+// An advisory of left-pad's its own repository published.
+const ofRepository = id => ({ ecosystem: 'npm', source: 'repository', name: 'left-pad', id, aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] })
+const advisedIds = lines => ofType(lines, 'advisories').map(({ advisories }) => advisories.map(({ id }) => id))
+const twoLockfiles = { 1: repoOf({ 'package-lock.json': npmLockfile, 'web/pnpm-lock.yaml': pnpmLockfile }) }
+
 test('a lockfile’s packages of npm’s registry or a mirror are asked of npm’s advisories at once, malware’s flagged', async () => {
-  const source = sourceOf({
-    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/pnpm-lock.yaml', format: 'pnpm' }],
-      files: { 'package-lock.json': npmLockfile, 'web/pnpm-lock.yaml': pnpmLockfile } },
-  }, () => Promise.resolve(noneFound), { advisories: {
+  const source = sourceOf(twoLockfiles, { advisories: {
     // Malware's as upstream tells it.
     'left-pad': [{ id: 'GHSA-left-pad', title: 'Malware in left-pad', severity: 'high', cwe: ['CWE-506'], malware: true, versions: ['1.3.0'] }],
     'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', cwe: ['CWE-1333'], versions: ['7.0.0', '6.0.0'] }],
   } })
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(source)
   // The git dependency isn't npm's to tell of; the mirror's is asked by its name.
   assert.deepEqual(source.audited, [
     [{ name: 'left-pad', versions: ['1.3.0'] }, { name: 'mirrored', versions: ['2.0.0'] }],
     [{ name: 'is-number', versions: ['7.0.0'] }, { name: 'left-pad', versions: ['1.3.0'] }],
   ])
-  const told = lines.filter(line => line.type === 'advisories')
+  const told = ofType(lines, 'advisories')
   assert.deepEqual(told.map(({ path, advisories }) => [path, advisories.map(({ id, name, versions, malware }) => [id, name, versions, malware])]), [
     ['package-lock.json', [['GHSA-left-pad', 'left-pad', ['1.3.0'], true]]],
     ['web/pnpm-lock.yaml', [['GHSA-is-number', 'is-number', ['7.0.0'], false], ['GHSA-left-pad', 'left-pad', ['1.3.0'], true]]],
@@ -1215,16 +1073,15 @@ test('a lockfile’s packages of npm’s registry or a mirror are asked of npm�
 })
 
 test('a lockfile whose advisories npm doesn’t answer is told so, and the scan goes on', async () => {
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisoriesFail: true })
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(sourceOf(onePnpmRepo, { advisoriesFail: true }))
   assert.deepEqual(lines.find(line => line.type === 'advisories'), { type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', error: 'upstream-unavailable' })
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
 test('why npm’s advisories couldn’t be had for a lockfile is told with it', async () => {
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound))
+  const source = sourceOf(onePnpmRepo)
   source.advisories = () => Promise.reject(new NpmRiskError('upstream-timeout', 'No answer from npm’s registry and OSV within 30 s'))
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(source)
   assert.deepEqual(lines.find(line => line.type === 'advisories'),
     { type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', error: 'upstream-timeout', detail: 'No answer from npm’s registry and OSV within 30 s' })
   assert.deepEqual(lines.at(-1), { type: 'done' })
@@ -1232,19 +1089,17 @@ test('why npm’s advisories couldn’t be had for a lockfile is told with it', 
 
 test('a lockfile’s npm audit isn’t held up by other lockfiles’ repositories’ advisories being looked up', async t => {
   const paths = ['a', 'b', 'c', 'd', 'e', 'f'].map(dir => `${dir}/pnpm-lock.yaml`)
-  const source = sourceOf({ 1: { fullName: 'org/one', lockfiles: paths.map(path => ({ path, format: 'pnpm' })), files: Object.fromEntries(paths.map(path => [path, pnpmLockfile])) } },
-    () => Promise.resolve(noneFound))
   const looking = Promise.withResolvers()
   t.after(looking.resolve)
   let looked = 0
-  source.repositories = async () => { looked++; await looking.promise; return { advisories: [], again: false } }
-  const lines = Array.fromAsync(scan(source))
+  const source = sourceOf({ 1: pnpmRepoAt(paths) }, { repositories: async () => { looked++; await looking.promise; return { advisories: [], again: false } } })
+  const lines = linesOf(source)
   for (let wait = 0; wait < 200 && source.audited.length < paths.length; wait++) await delay(5)
   assert.equal(source.audited.length, paths.length, 'every lockfile’s npm audit asked while repositories are still looked up')
   assert.equal(looked, 4, 'those looked up four at a time')
   looking.resolve()
   const told = await lines
-  assert.deepEqual(told.filter(line => line.type === 'advisories').map(line => line.path), paths)
+  assert.deepEqual(ofType(told, 'advisories').map(line => line.path), paths)
   assert.deepEqual(told.at(-1), { type: 'done' })
 })
 
@@ -1252,11 +1107,7 @@ test('a lockfile’s advisories are told with its repositories’ as known, agai
   // Packages assessed once web's lockfile is told again, or a while on, lest it hang.
   const assessing = Promise.withResolvers()
   setTimeout(assessing.resolve, 2000).unref()
-  const source = sourceOf({
-    1: { fullName: 'org/one', lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'web/pnpm-lock.yaml', format: 'pnpm' }],
-      files: { 'package-lock.json': npmLockfile, 'web/pnpm-lock.yaml': pnpmLockfile } },
-  }, () => assessing.promise.then(() => noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
-  const ofRepository = id => ({ ecosystem: 'npm', source: 'repository', name: 'left-pad', id, aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] })
+  const source = sourceOf(twoLockfiles, { assess: () => assessing.promise.then(() => noneFound), advisories: isNumberAdvised })
   // Each lockfile's left-pad's repository's one known; web's not all fresh,
   // one more found as GitHub answers, and its packages' repositories not
   // all known till they're assessed, one more then.
@@ -1271,7 +1122,7 @@ test('a lockfile’s advisories are told with its repositories’ as known, agai
     lines.push(line)
     if (line.type === 'advisories' && line.advisories.length === 3) assessing.resolve()
   }
-  const told = lines.filter(line => line.type === 'advisories')
+  const told = ofType(lines, 'advisories')
   assert.deepEqual(told.map(({ path, advisories }) => [path, advisories.map(({ id, malware }) => [id, malware])]), [
     ['package-lock.json', [['GHSA-known', true]]],
     ['web/pnpm-lock.yaml', [['GHSA-is-number', false], ['GHSA-known', true]]],
@@ -1285,51 +1136,38 @@ test('a lockfile’s advisories are told with its repositories’ as known, agai
 })
 
 test('a lockfile’s advisories are told without its repositories’ where those can’t be had, asked again twice at most', async () => {
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
   const asked = []
-  source.repositories = (_packages, _signal, wait) => { asked.push(wait); return Promise.reject(new Error('down')) }
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(({ advisories }) => advisories.map(({ id }) => id)), [['GHSA-is-number']])
+  const lines = await linesOf(sourceOf(onePnpmRepo, { advisories: isNumberAdvised,
+    repositories(_packages, _signal, wait) { asked.push(wait); return Promise.reject(new Error('down')) } }))
+  assert.deepEqual(advisedIds(lines), [['GHSA-is-number']])
   assert.deepEqual(asked, [false, true, true])
   assert.deepEqual(lines.at(-1), { type: 'done' })
 })
 
 test('a lockfile’s advisories told with its repositories’ are told as they were where those can’t be had again', async () => {
-  const source = sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] } })
-  const known = { ecosystem: 'npm', source: 'repository', name: 'left-pad', id: 'GHSA-known', aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] }
   const asked = []
-  source.repositories = (_packages, _signal, wait) => {
+  const lines = await linesOf(sourceOf(onePnpmRepo, { advisories: isNumberAdvised, repositories(_packages, _signal, wait) {
     asked.push(wait)
-    return wait ? Promise.reject(new Error('down')) : Promise.resolve({ advisories: [known], again: true })
-  }
-  const lines = await Array.fromAsync(scan(source))
-  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(({ advisories }) => advisories.map(({ id }) => id)), [['GHSA-is-number', 'GHSA-known']])
+    return wait ? Promise.reject(new Error('down')) : Promise.resolve({ advisories: [ofRepository('GHSA-known')], again: true })
+  } }))
+  assert.deepEqual(advisedIds(lines), [['GHSA-is-number', 'GHSA-known']])
   assert.deepEqual(asked, [false, true, true])
 })
 
 test('a lockfile’s advisories still to be had again as a part ends are had by the next, told where they changed', async () => {
-  const stores = { lockfiles: lineStore(), audits: lineStore() }
-  let kept = null
-  const progress = { read: () => Promise.resolve(kept && { at: Date.now(), value: kept }), write: value => { kept = structuredClone(value); return Promise.resolve() } }
-  const ofRepository = id => ({ ecosystem: 'npm', source: 'repository', name: 'left-pad', id, aliases: [], title: 'Malware', severity: 'critical', cwe: [], malware: true, versions: ['1.3.0'] })
-  const advisories = { 'is-number': [{ id: 'GHSA-is-number', title: 'ReDoS in is-number', severity: 'moderate', versions: ['7.0.0'] }] }
+  const asked = [], progress = progressStore()
+  const stores = { lockfiles: lineStore(), audits: lineStore(), progress }
+  const sourceWith = (part, repositories) => sourceOf(onePnpmRepo, { advisories: isNumberAdvised, ...stores,
+    repositories(_packages, signal, wait) { asked.push([part, wait]); return repositories(wait, signal) } })
   // GitHub still giving as the first part ends; given by the next.
-  const asked = []
-  const first = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories }), stores, { progress, repositories(_packages, signal, wait) {
-    asked.push(['first', wait])
-    return wait ? new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
-      : Promise.resolve({ advisories: [ofRepository('GHSA-known')], again: true })
-  } })
-  const part = await Array.fromAsync(repositoryRiskLines(first, new AbortController().signal, riskCaches(), { partMs: 100 }))
+  const first = sourceWith('first', (wait, signal) => (wait ? never(signal) : Promise.resolve({ advisories: [ofRepository('GHSA-known')], again: true })))
+  const part = await linesOf(first, { partMs: 100 })
   assert.deepEqual(part.at(-1), { type: 'continue' })
-  assert.deepEqual(part.filter(line => line.type === 'advisories').map(({ advisories: told }) => told.map(({ id }) => id)), [['GHSA-is-number', 'GHSA-known']])
-  assert.deepEqual(kept.repos[0].again.map(({ path, key }) => [path, key]), [['pnpm-lock.yaml', 'pnpm\u00001:pnpm-lock.yaml@2']], 'kept for the next part')
-  const next = Object.assign(sourceOf(onePnpmRepo, () => Promise.resolve(noneFound), { advisories }), stores, { progress, repositories(_packages, _signal, wait) {
-    asked.push(['next', wait])
-    return Promise.resolve({ advisories: [ofRepository('GHSA-known'), ofRepository('GHSA-found')], again: false })
-  } })
-  const lines = await Array.fromAsync(repositoryRiskLines(next, new AbortController().signal, riskCaches(), { partMs: 5000 }))
-  assert.deepEqual(lines.filter(line => line.type === 'advisories').map(({ path, advisories: told }) => [path, told.map(({ id }) => id)]),
+  assert.deepEqual(advisedIds(part), [['GHSA-is-number', 'GHSA-known']])
+  assert.deepEqual(progress.written[0].repos[0].again.map(({ path, key }) => [path, key]), [['pnpm-lock.yaml', 'pnpm\u00001:pnpm-lock.yaml@2']], 'kept for the next part')
+  const next = sourceWith('next', () => Promise.resolve({ advisories: [ofRepository('GHSA-known'), ofRepository('GHSA-found')], again: false }))
+  const lines = await linesOf(next, { partMs: 5000 })
+  assert.deepEqual(ofType(lines, 'advisories').map(({ path, advisories }) => [path, advisories.map(({ id }) => id)]),
     [['pnpm-lock.yaml', ['GHSA-is-number', 'GHSA-known', 'GHSA-found']]])
   assert.deepEqual([next.opened, next.audited], [[], []], 'GitHub asked nothing of the repository, nor npm of its advisories, as kept')
   assert.deepEqual(asked, [['first', false], ['first', true], ['next', false]])
@@ -1350,12 +1188,11 @@ const toldTypes = lines => {
 }
 
 test('a repository\'s Dependabot alerts are told once its lockfiles are, each with the versions its lockfile locks that it covers, malware\'s flagged', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], dependabot: [
+  const lines = await linesOf(sourceOf({ 1: pnpmRepo({ dependabot: [
     alertOf(1, 'is-number', 'GHSA-is-number', 'pnpm-lock.yaml', { range: '>= 7.0.0, < 7.0.1' }),
     alertOf(2, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml', { range: '< 1.3.0' }),
     alertOf(3, 'left-pad', 'GHSA-malware', 'web/package.json', { range: '>= 0', cwe: ['CWE-506'], dev: true }),
-  ] } }, () => Promise.resolve(noneFound), { advisories: { 'is-number': [{ id: 'GHSA-is-number', severity: 'high', title: 'ReDoS', versions: ['7.0.0'] }] } })
-  const lines = await Array.fromAsync(scan(source))
+  ] }) }, { advisories: isNumberAdvised }))
   assert.deepEqual(toldTypes(lines), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
   const { alerts, ...told } = lines.find(line => line.type === 'dependabot')
   assert.deepEqual(told, { type: 'dependabot', repo: 1 })
@@ -1364,43 +1201,40 @@ test('a repository\'s Dependabot alerts are told once its lockfiles are, each wi
 })
 
 test('a repository\'s Dependabot alerts that couldn\'t be had are told so, the rest of it told and the scan going on', async () => {
-  const source = sourceOf({
-    1: { ...onePnpmRepo[1], dependabot: new GithubApiError(403, 'dependabot-forbidden') },
-    2: { ...onePnpmRepo[1], fullName: 'org/two', dependabot: githubUnreachable(new TypeError('fetch failed'), Date.now()) },
-    3: { ...onePnpmRepo[1], fullName: 'org/three' },
-  }, () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
-  const [forbidden, unreachable, ...more] = lines.filter(line => line.type === 'dependabot')
+  const lines = await linesOf(sourceOf({
+    1: pnpmRepo({ dependabot: new GithubApiError(403, 'dependabot-forbidden') }),
+    2: pnpmRepo({ fullName: 'org/two', dependabot: githubUnreachable(new TypeError('fetch failed'), Date.now()) }),
+    3: pnpmRepo({ fullName: 'org/three' }),
+  }))
+  const [forbidden, unreachable, ...more] = ofType(lines, 'dependabot')
   assert.deepEqual([forbidden, more], [{ type: 'dependabot', repo: 1, error: 'dependabot-forbidden' }, []])
   assert.deepEqual([unreachable.repo, unreachable.error], [2, 'github-unreachable'])
   assert.match(unreachable.detail, /^asking its Dependabot alerts: TypeError: fetch failed, after/u, 'while doing what, as a repository\'s failure says')
-  assert.equal(lines.filter(line => line.type === 'lockfile').length, 3)
+  assert.equal(ofType(lines, 'lockfile').length, 3)
   assert.deepEqual(lines.at(-1), { type: 'done' }, 'none told of the one not asked')
 })
 
 test('a repository\'s Dependabot alerts are told only where access to them, checked again just before, holds; where it was withdrawn since, why not, the rest of it told', async () => {
   const revoked = new GithubApiError(403, 'dependabot-forbidden', null, '@ada\'s access to this repository (read) doesn\'t let them see its Dependabot alerts on GitHub')
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], dependabot: [alertOf(1, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml')], dependabotRevoked: revoked } }, () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
+  const lines = await linesOf(sourceOf({ 1: pnpmRepo({ dependabot: [alertOf(1, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml')], dependabotRevoked: revoked }) }))
   assert.deepEqual(lines.find(line => line.type === 'dependabot'), { type: 'dependabot', repo: 1, error: 'dependabot-forbidden',
     detail: 'checking access to its Dependabot alerts again: @ada\'s access to this repository (read) doesn\'t let them see its Dependabot alerts on GitHub' })
   assert.deepEqual(toldTypes(lines), ['repos', 'repo', 'lockfile', 'advisories', 'dependabot', 'done'])
 })
 
 test('a team\'s repository tells the Dependabot alerts of its directories, or above them, as its lockfiles', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], paths: ['packages/app'], dependabot: ['pnpm-lock.yaml', 'packages/app/package.json', 'packages/other/package.json']
-    .map((manifest, at) => alertOf(at + 1, 'left-pad', 'GHSA-left-pad', manifest)) } }, () => Promise.resolve(noneFound))
-  const { alerts } = (await Array.fromAsync(scan(source))).find(line => line.type === 'dependabot')
-  assert.deepEqual(alerts.map(alert => alert.manifest), ['pnpm-lock.yaml', 'packages/app/package.json'])
+  const lines = await linesOf(sourceOf({ 1: pnpmRepo({ paths: ['packages/app'], dependabot: ['pnpm-lock.yaml', 'packages/app/package.json', 'packages/other/package.json']
+    .map((manifest, at) => alertOf(at + 1, 'left-pad', 'GHSA-left-pad', manifest)) }) }))
+  assert.deepEqual(lines.find(line => line.type === 'dependabot').alerts.map(alert => alert.manifest), ['pnpm-lock.yaml', 'packages/app/package.json'])
 })
 
 test('a repository\'s stasis.config.json files are told once its lockfiles are, each what Stasis reaches of it: the versions it installs, its build still to be made, or why it failed', async () => {
   const reached = [{ name: 'left-pad', version: '1.3.0', integrity: 'sha512-x' }, { name: 'is-number', version: '7.0.0', patch: 'a'.repeat(64) }]
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'stasis.config.json', 'apps/web/stasis.config.json', 'apps/api/stasis.config.json',
+  const source = sourceOf({ 1: pnpmRepo({ tree: ['pnpm-lock.yaml', 'stasis.config.json', 'apps/web/stasis.config.json', 'apps/api/stasis.config.json',
     'tools/stasis.config.json', 'node_modules/x/stasis.config.json', 'docs/stasis.config.json.md', 'src/index.ts'],
   stasis: { 'stasis.config.json': { status: 'ready', dependencies: reached }, 'apps/api/stasis.config.json': { status: 'failed', error: 'commit-not-own', transient: false },
-    'tools/stasis.config.json': new GithubApiError(502, 'github-unreachable') } } }, () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
+    'tools/stasis.config.json': new GithubApiError(502, 'github-unreachable') } }) })
+  const lines = await linesOf(source)
   assert.deepEqual(lines.find(line => line.type === 'stasis'), { type: 'stasis', repo: 1, configs: [
     { path: 'stasis.config.json', dependencies: reached },
     { path: 'apps/web/stasis.config.json', pending: true },
@@ -1417,29 +1251,29 @@ test('a config whose build reaches other ecosystems than npm\'s tells their advi
   const stasis = { 'stasis.config.json': { status: 'ready', dependencies: [], advised },
     'contracts/stasis.config.json': { status: 'pending', last: { commit: 'b'.repeat(40), dependencies: [], advised: [advised[2]] } },
     'web/stasis.config.json': { status: 'ready', dependencies: [] }, 'api/stasis.config.json': { status: 'ready', dependencies: [], advised: [] } }
-  const repos = { 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', ...Object.keys(stasis)], stasis } }
+  const repos = { 1: pnpmRepo({ tree: ['pnpm-lock.yaml', ...Object.keys(stasis)], stasis }) }
   const rustsec = { ecosystem: 'cargo', source: 'osv', id: 'RUSTSEC-2024-0001', name: 'serde', title: 'Stack overflow', severity: 'high', aliases: [], cwe: [], versions: ['1.0.100'] }
   const asked = []
-  const sourceWith = advisedOf => Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)), advisedOf && { advised: (packages, signal) => {
+  const sourceWith = advisedOf => sourceOf(repos, { ...advisedOf && { advised: (packages, signal) => {
     asked.push(packages)
     return advisedOf(packages, signal).then(advisories => ({ advisories, again: false }))
-  } })
+  } } })
   const caches = riskCaches()
-  const lines = await Array.fromAsync(scan(sourceWith(packages => Promise.resolve(packages.some(pkg => pkg.name === 'serde') ? [rustsec] : [])), undefined, caches))
+  const lines = await linesOf(sourceWith(packages => Promise.resolve(packages.some(pkg => pkg.name === 'serde') ? [rustsec] : [])), { caches })
   assert.deepEqual(lines.find(line => line.type === 'stasis').configs, [{ path: 'stasis.config.json', dependencies: [], advised },
     { path: 'contracts/stasis.config.json', pending: true, dependencies: [], advised: [advised[2]], lastBuilt: 'b'.repeat(40) },
     { path: 'web/stasis.config.json', dependencies: [] }, { path: 'api/stasis.config.json', dependencies: [], advised: [] }], 'what each reaches of them told with its versions')
-  assert.deepEqual(lines.filter(line => line.type === 'advisories'), [{ type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', advisories: [] },
+  assert.deepEqual(ofType(lines, 'advisories'), [{ type: 'advisories', repo: 1, path: 'pnpm-lock.yaml', advisories: [] },
     { type: 'advisories', repo: 1, path: 'stasis.config.json', advisories: [{ ...rustsec, malware: false }] },
     { type: 'advisories', repo: 1, path: 'contracts/stasis.config.json', advisories: [] }], 'a pending build\'s as the last built tells them; none of one told none, nor of one reaching none')
   assert.deepEqual(asked, [[{ ecosystem: 'cargo', name: 'serde', versions: ['1.0.100', '1.0.200'], github: 'serde-rs/serde' }, { ecosystem: 'soldeer', name: 'forge-std', versions: ['1.9.0'] }],
     [{ ecosystem: 'soldeer', name: 'forge-std', versions: ['1.9.0'] }]], 'each package once with its versions and the repository one names, as a bundle\'s audit asks')
-  await Array.fromAsync(scan(sourceWith(() => Promise.reject(new Error('asked again'))), undefined, caches))
+  await linesOf(sourceWith(() => Promise.reject(new Error('asked again'))), { caches })
   assert.equal(asked.length, 2, 'asked again of none kept')
-  const failed = await Array.fromAsync(scan(sourceWith(() => Promise.reject(new NpmRiskError('upstream-timeout', 'No answer within 30 s')))))
+  const failed = await linesOf(sourceWith(() => Promise.reject(new NpmRiskError('upstream-timeout', 'No answer within 30 s'))))
   assert.deepEqual(failed.filter(line => line.type === 'advisories' && line.path.endsWith('stasis.config.json')).map(({ path, error, detail }) => [path, error, detail]),
     [['stasis.config.json', 'upstream-timeout', 'No answer within 30 s'], ['contracts/stasis.config.json', 'upstream-timeout', 'No answer within 30 s']], 'why not, where they couldn\'t be had')
-  assert.deepEqual((await Array.fromAsync(scan(sourceWith(null)))).filter(line => line.type === 'advisories').map(line => line.path), ['pnpm-lock.yaml'], 'none where the source asks none')
+  assert.deepEqual(ofType(await linesOf(sourceWith(null)), 'advisories').map(line => line.path), ['pnpm-lock.yaml'], 'none where the source asks none')
 })
 
 // A repository with one stasis.config.json whose build reaches forge-std of GitHub's,
@@ -1447,59 +1281,55 @@ test('a config whose build reaches other ecosystems than npm\'s tells their advi
 // whether it waits), each time asked noted in `asked`.
 const forgeStd = [{ ecosystem: 'github', name: 'foundry-rs/forge-std', version: '1.9.0' }]
 const ofForgeStd = id => ({ ecosystem: 'github', source: 'repository', id, name: 'foundry-rs/forge-std', title: 'Bug', severity: 'high', aliases: [], cwe: [], versions: ['1.9.0'] })
-const forgeStdRepo = { 1: { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'stasis.config.json'], stasis: { 'stasis.config.json': { status: 'ready', dependencies: [], advised: forgeStd } } } }
+const forgeStdRepo = { 1: pnpmRepo({ tree: ['pnpm-lock.yaml', 'stasis.config.json'], stasis: { 'stasis.config.json': { status: 'ready', dependencies: [], advised: forgeStd } } }) }
 function advisedSource(asked, answer, more = {}) {
-  return Object.assign(sourceOf(forgeStdRepo, () => Promise.resolve(noneFound)), more, { advised: (_packages, signal, wait) => {
+  return sourceOf(forgeStdRepo, { ...more, advised: (_packages, signal, wait) => {
     const at = asked.length
     asked.push(wait)
     return answer(at, wait, signal)
   } })
 }
-const configAdvisories = lines => lines.filter(line => line.type === 'advisories' && line.path === 'stasis.config.json').map(line => line.advisories?.map(({ id }) => id) ?? line.error)
+const configAdvisories = lines => ofType(lines, 'advisories').filter(line => line.path === 'stasis.config.json').map(line => line.advisories?.map(({ id }) => id) ?? line.error)
 
 test('a config\'s advisories whose repositories\' listings weren\'t all known fresh are told as known, had again waiting on GitHub, told again where changed, and kept only once known fresh', async () => {
   const asked = [], audits = lineStore()
   const answers = [[['GHSA-known'], true], [['GHSA-known'], true], [['GHSA-known', 'GHSA-found'], false]]
-  const lines = await Array.fromAsync(scan(advisedSource(asked, at => {
+  const lines = await linesOf(advisedSource(asked, at => {
     const [ids, again] = answers[at]
     return Promise.resolve({ advisories: ids.map(ofForgeStd), again })
-  }, { audits })))
+  }, { audits }))
   assert.deepEqual(configAdvisories(lines), [['GHSA-known'], ['GHSA-known', 'GHSA-found']], 'told as known, then again once changed')
   assert.deepEqual(asked, [false, true, true], 'waiting on GitHub when had again')
   assert.deepEqual(audits.writes.filter(key => key.startsWith('advised\0')).length, 1, 'kept once, as known fresh')
   assert.deepEqual(lines.at(-1), { type: 'done' })
   const again = []
-  const kept = await Array.fromAsync(scan(advisedSource(again, () => Promise.reject(new Error('asked again')), { audits })))
+  const kept = await linesOf(advisedSource(again, () => Promise.reject(new Error('asked again')), { audits }))
   assert.deepEqual([configAdvisories(kept), again], [[['GHSA-known', 'GHSA-found']], []], 'a scan after tells it as kept, asking nothing')
 })
 
 test('a config\'s advisories never known fresh are asked again twice at most, told as known where they can\'t be had again, and kept by none', async () => {
   const asked = [], audits = lineStore()
-  const lines = await Array.fromAsync(scan(advisedSource(asked, (at, wait) => (wait ? Promise.reject(new Error('down'))
-    : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), { audits })))
+  const lines = await linesOf(advisedSource(asked, (at, wait) => (wait ? Promise.reject(new Error('down'))
+    : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), { audits }))
   assert.deepEqual([configAdvisories(lines), asked], [[['GHSA-known']], [false, true, true]])
   assert.deepEqual(audits.writes.filter(key => key.startsWith('advised\0')), [], 'none kept, so a scan after asks again')
   const again = []
-  await Array.fromAsync(scan(advisedSource(again, () => Promise.resolve({ advisories: [], again: false }), { audits })))
+  await linesOf(advisedSource(again, () => Promise.resolve({ advisories: [], again: false }), { audits }))
   assert.deepEqual(again, [false])
 })
 
 test('a config\'s advisories still to be had again as a part ends are had by the next of its build as kept, told where they changed', async () => {
-  const stores = { lockfiles: lineStore(), audits: lineStore() }
-  let kept = null
-  const progress = { read: () => Promise.resolve(kept && { at: Date.now(), value: kept }), write: value => { kept = structuredClone(value); return Promise.resolve() } }
+  const asked = [], progress = progressStore(), stores = { lockfiles: lineStore(), audits: lineStore(), progress }
   // GitHub still giving as the first part ends; given by the next.
-  const asked = []
-  const first = advisedSource(asked, (_at, wait, signal) => (wait ? new Promise((_resolve, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }, { once: true }) })
-    : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), { ...stores, progress })
-  const part = await Array.fromAsync(repositoryRiskLines(first, new AbortController().signal, riskCaches(), { partMs: 100 }))
+  const first = advisedSource(asked, (_at, wait, signal) => (wait ? never(signal) : Promise.resolve({ advisories: [ofForgeStd('GHSA-known')], again: true })), stores)
+  const part = await linesOf(first, { partMs: 100 })
   assert.deepEqual(part.at(-1), { type: 'continue' })
   assert.deepEqual(configAdvisories(part), [['GHSA-known']])
-  assert.deepEqual(kept.repos[0].again.map(({ path, commit }) => [path, commit]), [['stasis.config.json', 'a'.repeat(40)]], 'kept for the next part, with its build\'s commit')
+  assert.deepEqual(progress.written.at(-1).repos[0].again.map(({ path, commit }) => [path, commit]), [['stasis.config.json', 'a'.repeat(40)]], 'kept for the next part, with its build\'s commit')
   const built = []
-  const next = advisedSource(asked, () => Promise.resolve({ advisories: [ofForgeStd('GHSA-known'), ofForgeStd('GHSA-found')], again: false }), { ...stores, progress,
+  const next = advisedSource(asked, () => Promise.resolve({ advisories: [ofForgeStd('GHSA-known'), ofForgeStd('GHSA-found')], again: false }), { ...stores,
     stasisBuilt: build => { built.push(build); return Promise.resolve({ status: 'ready', dependencies: [], advised: forgeStd }) } })
-  const lines = await Array.fromAsync(repositoryRiskLines(next, new AbortController().signal, riskCaches(), { partMs: 5000 }))
+  const lines = await linesOf(next, { partMs: 5000 })
   assert.deepEqual(configAdvisories(lines), [['GHSA-known', 'GHSA-found']])
   assert.deepEqual([next.opened, built], [[], [{ repoId: 1, commit: 'a'.repeat(40), config: 'stasis.config.json' }]], 'GitHub asked nothing of the repository; its build read as kept')
   assert.deepEqual(asked, [false, true, false])
@@ -1507,17 +1337,17 @@ test('a config\'s advisories still to be had again as a part ends are had by the
 })
 
 test('a stasis.config.json naming its lockfiles tells them from the repository\'s root, as its builds install from those alone', async () => {
-  const repo = { ...onePnpmRepo[1], tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'],
-    files: { ...onePnpmRepo[1].files, 'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }), 'stasis.config.json': '{}' } }
-  const source = sourceOf({ 1: repo }, () => Promise.resolve(noneFound))
-  const { configs } = (await Array.fromAsync(scan(source))).find(line => line.type === 'stasis')
+  const configsOf = async source => (await linesOf(source)).find(line => line.type === 'stasis').configs
+  const repo = repoOf({ 'pnpm-lock.yaml': pnpmLockfile, 'stasis.config.json': '{}',
+    'apps/web/stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../../pnpm-lock.yaml'] }) },
+  { tree: ['pnpm-lock.yaml', 'apps/web/pnpm-lock.yaml', 'apps/web/stasis.config.json', 'stasis.config.json'] })
+  const configs = await configsOf(sourceOf({ 1: repo }))
   assert.deepEqual(configs.map(({ path, lockfiles }) => [path, lockfiles ?? null]), [['apps/web/stasis.config.json', ['pnpm-lock.yaml']], ['stasis.config.json', null]])
   // Kept by its commit: each asked of GitHub once, whichever instance reads it.
   const configLockfiles = lineStore(), read = []
   for (const commit of ['a', 'a', 'b']) {
-    const kept = Object.assign(sourceOf({ 1: { ...repo, commit: commit.repeat(40) } }, () => Promise.resolve(noneFound)), { configLockfiles })
-    const told = (await Array.fromAsync(scan(kept))).find(line => line.type === 'stasis').configs
-    assert.deepEqual(told, configs)
+    const kept = sourceOf({ 1: { ...repo, commit: commit.repeat(40) } }, { configLockfiles })
+    assert.deepEqual(await configsOf(kept), configs)
     read.push(kept.read.filter(path => path.endsWith('stasis.config.json')).length)
   }
   assert.deepEqual(read, [2, 0, 2])
@@ -1527,23 +1357,21 @@ test('a stasis.config.json naming its lockfiles tells them from the repository\'
 })
 
 test('a team\'s repository tells the stasis.config.json files of its directories, or above them, as its lockfiles', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], paths: ['apps/web'], tree: ['stasis.config.json', 'apps/web/stasis.config.json', 'apps/web/sub/stasis.config.json',
-    'apps/api/stasis.config.json'] } }, () => Promise.resolve(noneFound))
-  const { configs } = (await Array.fromAsync(scan(source))).find(line => line.type === 'stasis')
+  const source = sourceOf({ 1: pnpmRepo({ paths: ['apps/web'], tree: ['stasis.config.json', 'apps/web/stasis.config.json', 'apps/web/sub/stasis.config.json', 'apps/api/stasis.config.json'] }) })
+  const { configs } = (await linesOf(source)).find(line => line.type === 'stasis')
   assert.deepEqual(configs.map(config => config.path), ['stasis.config.json', 'apps/web/stasis.config.json', 'apps/web/sub/stasis.config.json'])
 })
 
 test('a repository whose files couldn\'t be listed tells why in its Stasis line; one with no stasis.config.json, or read with no Stasis, tells none', async () => {
-  const source = sourceOf({ 1: { ...onePnpmRepo[1], tree: new GithubApiError(429, 'github-rate-limited') }, 2: { ...onePnpmRepo[1], fullName: 'org/two', tree: ['pnpm-lock.yaml'] },
-    3: { ...onePnpmRepo[1], fullName: 'org/three' } }, () => Promise.resolve(noneFound))
-  const lines = (await Array.fromAsync(scan(source))).filter(line => line.type === 'stasis')
+  const source = sourceOf({ 1: pnpmRepo({ tree: new GithubApiError(429, 'github-rate-limited') }), 2: pnpmRepo({ fullName: 'org/two', tree: ['pnpm-lock.yaml'] }), 3: pnpmRepo({ fullName: 'org/three' }) })
+  const lines = ofType(await linesOf(source), 'stasis')
   assert.deepEqual(lines, [{ type: 'stasis', repo: 1, error: 'github-rate-limited' }])
   assert.deepEqual(source.stasisAsked, [], 'no build asked for of none')
 })
 
 test('a scan that fails as a whole throws once its lines are read', async () => {
   const source = { repos: () => Promise.reject(new Error('database gone')), open: assert.fail, version: assert.fail, assess: assert.fail }
-  await assert.rejects(Array.fromAsync(scan(source)), /database gone/u)
+  await assert.rejects(linesOf(source), /database gone/u)
 })
 
 test('Risk is a manage page whose scopes are pages of their own: all, a team\'s by its slug, a repository\'s by its id, or one to choose', () => {
@@ -1572,41 +1400,36 @@ test('Risk is a manage page whose scopes are pages of their own: all, a team\'s 
   }
 })
 
-// A managed server over HTTP with one signed-in user of `role`, its answers
-// read whole, Brotli-decoded where encoded.
+// A managed server with one signed-in user of `role`, asked for repository
+// risk, its answers' text Brotli-decoded where encoded.
 async function server(t, role) {
-  const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  const http = createServer((req, res) => { void handler(req, res) })
-  await new Promise(resolve => { http.listen(0, '127.0.0.1', resolve) })
-  t.after(() => new Promise(resolve => { http.close(resolve) }))
-  const cookie = session.setCookie.split(';')[0]
-  const ask = ({ method = 'GET', signedIn = true, query = '' } = {}) => new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port: http.address().port, path: `/api/admin/repositories/risk${query}`, method,
-      headers: signedIn ? { cookie } : {} }, res => {
-      const chunks = []
-      res.on('data', chunk => chunks.push(chunk))
-      res.on('end', () => {
-        const body = Buffer.concat(chunks)
-        resolve({ status: res.statusCode, headers: res.headers, text: (res.headers['content-encoding'] === 'br' ? brotliDecompressSync(body) : body).toString() })
-      })
-    })
-    req.on('error', reject)
-    req.end()
-  })
-  return Object.assign(ask, { db, userId: session.userId })
+  const db = openDb(t), handler = routesOf(db), session = await signIn(db, 'admin', { role })
+  const ask = async ({ method = 'GET', signedIn = true, query = '' } = {}) => {
+    const { status, headers, bytes } = await request(handler, `/api/admin/repositories/risk${query}`, { method, session: signedIn ? session : null, csrf: null })
+    return { status, headers, text: (headers['content-encoding'] === 'br' ? brotliDecompressSync(bytes) : bytes).toString() }
+  }
+  return Object.assign(ask, { db, handler, session, userId: session.userId })
 }
+const linesIn = answer => answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line))
+
+// GitHub giving `files` of org/repo, at any commit; each asked of it noted in `read`, `path@commit`.
+const servingFiles = (t, files, read = []) => mockGithub(t, ({ pathname, searchParams }) => {
+  if (pathname === '/repositories/1' || pathname === '/repos/org/repo') return publicMetadata
+  const path = decodeURIComponent(pathname.replace(/^\/repos\/org\/repo\/contents\//u, ''))
+  read.push(`${path}@${searchParams.get('ref')}`)
+  if (!(path in files)) return null
+  const bytes = Buffer.from(files[path])
+  return { type: 'file', path, size: bytes.length, sha: sha1(`blob ${bytes.length}\0${files[path]}`), encoding: 'base64', content: bytes.toString('base64') }
+})
 
 test('repository risk is answered to admins, as lines, and to a team\'s managers of that team alone', async t => {
   const ask = await server(t, 'admin')
   const answer = await ask()
   assert.equal(answer.status, 200)
   assert.equal(answer.headers['content-type'], 'application/x-ndjson')
-  assert.deepEqual(answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line)), [{ type: 'repos', repos: [] }, { type: 'done' }])
+  assert.deepEqual(linesIn(answer), [{ type: 'repos', repos: [] }, { type: 'done' }])
+  const read = await readLines(t, ask.handler, '/api/admin/repositories/risk', cookieOf(ask.session))
+  assert.deepEqual([read.status, read.lines, read.ended], [200, linesIn(answer), true], 'and as a browser reads it off a real listener')
   for (const id of ['8f14e45f-ceea-467f-a8c1-5d0e9f4e3b1a', 'not one/of ours']) {
     assert.equal((await ask({ query: `?scan=${encodeURIComponent(id)}` })).text, answer.text, 'a scan\'s id, or one not taken as such, answered alike')
   }
@@ -1625,7 +1448,7 @@ test('repository risk is answered to admins, as lines, and to a team\'s managers
   }
   const scanned = await manager({ query: '?team=mine' })
   assert.equal(scanned.status, 200, 'their own team\'s')
-  assert.deepEqual(scanned.text.split('\n').filter(Boolean).map(line => JSON.parse(line)), [{ type: 'repos', repos: [] }, { type: 'done' }])
+  assert.deepEqual(linesIn(scanned), [{ type: 'repos', repos: [] }, { type: 'done' }])
   for (const query of ['?team=hidden', '?team=theirs', '?team=gone', '?repo=1', '?team=mine&repo=1']) {
     assert.equal((await manager({ query })).status, 403, query)
   }
@@ -1640,19 +1463,10 @@ test('repository risk is answered to admins, as lines, and to a team\'s managers
 test('a team\'s manager reads what a scan of it found, of its repositories and directories alone, as an admin naming the team does', async t => {
   const commit = 'a'.repeat(40), now = Date.now()
   const files = { 'web/yarn.lock': '# yarn lockfile v1\n', 'yarn.lock': '# yarn lockfile v1\n' }
-  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
-    const { pathname } = new URL(url), path = decodeURIComponent(pathname.replace(/^\/repos\/org\/repo\/contents\//u, ''))
-    if (pathname === '/repositories/1' || pathname === '/repos/org/repo') return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' })
-    if (!(path in files)) return Response.json({}, { status: 404 })
-    const bytes = Buffer.from(files[path]), sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
-    return Response.json({ type: 'file', path, size: bytes.length, sha, encoding: 'base64', content: bytes.toString('base64') })
-  }))
+  servingFiles(t, files)
   for (const role of ['manage', 'admin']) {
     const ask = await server(t, role)
-    for (const repoId of [1, 2]) {
-      await ask.db.selectRepo({ repoId, fullName: repoId === 1 ? 'org/repo' : 'org/other', private: false, installationId: null, defaultBranch: 'main',
-        htmlUrl: `https://github.com/org/${repoId === 1 ? 'repo' : 'other'}`, addedBy: null }, now)
-    }
+    for (const each of [orgRepo, { ...orgRepo, repoId: 2, fullName: 'org/other' }]) await ask.db.selectRepo(each, now)
     await ask.db.createTeam('mine', 'mine', now)
     await ask.db.setTeamMember('mine', ask.userId, { dependencies: false, security: false })
     await ask.db.setTeamRepo('mine', 1, 'web')
@@ -1695,16 +1509,9 @@ test('a lockfile a scan reads is read at a commit, by admins, of a connected rep
   assert.equal((await ask({ query: `/lockfile?repoId=1&commit=${'A'.repeat(40)}&path=yarn.lock` })).status, 400, 'a commit not in full')
   assert.deepEqual([(await ask({ query: asked })).status, (await ask({ query: asked, signedIn: false })).status, (await (await server(t, 'manage'))({ query: asked })).status],
     [404, 401, 403], 'none connected; signed out; not an admin')
-  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  await ask.db.selectRepo(orgRepo, Date.now())
   const files = { 'web/yarn.lock': '# yarn lockfile v1\n', 'web/package.json': '{}\n' }, read = []
-  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
-    const { pathname, searchParams } = new URL(url), path = decodeURIComponent(pathname.replace(/^\/repos\/org\/repo\/contents\//u, ''))
-    if (pathname === '/repositories/1' || pathname === '/repos/org/repo') return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' })
-    read.push(`${path}@${searchParams.get('ref')}`)
-    if (!(path in files)) return Response.json({}, { status: 404 })
-    const bytes = Buffer.from(files[path]), sha = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
-    return Response.json({ type: 'file', path, size: bytes.length, sha, encoding: 'base64', content: bytes.toString('base64') })
-  }))
+  servingFiles(t, files, read)
   assert.deepEqual(JSON.parse((await ask({ query: asked })).text), { text: files['web/yarn.lock'], manifest: files['web/package.json'] })
   assert.deepEqual(read.toSorted(), [`web/package.json@${commit}`, `web/yarn.lock@${commit}`])
   delete files['web/package.json']
@@ -1730,7 +1537,7 @@ test('repository risk reads a team’s repositories or one, where there is such 
   await ask.db.createTeam('team', 'Team', Date.now())
   const answer = await ask({ query: '?team=team' })
   assert.equal(answer.status, 200)
-  assert.deepEqual(answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line)), [{ type: 'repos', repos: [] }, { type: 'done' }], 'a team with none')
+  assert.deepEqual(linesIn(answer), [{ type: 'repos', repos: [] }, { type: 'done' }], 'a team with none')
   assert.equal((await ask({ query: '?team=gone' })).status, 404)
   assert.equal((await ask({ query: '?repo=1' })).status, 404, 'none connected')
   assert.equal((await ask({ query: '?team=team&repo=1' })).status, 400)
@@ -1738,41 +1545,34 @@ test('repository risk reads a team’s repositories or one, where there is such 
 
 test('a repository GitHub renamed is scanned by its new name, and renamed here, its old name an alias of it', async t => {
   const ask = await server(t, 'admin')
-  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main',
-    htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  await ask.db.selectRepo(orgRepo, Date.now())
   const empty = '4b825dc642cb6eb9a060e54bf8d69288fbee4904', head = 'a'.repeat(40)
-  const metadata = { id: 1, full_name: 'org/renamed', private: false, visibility: 'public', default_branch: 'main' }
   const asked = []
-  const answer = url => {
-    const { pathname } = new URL(url)
-    if (!pathname.startsWith('/repos/') && !pathname.startsWith('/repositories/')) return Response.json({}, { status: 404 })
+  mockGithub(t, ({ pathname }) => {
+    if (!pathname.startsWith('/repos/') && !pathname.startsWith('/repositories/')) return null
     asked.push(pathname)
-    if (pathname === '/repositories/1' || pathname === '/repos/org/renamed') return Response.json(metadata)
-    if (pathname === '/repos/org/renamed/commits/heads%2Fmain') return Response.json({ sha: head })
-    if (pathname === `/repos/org/renamed/git/commits/${head}`) return Response.json({ sha: head, tree: { sha: empty } })
-    if (pathname === `/repos/org/renamed/git/trees/${empty}`) return Response.json({ sha: empty, tree: [], truncated: false })
-    if (pathname.startsWith('/repos/org/renamed/')) return Response.json({}, { status: 404 })
+    if (pathname === '/repositories/1' || pathname === '/repos/org/renamed') return { ...publicMetadata, full_name: 'org/renamed' }
+    if (pathname === '/repos/org/renamed/commits/heads%2Fmain') return { sha: head }
+    if (pathname === `/repos/org/renamed/git/commits/${head}`) return { sha: head, tree: { sha: empty } }
+    if (pathname === `/repos/org/renamed/git/trees/${empty}`) return { sha: empty, tree: [], truncated: false }
+    if (pathname.startsWith('/repos/org/renamed/')) return null
     return new Response(null, { status: 301, headers: { location: `https://api.github.com/repositories/1${pathname.slice('/repos/org/repo'.length)}` } })
-  }
-  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => answer(url)))
+  })
   const scanned = await ask({ query: '?repo=1' })
   assert.equal(scanned.status, 200)
-  const lines = scanned.text.split('\n').filter(Boolean).map(line => JSON.parse(line))
-  assert.deepEqual(lines.find(line => line.type === 'repo'), { type: 'repo', id: 1, commit: head, lockfiles: [] })
+  assert.deepEqual(linesIn(scanned).find(line => line.type === 'repo'), { type: 'repo', id: 1, commit: head, lockfiles: [] })
   assert.ok(asked.includes('/repositories/1'))
   assert.ok(asked.filter(path => path.startsWith('/repos/org/repo')).every(path => path === '/repos/org/repo'), 'its old name asked once, of its metadata')
   assert.equal((await ask.db.listSelectedRepos())[0].fullName, 'org/renamed')
   assert.deepEqual((await ask.db.listRepositoryAliases()).map(({ id: _id, ...alias }) => ({ ...alias })), [{ oldRepo: 'org/repo', oldPath: '', repoId: 1, newPath: '' }])
-  const again = (await ask({ query: '?repo=1' })).text.split('\n').filter(Boolean).map(line => JSON.parse(line))
-  assert.deepEqual(again[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/renamed' }] })
+  assert.deepEqual(linesIn(await ask({ query: '?repo=1' }))[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/renamed' }] })
 })
 
 test('a repository GitHub has archived is told so as it is opened, and read no further; the rest are read', async () => {
-  const source = sourceOf({ ...onePnpmRepo, 2: { fullName: 'org/old', archived: true, lockfiles: [{ path: 'pnpm-lock.yaml', format: 'pnpm' }],
-    files: { 'pnpm-lock.yaml': pnpmLockfile }, dependabot: [] } }, () => Promise.resolve(noneFound))
-  const lines = await Array.fromAsync(scan(source))
+  const source = sourceOf({ ...onePnpmRepo, 2: pnpmRepo({ fullName: 'org/old', archived: true, dependabot: [] }) })
+  const lines = await linesOf(source)
   assert.deepEqual(lines[0], { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/old' }] })
-  assert.deepEqual(lines.filter(line => line.type === 'repo').map(({ id, archived = false }) => [id, archived]), [[1, false], [2, true]])
+  assert.deepEqual(ofType(lines, 'repo').map(({ id, archived = false }) => [id, archived]), [[1, false], [2, true]])
   assert.deepEqual(lines.filter(line => line.repo === 2), [], 'nothing of it: no lockfiles, alerts or Actions')
   assert.deepEqual(source.listed, [1], 'its lockfiles never listed')
   assert.equal(lines.at(-1).type, 'done')
@@ -1780,20 +1580,15 @@ test('a repository GitHub has archived is told so as it is opened, and read no f
 
 test('a scan leaves out a connected repository GitHub has archived since, asking GitHub nothing of it past its metadata', async t => {
   const ask = await server(t, 'admin')
-  await ask.db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'https://github.com/org/repo', addedBy: null }, Date.now())
+  await ask.db.selectRepo(orgRepo, Date.now())
   const asked = []
-  t.mock.method(globalThis, 'fetch', url => Promise.resolve().then(() => {
-    const { pathname } = new URL(url)
+  mockGithub(t, ({ pathname }) => {
     asked.push(pathname)
-    if (pathname === '/repos/org/repo' || pathname === '/repositories/1') {
-      return Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main', archived: true })
-    }
-    return Response.json({}, { status: 404 })
-  }))
+    return pathname === '/repos/org/repo' || pathname === '/repositories/1' ? { ...publicMetadata, archived: true } : null
+  })
   const answer = await ask({ query: '?repo=1' })
   assert.equal(answer.status, 200)
-  assert.deepEqual(answer.text.split('\n').filter(Boolean).map(line => JSON.parse(line)),
-    [{ type: 'repos', repos: [{ id: 1, fullName: 'org/repo' }] }, { type: 'repo', id: 1, archived: true }, { type: 'done' }])
+  assert.deepEqual(linesIn(answer), [{ type: 'repos', repos: [{ id: 1, fullName: 'org/repo' }] }, { type: 'repo', id: 1, archived: true }, { type: 'done' }])
   assert.deepEqual([...new Set(asked.filter(path => path.startsWith('/repos/') || path.startsWith('/repositories/')))], ['/repos/org/repo'], 'its metadata alone')
 })
 
@@ -1838,30 +1633,28 @@ test('a risk line keeps of each finding what its tooltip says, bounded: the firs
 })
 
 test('what a scan told whole of a repository, but its Dependabot alerts, is kept for its reader; a scan asked to tells it first, marked when it was read, its packages looked up at once, then reads each anew; one renamed, of another reader, or failing since, none', async () => {
-  const { keptRepositories } = await import('../server-managed/repository-risk-kept.ts')
   const store = lineStore()
   store.remove = key => { store.rows.delete(key); return Promise.resolve() }
   const alice = keptRepositories(store, { id: 'alice', role: 'manage' })
-  const repo = { ...onePnpmRepo[1], dependabot: [alertOf(1, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml')] }
-  const advisories = { 'is-number': [{ id: 'GHSA-is-number', severity: 'high', title: 'ReDoS', versions: ['7.0.0'] }] }
-  const risks = lineStore()
-  const first = await Array.fromAsync(scan(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks })))
+  const keptOf = () => alice.read([{ repoId: 1, fullName: 'org/one' }])
+  const repo = pnpmRepo({ dependabot: [alertOf(1, 'left-pad', 'GHSA-left-pad', 'pnpm-lock.yaml')] }), risks = lineStore()
+  // Of `repo`, or as it is `found` since, `more` of the source otherwise.
+  const source = (more = {}, found = {}) => sourceOf({ 1: { ...repo, ...found } }, { advisories: isNumberAdvised, kept: alice, risks, readable: () => Promise.resolve(true), ...more })
+  const first = await linesOf(source())
   const told = first.filter(line => ['repo', 'lockfile', 'advisories'].includes(line.type))
   const [[, { at, value }]] = [...store.rows]
   assert.equal(typeof value, 'string', 'kept compressed')
-  const kept = await alice.read([{ repoId: 1, fullName: 'org/one' }])
+  const kept = await keptOf()
   assert.deepEqual(kept.get(1).value.lines, told, 'its lines as told')
   assert.ok(!kept.get(1).value.lines.some(line => line.type === 'dependabot'), 'never its Dependabot alerts')
   assert.equal(kept.get(1).at, at)
 
   // Asked to: what is kept first, each line marked, the risks kept of its packages before it is opened again.
   let opening
-  const readable = () => Promise.resolve(true)
-  const gated = Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks, readable })
-  const open = gated.open
+  const gated = source(), { open } = gated
   gated.open = async which => { await new Promise(resolve => { opening = resolve }); return open(which) }
   const lines = []
-  const reading = (async () => { for await (const line of repositoryRiskLines(gated, new AbortController().signal, riskCaches(), { kept: true })) lines.push(line) })()
+  const reading = (async () => { for await (const line of scan(gated, { kept: true })) lines.push(line) })()
   while (!lines.some(line => line.type === 'risk')) await setImmediate()
   assert.deepEqual(lines.map(line => line.type), ['repos', 'repo', 'lockfile', 'advisories', 'risk', 'risk'], 'told before GitHub is asked anything')
   assert.ok(lines.slice(1, 4).every(line => line.kept === at), 'each marked when it was read')
@@ -1876,32 +1669,31 @@ test('what a scan told whole of a repository, but its Dependabot alerts, is kept
 
   // Told otherwise since, it is kept anew, as it is once it was kept a day ago.
   const keptAs = () => [...store.rows][0][1]
-  await Array.fromAsync(scan(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories }), { kept: alice, risks, readable })))
-  const again = async found => {
+  await linesOf(source())
+  const again = async more => {
     keptAs().at -= 1000
     const was = keptAs().at
-    await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf({ 1: repo }, () => Promise.resolve(noneFound), { advisories: found }), { kept: alice, risks, readable }), new AbortController().signal, riskCaches(), { kept: true }))
+    await linesOf(source(more), { kept: true })
     return keptAs().at > was
   }
-  assert.ok(!await again(advisories), 'as it was')
-  assert.ok(await again({}), 'an advisory withdrawn')
-  assert.deepEqual((await alice.read([{ repoId: 1, fullName: 'org/one' }])).get(1).value.lines.at(-1).advisories, [])
-  assert.ok(await again(advisories), 'and told once more')
-  keptAs().at -= 24 * 60 * 60_000
-  assert.ok(await again(advisories), 'kept a day ago')
+  assert.ok(!await again(), 'as it was')
+  assert.ok(await again({ advisories: {} }), 'an advisory withdrawn')
+  assert.deepEqual((await keptOf()).get(1).value.lines.at(-1).advisories, [])
+  assert.ok(await again(), 'and told once more')
+  keptAs().at -= 24 * HOUR
+  assert.ok(await again(), 'kept a day ago')
 
   // None of a repository renamed since, nor of another reader, nor of one its reader may no longer read on GitHub, though they keep their role.
-  const shown = async (repos, keeping, may = readable) => (await Array.fromAsync(repositoryRiskLines(Object.assign(sourceOf(repos, () => Promise.resolve(noneFound)),
-    { kept: keeping, risks, readable: may }), new AbortController().signal, riskCaches(), { kept: true }))).filter(line => line.kept !== undefined).length
-  assert.equal(await shown({ 1: repo }, alice, () => Promise.resolve(false)), 0, 'its access withdrawn')
-  assert.equal(await shown({ 1: repo }, alice, () => Promise.reject(new Error('GitHub unreachable'))), 0, 'its access not known')
-  assert.equal(await shown({ 1: { ...repo, fullName: 'org/renamed' } }, alice), 0, 'renamed')
-  assert.equal(await shown({ 1: repo }, keptRepositories(store, { id: 'bob', role: 'manage' })), 0, 'another reader\'s')
+  const shown = async (more, found) => (await linesOf(source(more, found), { kept: true })).filter(line => line.kept !== undefined).length
+  assert.equal(await shown({ readable: () => Promise.resolve(false) }), 0, 'its access withdrawn')
+  assert.equal(await shown({ readable: () => Promise.reject(new Error('GitHub unreachable')) }), 0, 'its access not known')
+  assert.equal(await shown({}, { fullName: 'org/renamed' }), 0, 'renamed')
+  assert.equal(await shown({ kept: keptRepositories(store, { id: 'bob', role: 'manage' }) }), 0, 'another reader\'s')
   // One failing as it is read again kept no more.
-  await Array.fromAsync(scan(Object.assign(sourceOf({ 1: { ...repo, revoked: true } }, () => Promise.resolve(noneFound)), { kept: alice, risks })))
-  assert.equal((await alice.read([{ repoId: 1, fullName: 'org/one' }])).size, 0, 'its access gone, forgotten')
-  assert.equal(await shown({ 1: repo }, alice), 0)
-  assert.equal(await shown({ 1: repo }, alice), 3, 'kept again once read whole')
+  await linesOf(source({}, { revoked: true }))
+  assert.equal((await keptOf()).size, 0, 'its access gone, forgotten')
+  assert.equal(await shown(), 0)
+  assert.equal(await shown(), 3, 'kept again once read whole')
 })
 
 test('a stasis.config.json whose build at the commit read is still to be made tells what the last built of it on its branch installs meanwhile, its commit with it, the build still watched', () => {

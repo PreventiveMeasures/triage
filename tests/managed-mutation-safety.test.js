@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { endSession } from '../server-managed/session.ts'
+import { openDbFile } from './_managed-db-file.js'
 import { config, harness, memoryStore, removal, seedBundle, seedReport, setup } from './_managed-mutation-safety.js'
+import { cookieOf, openDb } from './_managed-server.js'
 
-async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:'); t.after(() => db.close())
+async function fixture(t, db = openDb(t)) {
   const session = await setup(db)
   const bundles = memoryStore(), reports = memoryStore(), uploads = memoryStore()
   const reportId = await seedReport(db, reports, session.userId)
@@ -34,7 +30,7 @@ for (const revocation of ['none', 'view', 'logout', 'expired']) {
         }
         const [path, body] = routes[route]
         const response = await f.send(path, { session: f.session, body, beforeBody: async () => {
-          if (revocation === 'logout') await endSession(config, f.db, f.session.setCookie.split(';')[0])
+          if (revocation === 'logout') await endSession(config, f.db, cookieOf(f.session))
           else if (revocation === 'expired') { const now = Date.now(); st.mock.method(Date, 'now', () => now + config.sessionTtlMs) }
           else await f.db.setUserRole(f.session.userId, revocation)
         } })
@@ -56,7 +52,7 @@ for (const target of ['report', 'bundle']) {
   test(`${target} upload rechecks session after slow byte storage`, async t => {
     const f = await fixture(t), store = target === 'report' ? f.reports : f.bundles
     const put = store.put
-    t.mock.method(store, 'put', async (id, bytes) => { await put(id, bytes); await endSession(config, f.db, f.session.setCookie.split(';')[0]) })
+    t.mock.method(store, 'put', async (id, bytes) => { await put(id, bytes); await endSession(config, f.db, cookieOf(f.session)) })
     const result = await f.send(`/api/admin/${target}s`, { session: f.session,
       body: Buffer.from(target === 'report' ? '{"findings":[]}' : 'new bundle'), headers: { 'x-repo-id': '1' } })
     assert.equal(result.status, 401)
@@ -127,21 +123,12 @@ for (const change of ['insert', 'move']) {
 }
 
 test('repository removal rolls back every metadata deletion on a mid-transaction database error', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-remove-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'db.sqlite')
-  const db = openSqliteManagedDb(path)
-  t.after(() => db.close())
-  const session = await setup(db)
-  const bundles = memoryStore(), reports = memoryStore()
-  const reportId = await seedReport(db, reports, session.userId)
-  const bundleId = await seedBundle(db, bundles, session.userId)
+  const file = await openDbFile(t)
+  const db = await file.reopen(raw => raw.exec("CREATE TRIGGER fail_bundle_delete BEFORE DELETE ON managed_bundle BEGIN SELECT RAISE(ABORT, 'injected database failure'); END"))
+  const { session, reports, bundles, reportId, bundleId, send } = await fixture(t, db)
   await db.setTriage('shared-finding', { fix: 'PR-1' }, session.userId, 'admin', Date.now())
-  const raw = new DatabaseSync(path)
-  raw.exec("CREATE TRIGGER fail_bundle_delete BEFORE DELETE ON managed_bundle BEGIN SELECT RAISE(ABORT, 'injected database failure'); END")
-  raw.close()
   t.mock.method(console, 'warn', () => {})
-  const response = await harness(db, reports, bundles)('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })
+  const response = await send('/api/admin/repositories/remove', { session, body: { ...removal, deleteTriage: true } })
   assert.equal(response.status, 500)
   assert.ok(await db.getReport(reportId))
   assert.ok(await db.getBundle(bundleId))

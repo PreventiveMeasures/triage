@@ -3,25 +3,19 @@
 // alike: its setting, whether it is in effect, who publishes reviews that
 // count, and which of the reviews published pass a version.
 import assert from 'node:assert/strict'
-import { hashToken } from '../server-managed/crypto.ts'
-import { createSession } from '../server-managed/session.ts'
-import { config } from './_managed-repository.js'
+import { signInUsers } from './_managed-mutation-safety.js'
+import { repo as reviewedRepo } from './_managed-repository.js'
 import { sri } from './_managed-npm.js'
 
-export const reviewedRepo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
+export { reviewedRepo }
 const since = 'd'.repeat(40)
 
 // Users and teams for a repository's reviews: `alice` and `bob` review in
 // team `one`, which has the repository; `manager` manages team `two`, which
 // doesn't; `carol` triages in none; and `admin`.
 export async function people(db) {
-  const users = {}
-  for (const [n, [login, role]] of [['admin', 'admin'], ['alice', 'triage'], ['bob', 'triage'], ['carol', 'triage'], ['manager', 'manage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: n + 1, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    await db.setUserTokens(session.userId, { accessToken: 'token', refreshToken: null, expiresAt: null })
-    users[login] = { ...session, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
+  const users = await signInUsers(db, { admin: 'admin', alice: 'triage', bob: 'triage', carol: 'triage', manager: 'manage' },
+    { tokens: { accessToken: 'token', refreshToken: null, expiresAt: null } })
   await db.selectRepo(reviewedRepo, Date.now())
   for (const id of ['one', 'two', 'off', 'hidden']) {
     await db.createTeam(id, id, Date.now())

@@ -4,14 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { Readable, Writable } from 'node:stream'
 import { createBundleStore } from '../server-managed/bundle-store.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
 import { loadManagedConfig } from '../server-managed/config.ts'
 import { UPLOAD_CHUNK_BYTES } from '../server-managed/uploads.ts'
-
-function replaceEnv(values) {
-  for (const key of Object.keys(process.env)) delete process.env[key]
-  Object.assign(process.env, values)
-}
+import { onlyEnv } from './_env.js'
+import { cookieOf, signIn } from './_managed-server.js'
 
 const memoryStore = () => {
   const objects = new Map()
@@ -51,9 +47,8 @@ async function send(url, { method = 'GET', headers = {}, body = '' } = {}) {
 }
 
 test('managed function retries failed cold starts, shares initialization, and authenticates chunk uploads', async t => {
-  const oldEnv = { ...process.env }
-  Object.assign(process.env, { VERCEL: '1', DATABASE_URL: 'postgres://example/test', E2E_DATABASE_URL: '', MANAGED_DATABASE_URL: '', BLOB_READ_WRITE_TOKEN: 'test', GITHUB_CLIENT_ID: 'client', GITHUB_CLIENT_SECRET: 'secret', OAUTH_CALLBACK_URL: 'https://app.example/api/oauth/github/callback' })
-  t.after(async () => { replaceEnv(oldEnv); await db.close() })
+  onlyEnv(t, { VERCEL: '1', DATABASE_URL: 'postgres://example/test', BLOB_READ_WRITE_TOKEN: 'test', GITHUB_CLIENT_ID: 'client', GITHUB_CLIENT_SECRET: 'secret', OAUTH_CALLBACK_URL: 'https://app.example/api/oauth/github/callback' })
+  t.after(() => db.close())
   const config = loadManagedConfig()
   t.mock.method(globalThis, 'setInterval', () => { throw new Error('serverless app must not install timers') })
   t.mock.method(console, 'error', () => {})
@@ -61,9 +56,8 @@ test('managed function retries failed cold starts, shares initialization, and au
   const configs = await Promise.all([send('/api/config'), send('/api/config')])
   assert.equal(calls, 2, 'one retry initializes both requests')
   assert.equal(configs[0].json().managed.uploadChunkBytes, UPLOAD_CHUNK_BYTES)
-  const session = await createSession(config, db, { githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, 'admin')
-  const headers = { cookie: session.setCookie.split(';')[0], 'x-csrf-token': session.csrfToken, origin: 'https://app.example' }
+  const session = await signIn(db, 'admin', { role: 'admin', config })
+  const headers = { cookie: cookieOf(session), 'x-csrf-token': session.csrfToken, origin: 'https://app.example' }
   const id = randomUUID(), path = `/api/admin/uploads/bundles/${id}/0`
   assert.equal((await send(path, { method: 'POST', body: 'part' })).status, 401)
   assert.equal((await send(path, { method: 'POST', headers: { ...headers, 'x-csrf-token': 'bad' }, body: 'part' })).status, 403)
@@ -81,17 +75,14 @@ test('managed function retries failed cold starts, shares initialization, and au
   assert.equal((await send(path, { method: 'POST', headers, body: first })).status, 403)
 })
 
-test('Vercel configuration fails closed without durable storage or secure OAuth', () => {
-  const oldEnv = { ...process.env }
-  try {
-    replaceEnv({ VERCEL: '1', GITHUB_CLIENT_ID: 'client', GITHUB_CLIENT_SECRET: 'secret', OAUTH_CALLBACK_URL: 'https://app.example/api/oauth/github/callback' })
-    assert.throws(loadManagedConfig, /DATABASE_URL/u)
-    process.env.DATABASE_URL = 'postgres://test'
-    assert.throws(loadManagedConfig, /BLOB_READ_WRITE_TOKEN/u)
-    process.env.BLOB_READ_WRITE_TOKEN = 'test'
-    process.env.OAUTH_CALLBACK_URL = 'http://app.example/api/oauth/github/callback'
-    assert.throws(loadManagedConfig, /https/u)
-    process.env.OAUTH_CALLBACK_URL = 'https://app.example/api/oauth/github/callback'
-    assert.equal(loadManagedConfig().trustProxyEnv, '1')
-  } finally { replaceEnv(oldEnv) }
+test('Vercel configuration fails closed without durable storage or secure OAuth', t => {
+  onlyEnv(t, { VERCEL: '1', GITHUB_CLIENT_ID: 'client', GITHUB_CLIENT_SECRET: 'secret', OAUTH_CALLBACK_URL: 'https://app.example/api/oauth/github/callback' })
+  assert.throws(loadManagedConfig, /DATABASE_URL/u)
+  process.env.DATABASE_URL = 'postgres://test'
+  assert.throws(loadManagedConfig, /BLOB_READ_WRITE_TOKEN/u)
+  process.env.BLOB_READ_WRITE_TOKEN = 'test'
+  process.env.OAUTH_CALLBACK_URL = 'http://app.example/api/oauth/github/callback'
+  assert.throws(loadManagedConfig, /https/u)
+  process.env.OAUTH_CALLBACK_URL = 'https://app.example/api/oauth/github/callback'
+  assert.equal(loadManagedConfig().trustProxyEnv, '1')
 })

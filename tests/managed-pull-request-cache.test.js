@@ -11,18 +11,22 @@ const settle = async () => { for (let i = 0; i < 4; i++) await setImmediate() }
 const team = (id = 'team') => ({ id, name: id, cacheKey: 'access-v1', reports: [
   { id: 'report', cacheKey: 'report-v1' }, { id: 'links', cacheKey: 'links-v1' },
 ] })
+const viewing = (more = {}) => ({ key: 'alice', teamId: 'team', teams: [team()], ...more })
+// Each of `answers` in turn, the last again and again.
+const inTurn = (...answers) => () => answers.length > 1 ? answers.shift() : answers[0]
 
 function fixture(t, fetchWorkspace = () => Array.from({ length: 64 }, (_, i) => result(i + 1))) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  let changes = 0, context = { key: 'alice', teamId: 'team', teams: [team()] }, time = 0
+  let changes = 0, context = viewing(), time = 0
   const calls = []
   const cache = new FixCache({
     context: () => context, now: () => time, changed: () => { changes++ },
     fetchWorkspace: (...args) => { calls.push(args); return fetchWorkspace(...args) },
   })
   t.after(() => cache.reset())
-  return { cache, calls, get changes() { return changes }, context: value => { context = value }, time: value => { time = value },
-    async flush() { t.mock.timers.tick(1); await settle() } }
+  async function flush() { t.mock.timers.tick(1); await settle() }
+  return { cache, calls, get changes() { return changes }, context: value => { context = value }, expire() { time = 60_001 }, flush,
+    async load(n) { cache.read(link(n)); await flush() } }
 }
 
 test('visible links coalesce into one workspace read; all returned metadata is available without more requests', async t => {
@@ -48,10 +52,9 @@ test('visible links coalesce into one workspace read; all returned metadata is a
 test('navigation and feed catalog refreshes keep one in-flight request and resolved links for unchanged access', async t => {
   const delayed = Promise.withResolvers()
   const f = fixture(t, () => delayed.promise)
-  f.cache.read(link(1))
-  await f.flush()
+  await f.load(1)
   const signal = f.calls[0][1]
-  const refreshed = () => ({ key: 'alice', teamId: 'team', teams: [
+  const refreshed = () => viewing({ teams: [
     { ...team('other'), cacheKey: 'other-team-changed' },
     { ...team(), name: 'Renamed team', reports: team().reports.toReversed() },
   ] })
@@ -76,13 +79,12 @@ test('workspace metadata expires, and malformed or unavailable entries do not la
   const f = fixture(t, () => [result(1), { url: link(2), error: 'unavailable' },
     { url: link(3), title: 'Unknown state', status: 'invalid' }, { url: link(4), status: 'open' },
     { url: 'https://elsewhere.test/o/r/pull/1', title: 'Invalid URL', status: 'open' }, null])
-  f.cache.read(link(1))
-  await f.flush()
+  await f.load(1)
   assert.equal(f.cache.read(link(1)).status, 'merged')
   for (const n of [2, 3, 4]) assert.equal(f.cache.read(link(n)), null)
   await f.flush()
   assert.equal(f.calls.length, 1, 'missing results do not retry on every render')
-  f.time(60_001)
+  f.expire()
   assert.equal(f.cache.read(link(1)).status, 'merged', 'refreshing metadata keeps the known status visible')
   await f.flush()
   assert.equal(f.calls.length, 2)
@@ -90,11 +92,9 @@ test('workspace metadata expires, and malformed or unavailable entries do not la
 
 test('expired metadata stays visible until one refresh replaces it, including removed links', async t => {
   const delayed = Promise.withResolvers()
-  let first = true
-  const f = fixture(t, () => { if (first) { first = false; return [result(1), result(2)] }; return delayed.promise })
-  f.cache.read(link(1))
-  await f.flush()
-  f.time(60_001)
+  const f = fixture(t, inTurn([result(1), result(2)], delayed.promise))
+  await f.load(1)
+  f.expire()
   for (let i = 0; i < 3; i++) {
     assert.equal(f.cache.read(link(1)).status, 'merged')
     await f.flush()
@@ -106,30 +106,22 @@ test('expired metadata stays visible until one refresh replaces it, including re
   assert.equal(f.cache.read(link(2)), null, 'a completed response replaces the old authorized URL set')
 })
 
-for (const failure of ['empty', 'null', 'throw']) {
+for (const [failure, answer] of Object.entries({ empty: () => [], null: () => null, throw: () => { throw new Error('offline') } })) {
   test(`${failure} workspace responses have a TTL instead of retrying on every card render`, async t => {
-    const f = fixture(t, () => { if (failure === 'throw') throw new Error('offline'); return failure === 'empty' ? [] : null })
-    f.cache.read(link(1))
-    await f.flush()
-    f.cache.read(link(2))
-    await f.flush()
+    const f = fixture(t, answer)
+    await f.load(1)
+    await f.load(2)
     assert.equal(f.calls.length, 1)
-    f.time(60_001)
-    f.cache.read(link(1))
-    await f.flush()
+    f.expire()
+    await f.load(1)
     assert.equal(f.calls.length, 2)
   })
 }
 
 test('account, workspace, catalogue and mode changes discard metadata and abort late responses', async t => {
   const delayed = Promise.withResolvers()
-  let first = true
-  const f = fixture(t, () => {
-    if (first) { first = false; return delayed.promise }
-    return [result(1)]
-  })
-  f.cache.read(link(1))
-  await f.flush()
+  const f = fixture(t, inTurn(delayed.promise, [result(1)]))
+  await f.load(1)
   const oldSignal = f.calls[0][1]
   f.context(null)
   assert.equal(f.cache.read(link(1)), null)
@@ -141,8 +133,7 @@ test('account, workspace, catalogue and mode changes discard metadata and abort 
   assert.equal(f.calls.length, 1, 'E2E and signed-out contexts make no requests')
   const teams = [team(), team('second')]
   f.context({ key: 'bob', teamId: 'team', teams })
-  f.cache.read(link(1))
-  await f.flush()
+  await f.load(1)
   assert.equal(f.cache.read(link(1)).title, 'PR 1')
   f.context({ key: 'bob', teamId: 'second', teams })
   assert.equal(f.cache.read(link(1)), null, 'same account and catalogue cannot reuse another workspace response')
@@ -164,15 +155,12 @@ for (const [name, change] of [
 ]) {
   test(`changed ${name} clear cached metadata and reject late replies`, async t => {
     const delayed = Promise.withResolvers()
-    let first = true
-    const f = fixture(t, () => { if (first) { first = false; return [result(1)] }; return delayed.promise })
-    f.cache.read(link(1))
-    await f.flush()
-    f.time(60_001)
-    f.cache.read(link(1))
-    await f.flush()
+    const f = fixture(t, inTurn([result(1)], delayed.promise))
+    await f.load(1)
+    f.expire()
+    await f.load(1)
     const signal = f.calls.at(-1)[1]
-    f.context({ key: 'alice', teamId: 'team', teams: [change(team())] })
+    f.context(viewing({ teams: [change(team())] }))
     assert.equal(f.cache.read(link(1)), null)
     assert.equal(signal.aborted, true)
     delayed.resolve([result(1)])
@@ -183,9 +171,8 @@ for (const [name, change] of [
 
 test('losing team membership clears metadata without querying the removed team', async t => {
   const f = fixture(t)
-  f.cache.read(link(1))
-  await f.flush()
-  f.context({ key: 'alice', teamId: 'team', teams: [team('other')] })
+  await f.load(1)
+  f.context(viewing({ teams: [team('other')] }))
   assert.equal(f.cache.read(link(1)), null)
   await f.flush()
   assert.equal(f.calls.length, 1)
@@ -193,10 +180,9 @@ test('losing team membership clears metadata without querying the removed team',
 
 test('a catalog without access versions revalidates on refresh', async t => {
   const f = fixture(t)
-  const context = () => ({ key: 'alice', teamId: 'team', teams: [{ ...team(), cacheKey: undefined }] })
+  const context = () => viewing({ teams: [{ ...team(), cacheKey: undefined }] })
   f.context(context())
-  f.cache.read(link(1))
-  await f.flush()
+  await f.load(1)
   f.context(context())
   assert.equal(f.cache.read(link(1)), null)
   await f.flush()
@@ -204,13 +190,10 @@ test('a catalog without access versions revalidates on refresh', async t => {
 })
 
 test('a failed refresh clears previously loaded metadata because access could have been revoked', async t => {
-  let first = true
-  const f = fixture(t, () => { if (first) { first = false; return [result(1)] }; return null })
-  f.cache.read(link(1))
-  await f.flush()
-  f.time(60_001)
-  f.cache.read(link(1))
-  await f.flush()
+  const f = fixture(t, inTurn([result(1)], null))
+  await f.load(1)
+  f.expire()
+  await f.load(1)
   assert.equal(f.cache.read(link(1)), null)
   await f.flush()
   assert.equal(f.calls.length, 2)
@@ -218,13 +201,10 @@ test('a failed refresh clears previously loaded metadata because access could ha
 
 test('resetting after a saved Fix discards an in-flight response and reads the new workspace result', async t => {
   const delayed = Promise.withResolvers()
-  let first = true
-  const f = fixture(t, () => { if (first) { first = false; return delayed.promise }; return [result(2)] })
-  f.cache.read(link(1))
-  await f.flush()
+  const f = fixture(t, inTurn(delayed.promise, [result(2)]))
+  await f.load(1)
   f.cache.reset()
-  f.cache.read(link(2))
-  await f.flush()
+  await f.load(2)
   delayed.resolve([result(1)])
   await settle()
   assert.equal(f.cache.read(link(1)), null)
@@ -279,14 +259,14 @@ test('workspace cache preserves closed issue reasons and ignores them for open i
 
 test('hidden report Fix metadata has its own scope and cannot populate the aggregate cache', async t => {
   const f = fixture(t, (_teamId, _signal, reportId) => [result(reportId ? 2 : 1)])
-  f.cache.read(link(1)); await f.flush()
+  await f.load(1)
   assert.ok(f.cache.read(link(1)))
-  f.context({ key: 'alice', teamId: 'team', reportId: 'draft', teams: [team()] })
+  f.context(viewing({ reportId: 'draft' }))
   assert.equal(f.cache.read(link(1)), null)
   await f.flush()
   assert.equal(f.calls[1][2], 'draft')
   assert.ok(f.cache.read(link(2)))
-  f.context({ key: 'alice', teamId: 'team', teams: [team()] })
+  f.context(viewing())
   assert.equal(f.cache.read(link(2)), null)
   await f.flush()
   assert.ok(f.cache.read(link(1)))

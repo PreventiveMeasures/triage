@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -8,12 +6,13 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from '../server-managed/bundle-build-leases.ts'
 import { withBundleBuildLease } from '../server-managed/bundle-build.ts'
 import { checkBundleBuildLeases } from './_managed-bundle-build-leases.js'
+import { openDbFile } from './_managed-db-file.js'
+import { tempDir } from './_temp-dir.js'
 
 test('SQLite build leases coordinate separate instances, recover crashes, and survive reopening', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-build-leases-'))
-  const file = join(dir, 'data.db')
+  const file = join(await tempDir(t), 'data.db')
   const db = openSqliteManagedDb(file), peer = openSqliteManagedDb(file), raw = new DatabaseSync(file)
-  t.after(async () => { await db.close(); await peer.close(); raw.close(); await rm(dir, { recursive: true, force: true }) })
+  t.after(async () => { await db.close(); await peer.close(); raw.close() })
   await checkBundleBuildLeases(db, peer, owner => raw.prepare('UPDATE managed_bundle_build_lease SET expires_at = 0 WHERE owner = ?').run(owner))
   assert.equal(await db.claimBundleBuildLease('user-a', 'persisted'), true)
   const reopened = openSqliteManagedDb(file)
@@ -23,14 +22,9 @@ test('SQLite build leases coordinate separate instances, recover crashes, and su
 })
 
 test('SQLite existing databases acquire the lease table on startup', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-build-upgrade-')), file = join(dir, 'data.db')
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const original = openSqliteManagedDb(file)
-  await original.close()
-  const raw = new DatabaseSync(file)
-  raw.exec('DROP TABLE managed_bundle_build_lease'); raw.close()
-  const upgraded = openSqliteManagedDb(file)
-  try { assert.equal(await upgraded.claimBundleBuildLease('user', 'owner'), true) } finally { await upgraded.close() }
+  const file = await openDbFile(t)
+  const upgraded = await file.reopen(raw => raw.exec('DROP TABLE managed_bundle_build_lease'))
+  assert.equal(await upgraded.claimBundleBuildLease('user', 'owner'), true)
 })
 
 test('shared admission fails closed for capacity, database errors, and unknown claim outcomes', async () => {

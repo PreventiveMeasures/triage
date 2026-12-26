@@ -1,21 +1,16 @@
 import assert from 'node:assert/strict'
 import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
+import { signInUsers } from './_managed-mutation-safety.js'
+import { reviewTeam } from './_managed-reviewers.js'
+import { config } from './_managed-repository.js'
 
 export const reviewContext = { ecosystem: 'npm', package: '@scope/pkg', version: '2.0.0', integrity: 'sha512-target',
   basePackage: '@scope/pkg', baseVersion: '1.0.0', baseIntegrity: 'sha512-base' }
-const config = { sessionCookieName: 'sid', sessionTtlMs: 3600000 }
 // Who reviews dependencies in a team: a member who triages and may see its
 // dependencies, a member who manages it, or an admin, of any team; one that
 // reviews dependencies to publish to, not hidden.
 export async function checkDependencyReviews(db) {
-  const users = {}
-  const roles = { admin: 'admin', manager: 'manage', viewer: 'view' }
-  for (const [i, login] of ['alice', 'bob', 'outsider', 'admin', 'carol', 'manager', 'viewer'].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 100, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, roles[login] ?? 'triage')
-    users[login] = { ...session, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
+  const users = await signInUsers(db, { alice: 'triage', bob: 'triage', outsider: 'triage', admin: 'admin', carol: 'triage', manager: 'manage', viewer: 'view' })
   const dependencies = { dependencies: true, security: false }
   for (const id of ['one', 'two', 'disabled', 'not-member', 'hidden']) {
     await db.createTeam(id, id, Date.now())
@@ -145,7 +140,7 @@ export async function checkDependencyReviews(db) {
   const team = await db.listTeamDependencyReviews('one', users.alice.userId, null)
   assert.deepEqual([team.reviews.map(item => [item.id, item.userLogin, item.userName, item.revokedAt !== null]), team.next], [[[review.id, 'alice', null, true]], null])
   // Its author by the name the app's user has now, as their sign-in gives it.
-  await createSession(config, db, { githubUserId: 100, login: 'alice', name: 'Alice Liddell', avatarUrl: null }, Date.now())
+  await createSession(config, db, { githubUserId: 1, login: 'alice', name: 'Alice Liddell', avatarUrl: null }, Date.now())
   assert.deepEqual((await db.listTeamDependencyReviews('one', users.alice.userId, null)).reviews.map(item => [item.userLogin, item.userName]), [['alice', 'Alice Liddell']])
   assert.deepEqual((await db.listDependencyReviews(reviewContext, users.alice.userId)).map(item => item.userName), ['Alice Liddell'], 'as a version\'s reviews list them')
   assert.deepEqual((await db.listTeamDependencyReviews('one', users.admin.userId, null)).reviews.map(item => item.id), [review.id], 'an admin reads every team’s')
@@ -225,18 +220,9 @@ const plain = value => structuredClone(value)
 // session, their npm scopes and the team's list tell it, a view of another's
 // as an admin's.
 export async function checkTeamReviewList(db) {
-  const users = {}
-  for (const [i, [login, role]] of [['admin', 'admin'], ['alice', 'triage'], ['bob', 'triage'], ['outsider', 'manage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 200, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[login] = { ...session, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
+  const users = await signInUsers(db, { admin: 'admin', alice: 'triage', bob: 'triage', outsider: 'manage' })
   const dependencies = { dependencies: true, security: false }
-  for (const id of ['team-a', 'team-b', 'team-c']) {
-    await db.createTeam(id, id, Date.now())
-    await db.setTeamDependencyReview(users.admin.sid, id, true)
-    await db.setTeamMember(id, users.alice.userId, dependencies)
-  }
+  for (const id of ['team-a', 'team-b', 'team-c']) await reviewTeam(db, users.admin, id, users.alice)
   await db.setTeamMember('team-a', users.bob.userId, dependencies)
   await db.setTeamNpmScopes(users.admin.sid, 'team-a', ['@corp', '@acme'])
   await db.setTeamNpmScopes(users.admin.sid, 'team-c', ['@hidden'])
@@ -304,17 +290,8 @@ export async function checkTeamReviewList(db) {
 // published to more teams, or revoked; none where none is told; each as
 // every read lists it.
 export async function checkReviewedTarballs(db) {
-  const users = {}
-  for (const [i, [login, role]] of [['admin', 'admin'], ['author', 'triage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 300, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[login] = { ...session, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
-  for (const id of ['first', 'second']) {
-    await db.createTeam(id, id, Date.now())
-    await db.setTeamMember(id, users.author.userId, { dependencies: true, security: false })
-    await db.setTeamDependencyReview(users.admin.sid, id, true)
-  }
+  const users = await signInUsers(db, { admin: 'admin', author: 'triage' })
+  for (const id of ['first', 'second']) await reviewTeam(db, users.admin, id, users.author)
   const later = { shasum: 'c'.repeat(40), baseShasum: 'd'.repeat(40) }, told = { shasum: 'a'.repeat(40), baseShasum: 'b'.repeat(40) }
   const shasums = review => ({ shasum: review.shasum, baseShasum: review.baseShasum })
   const change = (action, now, tarballs, at = reviewContext) => db.changeDependencyReview(at, users.author.sid, action, now, tarballs)
@@ -350,17 +327,8 @@ export async function checkReviewedTarballs(db) {
 // continued; listed, and found their author's latest, by their patch; and
 // told so to a repository's pull requests (repoDependencyReviewState).
 export async function checkPatchedReviews(db) {
-  const users = {}
-  for (const [i, [login, role]] of [['admin', 'admin'], ['author', 'triage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 400, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[login] = { ...session, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
-  for (const id of ['first', 'second']) {
-    await db.createTeam(id, id, Date.now())
-    await db.setTeamMember(id, users.author.userId, { dependencies: true, security: false })
-    await db.setTeamDependencyReview(users.admin.sid, id, true)
-  }
+  const users = await signInUsers(db, { admin: 'admin', author: 'triage' })
+  for (const id of ['first', 'second']) await reviewTeam(db, users.admin, id, users.author)
   const other = { ...reviewContext, patchHash: 'b'.repeat(26) }, patched = { ...reviewContext, patchHash: 'a'.repeat(64) }
   const [read, later] = [{ repoId: 1, commit: 'c'.repeat(40), path: 'patches/pkg.patch' }, { repoId: 1, commit: 'd'.repeat(40), path: 'patches/pkg.patch' }]
   const tarballs = patch => ({ shasum: null, baseShasum: null, patch })

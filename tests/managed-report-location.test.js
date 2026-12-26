@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
-import { config, harness, memoryStore, setup } from './_managed-mutation-safety.js'
 import { managedCsv } from './_managed-csv.js'
+import { harness, memoryStore, setup } from './_managed-mutation-safety.js'
+import { repo } from './_managed-repository.js'
+import { openDb, signIn } from './_managed-server.js'
 
 // Claude Security Markdown and Codex CSV name the repository on each finding,
 // never at report level, so these reports are not repoEmbedded.
@@ -15,9 +15,7 @@ const json = (findings, extra = {}) => Buffer.from(JSON.stringify({ source: 'dee
 const finding = (id, github, file = `${id}.js`) => ({ id, file, ...(github ? { repo: { github } } : {}) })
 
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await setup(db)
+  const db = openDb(t), session = await setup(db)
   const send = harness(db, memoryStore(), memoryStore())
   const upload = async (body, filename = 'report.json', headers = {}, as = session) => {
     const result = await send('/api/admin/reports', { session: as, body: Buffer.from(body), headers: { 'x-report-filename': filename, ...headers } })
@@ -67,8 +65,7 @@ test('report location suggestions resolve current connections and aliases withou
   const missing = await upload(json([finding('missing', 'org/missing')], { repo: { directory: 'a/src' } }))
   assert.equal(missing.repoId, null)
   assert.deepEqual(await suggest(missing.id), { status: 200, location: { repoId: null, github: 'org/missing', directory: 'a/src' } })
-  await db.selectRepo({ repoId: 3, fullName: 'Org/Missing', private: false, installationId: null, defaultBranch: 'main',
-    htmlUrl: 'https://github.com/org/missing', addedBy: session.userId }, Date.now())
+  await db.selectRepo({ ...repo, repoId: 3, fullName: 'Org/Missing' }, Date.now())
   assert.deepEqual((await suggest(missing.id)).location, { repoId: 3, github: 'Org/Missing', directory: 'a/src' })
   assert.equal(await send('/api/admin/repositories/aliases', { session, body: { oldRepo: 'org/missing', oldPath: 'a', repoId: 2, newPath: 'projects/a' } }).then(r => r.status), 201)
   assert.deepEqual((await suggest(missing.id)).location, { repoId: 2, github: 'org/repo2', directory: 'projects/a/src' })
@@ -90,8 +87,7 @@ test('report location suggestions resolve current connections and aliases withou
 
 test('managers are assigned and offered only destinations within their grants', async t => {
   const { db, upload, suggest } = await fixture(t)
-  const manager = await createSession(config, db, { githubUserId: 3, login: 'manager', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(manager.userId, 'manage')
+  const manager = await signIn(db, 'manager', { role: 'manage', githubUserId: 3 })
   await db.createTeam('team', 'Team', Date.now())
   await db.setTeamMember('team', manager.userId, { dependencies: true, security: true })
   await db.setTeamRepo('team', 2, 'projects/other')

@@ -1,43 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createOriginGate } from '../server-common/origin.ts'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession, readSession } from '../server-managed/session.ts'
+import { readSession } from '../server-managed/session.ts'
+import { serverConfig as config } from './_managed-repository.js'
+import { ask, cookieOf, openDb, routesOf, signIn } from './_managed-server.js'
+import { unread } from './_managed-unread.js'
 
 const host = '127.0.0.1:8765'
 const origin = `http://${host}`
-const config = {
-  sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000,
-  githubClientId: 'client', githubClientSecret: 'secret',
-  oauthCallbackUrl: `${origin}/api/oauth/github/callback`,
-}
-const cookiePair = value => value.split(';', 1)[0]
 
+// An admin's requests, none's body read, by headers in place of or besides
+// those of the app itself.
 async function fixture(t, overrides = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, 'admin')
+  const db = openDb(t), session = await signIn(db, 'admin', { role: 'admin' })
   const lease = t.mock.fn(work => work())
   db.withRequest = lease
-  const handler = createManagedRequestHandler({
-    config, db, originGate: createOriginGate('127.0.0.1', 'false'),
-    isShuttingDown: () => false, track() {}, ...overrides,
-  })
-  async function send(method, url, headers = {}) {
-    const req = {
-      method, url, headers: { host, cookie: cookiePair(session.setCookie), 'x-csrf-token': session.csrfToken, ...headers },
-      [Symbol.asyncIterator]() { assert.fail('Unexpected request body read') },
-    }
-    const res = {
-      status: 0, headers: {}, body: '',
-      writeHead(status, responseHeaders) { this.status = status; this.headers = responseHeaders ?? {} },
-      end(body) { this.body = body ?? '' },
-    }
-    await handler(req, res)
-    return res
-  }
+  const handler = unread(routesOf(db, { config, originGate: createOriginGate('127.0.0.1', 'false'), ...overrides }))
+  const send = (method, url, headers = {}) => ask(handler, url, { method, headers: { host, cookie: cookieOf(session), 'x-csrf-token': session.csrfToken, ...headers } })
   return { db, session, lease, send }
 }
 
@@ -64,9 +43,7 @@ test('managed router rejects foreign origins on every path and method before dis
   ]
   for (const foreignOrigin of ['https://evil.test', `https://${host}`, 'http://127.0.0.1:8766', 'null']) {
     for (const [method, path, headers] of routes) {
-      const res = await send(method, path, { ...headers, origin: foreignOrigin })
-      assert.equal(res.status, 403, `${method} ${path} from ${foreignOrigin}`)
-      assert.deepEqual(JSON.parse(res.body), { error: 'origin-denied' })
+      assert.deepEqual(await send(method, path, { ...headers, origin: foreignOrigin }), { status: 403, body: { error: 'origin-denied' } }, `${method} ${path} from ${foreignOrigin}`)
     }
   }
   assert.equal(lease.mock.callCount(), 0, 'denied requests never acquire a database connection')
@@ -81,10 +58,8 @@ test('managed reads allow same-origin and omitted Origin without a CSRF header',
     const headers = { origin: requestOrigin, 'x-csrf-token': undefined }
     const res = await send('GET', '/api/auth/session', headers)
     assert.equal(res.status, 200)
-    assert.equal(JSON.parse(res.body).csrfToken, session.csrfToken)
-    assert.equal((await send('GET', '/api/admin/users', headers)).status, 200)
-    assert.equal((await send('GET', '/api/teams', headers)).status, 200)
-    assert.equal((await send('GET', '/api/config', headers)).status, 200)
+    assert.equal(res.body.csrfToken, session.csrfToken)
+    for (const path of ['/api/admin/users', '/api/teams', '/api/config']) assert.equal((await send('GET', path, headers)).status, 200, path)
   }
 })
 
@@ -107,30 +82,26 @@ test('OAuth redirects without Origin still validate state and create a session',
   const login = await send('GET', '/api/oauth/github/login')
   assert.equal(login.status, 302)
   const state = new URL(login.headers.location).searchParams.get('state')
-  const cookie = cookiePair(login.headers['set-cookie'])
-  const invalid = await send('GET', '/api/oauth/github/callback?code=code&state=wrong', { cookie })
-  assert.equal(invalid.status, 400)
-  assert.deepEqual(JSON.parse(invalid.body), { error: 'invalid-oauth-state' })
+  const cookie = cookieOf({ setCookie: login.headers['set-cookie'] })
+  assert.deepEqual(await send('GET', '/api/oauth/github/callback?code=code&state=wrong', { cookie }), { status: 400, body: { error: 'invalid-oauth-state' } })
   assert.equal(fetchMock.mock.callCount(), 0)
   const callback = await send('GET', `/api/oauth/github/callback?code=code&state=${state}`, { cookie })
   assert.equal(callback.status, 302)
-  const sessionCookie = callback.headers['set-cookie'].find(value => value.startsWith('sid='))
-  const result = await readSession(config, db, cookiePair(sessionCookie), Date.now())
+  const setCookie = callback.headers['set-cookie'].find(value => value.startsWith('sid='))
+  const result = await readSession(config, db, cookieOf({ setCookie }), Date.now())
   assert.equal(result.user.login, 'octocat')
 })
 
 test('mutations require the current session CSRF token and reject missing or malformed tokens', async t => {
   const { db, session, send } = await fixture(t)
-  const other = await createSession(config, db, { githubUserId: 2, login: 'other', name: null, avatarUrl: null }, Date.now())
+  const other = await signIn(db, 'other', { githubUserId: 2 })
   const token = session.csrfToken
   const differentFirst = `${token[0] === 'A' ? 'B' : 'A'}${token.slice(1)}`
   const differentLast = `${token.slice(0, -1)}${token.at(-1) === 'A' ? 'B' : 'A'}`
   for (const csrf of [undefined, '', differentFirst, differentLast, token.slice(1), `${token}x`, `${token}, ${token}`, 'é'.repeat(token.length), other.csrfToken]) {
-    const res = await send('POST', '/api/auth/logout', { origin, 'x-csrf-token': csrf })
-    assert.equal(res.status, 403)
-    assert.deepEqual(JSON.parse(res.body), { error: csrf === undefined ? 'csrf-missing' : 'csrf-mismatch' })
-    assert.ok(await readSession(config, db, cookiePair(session.setCookie), Date.now()), 'failed CSRF must preserve the session')
+    assert.deepEqual(await send('POST', '/api/auth/logout', { origin, 'x-csrf-token': csrf }), { status: 403, body: { error: csrf === undefined ? 'csrf-missing' : 'csrf-mismatch' } })
+    assert.ok(await readSession(config, db, cookieOf(session), Date.now()), 'failed CSRF must preserve the session')
   }
   assert.equal((await send('POST', '/api/auth/logout', { origin })).status, 204)
-  assert.equal(await readSession(config, db, cookiePair(session.setCookie), Date.now()), null)
+  assert.equal(await readSession(config, db, cookieOf(session), Date.now()), null)
 })

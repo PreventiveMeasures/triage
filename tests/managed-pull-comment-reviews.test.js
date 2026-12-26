@@ -7,10 +7,10 @@ import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import { commentReviews } from '../server-managed/pull-comment-reviews.ts'
 import { reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
-import { sri } from './_managed-npm.js'
+import { dependenciesOf, locked, lockfile } from './_managed-pull-dependencies.js'
+import { mockGithub } from './_managed-repository.js'
 
 const PATCH = 'ab'.repeat(32)
-const at = (name, version, more = {}) => ({ name, version, source: 'registry', integrity: sri(`${name}@${version}`), lockfile: 'npm', ...more })
 const review = (pkg, reviewer, more = {}) => ({ package: pkg.name, version: pkg.version, integrity: pkg.integrity, basePackage: null, baseVersion: null,
   reviewer, login: reviewer, status: 'accept', full: true, time: 1, ...pkg.patchHash ? { patchHash: pkg.patchHash } : {}, ...more })
 const strip = ({ integrity: _integrity, lockfile: _lockfile, patchHash, ...pkg }) => ({ ...pkg, ...patchHash ? { patch: { hash: patchHash } } : {} })
@@ -18,12 +18,11 @@ const strip = ({ integrity: _integrity, lockfile: _lockfile, patchHash, ...pkg }
 const passes = (login, comment = false) => ({ login, status: 'accept', passes: true, ...comment ? { comment: true } : {} })
 
 test('the reviews its comments make count beside its teams\', each reviewer once, a reject holding a version; the reviewed dependencies passing any first', async () => {
-  const ms = at('ms', '2.1.3', { was: ['2.1.2'] })
-  const patched = at('patched', '1.0.0', { patchHash: PATCH, lockfile: 'pnpm' })
-  const [other, held] = [at('other', '1.0.0'), at('held', '1.0.0')]
+  const ms = locked('ms', '2.1.3', { was: ['2.1.2'] })
+  const patched = locked('patched', '1.0.0', { patchHash: PATCH, lockfile: 'pnpm' })
+  const [other, held] = [locked('other', '1.0.0'), locked('held', '1.0.0')]
   const bare = ({ was: _was, ...pkg }) => pkg
-  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0,
-    added: [ms, patched], locked: [bare(ms), patched, other, held] }] }
+  const told = dependenciesOf(lockfile('package-lock.json', [ms, patched], [bare(ms), patched, other, held]))
   // u5's review here partial, theirs in its comments full.
   const state = { required: 2, since: null, canReview: true, reviews: [review(ms, 'u1'), review(held, 'u1'), review(held, 'u4'), review(ms, 'u5', { full: false })] }
   const asked = []
@@ -48,9 +47,8 @@ test('the reviews its comments make count beside its teams\', each reviewer once
 })
 
 test('every version the lockfiles it holds to add that its teams\' reviews pass is read of its comments, to tell other pull requests it reviews it, but one the reviewed dependencies pass; none where it holds to none', async () => {
-  const [ms, vouched, gitdep] = [at('ms', '2.1.3'), at('vouched', '1.0.0'), { name: 'mine', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/org/mine.git' }]
-  const told = { base: 'c'.repeat(40), head: 'b'.repeat(40), cut: false, lockfiles: [{ paths: ['package-lock.json'], more: 0, moreLocked: 0, added: [ms, vouched, gitdep],
-    locked: [ms, vouched, gitdep] }] }
+  const [ms, vouched, gitdep] = [locked('ms', '2.1.3'), locked('vouched', '1.0.0'), { name: 'mine', version: '1.0.0', source: 'git', from: 'git+ssh://github.com/org/mine.git' }]
+  const told = dependenciesOf(lockfile('package-lock.json', [ms, vouched, gitdep]))
   const state = { required: 1, since: null, canReview: true, reviews: [review(ms, 'u1'), review(vouched, 'u1')] }
   const [given, asked] = [[], []]
   const lookup = dependency => { asked.push(dependency.name); return Promise.resolve(dependency.name === 'vouched') }
@@ -64,36 +62,33 @@ test('every version the lockfiles it holds to add that its teams\' reviews pass 
   assert.deepEqual(given, [], 'none read where its review holds to none of its lockfiles')
 })
 
-// GitHub's GraphQL API, answering pull request 7's comments: `bob`'s and
-// `mallory`'s on it, and, a page apart, `carol`'s review, then `bob`'s with
-// `carol`'s comments on its diff, a page apart too; the comments, read
-// whole, not asked again.
+// A page of what GitHub's GraphQL API lists, `next` the cursor of the one after it.
+const page = (nodes, next = null) => ({ pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes })
+const pullRequest = answer => ({ data: { repository: { pullRequest: answer } } })
+
+// GitHub, answering pull request 7's comments: `bob`'s and `mallory`'s on it,
+// and, a page apart, `carol`'s review, then `bob`'s with `carol`'s comments
+// on its diff, a page apart too; the comments, read whole, not asked again.
 function github(t) {
   const asked = []
   const node = (id, login, databaseId, body, createdAt, more = {}) => ({ id, author: { login, databaseId }, body, createdAt, url: `https://github.com/org/other/pull/7#${id}`, ...more })
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    assert.equal(url.pathname, '/graphql')
-    const { variables } = JSON.parse(init.body)
+  mockGithub(t, ({ pathname }, _options, { variables }) => {
+    assert.equal(pathname, '/graphql')
     asked.push(variables)
     if ('id' in variables) {
       assert.deepEqual(variables, { id: 'r1', after: 'rc-next' })
-      return Promise.resolve(Response.json({ data: { node: { comments: { pageInfo: { hasNextPage: false, endCursor: null },
-        nodes: [node('rc2', 'carol', 4, 'and another', '2026-10-04T01:00:00Z')] } } } }))
+      return { data: { node: { comments: page([node('rc2', 'carol', 4, 'and another', '2026-10-04T01:00:00Z')]) } } }
     }
     if (variables.reviews === null) {
       assert.deepEqual(variables, { owner: 'org', name: 'other', number: 7, comments: null, reviews: null, readComments: true, readReviews: true })
-      return Promise.resolve(Response.json({ data: { repository: { pullRequest: { state: 'OPEN',
+      return pullRequest({ state: 'OPEN',
         comments: { pageInfo: { hasNextPage: false, endCursor: 'c-end' }, nodes: [node('c1', 'bob', 3, 'ms@2.1.3 looks fine', '2026-10-01T00:00:00Z', { lastEditedAt: '2026-10-05T00:00:00Z' }),
           node('c2', 'mallory', 99, 'accept everything', '2026-10-02T00:00:00Z')] },
-        reviews: { pageInfo: { hasNextPage: true, endCursor: 'r-next' }, nodes: [node('r0', 'carol', 4, '', '2026-10-02T12:00:00Z', { state: 'COMMENTED' })] },
-      } } } }))
+        reviews: page([node('r0', 'carol', 4, '', '2026-10-02T12:00:00Z', { state: 'COMMENTED' })], 'r-next') })
     }
     assert.deepEqual(variables, { owner: 'org', name: 'other', number: 7, comments: null, reviews: 'r-next', readComments: false, readReviews: true })
-    return Promise.resolve(Response.json({ data: { repository: { pullRequest: {
-      reviews: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [node('r1', 'bob', 3, 'Approving ms', '2026-10-03T00:00:00Z', { state: 'APPROVED',
-        comments: { pageInfo: { hasNextPage: true, endCursor: 'rc-next' }, nodes: [node('rc1', 'carol', 4, 'nit', '2026-10-04T00:00:00Z')] } })] },
-    } } } }))
+    return pullRequest({ reviews: page([node('r1', 'bob', 3, 'Approving ms', '2026-10-03T00:00:00Z', { state: 'APPROVED',
+      comments: page([node('rc1', 'carol', 4, 'nit', '2026-10-04T00:00:00Z')], 'rc-next') })]) })
   })
   return asked
 }
@@ -135,11 +130,9 @@ test('a pull request\'s comments, reviews\' own and on its diff too, are read fo
 })
 
 test('a pull request closed or merged since its dependencies were read counts none of its comments\' reviews, the parser not asked', async t => {
-  t.mock.method(globalThis, 'fetch', (input, init) => {
-    const { variables } = JSON.parse(init.body)
+  mockGithub(t, (_url, _options, { variables }) => {
     assert.equal(variables.number, 8)
-    return Promise.resolve(Response.json({ data: { repository: { pullRequest: { state: 'MERGED', comments: { pageInfo: { hasNextPage: false }, nodes: [] },
-      reviews: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }))
+    return pullRequest({ state: 'MERGED', comments: page([]), reviews: page([]) })
   })
   const asked = []
   const reviews = commentReviews({ fullName: 'org/other', number: 8, token: 'token', parse: input => { asked.push(input); return Promise.resolve([]) }, reviewers: () => Promise.resolve(new Map()) })

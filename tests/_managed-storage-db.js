@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { parseStorageKey, unwrapStorageValue } from '../server-common/storage-crypto.ts'
 
-export const storageTestKey = parseStorageKey(Buffer.alloc(32, 123).toString('base64'))
+// The storage encryption key, as a server is configured with it and parsed.
+export const storageTestKeyText = Buffer.alloc(32, 123).toString('base64')
+export const storageTestKey = parseStorageKey(storageTestKeyText)
+
+// The rows of a report and of a bundle whose contents are `body`, uploaded
+// as `id` by no one; `more` sets or adds columns, such as their `dataKey`.
+export const insertReport = (db, id, body, more = {}) => db.insertReport({ id, filename: 'report.json', contentType: 'application/json', byteSize: body.length,
+  sha256: createHash('sha256').update(body).digest('base64url'), uploadedBy: null, repoId: null, ...more }, Date.now())
+export const insertBundle = (db, id, body, more = {}) => db.insertBundle({ id, filename: 'bundle', kind: null, byteSize: body.length,
+  integrity: `sha512-${createHash('sha512').update(body).digest('base64')}`, uploadedBy: null, repoId: null, ...more }, Date.now())
+
 export async function checkStorageDb(db, other = db) {
   assert.equal(await db.getStorageEncryption(), null)
   const id = randomUUID()

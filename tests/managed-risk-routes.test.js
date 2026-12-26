@@ -5,24 +5,27 @@ import { withRiskView } from '../common/managed/risk-routes.js'
 
 const parse = path => parseManagedRoute(new URL(path, 'https://triage.test'))
 const commit = 'a'.repeat(40)
+const team = view => managedRoutePath({ view: 'workspace-risk', teamSlug: 'acme', ...view })
+
+function checkRoundTrips(routes) {
+  for (const [path, route] of Object.entries(routes)) {
+    assert.deepEqual(parse(path), route, path)
+    assert.equal(managedRoutePath(route), path)
+  }
+}
 
 test('a Risk page\'s results tab and kind round-trip past its address, on Manage\'s, a team\'s and a repository\'s', () => {
-  const routes = {
+  checkRoundTrips({
     '/manage/risk/team/acme/advisories/runtime': { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'acme', riskTab: 'advisories', riskKind: 'runtime' },
     '/manage/risk/all/packages': { view: 'manage-repo-risk', riskScope: 'all', riskTab: 'packages' },
     '/manage/risk/repository/106/actions/steps': { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 106, riskTab: 'actions', riskKind: 'steps' },
     '/team/acme/risk/advisories/dev': { view: 'workspace-risk', teamSlug: 'acme', riskTab: 'advisories', riskKind: 'dev' },
     '/team/acme/risk/packages/stasis': { view: 'workspace-risk', teamSlug: 'acme', riskTab: 'packages', riskKind: 'stasis' },
     [`/repo/7/${commit}/risk/packages/build?path=web`]: { view: 'repository-code', repoId: 7, commit, path: 'web', bundleTab: 'risk', riskTab: 'packages', riskKind: 'build' },
-  }
-  for (const [path, route] of Object.entries(routes)) {
-    assert.deepEqual(parse(path), route, path)
-    assert.equal(managedRoutePath(route), path)
-  }
+  })
 })
 
 test('a tab\'s first kind and Advisories\' tab are left out of the address, and a kind the tab hasn\'t, which none names', () => {
-  const team = view => managedRoutePath({ view: 'workspace-risk', teamSlug: 'acme', ...view })
   assert.equal(team({ riskTab: 'advisories', riskKind: 'prod' }), '/team/acme/risk')
   assert.equal(team({ riskTab: 'packages', riskKind: 'all' }), '/team/acme/risk/packages')
   assert.equal(team({ riskTab: 'actions', riskKind: 'all' }), '/team/acme/risk/actions')
@@ -38,7 +41,7 @@ test('a tab\'s first kind and Advisories\' tab are left out of the address, and 
 })
 
 test('Packages\' filter follows its kind, and the switches and search where not as Risk opens ride the query, on each Risk page', () => {
-  const routes = {
+  checkRoundTrips({
     '/manage/risk/all/packages/runtime/all': { view: 'manage-repo-risk', riskScope: 'all', riskTab: 'packages', riskKind: 'runtime', riskFilter: 'all' },
     '/manage/risk/team/acme/packages/all/failed?dos=0': { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'acme', riskTab: 'packages', riskKind: 'all', riskFilter: 'failed', riskDos: false },
     '/team/acme/risk?dismissed=1&search=left+pad': { view: 'workspace-risk', teamSlug: 'acme', riskDismissed: true, riskSearch: 'left pad' },
@@ -46,12 +49,7 @@ test('Packages\' filter follows its kind, and the switches and search where not 
       riskDos: false, riskDismissed: true },
     [`/repo/7/${commit}/risk/advisories/dev?path=web&search=qs%26co`]: { view: 'repository-code', repoId: 7, commit, path: 'web', bundleTab: 'risk', riskTab: 'advisories', riskKind: 'dev', riskSearch: 'qs&co' },
     [`/repo/7/${commit}/risk?dos=0`]: { view: 'repository-code', repoId: 7, commit, path: '', bundleTab: 'risk', riskDos: false },
-  }
-  for (const [path, route] of Object.entries(routes)) {
-    assert.deepEqual(parse(path), route, path)
-    assert.equal(managedRoutePath(route), path)
-  }
-  const team = view => managedRoutePath({ view: 'workspace-risk', teamSlug: 'acme', ...view })
+  })
   assert.equal(team({ riskTab: 'packages', riskFilter: 'flagged', riskDos: true, riskDismissed: false, riskSearch: '' }), '/team/acme/risk/packages', 'as Risk opens: none')
   assert.equal(team({ riskTab: 'advisories', riskFilter: 'all' }), '/team/acme/risk', 'a filter Packages\' alone')
   assert.equal(managedRoutePath({ view: 'manage-repo-risk', riskScope: 'team', riskDos: false }), '/manage/risk/team', 'none till a team is chosen')

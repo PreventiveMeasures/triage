@@ -3,6 +3,7 @@ import { afterEach, test } from 'node:test'
 import { getPreviewRole, managedFetch, setPreviewRole } from '../client/managed/request.js'
 import { probeSession, probeTeams, pushReportTriage } from '../client/managed/session.js'
 import { fetchScanModels } from '../ui/view/scan-models.js'
+import { answerFetch } from './_fetch.js'
 
 afterEach(() => setPreviewRole(null))
 
@@ -77,7 +78,7 @@ test('invalid role leaves the current preview unchanged and an aborted request i
 })
 
 test('clearing preview restores the real session; a fresh module has no fake login', async (t) => {
-  const network = t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ user: { id: 'real', login: 'real-user', role: 'view' } })))
+  const network = answerFetch(t, () => ({ user: { id: 'real', login: 'real-user', role: 'view' } }))
   setPreviewRole('admin')
   assert.equal((await probeSession()).login, 'admin')
   assert.equal(network.mock.callCount(), 0)
@@ -90,17 +91,17 @@ test('clearing preview restores the real session; a fresh module has no fake log
 })
 
 test('a real response started before a preview transition cannot restore stale data', async (t) => {
-  let resolve
-  t.mock.method(globalThis, 'fetch', () => new Promise(done => { resolve = done }))
+  const { promise, resolve } = Promise.withResolvers()
+  answerFetch(t, () => promise)
   const request = managedFetch('/api/auth/session')
   setPreviewRole('admin')
   setPreviewRole(null)
-  resolve(Response.json({ user: { login: 'stale' } }))
+  resolve({ user: { login: 'stale' } })
   await assert.rejects(request, { name: 'AbortError' })
 })
 
 test('managed requests bypass the browser HTTP cache for all server data', async (t) => {
-  const network = t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({})))
+  const network = answerFetch(t, () => ({}))
   for (const path of ['/api/auth/session', '/api/reports/id', '/api/reports/id/triage', '/api/admin/bundles']) {
     await managedFetch(path, { credentials: 'same-origin', cache: 'force-cache' })
   }
@@ -113,7 +114,7 @@ test('managed requests bypass the browser HTTP cache for all server data', async
 test('background session refresh retains the known identity on transient failures only', async (t) => {
   const fallback = { id: 'me', login: 'known', role: 'admin', csrfToken: 'old' }
   let response
-  t.mock.method(globalThis, 'fetch', () => response instanceof Error ? Promise.reject(response) : Promise.resolve(response))
+  answerFetch(t, () => response instanceof Error ? Promise.reject(response) : response)
   for (const failure of [new Error('offline'), new Response('', { status: 503 }), new Response('invalid json'), Response.json({}), Response.json({ user: {} })]) {
     response = failure
     assert.equal(await probeSession({ fallback }), fallback)
@@ -131,7 +132,7 @@ test('background session refresh retains the known identity on transient failure
 })
 
 test('a session the server configuration sent spares the session request', async (t) => {
-  const network = t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ user: { id: 'asked', login: 'asked', role: 'view' }, csrfToken: 'asked' })))
+  const network = answerFetch(t, () => ({ user: { id: 'asked', login: 'asked', role: 'view' }, csrfToken: 'asked' }))
   const sent = { user: { id: 'me', login: 'me', name: 'Me', role: 'triage' }, csrfToken: 'csrf', viewer: { id: 'admin', login: 'admin', name: null } }
   assert.deepEqual(await probeSession({ sent: Promise.resolve(sent) }), {
     id: 'me', login: 'me', name: 'Me', avatarUrl: null, role: 'triage', csrfToken: 'csrf', viewer: { id: 'admin', login: 'admin', name: null },
@@ -150,7 +151,7 @@ test('a session the server configuration sent spares the session request', async
 test('background team refresh preserves the sidebar during an outage and clears revoked access', async (t) => {
   const fallback = [{ id: 'team', slug: 'team-slug', name: 'Known team', repos: [], reports: [], bundles: [] }]
   let response = new Response('', { status: 503 })
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(response))
+  answerFetch(t, () => response)
   assert.deepEqual(await probeTeams({ fallback }), fallback)
   response = new Response('', { status: 403 })
   assert.deepEqual(await probeTeams({ fallback }), [])
@@ -158,10 +159,9 @@ test('background team refresh preserves the sidebar during an outage and clears 
   assert.deepEqual(await probeTeams({ fallback }), [])
 })
 
-
 test('the team catalogue preserves report locations, analyzer metadata, server slugs, and cache versions alongside UUIDs', async t => {
   const teams = [{ id: 'team-uuid', slug: 'team-slug', name: 'Team', repos: [{ repoId: 1, fullName: 'org/repo', path: 'packages' }], reports: [{ id: 'report-uuid', slug: 'report-slug', filename: 'r.json', visible: true, repoFullName: 'org/repo', repoDirectory: 'packages/app', cacheKey: 'access-and-assignment-v1' }], bundles: [] }]
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams })))
+  answerFetch(t, () => ({ teams }))
   for (const analyzer of ['claude-security', 'codex-security', 'deepsec', 'piolium', 'links', null, undefined]) {
     if (analyzer === undefined) delete teams[0].reports[0].analyzer
     else teams[0].reports[0].analyzer = analyzer
@@ -173,9 +173,9 @@ test('feed probes preserve team grant keys and report transient failures for ret
   const teams = [{ id: 'team', slug: 'team', name: 'Team', cacheKey: 'grants-v2', repos: [], reports: [], bundles: [] }]
   let response = Response.json({ teams })
   const signal = new AbortController().signal
-  t.mock.method(globalThis, 'fetch', (_url, options) => {
+  answerFetch(t, (_url, options) => {
     assert.equal(options.signal, signal)
-    return Promise.resolve(response)
+    return response
   })
   assert.deepEqual(await probeTeams({ fallback: null, signal }), teams)
   response = new Response('', { status: 503 })
@@ -186,7 +186,7 @@ test('feed probes preserve team grant keys and report transient failures for ret
 
 test('team probes preserve explicit visibility grants without accepting truthy non-booleans', async t => {
   const team = { id: 'team', name: 'Team', permissions: {} }
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams: [team] })))
+  answerFetch(t, () => ({ teams: [team] }))
   for (const security of [true, false, undefined, 'true']) {
     team.permissions = { dependencies: true, security }
     assert.deepEqual((await probeTeams())[0].permissions, { dependencies: true, security: security === true })
@@ -195,7 +195,7 @@ test('team probes preserve explicit visibility grants without accepting truthy n
 
 test('team probes preserve dependency review only when explicitly enabled', async t => {
   const team = { id: 'team', name: 'Team' }
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ teams: [team] })))
+  answerFetch(t, () => ({ teams: [team] }))
   for (const enabled of [true, false, undefined, 'true', 1]) {
     team.dependencyReview = enabled
     assert.equal((await probeTeams())[0].dependencyReview === true, enabled === true)
@@ -205,7 +205,7 @@ test('team probes preserve dependency review only when explicitly enabled', asyn
 test('catalog probes expose the server revision without deriving it from normalized client fields', async t => {
   const revisions = [], teams = [{ id: 'team', name: 'Team', reports: [], bundles: [] }]
   let response = Response.json({ teams, revision: 'server-revision' })
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(response))
+  answerFetch(t, () => response)
   const onRevision = revision => revisions.push(revision)
   await probeTeams({ fallback: null, onRevision })
   assert.deepEqual(revisions, ['server-revision'])

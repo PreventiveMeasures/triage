@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, test } from 'node:test'
-import { startPglite } from './_pglite.js'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { openPostgresManagedDb } from '../server-managed/db-neon.ts'
+import { identity } from './_managed-accounts.js'
 import { storageTestKey } from './_managed-storage-db.js'
+import { leases, startPglite } from './_pglite.js'
+import { tempDir } from './_temp-dir.js'
 
 // Explicit expected names, independent of the migration's rename map.
 const renamed = ['selected_repo', 'team_repo', 'team_user', 'finding_triage',
@@ -24,9 +24,8 @@ after(async () => { await (await sharedPg)?.close() })
 
 async function database(t, backend) {
   if (backend === 'sqlite') {
-    const dir = await mkdtemp(join(tmpdir(), 'managed-prefix-'))
-    const path = join(dir, 'data.db'), raw = new DatabaseSync(path)
-    t.after(async () => { raw.close(); await rm(dir, { recursive: true, force: true }) })
+    const path = join(await tempDir(t), 'data.db'), raw = new DatabaseSync(path)
+    t.after(() => raw.close())
     return {
       open: options => openSqliteManagedDb(path, options), exec: sql => raw.exec(sql),
       query: sql => raw.prepare(sql).all().map(row => ({ ...row })),
@@ -35,21 +34,7 @@ async function database(t, backend) {
   }
   const pg = await (sharedPg ??= startPglite())
   await pg.exec('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
-  let tail = Promise.resolve()
-  const connect = async () => {
-    const previous = tail
-    let release
-    tail = new Promise(resolve => { release = resolve })
-    await previous
-    return {
-      async query(sql, params) {
-        if (!params && sql.includes(';')) { await pg.exec(sql); return { rows: [] } }
-        const result = await pg.query(sql, params)
-        return { ...result, rowCount: result.affectedRows }
-      },
-      release: () => { release(); return Promise.resolve() },
-    }
-  }
+  const connect = leases(pg)
   return {
     open: options => openPostgresManagedDb(connect, options), exec: sql => pg.exec(sql),
     query: async sql => (await pg.query(sql)).rows,
@@ -57,8 +42,14 @@ async function database(t, backend) {
   }
 }
 
+// `run` on the database opened as a server opens it, then closed.
+async function use(fixture, run, options) {
+  const db = await fixture.open(options)
+  try { return await run(db) } finally { await db.close() }
+}
+
 async function seed(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, 1)
+  const user = await db.upsertUser(identity(1, 'admin'), 1)
   await db.setUserRole(user, 'admin')
   await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 1)
   await db.selectRepo({ repoId: 7, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: user }, 2)
@@ -90,13 +81,13 @@ async function makeLegacy(fixture, backend) {
 for (const backend of ['sqlite', 'postgres']) {
   test(`${backend}: existing public links migrate to opt-in permissions and edits survive restart`, async t => {
     const fixture = await database(t, backend)
-    let db = await fixture.open()
-    const { user } = await seed(db)
-    assert.equal(await db.createWorkspaceShare('session', 10, 'team', 'existing-link', { dependencies: true, security: true }), true)
-    await db.close()
+    const { user } = await use(fixture, async db => {
+      const seeded = await seed(db)
+      assert.equal(await db.createWorkspaceShare('session', 10, 'team', 'existing-link', { dependencies: true, security: true }), true)
+      return seeded
+    })
     await fixture.exec('ALTER TABLE managed_workspace_share DROP COLUMN dependencies; ALTER TABLE managed_workspace_share DROP COLUMN security; DELETE FROM managed_schema_version WHERE version = 5;')
-    db = await fixture.open()
-    try {
+    await use(fixture, async db => {
       assert.deepEqual((await db.getWorkspaceShare('existing-link')).permissions, { dependencies: false, security: false })
       const links = await db.listManagedWorkspaceShares('session', 11)
       assert.equal(links.length, 1)
@@ -104,16 +95,15 @@ for (const backend of ['sqlite', 'postgres']) {
       assert.equal(links[0].id, 'existing-link')
       await db.removeTeamMember('team', user)
       assert.equal(await db.updateWorkspaceShare('session', 12, 'team', 'existing-link', { dependencies: true, security: false }), true, 'admins can edit links outside their memberships')
-      const manager = await db.upsertUser({ githubUserId: 2, login: 'manager', name: null, avatarUrl: null }, 12)
+      const manager = await db.upsertUser(identity(2, 'manager'), 12)
       await db.setUserRole(manager, 'manage')
       await db.createSession({ id: 'manager-session', userId: manager, csrfToken: 'csrf', expiresAt: 1000 }, 12)
       assert.deepEqual(await db.listManagedWorkspaceShares('manager-session', 13), [])
       assert.equal(await db.updateWorkspaceShare('manager-session', 13, 'team', 'existing-link', { dependencies: false, security: true }), false)
       await db.setTeamMember('team', manager, { dependencies: false, security: false })
       assert.equal((await db.listManagedWorkspaceShares('manager-session', 13)).length, 1)
-    } finally { await db.close() }
-    db = await fixture.open()
-    try {
+    })
+    await use(fixture, async db => {
       assert.deepEqual((await db.getWorkspaceShare('existing-link')).permissions, { dependencies: true, security: false })
       assert.equal(await db.createWorkspaceShare('session', 14, 'team', 'new-link'), true)
       assert.deepEqual((await db.getWorkspaceShare('new-link')).permissions, { dependencies: false, security: false })
@@ -122,23 +112,23 @@ for (const backend of ['sqlite', 'postgres']) {
       assert.ok(await db.getWorkspaceShare('new-link'))
       assert.equal(await db.revokeWorkspaceShares('session', 16, 'team'), true)
       assert.deepEqual(await db.listWorkspaceShares('session', 17, 'team'), [])
-    } finally { await db.close() }
+    })
   })
 
   test(`${backend}: storage columns upgrade existing plaintext rows and OAuth tokens`, async t => {
     const fixture = await database(t, backend)
-    let db = await fixture.open()
-    const { bundle, report, user } = await seed(db)
     const tokens = { accessToken: 'legacy-access', refreshToken: 'legacy-refresh', expiresAt: 2000 }
-    await db.setUserTokens(user, tokens)
-    await db.close()
+    const { bundle, report, user } = await use(fixture, async db => {
+      const seeded = await seed(db)
+      await db.setUserTokens(seeded.user, tokens)
+      return seeded
+    })
     for (const table of ['managed_report', 'managed_bundle']) {
       await fixture.exec(`ALTER TABLE ${table} DROP COLUMN data_key; ALTER TABLE ${table} DROP COLUMN storage_encrypted`)
     }
     await fixture.exec('ALTER TABLE managed_user DROP COLUMN gh_tokens_encrypted; DROP TABLE managed_storage_encryption;')
     if (backend === 'postgres') await fixture.exec('DELETE FROM managed_schema_version WHERE version = 9')
-    db = await fixture.open({ storageEncryptionKey: storageTestKey })
-    try {
+    await use(fixture, async db => {
       assert.equal(await db.getStorageEncryption(), null)
       for (const [type, id] of [['report', report.id], ['bundle', bundle.id]]) {
         const row = await db.getStorageRow(type, id)
@@ -151,14 +141,12 @@ for (const backend of ['sqlite', 'postgres']) {
       assert.deepEqual(await db.getUserTokens(user), tokens)
       const row = (await fixture.query('SELECT gh_access_token AS access FROM managed_user'))[0]
       assert.notEqual(row.access, tokens.accessToken)
-    } finally { await db.close() }
+    }, { storageEncryptionKey: storageTestKey })
   })
 
   test(`${backend}: table-prefix migration retains data, grants, references, triggers and e2e tables`, async t => {
     const fixture = await database(t, backend)
-    let db = await fixture.open()
-    const { bundle, comment, report, user } = await seed(db)
-    await db.close()
+    const { bundle, comment, report, user } = await use(fixture, seed)
     await fixture.exec("CREATE TABLE workspace_revision (id TEXT PRIMARY KEY); INSERT INTO workspace_revision VALUES ('e2e')")
     const snapshots = new Map()
     for (const table of tables) snapshots.set(table, await fixture.query(`SELECT * FROM ${table} ORDER BY 1`))
@@ -168,8 +156,7 @@ for (const backend of ['sqlite', 'postgres']) {
     const replicas = await Promise.all([fixture.open(), fixture.open()])
     await Promise.all(replicas.map(replica => replica.close()))
     for (let pass = 0; pass < 2; pass++) {
-      db = await fixture.open()
-      try {
+      await use(fixture, async db => {
         assert.deepEqual(new Set(await fixture.names()), new Set([...tables, 'managed_schema_version', 'workspace_revision']))
         for (const [table, rows] of snapshots) assert.deepEqual(await fixture.query(`SELECT * FROM ${table} ORDER BY 1`), rows, table)
         assert.deepEqual(await fixture.query('SELECT * FROM workspace_revision'), [{ id: 'e2e' }])
@@ -181,10 +168,9 @@ for (const backend of ['sqlite', 'postgres']) {
         assert.equal((await db.getComment(comment.id)).body, 'comment')
         assert.equal((await db.listTriageHistory('finding', 10)).length, 1)
         assert.equal((await db.listTriage(['finding']))[0].color, 'red')
-      } finally { await db.close() }
+      })
     }
-    db = await fixture.open()
-    try {
+    await use(fixture, async db => {
       await db.insertBundle({ ...bundle, id: 'next-bundle', integrity: 'sha512-next' }, 8)
       await db.insertReport({ ...report, id: 'next-report' }, 9)
       const events = await fixture.query("SELECT repo FROM managed_activity WHERE id IN ('report-upload:next-report', 'bundle-upload:next-bundle')")
@@ -192,13 +178,12 @@ for (const backend of ['sqlite', 'postgres']) {
       await db.deleteRepo(7)
       assert.equal((await db.getReport(report.id)).repoId, null, 'renamed foreign keys retain ON DELETE behavior')
       assert.deepEqual(await fixture.query('SELECT * FROM managed_team_repo'), [])
-    } finally { await db.close() }
+    })
   })
 
   test(`${backend}: ambiguous legacy/prefixed tables reject atomically`, async t => {
     const fixture = await database(t, backend)
-    const db = await fixture.open()
-    await db.close()
+    await use(fixture, () => {})
     await makeLegacy(fixture, backend)
     await fixture.exec('CREATE TABLE managed_team_repo (marker TEXT)')
     await assert.rejects(async () => { await fixture.open() }, /both team_repo and managed_team_repo exist/u)
@@ -213,8 +198,7 @@ for (const backend of ['sqlite', 'postgres']) {
     const fixture = await database(t, backend)
     await fixture.exec("CREATE TABLE selected_repo (marker TEXT); INSERT INTO selected_repo VALUES ('unrelated')")
     for (let pass = 0; pass < 2; pass++) {
-      const db = await fixture.open()
-      await db.close()
+      await use(fixture, () => {})
       assert.deepEqual(await fixture.query('SELECT * FROM selected_repo'), [{ marker: 'unrelated' }])
       assert.deepEqual(await fixture.query('SELECT * FROM managed_selected_repo'), [])
     }
@@ -222,10 +206,9 @@ for (const backend of ['sqlite', 'postgres']) {
 }
 
 test('sqlite: the bootstrap commits without an fsync apiece, then the connection commits at synchronous FULL', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-prefix-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(await tempDir(t), 'data.db')
   const exec = t.mock.method(DatabaseSync.prototype, 'exec')
-  const db = openSqliteManagedDb(join(dir, 'data.db'))
+  const db = openSqliteManagedDb(path)
   t.after(() => db.close())
   const sql = exec.mock.calls.map(call => call.arguments[0])
   const sync = sql.flatMap((statement, index) => /^PRAGMA synchronous\b/u.test(statement) ? [[index, statement]] : [])

@@ -3,18 +3,18 @@
 // /api/bundles/:id/validation). Stasis's rules themselves are its own tests'.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { EventEmitter } from 'node:events'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { brotliCompressSync } from 'node:zlib'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { gitBlobId } from '@exodus/stasis/validate'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { people } from './_managed-repository-dependency-reviews.js'
 import { REGISTRY, packageOf } from './_managed-npm.js'
+import { answerFetch } from './_fetch.js'
+import { ask, openDb, routesOf } from './_managed-server.js'
+import { publicMetadata } from './_managed-repository.js'
 
 const commit = '7'.repeat(40)
+const id = '00000000-0000-4000-8000-000000000002'
 const sha256 = text => createHash('sha256').update(text).digest('hex')
 const blob = text => gitBlobId(Buffer.from(text))
 // ms@2.1.3 as published, and as its patch changes it.
@@ -32,7 +32,7 @@ index 1111111..2222222 100644
 // The bundle, built in `web`: its own code; ms patched; left with a file
 // changed and one its package hasn't; gone, published nowhere; a Composer
 // package; and Stasis's empty placeholder, which is allowed.
-function details(modules = {}) {
+function details() {
   const bundle = new Bundle({
     repo: { github: 'org/repo', directory: 'web', commit },
     modules: new Map(Object.entries({
@@ -43,20 +43,21 @@ function details(modules = {}) {
       'node_modules/left': { name: 'left', version: '1.0.0', files: { 'index.js': 'tampered\n', 'injected.js': 'x\n' } },
       'node_modules/gone': { name: 'gone', version: '1.0.0', files: { 'index.js': '\n' } },
       'vendor/org/php': { ecosystem: 'composer', name: 'org/php', version: '1.0.0', files: { 'a.php': '<?php\n' } },
-      ...modules,
-    }).filter(([, info]) => info !== undefined)),
+    })),
     formats: new Map([['patches/ms@2.1.3.patch', 'patch'], ['icon.png', 'resource:base64'], ['src', 'directory']]),
   })
   return { kind: 'stasis', bundle: Bundle.parse(bundle.serialize()) }
 }
+// A file's entry in a tree of git's.
+const fileOf = text => ({ sha: blob(text), mode: '100644', type: 'blob' })
 // The commit's tree under `web`, as GitHub lists it.
 const TREE = {
-  'web/src/main.js': { sha: blob('main\n'), mode: '100644', type: 'blob' },
-  'web/src/changed.js': { sha: blob('as committed\n'), mode: '100644', type: 'blob' },
+  'web/src/main.js': fileOf('main\n'),
+  'web/src/changed.js': fileOf('as committed\n'),
   'web/src/link.js': { sha: blob('../linked.js'), mode: '120000', type: 'blob' },
-  'web/src/crlf.js': { sha: blob('a\nb\n'), mode: '100644', type: 'blob' },
+  'web/src/crlf.js': fileOf('a\nb\n'),
   'web/vendor/sub': { sha: 'c'.repeat(40), mode: '160000', type: 'commit' },
-  'web/patches/ms@2.1.3.patch': { sha: blob(MS_PATCH), mode: '100644', type: 'blob' },
+  'web/patches/ms@2.1.3.patch': fileOf(MS_PATCH),
   'web/icon.png': { sha: gitBlobId(Buffer.from('AP8=', 'base64')), mode: '100644', type: 'blob' },
 }
 // git's id of a tree of `entries` (each `{ path: its name, mode, sha }`), in
@@ -80,7 +81,8 @@ function treeOf(files) {
   }
   return { id: build('', files), tree: listed }
 }
-const PACKAGES = { 'npm:ms@2.1.3': MS, 'npm:left@1.0.0': { 'index.js': 'original\n', 'other.js': 'never bundled\n' } }
+// npm's packages, as published.
+const PACKAGES = { ms: packageOf('ms', '2.1.3', MS), left: packageOf('left', '1.0.0', { 'index.js': 'original\n', 'other.js': 'never bundled\n' }) }
 
 // The app's API as `who` asks it, over a bundle stored at org/repo's `web`,
 // GitHub's tree at its commit (with `repoFiles` beside TREE, their contents
@@ -88,60 +90,62 @@ const PACKAGES = { 'npm:ms@2.1.3': MS, 'npm:left@1.0.0': { 'index.js': 'original
 // commit where it is the commit itself), and npm's registry as PACKAGES says,
 // the registry answering once `gate` settles.
 async function fixture(t, { repo = true, gate = Promise.resolve(), repoFiles = {}, head = commit } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const users = await people(db)
   const bytes = brotliCompressSync(Buffer.from(details().bundle.serialize()))
-  const id = '00000000-0000-4000-8000-000000000002'
   await db.insertBundle({ id, integrity: 'sha512-validated', filename: 'web.stasis.code.br', kind: 'stasis', byteSize: bytes.length, uploadedBy: users.admin.userId,
     uploadedByLogin: 'admin', repoId: repo ? 1 : null, repoDirectory: repo ? 'web' : '' }, Date.now())
-  const published = Object.entries(PACKAGES).map(([key, files]) => packageOf(key.slice(4, key.lastIndexOf('@')), key.slice(key.lastIndexOf('@') + 1), files))
   const asked = []
-  const listing = treeOf({ ...TREE, ...Object.fromEntries(Object.entries(repoFiles).map(([path, text]) => [path, { sha: blob(text), mode: '100644', type: 'blob' }])) })
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(String(input))
+  const listing = treeOf({ ...TREE, ...Object.fromEntries(Object.entries(repoFiles).map(([path, text]) => [path, fileOf(text)])) })
+  answerFetch(t, href => {
+    const url = new URL(href)
     asked.push(`${url.host}${url.pathname}${url.search}`)
     if (url.host === 'api.github.com') {
-      if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json({ id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }))
-      if (url.pathname === '/repos/org/repo/git/ref/heads/main') return Promise.resolve(Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: head } }))
-      if (url.pathname === '/repos/org/repo/tags') return Promise.resolve(Response.json([]))
-      if (url.pathname === '/repos/org/repo/branches') return Promise.resolve(Response.json([{ name: 'main', commit: { sha: head } }]))
-      if (url.pathname === `/repos/org/repo/git/commits/${commit}`) return Promise.resolve(Response.json({ sha: commit, tree: { sha: listing.id } }))
+      if (url.pathname === '/repos/org/repo') return publicMetadata
+      if (url.pathname === '/repos/org/repo/git/ref/heads/main') return { ref: 'refs/heads/main', object: { type: 'commit', sha: head } }
+      if (url.pathname === '/repos/org/repo/tags') return []
+      if (url.pathname === '/repos/org/repo/branches') return [{ name: 'main', commit: { sha: head } }]
+      if (url.pathname === `/repos/org/repo/git/commits/${commit}`) return { sha: commit, tree: { sha: listing.id } }
       if (url.pathname === `/repos/org/repo/git/trees/${listing.id}` && url.search === '?recursive=1') {
-        return Promise.resolve(Response.json({ sha: listing.id, truncated: false, tree: listing.tree }))
+        return { sha: listing.id, truncated: false, tree: listing.tree }
       }
       const path = decodeURIComponent(url.pathname.slice('/repos/org/repo/contents/'.length))
       if (url.pathname.startsWith('/repos/org/repo/contents/') && url.searchParams.get('ref') === commit && typeof repoFiles[path] === 'string') {
         const text = Buffer.from(repoFiles[path])
-        return Promise.resolve(Response.json({ type: 'file', path, size: text.length, sha: gitBlobId(text), encoding: 'base64', content: text.toString('base64') }))
+        return { type: 'file', path, size: text.length, sha: gitBlobId(text), encoding: 'base64', content: text.toString('base64') }
       }
       // A commit of none of its history (a fork's), GitHub's compare finding none in common with a ref.
-      return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+      return Response.json({ message: 'Not Found' }, { status: 404 })
     }
-    for (const { doc, tgz } of published) {
-      if (String(input) === `${REGISTRY}/${doc.name}/${doc.version}`) return gate.then(() => Response.json(doc))
-      if (String(input) === doc.dist.tarball) return Promise.resolve(new Response(tgz))
+    for (const { doc, tgz } of Object.values(PACKAGES)) {
+      if (href === `${REGISTRY}/${doc.name}/${doc.version}`) return gate.then(() => doc)
+      if (href === doc.dist.tarball) return new Response(tgz)
     }
-    return Promise.resolve(Response.json({ error: 'Not found' }, { status: 404 }))
+    return Response.json({ error: 'Not found' }, { status: 404 })
   })
-  const handler = createManagedRequestHandler({ config: { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }, db, originGate: { isOriginAllowed: () => true },
-    isShuttingDown: () => false, track() {}, bundleStore: { get: () => Promise.resolve(bytes) } })
-  const send = async (who, method = 'GET', csrf = true) => {
-    const session = users[who]
-    const req = Object.assign(Readable.from([]), { url: `/api/bundles/${id}/validation`, method,
-      headers: { cookie: session.setCookie.split(';')[0], ...csrf ? { 'x-csrf-token': session.csrfToken } : {} } })
-    // eslint-disable-next-line unicorn/prefer-event-target
-    const res = Object.assign(new EventEmitter(), { status: 0, body: null, writeHead(status) { this.status = status }, end(value) { this.body = JSON.parse(value); this.writableEnded = true } })
-    await handler(req, res)
-    return res
-  }
-  return { db, users, send, asked, listing }
+  const handler = routesOf(db, { bundleStore: { get: () => Promise.resolve(bytes) } })
+  const send = (who, method, options) => ask(handler, `/api/bundles/${id}/validation`, { method, session: users[who], ...options })
+  return { db, send, asked, listing }
+}
+// `team` given only the bundle's directory of the repository it has all of.
+async function narrow(db, team) {
+  await db.removeTeamRepo(team, 1)
+  await db.setTeamRepo(team, 1, 'web')
+}
+// Has `change` made once the kept validations are next read, before what is read of them is told.
+function onceRead(t, db, change) {
+  const read = db.getFirstUpstreamCacheEntries.bind(db)
+  t.mock.method(db, 'getFirstUpstreamCacheEntries', async (...keys) => {
+    const found = await read(...keys)
+    await change()
+    return found
+  }, { times: 1 })
 }
 
 test('a bundle validated on request: its own code too for a reader of all of its repository, kept and told again without fetching anything', async t => {
   const { db, send, asked, listing } = await fixture(t)
   assert.deepEqual((await send('alice')).body, { validation: null }, 'none yet')
-  assert.equal((await send('alice', 'POST', false)).status, 403, 'a validation needs the CSRF token')
+  assert.equal((await send('alice', 'POST', { csrf: null })).status, 403, 'a validation needs the CSRF token')
   const run = await send('alice', 'POST')
   assert.equal(run.status, 200)
   const { validation } = run.body
@@ -168,61 +172,43 @@ test('a bundle validated on request: its own code too for a reader of all of its
   assert.equal((await send('carol', 'POST')).status, 404, 'one of no bundle')
 
   // Her team narrowed to the bundle's directory as the kept one is read: told the one that didn't check own code.
-  const read = db.getFirstUpstreamCacheEntries.bind(db)
-  t.mock.method(db, 'getFirstUpstreamCacheEntries', async (...keys) => {
-    const found = await read(...keys)
-    await db.removeTeamRepo('one', 1)
-    await db.setTeamRepo('one', 1, 'web')
-    return found
-  }, { times: 1 })
+  onceRead(t, db, () => narrow(db, 'one'))
   assert.deepEqual((await send('alice')).body.validation, theirs, 'none of own code told her')
 
-  // Her team narrowed as her new one is kept, after her run checked her access: refused it.
   await db.setTeamRepo('one', 1, null)
 
   // The bundle moved as the kept one is read: refused, as one of another place.
-  const moving = db.getFirstUpstreamCacheEntries.bind(db)
-  t.mock.method(db, 'getFirstUpstreamCacheEntries', async (...keys) => {
-    const found = await moving(...keys)
-    await db.setBundleRepo('00000000-0000-4000-8000-000000000002', 1, 'other')
-    return found
-  }, { times: 1 })
+  onceRead(t, db, () => db.setBundleRepo(id, 1, 'other'))
   const moved = await send('alice')
   assert.deepEqual([moved.status, moved.body], [409, { error: 'repository-changed' }])
-  await db.setBundleRepo('00000000-0000-4000-8000-000000000002', 1, 'web')
+  await db.setBundleRepo(id, 1, 'web')
 
+  // Her team narrowed as her new one is kept, after her run checked her access: refused it.
   const write = db.setUpstreamCacheEntry.bind(db)
   let narrowed = false
   t.mock.method(db, 'setUpstreamCacheEntry', async (key, ...rest) => {
     await write(key, ...rest)
     if (narrowed || !key.startsWith('bundles/validations')) return
     narrowed = true
-    await db.removeTeamRepo('one', 1)
-    await db.setTeamRepo('one', 1, 'web')
+    await narrow(db, 'one')
   })
   const refused = await send('alice', 'POST')
   assert.deepEqual([narrowed, refused.status, refused.body], [true, 404, { error: 'no-directory' }])
 })
 
 test('a validation of own code is shared by its reader\'s requests alone, each reader\'s access checked again after their own run', async t => {
-  let release
-  const gate = new Promise(resolve => { release = resolve })
-  const { db, send, asked } = await fixture(t, { gate })
+  const gate = Promise.withResolvers()
+  const { db, send, asked } = await fixture(t, { gate: gate.promise })
   await db.setTeamRepo('two', 1, null) // his team reads all of the repository, as hers does
   const runs = () => asked.filter(path => path === 'registry.npmjs.org/ms/2.1.3').length
-  const until = async (done, what) => {
-    for (const started = Date.now(); !done(); await new Promise(resolve => { setTimeout(resolve, 5) })) {
-      if (Date.now() - started > 10_000) throw new Error(`never ${what}`)
-    }
-  }
+  const started = (count, message) => t.waitFor(() => assert.equal(runs(), count, message), { interval: 5, timeout: 10_000 })
   const hers = send('alice', 'POST')
-  await until(() => runs() === 1, 'started')
+  await started(1, 'hers under way')
   const his = send('manager', 'POST')
-  await until(() => runs() === 2, 'ran apart: his request shared hers')
+  await started(2, 'run apart, his request not sharing hers')
   // His access narrowed to the bundle's directory while his run reads the repository.
-  await db.removeTeamRepo('two', 1)
-  await db.setTeamRepo('two', 1, 'web')
-  release()
+  await narrow(db, 'two')
+  gate.resolve()
   const [her, him] = await Promise.all([hers, his])
   assert.deepEqual([her.status, her.body.validation.own.checked], [200, true])
   assert.deepEqual([him.status, him.body], [404, { error: 'no-directory' }], 'none of own code told him')
@@ -239,7 +225,7 @@ test('a bundle of no repository has its dependencies validated, its own code tol
 // org/repo's pnpm-lock.yaml at the commit: ms patched by the bundle's patch, left as published, each
 // with its tarball's integrity; gone, which it locks none of.
 const PNPM_LOCK = () => {
-  const integrity = name => packageOf(name, name === 'ms' ? '2.1.3' : '1.0.0', name === 'ms' ? MS : PACKAGES['npm:left@1.0.0']).doc.dist.integrity
+  const integrity = name => PACKAGES[name].doc.dist.integrity
   return `lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: true\n  excludeLinksFromLockfile: false\n\npatchedDependencies:\n  ms@2.1.3:\n    hash: ${sha256(MS_PATCH)}\n`
     + `    path: web/patches/ms@2.1.3.patch\n\nimporters:\n\n  web:\n    dependencies:\n      left:\n        specifier: 1.0.0\n        version: 1.0.0\n      ms:\n        specifier: 2.1.3\n`
     + `        version: 2.1.3(patch_hash=${sha256(MS_PATCH)})\n\npackages:\n\n  left@1.0.0:\n    resolution: {integrity: ${integrity('left')}}\n\n  ms@2.1.3:\n`

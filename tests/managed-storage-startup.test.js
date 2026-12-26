@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
+import { mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createReapHandler } from '../server-common/reap.ts'
-import { sdkFixture } from './_managed-vercel.js'
+import { insertBundle, insertReport, storageTestKeyText } from './_managed-storage-db.js'
+import { sdkFixture, untilAborted } from './_managed-vercel.js'
+import { tempDir } from './_temp-dir.js'
 import * as blobSdk from '../server-common/vercel-blob.ts'
 
 // Exercise production startup and request-driven maintenance. Only the
@@ -20,26 +21,42 @@ mock.module('../server-managed/static.ts', { namedExports: { loadManagedStatic: 
 const { openManagedStorage } = await import('../server-managed/storage.ts')
 const { createManagedApp } = await import('../server-managed/index.ts')
 const { openVercelObjectStorage } = await import('../server-managed/object-storage-vercel.ts')
+const { ask } = await import('./_managed-server.js')
 
-async function legacyFixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-maintenance-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  databasePath = join(dir, 'managed.db')
+// A deployment, its database and Blob store empty.
+async function deployment(t) {
+  databasePath = join(await tempDir(t), 'managed.db')
   const blobs = sdkFixture()
   sdk = blobs.sdk
-  const config = { dbPath: databasePath, neonUrl: 'postgres://fixture', blobToken: 'fixture', serverless: true, host: 'localhost' }
+  return { blobs, config: { dbPath: databasePath, neonUrl: 'postgres://fixture', blobToken: 'fixture', serverless: true, host: 'localhost' } }
+}
+
+async function legacyFixture(t) {
+  const { blobs, config } = await deployment(t)
   const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222']
   const legacy = await openManagedStorage(config)
   const raw = await openVercelObjectStorage('fixture', sdk)
-  try {
-    for (const id of ids) {
-      const body = Buffer.from(id)
-      await raw.put(`reports/${id}`, body)
-      await legacy.db.insertReport({ id, filename: 'report', contentType: 'text/plain', byteSize: body.length,
-        sha256: createHash('sha256').update(body).digest('base64url'), uploadedBy: null, repoId: null }, Date.now())
-    }
-  } finally { await legacy.db.close() }
-  return { blobs, ids, config: { ...config, storageEncryptionKey: Buffer.alloc(32, 123).toString('base64'), storageEncryptionMigrate: true } }
+  for (const id of ids) {
+    const body = Buffer.from(id)
+    await raw.put(`reports/${id}`, body)
+    await insertReport(legacy.db, id, body)
+  }
+  await legacy.db.close()
+  return { blobs, ids, config: { ...config, storageEncryptionKey: storageTestKeyText, storageEncryptionMigrate: true } }
+}
+
+// The server started, and storage opened beside it to see what it did.
+async function start(t, config) {
+  const app = await createManagedApp(config), observer = await openManagedStorage(config)
+  t.after(async () => { if (!app.isShuttingDown()) await app.close(); await observer.db.close() })
+  return { app, observer }
+}
+
+// What `method` of the console is called with.
+function captured(t, method) {
+  const calls = []
+  t.mock.method(console, method, (...args) => calls.push(args))
+  return calls
 }
 
 for (const damage of ['missing', 'hash mismatch']) {
@@ -52,34 +69,28 @@ for (const damage of ['missing', 'hash mismatch']) {
     const upload = `.managed/uploads/${randomUUID()}`
     blobs.objects.set(upload, { bytes: Buffer.from('stale upload'), uploadedAt: new Date(0) })
     let now = Date.now()
-    const logs = [], warnings = []
     t.mock.method(Date, 'now', () => now)
-    t.mock.method(console, 'info', (...args) => logs.push(args))
-    t.mock.method(console, 'warn', (...args) => warnings.push(args))
-    const app = await createManagedApp(config), observer = await openManagedStorage(config)
-    try {
-      const reap = createReapHandler({ managed: app.reap }, { secret: 'test' })
-      const res = { writeHead(status) { this.status = status }, end() {} }
-      await reap({ method: 'GET', headers: { authorization: 'Bearer test' } }, res)
-      assert.equal(res.status, 200)
-      assert.equal(blobs.objects.has(upload), false, 'other cleanup completes')
-      assert.equal((await observer.db.getStorageEncryption()).complete, 0)
-      assert.equal((await observer.db.getStorageRow('report', ids[1])).encrypted, 1)
-      assert.equal(warnings.length, 1)
-      assert.equal(warnings[0][0], 'managed-storage-migration-row:')
-      assert.equal(JSON.parse(warnings[0][1]).id, ids[0])
-      assert.equal(JSON.parse(logs.find(([label]) => label === 'managed-storage-migration:')[1]).failed, 1)
-      now += 60_000
-      await app.handleRequest({ url: '/api/config', method: 'GET', headers: {} }, res)
-      assert.equal(warnings.length, 1, 'row damage does not schedule a one-minute retry')
-      now += 3_540_000
-      await app.handleRequest({ url: '/api/config', method: 'GET', headers: {} }, res)
-      assert.equal(warnings.length, 2, 'pending rows retry on the ordinary hourly cadence')
-      blobs.objects.set(path, original)
-      await app.reap()
-      assert.equal((await observer.db.getStorageEncryption()).complete, 1)
-      assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
-    } finally { await app.close(); await observer.db.close() }
+    const logs = captured(t, 'info'), warnings = captured(t, 'warn')
+    const { app, observer } = await start(t, config)
+    const reap = createReapHandler({ managed: app.reap }, { secret: 'test' })
+    assert.equal((await ask(reap, '/', { headers: { authorization: 'Bearer test' } })).status, 200)
+    assert.equal(blobs.objects.has(upload), false, 'other cleanup completes')
+    assert.equal((await observer.db.getStorageEncryption()).complete, 0)
+    assert.equal((await observer.db.getStorageRow('report', ids[1])).encrypted, 1)
+    assert.equal(warnings.length, 1)
+    assert.equal(warnings[0][0], 'managed-storage-migration-row:')
+    assert.equal(JSON.parse(warnings[0][1]).id, ids[0])
+    assert.equal(JSON.parse(logs.find(([label]) => label === 'managed-storage-migration:')[1]).failed, 1)
+    now += 60_000
+    await ask(app.handleRequest, '/api/config')
+    assert.equal(warnings.length, 1, 'row damage does not schedule a one-minute retry')
+    now += 3_540_000
+    await ask(app.handleRequest, '/api/config')
+    assert.equal(warnings.length, 2, 'pending rows retry on the ordinary hourly cadence')
+    blobs.objects.set(path, original)
+    await app.reap()
+    assert.equal((await observer.db.getStorageEncryption()).complete, 1)
+    assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
   })
 }
 
@@ -88,15 +99,13 @@ for (const conflict of ['read version', 'conditional replacement']) {
     const { blobs, config, ids } = await legacyFixture(t)
     const seed = await openManagedStorage({ ...config, storageEncryptionKey: null, storageEncryptionMigrate: false })
     const body = Buffer.from('private bundle contents'), bundleId = randomUUID()
-    try {
-      await seed.bundleStore.put(bundleId, body, null)
-      await seed.db.insertBundle({ id: bundleId, filename: 'private-bundle-name', kind: null, byteSize: body.length,
-        integrity: `sha512-${createHash('sha512').update(body).digest('base64')}`, uploadedBy: null, repoId: null }, Date.now())
-      for (let i = 1; i <= 4; i++) {
-        const user = await seed.db.upsertUser({ githubUserId: i, login: `user${i}`, name: null, avatarUrl: null }, Date.now())
-        await seed.db.setUserTokens(user, { accessToken: 'private-access-token', refreshToken: 'private-refresh-token', expiresAt: null })
-      }
-    } finally { await seed.db.close() }
+    await seed.bundleStore.put(bundleId, body, null)
+    await insertBundle(seed.db, bundleId, body, { filename: 'private-bundle-name' })
+    for (let i = 1; i <= 4; i++) {
+      const user = await seed.db.upsertUser({ githubUserId: i, login: `user${i}`, name: null, avatarUrl: null }, Date.now())
+      await seed.db.setUserTokens(user, { accessToken: 'private-access-token', refreshToken: 'private-refresh-token', expiresAt: null })
+    }
+    await seed.db.close()
     const operation = conflict === 'read version' ? 'get' : 'put'
     const original = blobs.sdk[operation]
     let reads = 0
@@ -106,37 +115,33 @@ for (const conflict of ['read version', 'conditional replacement']) {
       if (operation === 'get' && result) result.blob.etag = `private-etag-${++reads}`
       return result
     })
-    const logs = [], warnings = []
-    t.mock.method(console, 'info', (...args) => logs.push(args))
-    t.mock.method(console, 'warn', (...args) => warnings.push(args))
-    const app = await createManagedApp(config), observer = await openManagedStorage(config)
-    try {
-      for (let batch = 0; batch < 2; batch++) {
-        await app.reap()
-        const progress = JSON.parse(logs.findLast(([label]) => label === 'managed-storage-migration:')[1])
-        assert.deepEqual(progress, { complete: false, cleanupComplete: true, migrated: 4, cursor: null, retryAt: null, failed: 3, cancelled: false })
-        const diagnostics = warnings.slice(batch * 3).map(([label, value]) => {
-          assert.equal(label, 'managed-storage-migration-row:')
-          return JSON.parse(value)
-        })
-        const message = conflict === 'read version' ? 'Conditional replacement rejected (object version precondition failed); download=unquoted; metadata=quoted; comparison=different'
-          : 'Conditional replacement rejected (object version precondition failed); download=quoted; metadata=quoted; comparison=same'
-        assert.deepEqual(diagnostics, [...ids.map(id => ({ type: 'report', id, message })), { type: 'bundle', id: bundleId, message }])
-        // Exact field checks above and absence of provider/payload data below
-        // guard against adding ETags, paths, secrets or raw errors to warnings.
-        assert.doesNotMatch(JSON.stringify(warnings), /private-|\.managed\/|dataKey|sha512-|test_value/u)
-        for (const { type, id } of diagnostics) {
-          const row = await observer.db.getStorageRow(type, id)
-          assert.ok(row.dataKey)
-          assert.equal(row.encrypted, 0)
-        }
-      }
-      fault.mock.restore()
+    const logs = captured(t, 'info'), warnings = captured(t, 'warn')
+    const { app, observer } = await start(t, config)
+    for (let batch = 0; batch < 2; batch++) {
       await app.reap()
-      assert.equal((await observer.db.getStorageEncryption()).complete, 1)
-      assert.equal((await observer.db.getStorageEncryption()).migrated, 7)
-      assert.deepEqual(await observer.bundleStore.get(bundleId, null), body)
-    } finally { await app.close(); await observer.db.close() }
+      const progress = JSON.parse(logs.findLast(([label]) => label === 'managed-storage-migration:')[1])
+      assert.deepEqual(progress, { complete: false, cleanupComplete: true, migrated: 4, cursor: null, retryAt: null, failed: 3, cancelled: false })
+      const diagnostics = warnings.slice(batch * 3).map(([label, value]) => {
+        assert.equal(label, 'managed-storage-migration-row:')
+        return JSON.parse(value)
+      })
+      const message = conflict === 'read version' ? 'Conditional replacement rejected (object version precondition failed); download=unquoted; metadata=quoted; comparison=different'
+        : 'Conditional replacement rejected (object version precondition failed); download=quoted; metadata=quoted; comparison=same'
+      assert.deepEqual(diagnostics, [...ids.map(id => ({ type: 'report', id, message })), { type: 'bundle', id: bundleId, message }])
+      // Exact field checks above and absence of provider/payload data below
+      // guard against adding ETags, paths, secrets or raw errors to warnings.
+      assert.doesNotMatch(JSON.stringify(warnings), /private-|\.managed\/|dataKey|sha512-|test_value/u)
+      for (const { type, id } of diagnostics) {
+        const row = await observer.db.getStorageRow(type, id)
+        assert.ok(row.dataKey)
+        assert.equal(row.encrypted, 0)
+      }
+    }
+    fault.mock.restore()
+    await app.reap()
+    assert.equal((await observer.db.getStorageEncryption()).complete, 1)
+    assert.equal((await observer.db.getStorageEncryption()).migrated, 7)
+    assert.deepEqual(await observer.bundleStore.get(bundleId, null), body)
   })
 }
 
@@ -170,25 +175,22 @@ for (const { label, download, metadata, detail } of [
       if (metadata === null) throw new blobs.sdk.BlobNotFoundError()
       return { ...await head(...args), etag: metadata }
     })
-    const warnings = []
+    const warnings = captured(t, 'warn')
     t.mock.method(console, 'info', () => {})
-    t.mock.method(console, 'warn', (...args) => warnings.push(args))
-    const app = await createManagedApp(config), observer = await openManagedStorage(config)
-    try {
-      await app.reap()
-      assert.deepEqual(warnings, [['managed-storage-migration-row:', JSON.stringify({ type: 'report', id: ids[0],
-        message: `Conditional replacement rejected (object version precondition failed); ${detail}` })]])
-      assert.doesNotMatch(JSON.stringify(warnings), /private-|\.managed\/|dataKey|test_value/u)
-      assert.deepEqual(blobs.objects.get(path).bytes, originalBytes)
-      assert.equal((await observer.db.getStorageRow('report', ids[0])).encrypted, 0)
-      assert.equal((await observer.db.getStorageRow('report', ids[1])).encrypted, 1)
-      assert.equal(checks.mock.calls.filter(call => call.arguments[0] === path).length, 1)
-      assert.equal(writes.mock.calls.filter(call => call.arguments[0] === path).length, 1, 'do not retry a rejected write without verification')
-      reads.mock.restore(); writes.mock.restore(); checks.mock.restore()
-      await app.reap()
-      assert.equal((await observer.db.getStorageEncryption()).complete, 1, 'pending row can migrate on the next pass')
-      assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
-    } finally { await app.close(); await observer.db.close() }
+    const { app, observer } = await start(t, config)
+    await app.reap()
+    assert.deepEqual(warnings, [['managed-storage-migration-row:', JSON.stringify({ type: 'report', id: ids[0],
+      message: `Conditional replacement rejected (object version precondition failed); ${detail}` })]])
+    assert.doesNotMatch(JSON.stringify(warnings), /private-|\.managed\/|dataKey|test_value/u)
+    assert.deepEqual(blobs.objects.get(path).bytes, originalBytes)
+    assert.equal((await observer.db.getStorageRow('report', ids[0])).encrypted, 0)
+    assert.equal((await observer.db.getStorageRow('report', ids[1])).encrypted, 1)
+    assert.equal(checks.mock.calls.filter(call => call.arguments[0] === path).length, 1)
+    assert.equal(writes.mock.calls.filter(call => call.arguments[0] === path).length, 1, 'do not retry a rejected write without verification')
+    reads.mock.restore(); writes.mock.restore(); checks.mock.restore()
+    await app.reap()
+    assert.equal((await observer.db.getStorageEncryption()).complete, 1, 'pending row can migrate on the next pass')
+    assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
   })
 }
 
@@ -202,10 +204,8 @@ test('row diagnostics precede saved progress and survive a later failed operatio
     started.resolve()
     return blocked.promise
   })
-  const logs = [], warnings = []
-  t.mock.method(console, 'info', (...args) => logs.push(args))
-  t.mock.method(console, 'warn', (...args) => warnings.push(args))
-  const app = await createManagedApp(config), observer = await openManagedStorage(config)
+  const logs = captured(t, 'info'), warnings = captured(t, 'warn')
+  const { app, observer } = await start(t, config)
   const running = app.reap()
   // Attach a rejection handler immediately; the simulated provider fails later.
   const failed = assert.rejects(running, /Cleanup failed/u)
@@ -225,8 +225,6 @@ test('row diagnostics precede saved progress and survive a later failed operatio
   } finally {
     blocked.reject(new Error('test cleanup'))
     await failed
-    await app.close()
-    await observer.db.close()
   }
 })
 
@@ -235,41 +233,33 @@ for (const operation of ['get', 'put', 'list']) {
     const { blobs, config, ids } = await legacyFixture(t)
     const started = Promise.withResolvers()
     const original = blobs.sdk[operation]
-    let aborted = false
+    let signal
     const blocked = t.mock.method(blobs.sdk, operation, async (...args) => {
       const selected = operation === 'list' ? args[0].prefix === '.managed/cache/' : args[0] === `.managed/reports/${ids[0]}`
       if (!selected) return original(...args)
-      const { abortSignal } = operation === 'list' ? args[0] : args[operation === 'put' ? 2 : 1]
-      assert.ok(abortSignal)
+      signal = (operation === 'list' ? args[0] : args[operation === 'put' ? 2 : 1]).abortSignal
+      assert.ok(signal)
       started.resolve()
-      await new Promise((resolve, reject) => {
-        const fallback = setTimeout(() => reject(new Error('maintenance was not cancelled')), 2000)
-        abortSignal.addEventListener('abort', () => { clearTimeout(fallback); aborted = true; resolve() }, { once: true })
-      })
-      abortSignal.throwIfAborted()
+      await untilAborted(signal, 'maintenance was not cancelled')
     })
-    let app = await createManagedApp(config)
-    const observer = await openManagedStorage(config)
-    try {
-      const running = app.reap()
-      await started.promise
-      const row = await observer.db.getStorageRow('report', ids[0])
-      assert.ok(row.dataKey)
-      await Promise.all([running, app.close()])
-      app = null
-      assert.equal(aborted, true)
-      const state = await observer.db.getStorageEncryption()
-      assert.equal(state.cleanupComplete, 0, 'cancellation cannot complete the migration inventory')
-      if (operation !== 'list') {
-        assert.equal(state.cursor, null, 'shutdown leaves the interrupted row at the checkpoint')
-        assert.equal((await observer.db.getStorageRow('report', ids[0])).encrypted, 0)
-      }
-      blocked.mock.restore()
-      await observer.reapStorage()
-      assert.equal((await observer.db.getStorageEncryption()).complete, 1)
-      assert.equal((await observer.db.getStorageRow('report', ids[0])).dataKey, row.dataKey)
-      assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
-    } finally { await app?.close(); await observer.db.close() }
+    const { app, observer } = await start(t, config)
+    const running = app.reap()
+    await started.promise
+    const row = await observer.db.getStorageRow('report', ids[0])
+    assert.ok(row.dataKey)
+    await Promise.all([running, app.close()])
+    assert.equal(signal.aborted, true)
+    const state = await observer.db.getStorageEncryption()
+    assert.equal(state.cleanupComplete, 0, 'cancellation cannot complete the migration inventory')
+    if (operation !== 'list') {
+      assert.equal(state.cursor, null, 'shutdown leaves the interrupted row at the checkpoint')
+      assert.equal((await observer.db.getStorageRow('report', ids[0])).encrypted, 0)
+    }
+    blocked.mock.restore()
+    await observer.reapStorage()
+    assert.equal((await observer.db.getStorageEncryption()).complete, 1)
+    assert.equal((await observer.db.getStorageRow('report', ids[0])).dataKey, row.dataKey)
+    assert.equal((await observer.reportStore.get(ids[0])).toString(), ids[0])
   })
 }
 
@@ -288,8 +278,7 @@ test('team workspaces are shared by a deployment\'s instances alone, and only en
 
 for (const encrypted of [false, true]) {
   test(`disk maintenance preserves unrelated files beside a shared database (encryption: ${encrypted})`, async t => {
-    const dir = await mkdtemp(join(tmpdir(), 'triage-shared-storage-'))
-    t.after(() => rm(dir, { recursive: true, force: true }))
+    const dir = await tempDir(t)
     const paths = ['uploads/notes.txt', 'uploads/photos/cat.jpg', `uploads/${randomUUID()}`,
       'cache/webpack/build.json', 'reports/q3-summary.pdf', 'bundles/readme.txt',
       `reports/${randomUUID()}.map.br`, `bundles/${randomUUID()}.zip`,
@@ -301,7 +290,7 @@ for (const encrypted of [false, true]) {
       await utimes(file, new Date(0), new Date(0))
     }
     const config = { dbPath: join(dir, 'managed.db'), host: 'localhost',
-      storageEncryptionKey: encrypted ? Buffer.alloc(32, 123).toString('base64') : null,
+      storageEncryptionKey: encrypted ? storageTestKeyText : null,
       storageEncryptionMigrate: encrypted }
     const storage = await openManagedStorage(config)
     assert.equal(storage.uploadStore, undefined, 'disk deployments do not store upload parts')
@@ -309,8 +298,7 @@ for (const encrypted of [false, true]) {
     await storage.db.close()
     const app = await createManagedApp(config)
     try {
-      const res = { writeHead() {}, end() {} }
-      await app.handleRequest({ url: '/api/config', method: 'GET', headers: {} }, res)
+      await ask(app.handleRequest, '/api/config')
       await app.reap()
       for (const path of paths) assert.equal(await readFile(join(dir, path), 'utf8'), path)
     } finally { await app.close() }
@@ -318,76 +306,54 @@ for (const encrypted of [false, true]) {
 }
 
 test('Vercel first requests resume bounded migration only when enabled, including across cold starts', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-startup-migration-'))
-  databasePath = join(dir, 'managed.db')
-  const fixture = sdkFixture()
-  sdk = fixture.sdk
-  const logs = []
-  t.mock.method(console, 'info', (...args) => logs.push(args))
+  const { blobs, config } = await deployment(t)
+  const logs = captured(t, 'info')
   t.mock.method(globalThis, 'setInterval', () => { throw new Error('serverless migration must not install timers') })
-  const config = { dbPath: databasePath, neonUrl: 'postgres://fixture', blobToken: 'fixture', serverless: true, host: 'localhost' }
-  const legacy = await openManagedStorage(config)
-  let app, legacyOpen = true
-  async function request() {
-    const res = { status: null, writeHead(status) { this.status = status }, end() {} }
-    await app.handleRequest({ url: '/api/config', method: 'GET', headers: {} }, res)
-    assert.equal(res.status, 200)
+  // A cold start's first request.
+  const request = async app => assert.equal((await ask(app.handleRequest, '/api/config')).status, 200)
+  async function coldStart() {
+    const app = await createManagedApp(config)
+    try { await request(app) } finally { await app.close() }
   }
-  try {
-    for (let i = 0; i < 66; i++) {
-      const body = Buffer.from(`report ${i}`), id = randomUUID()
-      await legacy.reportStore.put(id, body)
-      await legacy.db.insertReport({ id, filename: 'report', contentType: 'text/plain', byteSize: body.length,
-        sha256: createHash('sha256').update(body).digest('base64url'), uploadedBy: null, repoId: null }, Date.now())
-    }
-    await legacy.db.close()
-    legacyOpen = false
-    config.storageEncryptionKey = Buffer.alloc(32, 123).toString('base64')
-    app = await createManagedApp(config)
-    await request()
-    await app.close(); app = null
-    let status = await openManagedStorage(config)
-    assert.equal((await status.db.getStorageEncryption()).migrated, 0)
-    await status.db.close()
+  async function progress() {
+    const storage = await openManagedStorage(config)
+    try { return await storage.db.getStorageEncryption() } finally { await storage.db.close() }
+  }
+  const legacy = await openManagedStorage(config)
+  for (let i = 0; i < 66; i++) {
+    const body = Buffer.from(`report ${i}`), id = randomUUID()
+    await legacy.reportStore.put(id, body)
+    await insertReport(legacy.db, id, body)
+  }
+  await legacy.db.close()
 
-    config.storageEncryptionMigrate = true
-    app = await createManagedApp(config)
-    await request()
-    await app.close(); app = null
-    status = await openManagedStorage(config)
-    const first = await status.db.getStorageEncryption()
-    assert.equal(first.migrated, 64, 'one request never loops through all batches')
-    assert.equal(first.complete, 0)
-    await status.db.close()
+  config.storageEncryptionKey = storageTestKeyText
+  await coldStart()
+  assert.equal((await progress()).migrated, 0)
 
-    config.storageEncryptionMigrate = false
-    app = await createManagedApp(config)
-    await request()
-    await app.close(); app = null
-    status = await openManagedStorage(config)
-    assert.deepEqual(await status.db.getStorageEncryption(), first, 'the switch pauses migration without losing progress')
-    await status.db.close()
+  config.storageEncryptionMigrate = true
+  await coldStart()
+  const first = await progress()
+  assert.equal(first.migrated, 64, 'one request never loops through all batches')
+  assert.equal(first.complete, 0)
 
-    config.storageEncryptionMigrate = true
-    app = await createManagedApp(config)
-    await request()
-    status = await openManagedStorage(config)
-    try {
-      for (let i = 0; i < 10 && !(await status.db.getStorageEncryption()).cleanupComplete; i++) await app.reap()
-      const final = await status.db.getStorageEncryption()
-      assert.equal(final.complete, 1)
-      assert.equal(final.cleanupComplete, 1)
-      assert.equal(final.migrated, 66)
-      const count = logs.filter(([label]) => label === 'managed-storage-migration:').length
-      await app.reap()
-      assert.equal(logs.filter(([label]) => label === 'managed-storage-migration:').length, count, 'completed migration is a no-op')
-    } finally { await status.db.close() }
-    for (const [path, object] of fixture.objects) {
-      if (path.startsWith('.managed/reports/')) assert.equal(object.bytes.subarray(0, 16).toString(), 'DeepView.storage')
-    }
-  } finally {
-    await app?.close()
-    if (legacyOpen) await legacy.db.close()
-    await rm(dir, { recursive: true, force: true })
+  config.storageEncryptionMigrate = false
+  await coldStart()
+  assert.deepEqual(await progress(), first, 'the switch pauses migration without losing progress')
+
+  config.storageEncryptionMigrate = true
+  const { app, observer } = await start(t, config)
+  await request(app)
+  for (let i = 0; i < 10 && !(await observer.db.getStorageEncryption()).cleanupComplete; i++) await app.reap()
+  const final = await observer.db.getStorageEncryption()
+  assert.equal(final.complete, 1)
+  assert.equal(final.cleanupComplete, 1)
+  assert.equal(final.migrated, 66)
+  const batches = () => logs.filter(([label]) => label === 'managed-storage-migration:').length
+  const count = batches()
+  await app.reap()
+  assert.equal(batches(), count, 'completed migration is a no-op')
+  for (const [path, object] of blobs.objects) {
+    if (path.startsWith('.managed/reports/')) assert.equal(object.bytes.subarray(0, 16).toString(), 'DeepView.storage')
   }
 })

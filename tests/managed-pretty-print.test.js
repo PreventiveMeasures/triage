@@ -1,45 +1,33 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createServer, request } from 'node:http'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { readFile, readdir, rm } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
+import { buffer } from 'node:stream/consumers'
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
 import { Bundle } from '@exodus/stasis-core/bundle'
 import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
-import { bundleIntegrity } from '../server-managed/bundle.ts'
-import { createBundleCache } from '../server-managed/bundle-cache.ts'
 import { validateCacheKey } from '../server-managed/cache-storage.ts'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createDiskObjectStorage } from '../server-managed/object-storage-disk.ts'
 import { PRETTY_VERSION } from '../server-managed/pretty-format.js'
 import { compared, createPrettyCache, opened as openedBody, prettyBody, prettyCopy, prettyFile, stalePrettyRemover } from '../server-managed/pretty-print.ts'
 import { renameDiffOf } from '../server-managed/rename-diff.ts'
-import { createSession } from '../server-managed/session.ts'
 import { MAX_PRETTY_BYTES, prettyExtension } from '../common/pretty-print.js'
 import { changeBlocks } from '../common/line-diff.js'
 import { parseBundleContents } from '../common/bundle-metadata.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 import { bundleCompareScopes } from '../common/bundle-compare-inputs.js'
+import { bundleServer } from './_managed-bundle-server.js'
 import { storageTestKey as key } from './_managed-storage-db.js'
-import { managedStores } from './_managed-storage.js'
-import { packageOf, registry, withToken } from './_managed-npm.js'
+import { packageOf, registry, sri, withToken } from './_managed-npm.js'
 
-// Where copies are kept, as the formatter now writes them.
+// Where copies are kept, as the formatter now writes them, and the name of a
+// JavaScript text's.
 const PRETTY = `pretty-v${PRETTY_VERSION}`
+const copyOf = hash => `${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
 
-const config = {
-  port: 0, host: '127.0.0.1', dbPath: ':memory:', debug: false,
-  githubClientId: 'cid', githubClientSecret: 'secret', oauthCallbackUrl: 'http://localhost/api/oauth/github/callback',
-  cookieSecure: false, sessionCookieName: 'sid', sessionTtlMs: 3_600_000,
-  maxReportBytes: 10_485_760, maxBundleBytes: 104_857_600, allowShare: true,
-}
 const minified = 'function add(a,b){return a+b}const s=css`a{color:red}`;export const x=add(1,2),y=[1,2,3].map(n=>n*2);\n'
-const fileHash = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const formatted = async text => (await format(text, 'js')).code
 // A copy's text and layout blank lines, as a line and a copy alone have them; and a copy's, from its body.
 const copied = async text => {
@@ -50,80 +38,54 @@ const bodyOf = body => JSON.parse(brotliDecompressSync(body).toString())
 
 // A package's tarball downloads among the registry's calls.
 const downloads = (calls, { doc }) => calls.filter(call => call.url === doc.dist.tarball).length
+const privately = pkg => ({ ...pkg, private: true })
+// Versions 1.0.0 and 1.1.0 of `lib`, and of `@corp/lib`, a private package.
+const libs = ([before, after]) => [packageOf('lib', '1.0.0', before), packageOf('lib', '1.1.0', after)]
+const corpLibs = ([before, after]) => [packageOf('@corp/lib', '1.0.0', before), packageOf('@corp/lib', '1.1.0', after)].map(privately)
 
 // A managed server on disk storage, encrypted as a deployment with a key is.
 async function setup(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-pretty-'))
-  const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
-  await db.enableStorageEncryption()
-  const stores = await managedStores(t, createDiskObjectStorage(dir), { db, key, disk: true })
-  const bundleCache = createBundleCache(stores.cacheStorage, db, stores.bundleStore)
-  const prettyCache = createPrettyCache(stores.cacheStorage, stores.npmCacheStorage, db, stores.bundleStore)
-  const server = createServer(createManagedRequestHandler({
-    config, db, bundleStore: stores.bundleStore, reportStore: stores.reportStore, bundleCache, prettyCache, npmCacheStorage: stores.npmCacheStorage,
-    avatarStore: { get: () => Promise.resolve(null) }, originGate: { isOriginAllowed: () => true },
-    isShuttingDown: () => false, track: () => {},
-  }))
-  await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve) })
-  t.after(async () => {
-    const stopping = new Promise(resolve => { server.close(resolve) })
-    server.closeAllConnections()
-    await stopping
-    await db.close()
-    await rm(dir, { recursive: true, force: true })
-  })
-  const users = {}
-  for (const [i, role] of ['admin', 'view', 'view'].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 1, login: `user${i}`, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[['admin', 'viewer', 'outsider'][i]] = { ...session, cookie: session.setCookie.split(';')[0] }
-  }
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: 'h', addedBy: users.admin.userId }, Date.now())
-  const team = randomUUID()
-  await db.createTeam(team, 'Team', Date.now())
-  await db.setTeamRepo(team, 1, null)
-  await db.setTeamMember(team, users.viewer.userId, { dependencies: true, security: true })
-  function send(path, who = 'viewer', { method = 'GET', headers = {}, body } = {}) {
-    const user = users[who]
-    return new Promise((resolve, reject) => {
-      const req = request({ hostname: '127.0.0.1', port: server.address().port, path, method, headers: {
-        ...(user ? { cookie: user.cookie, 'x-csrf-token': user.csrfToken } : {}), ...headers,
-      } }, res => {
-        const chunks = []
-        res.on('data', chunk => chunks.push(chunk))
-        res.on('end', () => {
-          const bytes = Buffer.concat(chunks)
-          const decoded = () => (res.headers['content-encoding'] === 'br' ? brotliDecompressSync(bytes) : bytes).toString()
-          resolve({ status: res.statusCode, headers: res.headers, bytes, text: decoded, json: () => JSON.parse(decoded()) })
-        })
-      })
-      req.on('error', reject)
-      req.end(body)
-    })
-  }
-  async function seed(sources) {
-    const bytes = Buffer.from(JSON.stringify({ version: 3, sources: Object.keys(sources), sourcesContent: Object.values(sources), names: [], mappings: 'AAAA' }))
-    const id = randomUUID()
-    const dataKey = await stores.bundleStore.put(id, bytes, 'sourcemap')
-    await db.insertBundle({ id, integrity: bundleIntegrity(bytes), filename: 'app.map', kind: 'sourcemap', byteSize: bytes.length, dataKey,
-      uploadedBy: users.admin.userId, uploadedByLogin: 'admin', repoId: 1, repoDirectory: '' }, Date.now())
-    return id
-  }
+  const h = await bundleServer(t, { roles: { admin: 'admin', viewer: 'view', outsider: 'view' }, members: ['viewer'], key,
+    deps: ({ cacheStorage, npmCacheStorage, bundleStore }, db) => ({ npmCacheStorage, prettyCache: createPrettyCache(cacheStorage, npmCacheStorage, db, bundleStore) }) })
+  // A source map's bundle of `sources`: its id. And one of each build given.
+  const seed = async sources => (await h.keep(Buffer.from(JSON.stringify({ version: 3, sources: Object.keys(sources), sourcesContent: Object.values(sources), names: [], mappings: 'AAAA' })),
+    { kind: 'sourcemap', repoId: 1 })).id
+  const seedAll = async builds => { const ids = []; for (const sources of builds) ids.push(await seed(sources)); return ids }
   // A Stasis bundle of `files`, each tree of it (`reason`) naming its paths.
-  async function seedStasis(files, reason) {
-    const bytes = brotliCompressSync(Buffer.from(new Bundle({ modules: new Map([['.', { name: 'app', version: '1', files }]]), reason }).serialize()))
-    const id = randomUUID()
-    const dataKey = await stores.bundleStore.put(id, bytes, 'stasis')
-    await db.insertBundle({ id, integrity: bundleIntegrity(bytes), filename: 'app.stasis.code.br', kind: 'stasis', byteSize: bytes.length, dataKey,
-      uploadedBy: users.admin.userId, uploadedByLogin: 'admin', repoId: 1, repoDirectory: '' }, Date.now())
-    return id
+  const seedStasis = async (files, reason) => (await h.keep(brotliCompressSync(new Bundle({ modules: new Map([['.', { name: 'app', version: '1', files }]]), reason }).serialize()),
+    { repoId: 1 })).id
+  const cached = (...at) => readdir(join(h.dir, 'cache', 'npm', ...at))
+  return { ...h, seed, seedAll, seedStasis, npmCopies: () => cached(PRETTY), npmUncached: message => assert.rejects(cached(), { code: 'ENOENT' }, message),
+    copies: id => readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, PRETTY)) }
+}
+
+// Each request refused, with its status and error.
+async function refused(h, cases) {
+  for (const [path, status, error, who = 'viewer'] of cases) {
+    const res = await h.send(path, who)
+    assert.deepEqual([res.status, res.json().error], [status, error], `${who} ${path}`)
   }
-  return { dir, db, raw: stores.raw, stores, users, send, seed, seedStasis, team }
+}
+// A response with its content's type, compressed, and kept by no cache.
+const answered = (res, type = 'application/x-ndjson') => assert.deepEqual(
+  [res.status, res.headers['content-type'], res.headers['content-encoding'], res.headers['cache-control']], [200, type, 'br', 'private, no-store'])
+// A response's lines, each a file's.
+const linesOf = res => res.text().split('\n').filter(Boolean).map(line => JSON.parse(line))
+// A pair of two builds' files, a side not there null, as requests and lines
+// name it.
+const pairIn = ([olds, news], path, otherPath = path) => ({ path, hash: path && sri(olds[path]), otherPath, otherHash: otherPath && sri(news[otherPath]) })
+// The pairs of files `path` is answered with, a side not there null.
+const pairsOf = async (h, path) => linesOf(await h.send(path)).map(({ path: from, otherPath }) => [from, otherPath])
+const within = (path, scope) => `${path}&${new URLSearchParams({ scope })}`
+// What `path` makes a URL of, for two bundles, refused where its asker can't
+// read both or one of them is none.
+async function refusedWithoutBoth(h, path, base, other) {
+  for (const [url, status, who = 'viewer'] of [[path(base, other), 404, 'outsider'], [path(base, other), 401, null], [path(base, 'nope'), 400], [path(base, randomUUID()), 404]]) {
+    assert.equal((await h.send(url, who)).status, status, `${who} ${url}`)
+  }
 }
 
 const npmPretty = (name, version) => `/api/npm/pretty?${new URLSearchParams({ name, version })}`
-// A response's lines, each a file's.
-const linesOf = res => res.text().split('\n').filter(Boolean).map(line => JSON.parse(line))
 // Minified enough to be pretty-printed (needsPrettyPrint), as `minified` alone
 // is not; and as long, but not code.
 const long = `var a=[${Array.from({ length: 400 }, (_, i) => i).join(',')}];function f(b){return a.map(c=>c*b)}export{f};\n`
@@ -142,12 +104,12 @@ async function renamedBuilds() {
   // differ in its renamed names alone.
   const marks = [{ a0: 0, a1: 2, b0: 0, b1: 2 }]
   return { before, blocks: changeBlocks(before, after), reason: null, reads: [], assumed: [], marks,
-    hash: fileHash(built), otherHash: fileHash(rebuilt), prettyHash: fileHash(await formatted(built)), otherPrettyHash: fileHash(after) }
+    hash: sri(built), otherHash: sri(rebuilt), prettyHash: sri(await formatted(built)), otherPrettyHash: sri(after) }
 }
 // A minifier's two builds of a module: a function's names renamed, a number changed.
 const built = 'function add(a,b){return a+b}export const x=add(1,2),y=[1,2,3].map(n=>n*2);\n'
 const rebuilt = 'function add(c,d){return c+d}export const x=add(1,2),y=[1,2,3].map(n=>n*3);\n'
-const builds = (path = 'dist/app.min.js', otherPath = path) => ({ path, hash: fileHash(built), otherPath, otherHash: fileHash(rebuilt) })
+const builds = (path = 'dist/app.min.js', otherPath = path) => ({ path, hash: sri(built), otherPath, otherHash: sri(rebuilt) })
 
 test('pretty-printing takes code by extension, up to a size, and leaves template literals as they are', async () => {
   assert.deepEqual(['a.min.js', 'b.MJS', 'c.d.ts', 'd.tsx', 'e.css', 'f.json', 'g.md', 'h', 'i.js.map'].map(prettyExtension),
@@ -172,7 +134,7 @@ test('a declaration file\'s copy keeps its lines that run, as the type-only proo
   const mapped = `${text}//# sourceMappingURL=x.d.ts.map\n`
   assert.deepEqual(bodyOf(await prettyBody(mapped, 'ts', 'types/x.d.ts')).runs, [[0, 1], [2, 3]], 'its own map comment among its types')
   assert.deepEqual(bodyOf(await prettyBody(mapped, 'ts', 'types/y.d.ts')).runs, [[0, 1], [2, 4]], 'another file\'s not')
-  const copy = path => prettyFile({ path, hash: fileHash(text), extension: 'ts' })
+  const copy = path => prettyFile({ path, hash: sri(text), extension: 'ts' })
   assert.notEqual(copy('src/x.ts'), copy('types/x.d.ts'), 'kept apart from the same text that is no declaration')
   assert.notEqual(copy('types/x.d.ts'), copy('types/y.d.ts'), 'and by its name, which its own map comment names')
   assert.equal(copy('esm/x.d.ts'), copy('cjs/x.d.ts'), 'shared where named alike')
@@ -233,19 +195,16 @@ test('a public npm version\'s files that need it are pretty-printed in one reque
   const h = await setup(t)
   const pkg = packageOf('lib', '1.0.0', { 'dist/lib.min.js': long, 'README.md': '# lib\n', 'dist/other.min.js': long, 'src/index.js': 'export const a = 1\n', 'dist/bad.min.js': broken })
   registry(t, [pkg])
-  const hash = fileHash(long), pretty = await copied(long)
+  const hash = sri(long), pretty = await copied(long)
   const first = await h.send(npmPretty('lib', '1.0.0'))
-  assert.equal(first.status, 200)
-  assert.equal(first.headers['content-encoding'], 'br')
-  assert.equal(first.headers['content-type'], 'application/x-ndjson')
-  assert.equal(first.headers['cache-control'], 'private, no-store')
+  answered(first)
   assert.deepEqual(linesOf(first), [
-    { path: 'dist/bad.min.js', source: fileHash(broken), error: 'unformattable', status: 422 },
+    { path: 'dist/bad.min.js', source: sri(broken), error: 'unformattable', status: 422 },
     { path: 'dist/lib.min.js', source: hash, ...pretty },
     { path: 'dist/other.min.js', source: hash, ...pretty },
   ], 'its minified files alone, in path order, each naming the file it was formatted from')
   // Kept in the public namespace, the same text once.
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', PRETTY)), [`${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`])
+  assert.deepEqual(await h.npmCopies(), [copyOf(hash)])
   assert.deepEqual(linesOf(await h.send(npmPretty('lib', '1.0.0'))), linesOf(first), 'and read from there')
 })
 
@@ -265,108 +224,93 @@ test('maintenance removes the public npm copies of earlier versions, once a proc
   const h = await setup(t)
   registry(t, [packageOf('lib', '1.0.0', { 'lib.min.js': long })])
   assert.equal((await h.send(npmPretty('lib', '1.0.0'))).status, 200)
-  const current = await readdir(join(h.dir, 'cache', 'npm', PRETTY))
-  for (let version = 1; version < PRETTY_VERSION; version++) await h.raw.put(`cache/npm/pretty-v${version}/${'ab'.repeat(64)}.js.br`, Buffer.from('old'))
+  const current = await h.npmCopies(), versions = () => readdir(join(h.dir, 'cache', 'npm'))
+  for (let version = 1; version < PRETTY_VERSION; version++) await h.stores.raw.put(`cache/npm/pretty-v${version}/${'ab'.repeat(64)}.js.br`, Buffer.from('old'))
   const removeStale = stalePrettyRemover(h.stores.npmCacheStorage)
   await removeStale()
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm')), [PRETTY], 'earlier versions\' copies gone')
-  assert.deepEqual(await readdir(join(h.dir, 'cache', 'npm', PRETTY)), current, 'the current version\'s kept')
-  await h.raw.put(`cache/npm/pretty-v1/${'cd'.repeat(64)}.js.br`, Buffer.from('old'))
+  assert.deepEqual(await versions(), [PRETTY], 'earlier versions\' copies gone')
+  assert.deepEqual(await h.npmCopies(), current, 'the current version\'s kept')
+  await h.stores.raw.put(`cache/npm/pretty-v1/${'cd'.repeat(64)}.js.br`, Buffer.from('old'))
   await removeStale()
-  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm'))).toSorted(), ['pretty-v1', PRETTY], 'and not asked again in the same process')
+  assert.deepEqual((await versions()).toSorted(), ['pretty-v1', PRETTY], 'and not asked again in the same process')
 })
 
 test('npm pretty-print refuses what it cannot answer', async t => {
   const h = await setup(t)
   registry(t, [packageOf('lib', '1.0.0', { 'lib.min.js': long }), packageOf('plain', '1.0.0', { 'index.js': 'export const a = 1\n' })])
-  const missing = await h.send(npmPretty('lib', '2.0.0'))
-  assert.equal(missing.status, 404)
-  assert.equal(missing.json().error, 'package-not-found')
+  await refused(h, [[npmPretty('lib', '2.0.0'), 404, 'package-not-found']])
   assert.equal((await h.send(npmPretty('lib', '1.0.0'), null)).status, 401)
-  assert.equal((await h.send(npmPretty('lib', '1.0.0'), 'viewer', { method: 'POST' })).status, 405)
+  assert.equal((await h.send(npmPretty('lib', '1.0.0'), 'viewer', 'POST')).status, 405)
   const plain = await h.send(npmPretty('plain', '1.0.0'))
   assert.equal(plain.status, 200)
   assert.deepEqual(linesOf(plain), [], 'a version with nothing minified has no lines')
-  await assert.rejects(readdir(join(h.dir, 'cache', 'npm')), { code: 'ENOENT' }, 'refusals keep nothing')
+  await h.npmUncached('refusals keep nothing')
 })
 
 test('a private npm version is formatted for each reader who may read it and never kept', async t => {
   const h = await setup(t)
   withToken(t)
-  const pkg = { ...packageOf('@corp/lib', '1.0.0', { 'lib.min.js': long }), private: true }
+  const pkg = privately(packageOf('@corp/lib', '1.0.0', { 'lib.min.js': long }))
   const calls = registry(t, [pkg])
   assert.equal((await h.send(npmPretty('@corp/lib', '1.0.0'))).status, 404, 'a reader without private access gets nothing')
   for (let i = 0; i < 2; i++) {
     const res = await h.send(npmPretty('@corp/lib', '1.0.0'), 'admin')
     assert.equal(res.status, 200)
-    assert.deepEqual(linesOf(res), [{ path: 'lib.min.js', source: fileHash(long), ...await copied(long) }])
+    assert.deepEqual(linesOf(res), [{ path: 'lib.min.js', source: sri(long), ...await copied(long) }])
   }
   assert.equal(downloads(calls, pkg), 2)
-  await assert.rejects(readdir(join(h.dir, 'cache', 'npm')), { code: 'ENOENT' })
+  await h.npmUncached()
 })
 
 test('a bundle file is formatted once, kept encrypted in its cache, and removed with the bundle', async t => {
   const h = await setup(t)
   const id = await h.seed({ 'dist/app.min.js': minified, 'src/b.js': 'export const b = 1\n' })
-  const hash = fileHash(minified)
-  const reads = t.mock.method(h.stores.bundleStore, 'get')
+  const hash = sri(minified)
+  const path = bundlePretty(id, 'dist/app.min.js', hash), reads = t.mock.method(h.stores.bundleStore, 'get')
   // Readers asking at once share one copy.
-  const [first, twin] = await Promise.all([h.send(bundlePretty(id, 'dist/app.min.js', hash)), h.send(bundlePretty(id, 'dist/app.min.js', hash), 'admin')])
-  assert.equal(first.status, 200)
+  const [first, twin] = await Promise.all([h.send(path), h.send(path, 'admin')])
+  answered(first, 'application/json')
   assert.deepEqual(twin.bytes, first.bytes)
-  assert.equal(first.headers['content-encoding'], 'br')
-  assert.equal(first.headers['content-type'], 'application/json', '{ text, blank }')
   assert.equal(first.headers['x-source-hash'], hash, 'naming the file it was formatted from')
   assert.deepEqual(first.json(), await copied(minified))
-  const copy = `${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
-  const kept = await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, PRETTY))
-  assert.deepEqual(kept, [copy])
-  const stored = await h.raw.open(`cache-encrypted-v1/bundles/${id}/${PRETTY}/${copy}`)
-  const chunks = []
-  for await (const chunk of stored.stream) chunks.push(chunk)
-  assert.equal(Buffer.concat(chunks).subarray(0, 16).toString(), 'DeepView.storage')
-  const again = await h.send(bundlePretty(id, 'dist/app.min.js', hash))
+  assert.deepEqual(await h.copies(id), [copyOf(hash)])
+  const stored = await h.stores.raw.open(`cache-encrypted-v1/bundles/${id}/${PRETTY}/${copyOf(hash)}`)
+  assert.equal((await buffer(stored.stream)).subarray(0, 16).toString(), 'DeepView.storage')
+  const again = await h.send(path)
   assert.deepEqual(again.bytes, first.bytes)
   assert.equal(again.headers['x-source-hash'], hash, 'from the kept copy too')
-  const head = await h.send(bundlePretty(id, 'dist/app.min.js', hash), 'viewer', { method: 'HEAD' })
+  const head = await h.send(path, 'viewer', 'HEAD')
   assert.equal(head.status, 200)
   assert.equal(head.headers['content-length'], String(first.bytes.length))
   assert.equal(head.bytes.length, 0)
   assert.equal(reads.mock.callCount(), 1, 'the bundle is decoded only for the first')
-  assert.equal((await h.send(`/api/admin/bundles/${id}`, 'admin', { method: 'DELETE' })).status, 200)
+  assert.equal((await h.send(`/api/admin/bundles/${id}`, 'admin', 'DELETE')).status, 200)
   await assert.rejects(readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id)), { code: 'ENOENT' })
 })
 
 test('bundle pretty-print checks access and refuses what it cannot answer', async t => {
   const h = await setup(t)
   const id = await h.seed({ 'dist/app.min.js': minified, 'bad.js': 'function (' })
-  const hash = fileHash(minified)
+  const hash = sri(minified)
   assert.equal((await h.send(bundlePretty(id, 'dist/app.min.js', hash), 'outsider')).status, 404, 'no team grants the outsider the repository')
-  const cases = [
+  await refused(h, [
     [bundlePretty(id, 'dist/app.min.js', 'sha512-nope'), 400, 'bad-file'],
     [bundlePretty(id, 'dist/missing.js', hash), 404, 'no-file'],
-    [bundlePretty(id, 'dist/app.min.js', fileHash('else')), 409, 'hash-mismatch'],
-    [bundlePretty(id, 'bad.js', fileHash('function (')), 422, 'unformattable'],
+    [bundlePretty(id, 'dist/app.min.js', sri('else')), 409, 'hash-mismatch'],
+    [bundlePretty(id, 'bad.js', sri('function (')), 422, 'unformattable'],
     [bundlePretty(randomUUID(), 'dist/app.min.js', hash), 404, 'no-bundle'],
-  ]
-  for (const [path, status, error] of cases) {
-    const res = await h.send(path)
-    assert.equal(res.status, status, path)
-    assert.equal(res.json().error, error, path)
-  }
-  assert.equal((await h.send(bundlePretty(id, 'dist/app.min.js', hash), 'viewer', { method: 'POST' })).status, 405)
+  ])
+  assert.equal((await h.send(bundlePretty(id, 'dist/app.min.js', hash), 'viewer', 'POST')).status, 405)
 })
 
 test('a public link reads its bundles\' files pretty-printed', async t => {
   const h = await setup(t)
   const id = await h.seed({ 'dist/app.min.js': minified })
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  const res = await h.send(bundlePretty(id, 'dist/app.min.js', fileHash(minified)), null, { headers })
+  const byLink = await h.publicLink()
+  const res = await byLink(bundlePretty(id, 'dist/app.min.js', sri(minified)))
   assert.equal(res.status, 200)
   assert.deepEqual(res.json(), await copied(minified))
-  const refused = await h.send(bundlePretty(id, 'dist/app.min.js', 'sha512-nope'), null, { headers })
-  assert.equal(refused.status, 400)
+  assert.equal((await byLink(bundlePretty(id, 'dist/app.min.js', 'sha512-nope'))).status, 400)
 })
 
 const bundleChanges = (id, other) => `/api/bundles/${id}/pretty?${new URLSearchParams({ other })}`
@@ -383,9 +327,9 @@ const comparedBuilds = [
 // The lines for those files, by side and path, as the first request has them:
 // the minified first, then the rest in path order, the base's before the other's.
 async function comparedLines() {
-  const line = async (side, path, text) => ({ side, path, source: fileHash(text), ...await copied(text) })
+  const line = async (side, path, text) => ({ side, path, source: sri(text), ...await copied(text) })
   return [await line('base', 'dist/app.min.js', long), await line('other', 'dist/app.min.js', longer), await line('other', 'dist/backup.min.js', long),
-    await line('base', 'bad.js', 'export const c = 1\n'), { side: 'other', path: 'bad.js', source: fileHash('function ('), error: 'unformattable', status: 422 },
+    await line('base', 'bad.js', 'export const c = 1\n'), { side: 'other', path: 'bad.js', source: sri('function ('), error: 'unformattable', status: 422 },
     await line('base', 'src/edit.js', 'export const b = 1\n'), await line('other', 'src/edit.js', 'export const b = 2\n')]
 }
 // Those lines as kept copies are read: in path order, the base's first where
@@ -394,19 +338,16 @@ const keptOrder = lines => [...lines.filter(line => !line.error).toSorted((a, b)
 
 test('the files that changed between two bundles are pretty-printed in one request, kept ones first, the minified before the rest', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(comparedBuilds[0]), await h.seed(comparedBuilds[1])]
+  const [base, other] = await h.seedAll(comparedBuilds)
   const first = await h.send(bundleChanges(base, other))
-  assert.equal(first.status, 200)
-  assert.equal(first.headers['content-type'], 'application/x-ndjson')
-  assert.equal(first.headers['content-encoding'], 'br')
-  assert.equal(first.headers['cache-control'], 'private, no-store')
+  answered(first)
   const lines = await comparedLines()
   assert.deepEqual(linesOf(first), lines, 'each side\'s changed files that can be formatted, each naming the file it was formatted from: one whose old text the other keeps elsewhere too among them')
   // Kept in each bundle's cache, as one file's are, and read from there.
-  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', base, PRETTY))).length, 3)
-  assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', other, PRETTY))).length, 3)
+  assert.equal((await h.copies(base)).length, 3)
+  assert.equal((await h.copies(other)).length, 3)
   const reads = t.mock.method(h.stores.bundleStore, 'get')
-  const one = await h.send(bundlePretty(other, 'src/edit.js', fileHash('export const b = 2\n')))
+  const one = await h.send(bundlePretty(other, 'src/edit.js', sri('export const b = 2\n')))
   assert.deepEqual(one.json(), await copied('export const b = 2\n'))
   assert.equal(reads.mock.callCount(), 0, 'a copy the comparison made, read alone without decoding the bundle')
   assert.deepEqual(linesOf(await h.send(bundleChanges(base, other))), keptOrder(lines), 'the kept first, the one that failed formatted again after')
@@ -418,8 +359,8 @@ function keptSide(name, paths, opened, open) {
   const textOf = path => `export const ${name} = '${path}'\n`
   return {
     side: name, packageDirs: null,
-    files: paths.map(path => ({ path, hash: fileHash(textOf(path)), extension: 'js', text: textOf(path) })),
-    hashes: new Map(paths.map(path => [path, fileHash(textOf(path))])),
+    files: paths.map(path => ({ path, hash: sri(textOf(path)), extension: 'js', text: textOf(path) })),
+    hashes: new Map(paths.map(path => [path, sri(textOf(path))])),
     async kept({ path }) {
       opened.push(`${name} ${path}`)
       open.now++
@@ -464,7 +405,7 @@ test('a comparison leaves out what moved unchanged, its text at a path its side 
   const h = await setup(t)
   // Two copies of one file, one of them moved: which pairs with which, if
   // any, is the viewer's to say, which asks for one it pairs otherwise alone.
-  const [base, other] = [await h.seed({ 'a.min.js': long, 'b.min.js': long, 'c.js': 'export const c = 1\n' }), await h.seed({ 'd.min.js': long, 'c.js': 'export const c = 1\n' })]
+  const [base, other] = await h.seedAll([{ 'a.min.js': long, 'b.min.js': long, 'c.js': 'export const c = 1\n' }, { 'd.min.js': long, 'c.js': 'export const c = 1\n' }])
   assert.deepEqual(linesOf(await h.send(bundleChanges(base, other))), [])
 })
 
@@ -472,53 +413,40 @@ test('an npm version\'s file is pretty-printed alone, as a bundle\'s is', async 
   const h = await setup(t)
   registry(t, [packageOf('lib', '1.0.0', { 'src/edit.js': 'export const b = 1\n' })])
   const npmFile = (path, hash) => `/api/npm/pretty?${new URLSearchParams({ name: 'lib', version: '1.0.0', path, hash })}`
-  const res = await h.send(npmFile('src/edit.js', fileHash('export const b = 1\n')))
+  const res = await h.send(npmFile('src/edit.js', sri('export const b = 1\n')))
   assert.equal(res.status, 200)
-  assert.equal(res.headers['x-source-hash'], fileHash('export const b = 1\n'))
+  assert.equal(res.headers['x-source-hash'], sri('export const b = 1\n'))
   assert.deepEqual(res.json(), await copied('export const b = 1\n'))
-  const cases = [
+  await refused(h, [
     [npmFile('src/edit.js', 'sha512-nope'), 400, 'bad-file'],
-    [npmFile('src/missing.js', fileHash('x')), 404, 'no-file'],
-    [npmFile('src/edit.js', fileHash('else')), 409, 'hash-mismatch'],
-  ]
-  for (const [path, status, error] of cases) {
-    const reply = await h.send(path)
-    assert.equal(reply.status, status, path)
-    assert.equal(reply.json().error, error, path)
-  }
+    [npmFile('src/missing.js', sri('x')), 404, 'no-file'],
+    [npmFile('src/edit.js', sri('else')), 409, 'hash-mismatch'],
+  ])
 })
 
 test('a comparison\'s pretty-printed files check access to both bundles and refuse what they cannot answer', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(comparedBuilds[0]), await h.seed(comparedBuilds[1])]
-  const cases = [
-    [bundleChanges(base, 'nope'), 'viewer', 400, 'bad-bundle'],
-    [bundleChanges(base, randomUUID()), 'viewer', 404, 'no-bundle'],
-    [bundleChanges(randomUUID(), other), 'viewer', 404, 'no-bundle'],
-    [bundleChanges(base, other), 'outsider', 404, 'no-bundle'],
-  ]
-  for (const [path, who, status, error] of cases) {
-    const res = await h.send(path, who)
-    assert.equal(res.status, status, `${who} ${path}`)
-    assert.equal(res.json().error, error, `${who} ${path}`)
-  }
+  const [base, other] = await h.seedAll(comparedBuilds)
+  await refused(h, [
+    [bundleChanges(base, 'nope'), 400, 'bad-bundle'],
+    [bundleChanges(base, randomUUID()), 404, 'no-bundle'],
+    [bundleChanges(randomUUID(), other), 404, 'no-bundle'],
+    [bundleChanges(base, other), 404, 'no-bundle', 'outsider'],
+  ])
   assert.equal((await h.send(bundleChanges(base, other), null)).status, 401)
-  assert.equal((await h.send(bundleChanges(base, other), 'viewer', { method: 'HEAD' })).status, 405)
+  assert.equal((await h.send(bundleChanges(base, other), 'viewer', 'HEAD')).status, 405)
 })
 
 test('the files that changed between two npm versions are pretty-printed in one request, as two bundles\' are', async t => {
   const h = await setup(t)
-  registry(t, [packageOf('lib', '1.0.0', comparedBuilds[0]), packageOf('lib', '1.1.0', comparedBuilds[1])])
+  registry(t, libs(comparedBuilds))
   const first = await h.send(npmChanges('lib', '1.0.0', '1.1.0'))
-  assert.equal(first.status, 200)
-  assert.equal(first.headers['content-type'], 'application/x-ndjson')
+  answered(first)
   const lines = await comparedLines()
   assert.deepEqual(linesOf(first), lines)
-  assert.equal((await readdir(join(h.dir, 'cache', 'npm', PRETTY))).length, 5, 'a public version\'s kept by their hashes')
+  assert.equal((await h.npmCopies()).length, 5, 'a public version\'s kept by their hashes')
   assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), keptOrder(lines))
-  const missing = await h.send(npmChanges('lib', '1.0.0', '2.0.0'))
-  assert.equal(missing.status, 404)
-  assert.equal(missing.json().error, 'package-not-found')
+  await refused(h, [[npmChanges('lib', '1.0.0', '2.0.0'), 404, 'package-not-found']])
   assert.equal((await h.send(npmChanges('lib', '1.0.0', '>=<'))).status, 400)
   assert.equal((await h.send(npmChanges('lib', '1.0.0', '1.1.0'), null)).status, 401)
 })
@@ -526,84 +454,75 @@ test('the files that changed between two npm versions are pretty-printed in one 
 test('a version\'s line count keeps the copies it prints as Compare keeps them, which Compare then serves', async t => {
   const h = await setup(t)
   const after = 'call(\n  first,\n  second,\n  fourth\n)\nother()\n', before = 'call(first, second, third)\nother()\n'
-  registry(t, [packageOf('lib', '1.0.0', { 'src/call.js': before }), packageOf('lib', '1.1.0', { 'src/call.js': after })])
+  registry(t, libs([{ 'src/call.js': before }, { 'src/call.js': after }]))
   const counted = await h.send(`/api/npm/delta?${new URLSearchParams({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0' })}`)
   assert.deepEqual(counted.json().best, { additions: 1, deletions: 1 })
-  const name = text => `${Buffer.from(fileHash(text).slice(7), 'base64').toString('hex')}.js.br`
-  assert.deepEqual((await readdir(join(h.dir, 'cache', 'npm', PRETTY))).toSorted(), [name(before), name(after)].toSorted(), 'both sides\' kept')
-  assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), [{ side: 'base', path: 'src/call.js', source: fileHash(before), ...await copied(before) },
-    { side: 'other', path: 'src/call.js', source: fileHash(after), ...await copied(after) }], 'served as Compare makes them')
+  assert.deepEqual((await h.npmCopies()).toSorted(), [before, after].map(text => copyOf(sri(text))).toSorted(), 'both sides\' kept')
+  assert.deepEqual(linesOf(await h.send(npmChanges('lib', '1.0.0', '1.1.0'))), [{ side: 'base', path: 'src/call.js', source: sri(before), ...await copied(before) },
+    { side: 'other', path: 'src/call.js', source: sri(after), ...await copied(after) }], 'served as Compare makes them')
 })
 
 test('a public link pretty-prints the files that changed between its own bundles alone', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(comparedBuilds[0]), await h.seed(comparedBuilds[1])]
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  const res = await h.send(bundleChanges(base, other), null, { headers })
+  const [base, other] = await h.seedAll(comparedBuilds)
+  const byLink = await h.publicLink()
+  const res = await byLink(bundleChanges(base, other))
   assert.equal(res.status, 200)
   assert.deepEqual(linesOf(res), await comparedLines())
-  assert.equal((await h.send(bundleChanges(base, randomUUID()), null, { headers })).status, 404)
+  assert.equal((await byLink(bundleChanges(base, randomUUID()))).status, 404)
 })
 
 test('a bundle file is diffed with another bundle\'s, both pretty-printed, renamed names hidden', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed({ 'dist/app.min.js': built }), await h.seed({ 'dist/app.min.js': rebuilt })]
+  const [base, other] = await h.seedAll([{ 'dist/app.min.js': built }, { 'dist/app.min.js': rebuilt }])
   const res = await h.send(bundleRenameDiff(base, other, builds()))
-  assert.equal(res.status, 200)
-  assert.equal(res.headers['content-type'], 'application/json')
-  assert.equal(res.headers['content-encoding'], 'br')
+  answered(res, 'application/json')
   const expected = await renamedBuilds()
   assert.deepEqual(res.json(), expected)
   assert.equal(expected.blocks.length, 1, 'the renamed lines alike, the changed one shown')
   // Both copies were kept, as the pretty-print toggle's are.
-  for (const id of [base, other]) assert.equal((await readdir(join(h.dir, 'cache-encrypted-v1', 'bundles', id, PRETTY))).length, 1)
+  for (const id of [base, other]) assert.equal((await h.copies(id)).length, 1)
   assert.deepEqual((await h.send(bundleRenameDiff(base, other, builds()), 'admin')).json(), expected, 'kept, for any reader of both')
 })
 
 test('a rename diff is kept by both files\' types as well as their texts: a script\'s top level is not a module\'s', async t => {
   const h = await setup(t)
-  const [before, after] = ['let a=1;f(a);\n', 'let b=1;f(b);\n']
-  const [base, other] = [await h.seed({ 'a.js': before, 'a.mjs': before }), await h.seed({ 'a.js': after, 'a.mjs': after })]
-  const params = path => ({ path, hash: fileHash(before), otherPath: path, otherHash: fileHash(after) })
-  const script = (await h.send(bundleRenameDiff(base, other, params('a.js')))).json()
-  assert.equal(script.blocks.length, 1, 'a script\'s top-level names are globals, kept')
-  const module = (await h.send(bundleRenameDiff(base, other, params('a.mjs')))).json()
-  assert.deepEqual(module.blocks, [], 'a module\'s are its own, renamed')
+  const sides = ['let a=1;f(a);\n', 'let b=1;f(b);\n'].map(text => ({ 'a.js': text, 'a.mjs': text }))
+  const [base, other] = await h.seedAll(sides)
+  const blocks = async path => (await h.send(bundleRenameDiff(base, other, pairIn(sides, path)))).json().blocks
+  assert.equal((await blocks('a.js')).length, 1, 'a script\'s top-level names are globals, kept')
+  assert.deepEqual(await blocks('a.mjs'), [], 'a module\'s are its own, renamed')
 })
 
-// A Diff view's four files, built (0) and rebuilt (1), and each one's diff's parameters.
-const files = n => Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`dist/${i}.min.js`, n === 0 ? built.replace('n*2', `n*${i + 2}`) : rebuilt.replace('n*3', `n*${i + 9}`)]))
-const fileDiffs = () => Object.keys(files(0)).map(path => ({ path, hash: fileHash(files(0)[path]), otherPath: path, otherHash: fileHash(files(1)[path]) }))
+// Two builds of a Diff view's four files, and each one's diff's parameters.
+const four = text => Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`dist/${i}.min.js`, text(i)]))
+const fourBuilds = [four(i => built.replace('n*2', `n*${i + 2}`)), four(i => rebuilt.replace('n*3', `n*${i + 9}`))]
+const fourDiffs = Object.keys(fourBuilds[0]).map(path => pairIn(fourBuilds, path))
 
 test('rename diffs asked for at once past the workers running wait their turn', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(files(0)), await h.seed(files(1))]
+  const [base, other] = await h.seedAll(fourBuilds)
   // Each copy pretty-printed first, as the view has them by then.
-  for (const [id, texts] of [[base, files(0)], [other, files(1)]]) for (const [path, text] of Object.entries(texts)) assert.equal((await h.send(bundlePretty(id, path, fileHash(text)))).status, 200)
-  const asked = await Promise.all(fileDiffs().map(params => h.send(bundleRenameDiff(base, other, params))))
+  for (const [id, texts] of [[base, fourBuilds[0]], [other, fourBuilds[1]]]) for (const [path, text] of Object.entries(texts)) assert.equal((await h.send(bundlePretty(id, path, sri(text)))).status, 200)
+  const asked = await Promise.all(fourDiffs.map(params => h.send(bundleRenameDiff(base, other, params))))
   assert.deepEqual(asked.map(res => res.status), [200, 200, 200, 200], 'a Diff view\'s four files')
 })
 
 test('a private npm version\'s files diffed at once are formatted in their turns, none refused, and nothing kept', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [{ ...packageOf('@corp/lib', '1.0.0', files(0)), private: true }, { ...packageOf('@corp/lib', '1.1.0', files(1)), private: true }])
+  registry(t, corpLibs(fourBuilds))
   const diff = params => npmRenameDiff('@corp/lib', '1.0.0', '1.1.0', params)
-  assert.equal((await h.send(diff(fileDiffs()[0]))).status, 404, 'a reader without private access gets nothing')
+  assert.equal((await h.send(diff(fourDiffs[0]))).status, 404, 'a reader without private access gets nothing')
   // Each side is formatted again for its diff, two formats at most at once.
-  const asked = await Promise.all(fileDiffs().map(params => h.send(diff(params), 'admin')))
+  const asked = await Promise.all(fourDiffs.map(params => h.send(diff(params), 'admin')))
   assert.deepEqual(asked.map(res => res.status), [200, 200, 200, 200], 'a Diff view\'s four files')
-  await assert.rejects(readdir(join(h.dir, 'cache', 'npm')), { code: 'ENOENT' })
+  await h.npmUncached()
 })
 
 // A rename diff's answer, read.
-async function renameDiffRead(job) {
-  const chunks = []
-  for await (const chunk of (await job).stream) chunks.push(chunk)
-  return JSON.parse(brotliDecompressSync(Buffer.concat(chunks)).toString())
-}
-const diffSide = text => ({ path: 'a.js', hash: fileHash(text), extension: 'js' })
+const renameDiffRead = async job => bodyOf(await buffer((await job).stream))
+const diffSide = text => ({ path: 'a.js', hash: sri(text), extension: 'js' })
 const diffed = { base: diffSide(built), other: diffSide(rebuilt) }
 const readBuilds = () => Promise.resolve([built, rebuilt])
 
@@ -620,8 +539,7 @@ test('a rename diff shows whitespace changes, hiding them left to the viewer', a
 
 test('a rename diff waiting its turn has its minute run out there, and leaves the queue', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 30_000 })
-  let release
-  const held = new Promise(resolve => { release = resolve })
+  const { promise: held, resolve: release } = Promise.withResolvers()
   // Both workers' turns taken by diffs whose sides (a private version's, so
   // read in their turn) are still being read, their minutes running past
   // those of the diffs then queued behind them: the clock set back once they
@@ -653,61 +571,50 @@ test('a private rename diff still reading its sides when its minute runs out ans
 
 test('a bundle rename diff checks access to both bundles and refuses what it cannot answer', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed({ 'dist/app.min.js': built, 'app.css': 'a{b:c}' }), await h.seed({ 'dist/app.min.js': rebuilt })]
+  const [base, other] = await h.seedAll([{ 'dist/app.min.js': built, 'app.css': 'a{b:c}' }, { 'dist/app.min.js': rebuilt }])
   // Diffed once, so that a refusal below is no kept diff's.
   assert.equal((await h.send(bundleRenameDiff(base, other, builds()))).status, 200)
   assert.equal((await h.send(bundleRenameDiff(base, other, builds()), 'outsider')).status, 404, 'no team grants the outsider the repository')
   assert.equal((await h.send(bundleRenameDiff(base, other, builds()), null)).status, 401)
-  const cases = [
+  await refused(h, [
     [bundleRenameDiff(base, other, { ...builds(), hash: 'sha512-nope' }), 400, 'bad-file'],
-    [bundleRenameDiff(base, other, { ...builds(), path: 'app.css', hash: fileHash('a{b:c}') }), 400, 'bad-file'],
+    [bundleRenameDiff(base, other, { ...builds(), path: 'app.css', hash: sri('a{b:c}') }), 400, 'bad-file'],
     [bundleRenameDiff(base, 'nope', builds()), 400, 'bad-file'],
     [bundleRenameDiff(base, randomUUID(), builds()), 404, 'no-bundle'],
     // A copy is its text's, at any path (as above): a file no copy is kept of.
-    [bundleRenameDiff(base, other, { ...builds('dist/missing.js', 'dist/app.min.js'), hash: fileHash('missing') }), 404, 'no-file'],
-    [bundleRenameDiff(base, other, { ...builds(), otherHash: fileHash('else') }), 409, 'hash-mismatch'],
+    [bundleRenameDiff(base, other, { ...builds('dist/missing.js', 'dist/app.min.js'), hash: sri('missing') }), 404, 'no-file'],
+    [bundleRenameDiff(base, other, { ...builds(), otherHash: sri('else') }), 409, 'hash-mismatch'],
     // Each side is its own bundle's: the other's file named on this one is none of its.
     [bundleRenameDiff(other, base, builds()), 409, 'hash-mismatch'],
-  ]
-  for (const [path, status, error] of cases) {
-    const res = await h.send(path)
-    assert.equal(res.status, status, path)
-    assert.equal(res.json().error, error, path)
-  }
-  assert.equal((await h.send(bundleRenameDiff(base, other, builds()), 'viewer', { method: 'HEAD' })).status, 405)
+  ])
+  assert.equal((await h.send(bundleRenameDiff(base, other, builds()), 'viewer', 'HEAD')).status, 405)
 })
 
 test('an npm file is diffed with another version\'s, both pretty-printed, renamed names hidden', async t => {
   const h = await setup(t)
-  registry(t, [packageOf('lib', '1.0.0', { 'dist/lib.min.js': built }), packageOf('lib', '1.1.0', { 'dist/lib.min.js': rebuilt })])
+  registry(t, libs([{ 'dist/lib.min.js': built }, { 'dist/lib.min.js': rebuilt }]))
   const res = await h.send(npmRenameDiff('lib', '1.0.0', '1.1.0', builds('dist/lib.min.js')))
   assert.equal(res.status, 200)
   assert.deepEqual(res.json(), await renamedBuilds())
-  const cases = [
+  await refused(h, [
     [npmRenameDiff('lib', '1.0.0', '', builds('dist/lib.min.js')), 400, 'bad-package'],
     [npmRenameDiff('lib', '1.0.0', '1.1.0', { ...builds('dist/lib.min.js'), otherHash: 'sha512-nope' }), 400, 'bad-file'],
     [npmRenameDiff('lib', '1.0.0', '2.0.0', builds('dist/lib.min.js')), 404, 'package-not-found'],
-    [npmRenameDiff('lib', '1.0.0', '1.1.0', { ...builds('dist/lib.min.js', 'dist/missing.js'), otherHash: fileHash('missing') }), 404, 'no-file'],
-    [npmRenameDiff('lib', '1.0.0', '1.1.0', { ...builds('dist/lib.min.js'), otherHash: fileHash('else') }), 409, 'hash-mismatch'],
-  ]
-  for (const [path, status, error] of cases) {
-    const reply = await h.send(path)
-    assert.equal(reply.status, status, path)
-    assert.equal(reply.json().error, error, path)
-  }
+    [npmRenameDiff('lib', '1.0.0', '1.1.0', { ...builds('dist/lib.min.js', 'dist/missing.js'), otherHash: sri('missing') }), 404, 'no-file'],
+    [npmRenameDiff('lib', '1.0.0', '1.1.0', { ...builds('dist/lib.min.js'), otherHash: sri('else') }), 409, 'hash-mismatch'],
+  ])
   assert.equal((await h.send(npmRenameDiff('lib', '1.0.0', '1.1.0', builds('dist/lib.min.js')), null)).status, 401)
 })
 
 test('a public link diffs its bundles\' files with renamed names hidden, between its own bundles alone', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed({ 'dist/app.min.js': built }), await h.seed({ 'dist/app.min.js': rebuilt })]
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  const res = await h.send(bundleRenameDiff(base, other, builds()), null, { headers })
+  const [base, other] = await h.seedAll([{ 'dist/app.min.js': built }, { 'dist/app.min.js': rebuilt }])
+  const byLink = await h.publicLink()
+  const res = await byLink(bundleRenameDiff(base, other, builds()))
   assert.equal(res.status, 200)
   assert.deepEqual(res.json(), await renamedBuilds())
-  assert.equal((await h.send(bundleRenameDiff(base, randomUUID(), builds()), null, { headers })).status, 404)
-  assert.equal((await h.send(bundleRenameDiff(base, other, { ...builds(), hash: 'nope' }), null, { headers })).status, 400)
+  assert.equal((await byLink(bundleRenameDiff(base, randomUUID(), builds()))).status, 404)
+  assert.equal((await byLink(bundleRenameDiff(base, other, { ...builds(), hash: 'nope' }))).status, 400)
 })
 
 const bundleRenameDiffs = (id, other) => `/api/bundles/${id}/rename-diff?${new URLSearchParams({ other })}`
@@ -727,20 +634,16 @@ const pairedBuilds = [
 ]
 // Each pair's line: as its diff alone answers, naming its two files.
 async function pairedLines(h, base, other) {
-  const named = (path, otherPath) => ({ path, hash: fileHash(pairedBuilds[0][path]), otherPath, otherHash: fileHash(pairedBuilds[1][otherPath]) })
-  const alone = async (path, otherPath) => ({ ...(await h.send(bundleRenameDiff(base, other, named(path, otherPath)))).json(), path, otherPath })
-  return [await alone('dist/app.min.js', 'dist/app.min.js'), { ...named('dist/broken.js', 'dist/broken.js'), error: 'unformattable', status: 422 },
+  const alone = async (path, otherPath = path) => ({ ...(await h.send(bundleRenameDiff(base, other, pairIn(pairedBuilds, path, otherPath)))).json(), path, otherPath })
+  return [await alone('dist/app.min.js'), { ...pairIn(pairedBuilds, 'dist/broken.js'), error: 'unformattable', status: 422 },
     await alone('dist/chunk-1a2b.js', 'dist/chunk-3c4d.js')]
 }
 
 test('the pairs of minified JavaScript files that changed between two bundles are diffed with renamed names hidden in one request, paired as the viewer pairs them', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(pairedBuilds[0]), await h.seed(pairedBuilds[1])]
+  const [base, other] = await h.seedAll(pairedBuilds)
   const res = await h.send(bundleRenameDiffs(base, other))
-  assert.equal(res.status, 200)
-  assert.equal(res.headers['content-type'], 'application/x-ndjson')
-  assert.equal(res.headers['content-encoding'], 'br')
-  assert.equal(res.headers['cache-control'], 'private, no-store')
+  answered(res)
   const lines = linesOf(res)
   assert.deepEqual(lines, await pairedLines(h, base, other), 'in path order, the one that couldn\'t be formatted told')
   assert.equal(lines[0].reason, null)
@@ -748,22 +651,17 @@ test('the pairs of minified JavaScript files that changed between two bundles ar
   assert.ok(lines[0].marks.length > 0, 'and renamed lines marked')
   const opens = t.mock.method(h.stores.cacheStorage, 'open')
   assert.deepEqual(linesOf(await h.send(bundleRenameDiffs(base, other))), lines)
-  const copyOf = hash => `${PRETTY}/${Buffer.from(hash.slice(7), 'base64').toString('hex')}.js.br`
-  const failed = new Set(lines.filter(line => line.error).flatMap(line => [line.hash, line.otherHash].map(copyOf)))
+  const failed = new Set(lines.filter(line => line.error).flatMap(line => [line.hash, line.otherHash].map(hash => `${PRETTY}/${copyOf(hash)}`)))
   const read = opens.mock.calls.map(call => call.arguments[1]).filter(file => file.startsWith('pretty-'))
   assert.ok(read.length > 0 && read.every(file => failed.has(file)), 'diffs kept answered without reading their copies, those of one that failed read again')
-  assert.equal((await h.send(bundleRenameDiffs(base, other), 'outsider')).status, 404)
-  assert.equal((await h.send(bundleRenameDiffs(base, other), null)).status, 401)
-  assert.equal((await h.send(bundleRenameDiffs(base, 'nope'))).status, 400)
-  assert.equal((await h.send(bundleRenameDiffs(base, randomUUID()))).status, 404)
+  await refusedWithoutBoth(h, bundleRenameDiffs, base, other)
 })
 
 test('an npm version\'s pairs are diffed against another\'s in one request, a private one\'s kept nowhere', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', pairedBuilds[0]), packageOf('lib', '1.1.0', pairedBuilds[1]),
-    { ...packageOf('@corp/lib', '1.0.0', pairedBuilds[0]), private: true }, { ...packageOf('@corp/lib', '1.1.0', pairedBuilds[1]), private: true }])
-  const [base, other] = [await h.seed(pairedBuilds[0]), await h.seed(pairedBuilds[1])]
+  registry(t, [...libs(pairedBuilds), ...corpLibs(pairedBuilds)])
+  const [base, other] = await h.seedAll(pairedBuilds)
   const expected = await pairedLines(h, base, other)
   const res = await h.send(npmRenameDiffs('lib', '1.0.0', '1.1.0'))
   assert.equal(res.status, 200)
@@ -771,20 +669,19 @@ test('an npm version\'s pairs are diffed against another\'s in one request, a pr
   await rm(join(h.dir, 'cache', 'npm'), { recursive: true, force: true })
   assert.equal((await h.send(npmRenameDiffs('@corp/lib', '1.0.0', '1.1.0'))).status, 404, 'a reader without private access gets nothing')
   assert.deepEqual(linesOf(await h.send(npmRenameDiffs('@corp/lib', '1.0.0', '1.1.0'), 'admin')), expected)
-  await assert.rejects(readdir(join(h.dir, 'cache', 'npm')), { code: 'ENOENT' })
+  await h.npmUncached()
   assert.equal((await h.send(npmRenameDiffs('lib', '1.0.0', ''))).status, 400)
   assert.equal((await h.send(npmRenameDiffs('lib', '1.0.0', '1.1.0'), null)).status, 401)
 })
 
 test('a public link diffs the pairs of its own bundles\' files in one request', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(pairedBuilds[0]), await h.seed(pairedBuilds[1])]
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  const res = await h.send(bundleRenameDiffs(base, other), null, { headers })
+  const [base, other] = await h.seedAll(pairedBuilds)
+  const byLink = await h.publicLink()
+  const res = await byLink(bundleRenameDiffs(base, other))
   assert.equal(res.status, 200)
   assert.deepEqual(linesOf(res), await pairedLines(h, base, other))
-  assert.equal((await h.send(bundleRenameDiffs(base, randomUUID()), null, { headers })).status, 404)
+  assert.equal((await byLink(bundleRenameDiffs(base, randomUUID()))).status, 404)
 })
 
 const bundleTypeOnly = (id, other) => `/api/bundles/${id}/type-only?${new URLSearchParams({ other })}`
@@ -803,41 +700,30 @@ const typedBuilds = [
     'types/global.d.ts': 'declare global {\n  interface Window { z: 1 }\n}\nexport {};\n', 'src/empty.ts': 'export {};\n' },
 ]
 // Those changed in types alone, in path order, a side not there null.
-const typedLines = () => {
-  const [olds, news] = typedBuilds
-  const line = (path, otherPath) => ({ path, hash: path && fileHash(olds[path]), otherPath, otherHash: otherPath && fileHash(news[otherPath]) })
-  return [line(null, 'lib/added.d.ts'), line('lib/gone.d.ts', null), line(null, 'types/global.d.ts'), line('types/index.d.ts', 'types/index.d.ts'),
-    line('types/old-name.d.ts', 'types/new-name.d.ts')]
-}
+const typedLines = [[null, 'lib/added.d.ts'], ['lib/gone.d.ts', null], [null, 'types/global.d.ts'], ['types/index.d.ts'], ['types/old-name.d.ts', 'types/new-name.d.ts']]
+  .map(paths => pairIn(typedBuilds, ...paths))
 
 test('the files that changed between two bundles in types alone are told in one request, as @preventive/compare proves them', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(typedBuilds[0]), await h.seed(typedBuilds[1])]
+  const [base, other] = await h.seedAll(typedBuilds)
   const res = await h.send(bundleTypeOnly(base, other))
-  assert.equal(res.status, 200)
-  assert.equal(res.headers['content-type'], 'application/x-ndjson')
-  assert.equal(res.headers['cache-control'], 'private, no-store')
-  assert.deepEqual(linesOf(res), typedLines(), 'added, an `export {}` alone left of one, removed, at one path and renamed; none that runs code, drops an `export {}` or is no declaration file')
+  answered(res)
+  assert.deepEqual(linesOf(res), typedLines, 'added, an `export {}` alone left of one, removed, at one path and renamed; none that runs code, drops an `export {}` or is no declaration file')
   assert.deepEqual(linesOf(await h.send(bundleTypeOnly(other, other))), [], 'none between a bundle and itself')
-  assert.equal((await h.send(bundleTypeOnly(base, other), 'outsider')).status, 404)
-  assert.equal((await h.send(bundleTypeOnly(base, other), null)).status, 401)
-  assert.equal((await h.send(bundleTypeOnly(base, 'nope'))).status, 400)
-  assert.equal((await h.send(bundleTypeOnly(base, randomUUID()))).status, 404)
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  assert.deepEqual(linesOf(await h.send(bundleTypeOnly(base, other), null, { headers })), typedLines(), 'a public link\'s own bundles')
+  await refusedWithoutBoth(h, bundleTypeOnly, base, other)
+  const byLink = await h.publicLink()
+  assert.deepEqual(linesOf(await byLink(bundleTypeOnly(base, other))), typedLines, 'a public link\'s own bundles')
 })
 
 test('the files that changed between two npm versions in types alone are told in one request, a private one\'s to its readers alone', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', typedBuilds[0]), packageOf('lib', '1.1.0', typedBuilds[1]),
-    { ...packageOf('@corp/lib', '1.0.0', typedBuilds[0]), private: true }, { ...packageOf('@corp/lib', '1.1.0', typedBuilds[1]), private: true }])
+  registry(t, [...libs(typedBuilds), ...corpLibs(typedBuilds)])
   const res = await h.send(npmTypeOnly('lib', '1.0.0', '1.1.0'))
   assert.equal(res.status, 200)
-  assert.deepEqual(linesOf(res), typedLines())
+  assert.deepEqual(linesOf(res), typedLines)
   assert.equal((await h.send(npmTypeOnly('@corp/lib', '1.0.0', '1.1.0'))).status, 404, 'a reader without private access gets nothing')
-  assert.deepEqual(linesOf(await h.send(npmTypeOnly('@corp/lib', '1.0.0', '1.1.0'), 'admin')), typedLines())
+  assert.deepEqual(linesOf(await h.send(npmTypeOnly('@corp/lib', '1.0.0', '1.1.0'), 'admin')), typedLines)
   assert.equal((await h.send(npmTypeOnly('lib', '1.0.0', ''))).status, 400)
   assert.equal((await h.send(npmTypeOnly('lib', '1.0.0', '1.1.0'), null)).status, 401)
 })
@@ -855,37 +741,30 @@ const runBuilds = [
   { 'types/user.d.ts': zodDeclarations, 'types/api.d.ts': "import { z } from 'zod';\nimport {\n  type B,\n  C,\n} from './b';\nexport declare const A: z.ZodNumber;\n",
     'types/index.d.ts': 'export interface A { a: number }\n', 'types/run.d.ts': "import { z } from 'zod';\nz.object({});\n", 'types/reexport.d.ts': "export * from './a';\nexport * from './b';\nexport type X = 1;\n" },
 ]
-const runLines = () => {
-  const [olds, news] = runBuilds
-  const line = (path, otherPath, runs) => ({ path, hash: path && fileHash(olds[path]), otherPath, otherHash: otherPath && fileHash(news[otherPath]), ...runs })
-  return [line('types/api.d.ts', 'types/api.d.ts', { runs: [[0, 1]], otherRuns: [[0, 5]] }), line('types/index.d.ts', 'types/index.d.ts'),
-    line('types/reexport.d.ts', 'types/reexport.d.ts', { runs: [[0, 1]], otherRuns: [[0, 2]] }), line(null, 'types/user.d.ts', { runs: [], otherRuns: [[0, 1]] })]
-}
+const runLines = [{ ...pairIn(runBuilds, 'types/api.d.ts'), runs: [[0, 1]], otherRuns: [[0, 5]] }, pairIn(runBuilds, 'types/index.d.ts'),
+  { ...pairIn(runBuilds, 'types/reexport.d.ts'), runs: [[0, 1]], otherRuns: [[0, 2]] }, { ...pairIn(runBuilds, null, 'types/user.d.ts'), runs: [], otherRuns: [[0, 1]] }]
 
 test('asked, the files that changed in types alone but for what runs are told too, with the lines that hold it on either side; unasked, none of them', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(runBuilds[0]), await h.seed(runBuilds[1])]
+  const [base, other] = await h.seedAll(runBuilds)
   const asked = path => `${path}&runs=1`
-  assert.deepEqual(linesOf(await h.send(asked(bundleTypeOnly(base, other)))), runLines(),
+  assert.deepEqual(linesOf(await h.send(asked(bundleTypeOnly(base, other)))), runLines,
     'a load added as its types changed, a multi-line one told whole; a file added that loads one; none that runs code')
-  assert.deepEqual(linesOf(await h.send(bundleTypeOnly(base, other))), [runLines()[1]], 'unasked, those in types alone alone, as a viewer that does not ask takes every line for one')
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  assert.deepEqual(linesOf(await h.send(asked(bundleTypeOnly(base, other)), null, { headers })), runLines(), 'a public link\'s own bundles')
-  assert.deepEqual(linesOf(await h.send(bundleTypeOnly(base, other), null, { headers })), [runLines()[1]])
-  withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', runBuilds[0]), packageOf('lib', '1.1.0', runBuilds[1])])
-  assert.deepEqual(linesOf(await h.send(asked(npmTypeOnly('lib', '1.0.0', '1.1.0')))), runLines(), 'two npm versions\'')
-  assert.deepEqual(linesOf(await h.send(npmTypeOnly('lib', '1.0.0', '1.1.0'))), [runLines()[1]])
+  assert.deepEqual(linesOf(await h.send(bundleTypeOnly(base, other))), [runLines[1]], 'unasked, those in types alone alone, as a viewer that does not ask takes every line for one')
+  const byLink = await h.publicLink()
+  assert.deepEqual(linesOf(await byLink(asked(bundleTypeOnly(base, other)))), runLines, 'a public link\'s own bundles')
+  assert.deepEqual(linesOf(await byLink(bundleTypeOnly(base, other))), [runLines[1]])
+  registry(t, libs(runBuilds))
+  assert.deepEqual(linesOf(await h.send(asked(npmTypeOnly('lib', '1.0.0', '1.1.0')))), runLines, 'two npm versions\'')
+  assert.deepEqual(linesOf(await h.send(npmTypeOnly('lib', '1.0.0', '1.1.0'))), [runLines[1]])
 })
 
 test('a version against no files, as Review reads one with no base, has each declaration file added, in types alone or but for what runs; a private one\'s for its readers alone', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.1.0', runBuilds[1]), { ...packageOf('@corp/lib', '1.1.0', runBuilds[1]), private: true }])
-  const added = (otherPath, runs) => ({ path: null, hash: null, otherPath, otherHash: fileHash(runBuilds[1][otherPath]), ...runs })
-  const lines = [added('types/api.d.ts', { runs: [], otherRuns: [[0, 5]] }), added('types/index.d.ts'),
-    added('types/reexport.d.ts', { runs: [], otherRuns: [[0, 2]] }), added('types/user.d.ts', { runs: [], otherRuns: [[0, 1]] })]
+  registry(t, [packageOf('lib', '1.1.0', runBuilds[1]), privately(packageOf('@corp/lib', '1.1.0', runBuilds[1]))])
+  const added = (path, otherRuns) => ({ ...pairIn(runBuilds, null, path), ...otherRuns && { runs: [], otherRuns } })
+  const lines = [added('types/api.d.ts', [[0, 5]]), added('types/index.d.ts'), added('types/reexport.d.ts', [[0, 2]]), added('types/user.d.ts', [[0, 1]])]
   assert.deepEqual(linesOf(await h.send(`${npmTypeOnly('lib', '1.1.0', '(empty)')}&runs=1`)), lines, 'as against an empty file each: none that runs code')
   assert.deepEqual(linesOf(await h.send(npmTypeOnly('lib', '1.1.0', '(empty)'))), [lines[1]], 'unasked, those in types alone alone')
   assert.equal((await h.send(npmTypeOnly('@corp/lib', '1.1.0', '(empty)'))).status, 404, 'a reader without private access gets nothing')
@@ -896,10 +775,9 @@ test('a version against no files, as Review reads one with no base, has each dec
 test('a comparison\'s files are paired renamed within a package alone, as the viewer pairs them', async t => {
   const h = await setup(t)
   // A chunk renamed within its package, and one like it gone from one package and come in another.
-  const [base, other] = [await h.seed({ 'node_modules/a/dist/x-1a2b.js': chunk, 'node_modules/c/dist/y-1a2b.js': long }),
-    await h.seed({ 'node_modules/b/dist/x-3c4d.js': chunk.replace('c*b', 'c*b+1'), 'node_modules/c/dist/y-3c4d.js': renamedLong })]
-  const pairs = linesOf(await h.send(bundleRenameDiffs(base, other))).map(({ path, otherPath }) => [path, otherPath])
-  assert.deepEqual(pairs, [['node_modules/c/dist/y-1a2b.js', 'node_modules/c/dist/y-3c4d.js']], 'none across packages')
+  const [base, other] = await h.seedAll([{ 'node_modules/a/dist/x-1a2b.js': chunk, 'node_modules/c/dist/y-1a2b.js': long },
+    { 'node_modules/b/dist/x-3c4d.js': chunk.replace('c*b', 'c*b+1'), 'node_modules/c/dist/y-3c4d.js': renamedLong }])
+  assert.deepEqual(await pairsOf(h, bundleRenameDiffs(base, other)), [['node_modules/c/dist/y-1a2b.js', 'node_modules/c/dist/y-3c4d.js']], 'none across packages')
 })
 
 test('a scoped comparison\'s pairs and type-only files are of the files it compares within its scope', async t => {
@@ -910,19 +788,17 @@ test('a scoped comparison\'s pairs and type-only files are of the files it compa
   const declared = 'export type W = string;\n'
   const [base, other] = [await h.seedStasis({ 'dist/a.js': long, 'dist/b.js': renamedLong, 'types/w.d.ts': declared }, { web: ['dist/a.js'] }),
     await h.seedStasis({ 'dist/a.js': long, 'dist/b.js': renamedLong, 'types/w.d.ts': declared }, { web: ['dist/b.js', 'types/w.d.ts'] })]
-  const scoped = path => `${path}&${new URLSearchParams({ scope: 'reason:web' })}`
-  const pairs = async path => linesOf(await h.send(path)).map(({ path: from, otherPath }) => [from, otherPath])
-  assert.deepEqual(await pairs(bundleRenameDiffs(base, other)), [], 'nothing changed across the whole bundles')
-  assert.deepEqual(await pairs(scoped(bundleRenameDiffs(base, other))), [['dist/a.js', 'dist/b.js']], 'within the web tree, one renamed')
-  assert.deepEqual(await pairs(bundleTypeOnly(base, other)), [])
-  assert.deepEqual(await pairs(scoped(bundleTypeOnly(base, other))), [[null, 'types/w.d.ts']], 'within it, a declaration file added, in types alone')
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  assert.deepEqual(linesOf(await h.send(scoped(bundleTypeOnly(base, other)), null, { headers })).map(({ otherPath }) => otherPath), ['types/w.d.ts'], 'a public link\'s alike')
+  const scoped = path => within(path, 'reason:web')
+  assert.deepEqual(await pairsOf(h, bundleRenameDiffs(base, other)), [], 'nothing changed across the whole bundles')
+  assert.deepEqual(await pairsOf(h, scoped(bundleRenameDiffs(base, other))), [['dist/a.js', 'dist/b.js']], 'within the web tree, one renamed')
+  assert.deepEqual(await pairsOf(h, bundleTypeOnly(base, other)), [])
+  assert.deepEqual(await pairsOf(h, scoped(bundleTypeOnly(base, other))), [[null, 'types/w.d.ts']], 'within it, a declaration file added, in types alone')
+  const byLink = await h.publicLink()
+  assert.deepEqual(linesOf(await byLink(scoped(bundleTypeOnly(base, other)))).map(({ otherPath }) => otherPath), ['types/w.d.ts'], 'a public link\'s alike')
 })
 
 const bundleComparison = (id, other, scope = '') => `/api/bundles/${id}/comparison?${new URLSearchParams({ other, ...scope ? { scope } : {} })}`
-const npmComparison = params => `/api/npm/comparison?${new URLSearchParams(params)}`
+const npmComparison = params => `/api/npm/comparison?${new URLSearchParams({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0', ...params })}`
 // A comparison as the server sends it: its `files.basePaths` as pairs where
 // the two sides' roots differ, none else, and nothing JSON can't carry.
 const sent = comparison => JSON.parse(JSON.stringify({ ...comparison, files: { ...comparison.files, basePaths: comparison.files.root ? [...comparison.files.basePaths] : [] } }))
@@ -943,30 +819,23 @@ async function viewedNpm(h, name, version) {
 
 test('two bundles\' files are paired by the server, as the viewer paired them, for a reader of both', async t => {
   const h = await setup(t)
-  const [base, other] = [await h.seed(typedBuilds[0]), await h.seed(typedBuilds[1])]
+  const [base, other] = await h.seedAll(typedBuilds)
   const res = await h.send(bundleComparison(base, other))
-  assert.equal(res.status, 200)
-  assert.equal(res.headers['content-type'], 'application/json')
-  assert.equal(res.headers['content-encoding'], 'br')
-  assert.equal(res.headers['cache-control'], 'private, no-store')
+  answered(res, 'application/json')
   const comparison = res.json()
   assert.deepEqual(comparison, sent(prepareComparison(await viewed(h, base), await viewed(h, other))))
   assert.deepEqual(comparison.files.changed.filter(row => row.renamedFrom).map(row => [row.renamedFrom, row.path]), [['types/old-name.d.ts', 'types/new-name.d.ts']], 'renamed, as paired')
-  assert.equal((await h.send(bundleComparison(base, other), 'outsider')).status, 404)
-  assert.equal((await h.send(bundleComparison(base, other), null)).status, 401)
-  assert.equal((await h.send(bundleComparison(base, 'nope'))).status, 400)
-  assert.equal((await h.send(bundleComparison(base, randomUUID()))).status, 404)
-  assert.equal((await h.send(`/api/bundles/${base}/comparison?other=${other}`, 'viewer', { method: 'POST' })).status, 405)
-  const share = (await h.send(`/api/teams/${h.team}/share`, 'admin', { method: 'POST', body: '{}', headers: { 'content-type': 'application/json' } })).json()
-  const headers = { 'x-deepview-share': share.path.split('.').at(-1) }
-  assert.deepEqual((await h.send(bundleComparison(base, other), null, { headers })).json(), comparison, 'a public link\'s own bundles')
-  assert.equal((await h.send(bundleComparison(base, randomUUID()), null, { headers })).status, 404)
+  await refusedWithoutBoth(h, bundleComparison, base, other)
+  assert.equal((await h.send(`/api/bundles/${base}/comparison?other=${other}`, 'viewer', 'POST')).status, 405)
+  const byLink = await h.publicLink()
+  assert.deepEqual((await byLink(bundleComparison(base, other))).json(), comparison, 'a public link\'s own bundles')
+  assert.equal((await byLink(bundleComparison(base, randomUUID()))).status, 404)
 })
 
 test('a comparison\'s requests decode each bundle once, asked at once or one after another, its details kept a little while', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const h = await setup(t)
-  const [base, other] = [await h.seed(typedBuilds[0]), await h.seed(typedBuilds[1])]
+  const [base, other] = await h.seedAll(typedBuilds)
   const reads = t.mock.method(h.stores.bundleStore, 'get')
   const asked = await Promise.all([h.send(bundleComparison(base, other)), h.send(bundleChanges(base, other)), h.send(bundleTypeOnly(base, other))])
   assert.deepEqual(asked.map(res => res.status), [200, 200, 200])
@@ -982,7 +851,7 @@ test('a comparison\'s requests decode each bundle once, asked at once or one aft
 test('a comparison sends where the two sides\' roots differ how each base file reads, and is of the files within its scope', async t => {
   const h = await setup(t)
   // The other build's files under `src/`: the base's read there.
-  const [base, other] = [await h.seed({ 'a.js': 'a\n', 'b.js': 'b\n' }), await h.seed({ 'src/a.js': 'a\n', 'src/b.js': 'b2\n' })]
+  const [base, other] = await h.seedAll([{ 'a.js': 'a\n', 'b.js': 'b\n' }, { 'src/a.js': 'a\n', 'src/b.js': 'b2\n' }])
   const moved = (await h.send(bundleComparison(base, other))).json()
   assert.deepEqual(moved.files.root, { base: '', other: 'src/' })
   assert.deepEqual(moved.files.basePaths, [['a.js', 'src/a.js'], ['b.js', 'src/b.js']])
@@ -1006,10 +875,9 @@ test('a scoped comparison with a bundle whose one tree holds all its files, the 
   assert.deepEqual([scoped.totals.baseFiles, scoped.totals.otherFiles, scoped.totals.unchangedFiles], [2, 2, 1], 'its every file against the web tree')
   assert.equal(scoped.scope, 'reason:web')
   assert.deepEqual(scoped, sent(prepareComparison(await viewed(h, whole, 'stasis'), await viewed(h, trees, 'stasis'), 'reason:web')))
-  const web = path => `${path}&${new URLSearchParams({ scope: 'reason:web' })}`
-  const pairs = async path => linesOf(await h.send(path)).map(({ path: from, otherPath }) => [from, otherPath])
-  assert.deepEqual(await pairs(web(bundleRenameDiffs(whole, trees))), [['dist/a.js', 'dist/b.js']])
-  assert.deepEqual(await pairs(web(bundleRenameDiffs(trees, whole))), [['dist/b.js', 'dist/a.js']], 'on either side')
+  const web = path => within(path, 'reason:web')
+  assert.deepEqual(await pairsOf(h, web(bundleRenameDiffs(whole, trees))), [['dist/a.js', 'dist/b.js']])
+  assert.deepEqual(await pairsOf(h, web(bundleRenameDiffs(trees, whole))), [['dist/b.js', 'dist/a.js']], 'on either side')
 })
 
 test('a comparison within a pair of trees, one named by each side alone, reads each side within its own of them', async t => {
@@ -1023,33 +891,30 @@ test('a comparison within a pair of trees, one named by each side alone, reads e
   assert.deepEqual([scoped.totals.baseFiles, scoped.totals.otherFiles], [1, 1], 'the metro tree against the bundle tree')
   assert.equal(scoped.scope, pair)
   assert.deepEqual(scoped, sent(prepareComparison(...sides, pair)))
-  const within = path => `${path}&${new URLSearchParams({ scope: pair })}`
-  const pairs = async path => linesOf(await h.send(path)).map(({ path: from, otherPath }) => [from, otherPath])
-  assert.deepEqual(await pairs(within(bundleRenameDiffs(metro, bundle))), [['dist/a.js', 'dist/b.js']])
-  assert.deepEqual(await pairs(within(bundleRenameDiffs(bundle, metro))), [['dist/b.js', 'dist/a.js']], 'the same pair whichever side is the base')
+  assert.deepEqual(await pairsOf(h, within(bundleRenameDiffs(metro, bundle), pair)), [['dist/a.js', 'dist/b.js']])
+  assert.deepEqual(await pairsOf(h, within(bundleRenameDiffs(bundle, metro), pair)), [['dist/b.js', 'dist/a.js']], 'the same pair whichever side is the base')
 })
 
 test('two npm versions\' files are paired by the server, against another package\'s or none, a private one\'s for its readers alone', async t => {
   const h = await setup(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', typedBuilds[0]), packageOf('lib', '1.1.0', typedBuilds[1]), packageOf('fork', '2.0.0', typedBuilds[0]),
-    { ...packageOf('@corp/lib', '1.0.0', typedBuilds[0]), private: true }, { ...packageOf('@corp/lib', '1.1.0', typedBuilds[1]), private: true }])
+  registry(t, [...libs(typedBuilds), ...corpLibs(typedBuilds), packageOf('fork', '2.0.0', typedBuilds[0])])
   const [old, now] = [await viewedNpm(h, 'lib', '1.0.0'), await viewedNpm(h, 'lib', '1.1.0')]
-  const res = await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0' }))
+  const res = await h.send(npmComparison())
   assert.equal(res.status, 200)
   assert.equal(res.headers['content-encoding'], 'br')
   assert.deepEqual(res.json(), sent(prepareComparison(old, now)), 'the version shown against the one compared with')
   const empty = { integrity: '(empty)', kind: 'sourcemap', size: 0, json: { version: 3, sources: [], sourcesContent: [] } }
-  const first = (await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '(empty)' }))).json()
+  const first = (await h.send(npmComparison({ otherVersion: '(empty)' }))).json()
   assert.deepEqual(first, sent(prepareComparison(empty, now)), 'against none, as Review reads a first version')
   assert.equal(first.files.onlyOther.length, Object.keys(typedBuilds[1]).length)
-  const fork = (await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '2.0.0', otherName: 'fork' }))).json()
+  const fork = (await h.send(npmComparison({ otherVersion: '2.0.0', otherName: 'fork' }))).json()
   assert.deepEqual(fork, sent(prepareComparison(await viewedNpm(h, 'fork', '2.0.0'), now)), 'against another package\'s version')
-  const corp = npmComparison({ name: '@corp/lib', version: '1.1.0', otherVersion: '1.0.0' })
+  const corp = npmComparison({ name: '@corp/lib' })
   assert.equal((await h.send(corp)).status, 404, 'a reader without private access gets nothing')
   assert.equal((await h.send(corp, 'admin')).status, 200)
-  assert.equal((await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0', otherName: '@corp/lib' }))).status, 404, 'nor where the other side is private')
-  assert.equal((await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '' }))).status, 400)
-  assert.equal((await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0', otherName: 'Not a name' }))).status, 400)
-  assert.equal((await h.send(npmComparison({ name: 'lib', version: '1.1.0', otherVersion: '1.0.0' }), null)).status, 401)
+  assert.equal((await h.send(npmComparison({ otherName: '@corp/lib' }))).status, 404, 'nor where the other side is private')
+  assert.equal((await h.send(npmComparison({ otherVersion: '' }))).status, 400)
+  assert.equal((await h.send(npmComparison({ otherName: 'Not a name' }))).status, 400)
+  assert.equal((await h.send(npmComparison(), null)).status, 401)
 })

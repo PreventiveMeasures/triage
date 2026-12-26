@@ -3,17 +3,33 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { constants, createGzip } from 'node:zlib'
 import { beforeEach, test } from 'node:test'
-import { fetchBundleContents, fetchBundleMetadata, fetchBundleOrigin, fetchManagedBundleCatalog, fetchNpmPackage, fetchRepositoryAgents, fetchRepositoryIssues, fetchRepositoryPulse,
-  fetchTeamDependencies, prefetchActivity, prefetchNpmPackage }
+import { fetchBundleAdvisories, fetchBundleContents, fetchBundleMetadata, fetchBundleOrigin, fetchManagedBundleCatalog, fetchNpmPackage, fetchNpmRisk,
+  fetchRepositoryAgents, fetchRepositoryIssues, fetchRepositoryPulse, fetchTeamDependencies, prefetchActivity, prefetchNpmPackage }
   from '../ui/managed/bundle-data.js'
 import { managedAppState } from '../ui/managed/state.js'
 import { beginViewNavigation, currentViewSignal } from '../ui/view/view-navigation.js'
+import { answerFetch } from './_fetch.js'
 
 beforeEach(() => {
   managedAppState.reset()
   managedAppState.setSession({ id: 'alice', role: 'manage' })
   beginViewNavigation()
 })
+
+// What the reader is told of what goes wrong.
+function noticesOf(t) {
+  const notices = []
+  t.mock.method(managedAppState, 'notify', message => notices.push(message))
+  return notices
+}
+
+// A read whose answer's body comes only as `body` settles: what it was
+// asked with, once the body is waited on.
+function bodyPending(t) {
+  const body = Promise.withResolvers(), reading = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', (url, options) => Promise.resolve({ ok: true, json: () => { reading.resolve({ ...options, url }); return body.promise } }))
+  return { body, reading: reading.promise }
+}
 
 // Keep a real gzipped response open after headers and some decompressed data
 // arrive. Cancellation must stop response.text(), not just discard its result.
@@ -44,9 +60,7 @@ async function streamingContents(t) {
     response.text = () => { reading.resolve(options.signal); return text() }
     return response
   })
-  const notices = []
-  t.mock.method(managedAppState, 'notify', message => notices.push(message))
-  return { reading: reading.promise, closed: closed.promise, notices }
+  return { reading: reading.promise, closed: closed.promise, notices: noticesOf(t) }
 }
 
 for (const [name, cancel] of [
@@ -72,7 +86,7 @@ for (const [name, cancel] of [
 test('a stale view never starts downloading; the next view can request contents', async t => {
   const oldSignal = currentViewSignal()
   beginViewNavigation()
-  const network = t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('{"fresh":true}')))
+  const network = answerFetch(t, () => new Response('{"fresh":true}'))
   await assert.rejects(fetchBundleContents('bundle/id', { signal: oldSignal }), { name: 'AbortError' })
   assert.equal(network.mock.callCount(), 0)
   assert.equal(await fetchBundleContents('bundle/id', { signal: currentViewSignal() }), '{"fresh":true}')
@@ -88,15 +102,14 @@ test('rotating a token preserves an active contents request; actual failures sti
   assert.equal(signal.aborted, false)
   beginViewNavigation()
   await rejected
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('', { status: 503 })))
+  answerFetch(t, () => new Response('', { status: 503 }))
   await assert.rejects(fetchBundleContents('bundle/id'), /503/u)
   assert.deepEqual(stream.notices, ["Couldn't load bundle contents: Bundle contents request failed (503)"])
 })
 
 test('origin reference failures stay local while ordinary metadata failures still notify', async t => {
-  const notices = []
-  t.mock.method(managedAppState, 'notify', message => notices.push(message))
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('', { status: 503 })))
+  const notices = noticesOf(t)
+  answerFetch(t, () => new Response('', { status: 503 }))
   await assert.rejects(fetchBundleOrigin('bundle/id'), /503/u)
   assert.deepEqual(notices, [])
   await assert.rejects(fetchBundleMetadata('bundle/id'), /503/u)
@@ -117,18 +130,10 @@ test('origin suggestions use shared paths from metadata without fetching content
 })
 
 test('session changes abort origin reads and discard late response bodies', async t => {
-  const body = Promise.withResolvers()
-  const reading = Promise.withResolvers()
-  const notices = []
-  let signal
-  t.mock.method(managedAppState, 'notify', message => notices.push(message))
-  t.mock.method(globalThis, 'fetch', (_url, options) => {
-    signal = options.signal
-    return Promise.resolve({ ok: true, json: () => { reading.resolve(); return body.promise } })
-  })
+  const { body, reading } = bodyPending(t), notices = noticesOf(t)
   const loading = fetchBundleOrigin('bundle/id')
   const rejected = assert.rejects(loading, { name: 'AbortError' })
-  await reading.promise
+  const { signal } = await reading
   managedAppState.reset()
   assert.equal(signal.aborted, true)
   body.resolve({ bundle: { repo: { github: 'previous/session' } } })
@@ -139,7 +144,8 @@ test('session changes abort origin reads and discard late response bodies', asyn
 test('a team\'s Dependencies tell why a repository couldn\'t be read, and why not all its open pull requests were, in words; its other lines as they come', async t => {
   const lines = [{ repoId: 1, error: 'github-unreachable', status: 502 }, { repoId: 2, branch: {}, pulls: { items: [{ number: 5 }], more: true, error: 'github-status-502' } },
     { repoId: 3, branch: {}, pulls: { items: [], more: true, error: 'time-up' } }, { repoId: 4, branch: {}, pulls: { items: [], more: false } }, { done: true }]
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(lines.map(line => `${JSON.stringify(line)}\n`).join(''), { headers: { 'content-type': 'application/x-ndjson' } })))
+  const answers = told => answerFetch(t, () => new Response(told.map(line => `${JSON.stringify(line)}\n`).join(''), { headers: { 'content-type': 'application/x-ndjson' } }))
+  answers(lines)
   const told = []
   await fetchTeamDependencies('team', line => told.push(line))
   assert.deepEqual(told, [{ repoId: 1, error: 'Could not connect to GitHub. Try again shortly.', status: 502, code: 'github-unreachable' },
@@ -147,8 +153,7 @@ test('a team\'s Dependencies tell why a repository couldn\'t be read, and why no
     { repoId: 3, branch: {}, pulls: { items: [], more: true, error: 'Not all its open pull requests were read. Reading them took too long.' } }, lines[3], lines[4]])
   // Each pull request's answer with the app's users its line names.
   const users = { kay: { id: 'u-kay', login: 'kay', name: 'Kay' } }
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(`${JSON.stringify({ repoId: 2, dependencies: [{ number: 5, lockfiles: [] }], users })}\n`,
-    { headers: { 'content-type': 'application/x-ndjson' } })))
+  answers([{ repoId: 2, dependencies: [{ number: 5, lockfiles: [] }], users }])
   told.length = 0
   await fetchTeamDependencies('team', line => told.push(line))
   assert.deepEqual(told[0].dependencies.get(5), { number: 5, lockfiles: [], users })
@@ -156,7 +161,7 @@ test('a team\'s Dependencies tell why a repository couldn\'t be read, and why no
 
 test('bundle catalogue errors distinguish denied access from temporary failures', async t => {
   for (const status of [401, 403, 503]) {
-    t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response('', { status })))
+    answerFetch(t, () => new Response('', { status }))
     await assert.rejects(fetchManagedBundleCatalog(), { status })
   }
 })
@@ -164,7 +169,6 @@ test('bundle catalogue errors distinguish denied access from temporary failures'
 // A 502 is npm unreachable only where the server says so: an answer it
 // couldn't read, or too large to, is told as that.
 test('npm reads name a registry answer that could not be read apart from an unreachable registry', async t => {
-  const { fetchNpmRisk } = await import('../ui/managed/bundle-data.js')
   for (const [status, error, message] of [
     [502, 'upstream-invalid', "The npm registry's answer for this package couldn't be read."],
     [502, 'upstream-too-large', "The npm registry's answer for this package is too large to read here."],
@@ -172,7 +176,7 @@ test('npm reads name a registry answer that could not be read apart from an unre
     [422, 'bad-tarball', "This package's tarball couldn't be read."],
     [422, 'tarball-conflict', "This package's tarball isn't shown, as it doesn't install as one set of files: it holds two different files at one path, or at paths that are one on macOS or Windows, or a file within another, which installers each install their own way."],
   ]) {
-    t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ error }, { status })))
+    answerFetch(t, () => Response.json({ error }, { status }))
     for (const read of [() => fetchNpmRisk('temp', '0.4.0'), () => fetchNpmPackage('temp', '0.4.0')]) {
       await assert.rejects(read(), { status, code: error, message })
     }
@@ -181,17 +185,11 @@ test('npm reads name a registry answer that could not be read apart from an unre
 
 test('navigation and session changes abort catalogue reads and discard late bodies', async t => {
   for (const cancel of [() => beginViewNavigation(), () => managedAppState.reset()]) {
-    const body = Promise.withResolvers(), reading = Promise.withResolvers()
-    let signal
-    t.mock.method(globalThis, 'fetch', (url, options) => {
-      assert.equal(url, '/api/admin/bundles')
-      assert.equal(options.cache, 'no-store')
-      signal = options.signal
-      return Promise.resolve({ ok: true, json: () => { reading.resolve(); return body.promise } })
-    })
+    const { body, reading } = bodyPending(t)
     const loading = fetchManagedBundleCatalog({ signal: currentViewSignal() })
     const rejected = assert.rejects(loading, { name: 'AbortError' })
-    await reading.promise
+    const { url, cache, signal } = await reading
+    assert.deepEqual([url, cache], ['/api/admin/bundles', 'no-store'])
     cancel()
     assert.equal(signal.aborted, true)
     body.resolve({ bundles: [{ id: 'old' }] })
@@ -200,25 +198,22 @@ test('navigation and session changes abort catalogue reads and discard late bodi
 })
 
 test('advisories send only an encoded bundle ID and team, using managed session cancellation', async t => {
-  const { fetchBundleAdvisories } = await import('../ui/managed/bundle-data.js')
-  t.mock.method(globalThis, 'fetch', (url, options) => {
+  answerFetch(t, (url, options) => {
     assert.equal(url, '/api/bundles/bundle%2Fid/advisories?team=team%2Fid')
     assert.equal(options.body, undefined)
     assert.equal(options.credentials, 'same-origin')
     assert.equal(options.signal, managedAppState.sessionController.signal)
-    return Promise.resolve(Response.json({ packages: { dep: ['1.0.0'] }, advisories: {} }))
+    return { packages: { dep: ['1.0.0'] }, advisories: {} }
   })
   assert.deepEqual(await fetchBundleAdvisories('bundle/id', 'team/id'), { packages: { dep: ['1.0.0'] }, advisories: {} })
 })
 
-
 test('advisory reason and team are encoded independently without sending inventory', async t => {
-  const { fetchBundleAdvisories } = await import('../ui/managed/bundle-data.js')
   const calls = []
-  t.mock.method(globalThis, 'fetch', (url, options) => {
+  answerFetch(t, (url, options) => {
     calls.push(url)
     assert.equal(options.body, undefined)
-    return Promise.resolve(Response.json({ packages: {}, advisories: {} }))
+    return { packages: {}, advisories: {} }
   })
   await fetchBundleAdvisories('bundle/id', 'team/id', 'custom & build')
   await fetchBundleAdvisories('bundle/id', undefined, 'run')
@@ -240,11 +235,11 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const asked = []
   let fail = false, refuse = false
-  t.mock.method(globalThis, 'fetch', url => {
+  answerFetch(t, url => {
     asked.push(url)
     if (fail) return Promise.reject(new TypeError('offline'))
-    if (refuse) return Promise.resolve(Response.json({ error: 'repository-busy' }, { status: 503 }))
-    return Promise.resolve(Response.json({ read: asked.length }))
+    if (refuse) return Response.json({ error: 'repository-busy' }, { status: 503 })
+    return { read: asked.length }
   })
   prefetchActivity(7, 'pulse', { weeks: 52 })
   prefetchActivity(7, 'pulse', { weeks: 52 })
@@ -276,7 +271,7 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
 test('a package version read ahead is taken by the read of it, a patched one\'s not', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const asked = []
-  t.mock.method(globalThis, 'fetch', url => { asked.push(url); return Promise.resolve(Response.json({ read: asked.length })) })
+  answerFetch(t, url => { asked.push(url); return { read: asked.length } })
   prefetchNpmPackage('@scope/lib', '1.0.0')
   assert.deepEqual(await fetchNpmPackage('@scope/lib', '1.0.0'), { read: 1 })
   assert.equal(asked.length, 1, 'taken, none read again')

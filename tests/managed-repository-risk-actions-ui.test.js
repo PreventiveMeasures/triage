@@ -1,10 +1,9 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import '../ui/managed/repository-risk.js'
 import { ActionsState, findingsCell, pinnedTo, referenceHref } from '../ui/managed/repository-risk-actions.js'
-import { scanWorkflow } from '../risk/index.js'
 import { templateText } from './_lit.js'
+import { drawn, repoLine, reposLine, riskPage, usesWorkflow, workflowLine, workflowLines } from './_managed-repository-risk-ui.js'
 
 const SHA = char => char.repeat(40)
 const WORKFLOW = `on: push
@@ -22,10 +21,7 @@ jobs:
 // A scan's lines of one repository with that workflow, and the references
 // it names resolved, one naming another in turn.
 const LINES = [
-  { type: 'repos', repos: [{ id: 1, fullName: 'org/one' }] },
-  { type: 'repo', id: 1, commit: SHA('a'), lockfiles: [] },
-  { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
-  { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', ...scanWorkflow('workflow', WORKFLOW, { owner: 'org' }) },
+  reposLine('org/one'), repoLine([]), ...workflowLines(WORKFLOW, { owner: 'org' }),
   { type: 'action', key: `actions/checkout@${SHA('c')} # v4.2.0`, kind: 'action', repo: 'actions/checkout', path: '', ref: SHA('c'), pin: 'sha',
     repository: { fullName: 'actions/checkout', fork: null, archived: false, private: false }, commit: SHA('c'), at: 'sha', tags: ['v4.2.0'],
     latest: 'v4.2.0', using: 'node24', file: 'action.yml', findings: [], uses: [] },
@@ -37,15 +33,12 @@ const LINES = [
 ]
 
 test('the Actions tab lists each reference, resolved, and what steps fetch, the most severe first, each where it is used', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  page._state = 'done'
-  for (const line of LINES) page._apply(line)
-  page._tab = 'actions'
-  assert.doesNotMatch(templateText(page.render()), /@c{7} # v4\.2\.0<\/span>/u, 'flagged alone at first: none of a reference found nothing of')
-  assert.match(templateText(page.render()), /aria-label=Show rows>[^]*?aria-pressed=false[^]*?>All<span class="n">5<\/span>[^]*?aria-pressed=true[^]*?>Flagged<span class="n">4<\/span>/u,
+  const page = riskPage({ _tab: 'actions' }, LINES)
+  assert.doesNotMatch(drawn(page), /@c{7} # v4\.2\.0<\/span>/u, 'flagged alone at first: none of a reference found nothing of')
+  assert.match(drawn(page), /aria-label=Show rows>[^]*?aria-pressed=false[^]*?>All<span class="n">5<\/span>[^]*?aria-pressed=true[^]*?>Flagged<span class="n">4<\/span>/u,
     'flagged those with findings or that couldn\'t be resolved, each counted')
   page._actionFilter = 'all'
-  const text = templateText(page.render())
+  const text = drawn(page)
   assert.match(text, /Actions<span class="n">3<\/span>/u, 'its count on its tab')
   assert.match(text, /aria-pressed=false @click=\(\) => choose\(kind\)>Steps<span class="n">2<\/span>/u, 'its toggle told by its label alone, no tooltip')
   assert.deepEqual(page._metrics().filter(({ label }) => label === 'Repositories' || label.startsWith('Actions')).map(({ label, value, of, split }) => [label, value, of, split]),
@@ -67,7 +60,7 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
   assert.doesNotMatch(text, /workflow · 3 findings/u, 'the repositories\' lockfiles listed at first')
   page._files = 'workflows'
   page._filesOpen = true
-  assert.match(templateText(page.render()), new RegExp(`href=https://github.com/org/one/blob/${SHA('a')}/\\.github/workflows/ci\\.yml[^>]*>\\.github/workflows/ci\\.yml</a><span class="risk-lockfile-meta">workflow · 3 findings`, 'u'),
+  assert.match(drawn(page), new RegExp(`href=https://github.com/org/one/blob/${SHA('a')}/\\.github/workflows/ci\\.yml[^>]*>\\.github/workflows/ci\\.yml</a><span class="risk-lockfile-meta">workflow · 3 findings`, 'u'),
     'their workflows on their own tab, linked at the commit read')
   page._actionKind = 'steps'
   assert.deepEqual(page._actions.rows('steps').map(row => row.name), ['curl -fsSL https://x/i.sh | bash', 'npx left-pad'])
@@ -75,9 +68,7 @@ test('the Actions tab lists each reference, resolved, and what steps fetch, the 
 })
 
 test('a repository with no npm lockfiles says so on their tab, one with no workflows on theirs', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  for (const line of [{ type: 'repos', repos: [{ id: 1, fullName: 'org/one' }, { id: 2, fullName: 'org/two' }] }, { type: 'repo', id: 1, commit: SHA('a'), lockfiles: [] },
-    { type: 'repo', id: 2, commit: SHA('b'), lockfiles: [] }, ...LINES.slice(2, 4), { type: 'workflows', repo: 2, paths: [] }]) page._apply(line)
+  const page = riskPage({}, [reposLine('org/one', 'org/two'), repoLine([]), repoLine([], 2), ...workflowLines(WORKFLOW), { type: 'workflows', repo: 2, paths: [] }])
   assert.deepEqual([1, 2].map(id => templateText(page._repoStatus(page._repos.get(id)))), ['<span class="risk-none">No npm lockfiles</span>', '<span class="risk-none">No npm lockfiles</span>'])
   assert.deepEqual([page._repoStatus(page._repos.get(1), 'workflows'), templateText(page._repoStatus(page._repos.get(2), 'workflows'))], [null, '<span class="risk-none">No workflows</span>'])
 })
@@ -109,9 +100,8 @@ test('what a reference is pinned to and linked by', () => {
 
 test('a reference named by workflows of more than one owner takes its finding at its most severe', () => {
   const state = new ActionsState()
-  const workflow = 'on: push\njobs:\n  a:\n    steps:\n      - uses: org/act@v1\n'
-  state.apply({ type: 'workflow', repo: 1, path: 'a.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow, { owner: 'org' }) })
-  state.apply({ type: 'workflow', repo: 2, path: 'a.yml', kind: 'workflow', ...scanWorkflow('workflow', workflow, { owner: 'other' }) })
+  state.apply(workflowLine('a.yml', usesWorkflow('org/act@v1'), { owner: 'org' }))
+  state.apply(workflowLine('a.yml', usesWorkflow('org/act@v1'), { repo: 2, owner: 'other' }))
   const [row] = state.rows('actions')
   assert.deepEqual(row.findings.map(({ id, severity }) => `${id}/${severity}`), ['unpinned/high'], 'another owner\'s use, not its own owner\'s')
   assert.equal(row.severity, 'high')
@@ -120,7 +110,7 @@ test('a reference named by workflows of more than one owner takes its finding at
 
 test('a reference\'s own code\'s findings of one line, each of what it is about', () => {
   const state = new ActionsState()
-  state.apply({ type: 'workflow', repo: 1, path: 'a.yml', kind: 'workflow', ...scanWorkflow('workflow', 'on: push\njobs:\n  a:\n    steps:\n      - uses: org/act@v1\n', { owner: 'org' }) })
+  state.apply(workflowLine('a.yml', usesWorkflow('org/act@v1'), { owner: 'org' }))
   const fetched = name => ({ id: 'fetched-package', severity: 'high', tool: 'npx', name, spec: null, file: 'action.yml', line: 9 })
   state.apply({ type: 'action', key: 'org/act@v1', commit: SHA('1'), at: 'tag', tags: [], findings: [fetched('foo'), fetched('bar'), fetched('foo')], uses: [] })
   assert.deepEqual(state.rows('actions')[0].findings.map(({ id, name }) => `${id}/${name ?? ''}`), ['unpinned/', 'fetched-package/foo', 'fetched-package/bar'])
@@ -128,7 +118,7 @@ test('a reference\'s own code\'s findings of one line, each of what it is about'
 
 test('a reference\'s advisories, each by its id, the row as severe as the worst, what each says in its tooltip', () => {
   const state = new ActionsState()
-  state.apply({ type: 'workflow', repo: 1, path: 'a.yml', kind: 'workflow', ...scanWorkflow('workflow', `on: push\njobs:\n  a:\n    steps:\n      - uses: org/act@${SHA('1')} # v1.0.0\n`) })
+  state.apply(workflowLine('a.yml', usesWorkflow(`org/act@${SHA('1')} # v1.0.0`)))
   const url = 'https://github.com/advisories/GHSA-2345-6789-cfgh'
   state.apply({ type: 'action', key: `org/act@${SHA('1')} # v1.0.0`, commit: SHA('1'), at: 'sha', tags: ['v1.0.0'], uses: [], findings: [
     { id: 'advisory', severity: 'moderate', advisory: 'GHSA-2345-6789-cfgh', title: 'Leaks secrets', url, versions: ['v1.0.0'], source: 'osv', aliases: ['CVE-2025-1234'],
@@ -161,12 +151,10 @@ test('a reference\'s advisories, each by its id, the row as severe as the worst,
 })
 
 test('a reference of an owner the app is installed on is named as GitHub cases it, where it is used through another too, by GitHub\'s mark', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'actions', _actionFilter: 'all' })
-  for (const line of LINES) page._apply(line)
+  const page = riskPage({ _tab: 'actions', _actionFilter: 'all' }, LINES)
   page._choices = { teams: [], repos: [{ repoId: 9, fullName: 'Third/Tools' }] }
   page._changed()
-  let text = templateText(page.render())
+  let text = drawn(page)
   assert.match(text, /<span data-tooltip=>Third\/party<span class="risk-version">@v1<\/span><\/span>/u, 'its owner as the app lists it, its repository as the key keeps it, no tooltip where it shows all of it')
   assert.match(text, /<span class="risk-used">via <span class="risk-icon" aria-hidden="true">[^<]*<\/span><span class="risk-clip risk-used-in" data-tooltip-truncated data-tooltip=Third\/party@v1\s+\.tooltipContent=<div class="risk-place-tip">[^]*?<span>Third\/party@v1<\/span><\/div><\/div>>Third\/party@v1<\/span><\/span>/u,
     'used through it, by GitHub\'s mark, cased alike')
@@ -176,7 +164,7 @@ test('a reference of an owner the app is installed on is named as GitHub cases i
     'of the owner every repository scanned shares, that owner left out, as of a place')
   page._choices = { teams: [], repos: [{ repoId: 9, fullName: 'Third/Party' }] }
   page._changed()
-  text = templateText(page.render())
+  text = drawn(page)
   assert.match(text, /<span data-tooltip=>Third\/Party<span class="risk-version">/u, 'a repository the app lists, wholly as it is cased')
 })
 

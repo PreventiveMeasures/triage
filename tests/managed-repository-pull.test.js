@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
-import { publicMetadata, repo, userTokens } from './_managed-repository.js'
+import { mockGithub, userTokens } from './_managed-repository.js'
+import { repositoryRoute } from './_managed-repository-routes.js'
 
-const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 2 * 24 * 60 * 60_000 }
 const BASE = 'b'.repeat(40), HEAD = 'c'.repeat(40), MERGE_BASE = 'a'.repeat(40)
 
 // A pull request as GitHub's REST API answers it.
@@ -16,46 +13,24 @@ const pull = (fields = {}) => ({
   ...fields,
 })
 
-// GitHub, as the reader and the endpoint read it: `asked` the paths and
-// queries of what the endpoint asked, `pulls` its pull requests by number.
-function github(t, pulls = null) {
-  const answered = pulls ?? { 7: pull() }
+// GitHub, with `pulls` its pull requests by number: the paths and queries of
+// what the endpoint asked.
+function github(t, pulls) {
   const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
-    asked.push(`${url.pathname}${url.search}`)
-    const number = /^\/repos\/org\/repo\/pulls\/(\d+)$/u.exec(url.pathname)?.[1]
-    if (number && answered[number]) return Promise.resolve(Response.json(answered[number]))
-    if (url.pathname.startsWith('/repos/org/repo/compare/')) return Promise.resolve(Response.json({ merge_base_commit: { sha: MERGE_BASE }, commits: [], status: 'ahead' }))
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+  mockGithub(t, ({ pathname, search }) => {
+    if (pathname === '/repos/org/repo') return null
+    asked.push(`${pathname}${search}`)
+    if (pathname.startsWith('/repos/org/repo/compare/')) return { merge_base_commit: { sha: MERGE_BASE }, commits: [], status: 'ahead' }
+    return pulls[/^\/repos\/org\/repo\/pulls\/(\d+)$/u.exec(pathname)?.[1]]
   })
   return asked
 }
 
-// The endpoint over a database of its own, read by a reader of `role`, a
-// member whose team's grant reaches `grant`.
-async function fixture(t, { role = 'admin', tokens = userTokens, grant = '' } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(baseConfig, db, { githubUserId: 1, login: 'reader', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  if (tokens) await db.setUserTokens(session.userId, tokens)
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, grant)
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
-  const handler = createManagedRequestHandler({ config: baseConfig, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  return async query => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url: `/api/admin/repositories/pull?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
-}
+const fixture = (t, options) => repositoryRoute(t, 'pull', { tokens: userTokens, path: '', ...options })
 
 test('a pull request reads between its merge base and its head, as GitHubâ€™s Files changed does', async t => {
   const request = await fixture(t)
-  const asked = github(t)
+  const asked = github(t, { 7: pull() })
   const { status, body } = await request({ repoId: '1', number: '7' })
   assert.equal(status, 200)
   const { users: _users, ...told } = body
@@ -91,8 +66,8 @@ test('a pull request is refused where GitHub has none, names another repositoryâ
 })
 
 test('a pull request needs a grant reaching the whole repository, and a GitHub sign-in', async t => {
-  github(t)
-  const partial = await fixture(t, { role: 'view', grant: 'src/allowed' })
+  github(t, { 7: pull() })
+  const partial = await fixture(t, { role: 'view', path: 'src/allowed' })
   assert.deepEqual(await partial({ repoId: '1', number: '7' }), { status: 404, body: { error: 'no-directory' } })
   const whole = await fixture(t, { role: 'view' })
   assert.equal((await whole({ repoId: '1', number: '7' })).status, 200)

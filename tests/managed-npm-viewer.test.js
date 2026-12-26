@@ -6,6 +6,7 @@ import { managedRoutePath } from '../common/managed/routes.js'
 import { createManagedHistory } from '../ui/view/managed-history.js'
 import { beginViewNavigation } from '../ui/view/view-navigation.js'
 import { browserAt } from './_managed-browser.js'
+import { createLocalStorage } from './_local-storage.js'
 import { templateText as text } from './_lit.js'
 import { holdVersion, riskAnswer } from './_npm-risk.js'
 
@@ -46,6 +47,10 @@ const data = {
   manifest: { main: './lib/index', description: 'A package' },
   files: [['README.md', 6, '# pkg\n'], ['lib/index.js', 10, 'module.x=1'], ['logo.png', 4, null], ['package.json', 2, '{}']],
 }
+
+// The version opened as its URL names it, or as `route` does.
+const openVersion = (route = {}, isCurrent = () => true, onRender = () => {}) =>
+  openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', ...route }, isCurrent, onRender)
 
 let session = 0
 beforeEach(() => {
@@ -201,7 +206,7 @@ test('a version that fails to list says so, without a picker of nothing, and is 
 test('a version\'s versions, and its risk where the route names it exactly, are asked beside it, not once it has come', async () => {
   let release = null
   answer = () => new Promise(resolve => { release = () => resolve(data) })
-  const opening = openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'overview' }, () => true, () => {})
+  const opening = openVersion({ bundleTab: 'overview' })
   await setImmediate()
   assert.deepEqual(requests, [['@scope/pkg', '1.2.3']])
   assert.deepEqual(versionRequests, ['@scope/pkg'], 'its versions asked while it loads')
@@ -214,7 +219,7 @@ test('a version\'s versions, and its risk where the route names it exactly, are 
   assert.deepEqual([versionSignals[0].aborted, riskSignals[0].aborted], [false, false], 'nor giving them up once the version opened')
   for (const [packageName, packageSpec, bundleTab] of [['tagged', 'next', 'overview'], ['latest', null, 'overview'], ['treemapped', '1.0.0', 'treemap']]) {
     answer = () => Promise.resolve({ ...data, name: packageName, integrity: `sha512-${packageName}` })
-    await openNpmRoute({ view: 'npm', packageName, packageSpec, bundleTab }, () => true, () => {})
+    await openVersion({ packageName, packageSpec, bundleTab })
     assert.equal(versionRequests.at(-1), packageName, `${packageName}: its versions`)
   }
   assert.equal(riskRequests.length, 1, 'not the risk of a version a dist-tag or none names, which only the server resolves, nor on a tab that reads none')
@@ -225,7 +230,7 @@ test('a version\'s versions, and its risk where the route names it exactly, are 
   versionsAnswer = (name, signal) => new Promise((resolve, reject) => { signal?.addEventListener('abort', () => reject(signal.reason)) })
   let current = true
   answer = () => new Promise(resolve => { release = () => resolve({ ...data, name: 'left', integrity: 'sha512-left' }) })
-  const leaving = openNpmRoute({ view: 'npm', packageName: 'left', packageSpec: '2.0.0', bundleTab: 'overview' }, () => current, () => {})
+  const leaving = openVersion({ packageName: 'left', packageSpec: '2.0.0', bundleTab: 'overview' }, () => current)
   await setImmediate()
   assert.deepEqual([riskRequests.at(-1), riskSignals.at(-1).aborted, versionRequests.at(-1), versionSignals.at(-1).aborted], [['left', '2.0.0', null], false, 'left', false])
   current = false
@@ -242,33 +247,33 @@ test('a version\'s versions, and its risk where the route names it exactly, are 
 })
 
 test('a Compare link opens the version with the one it compares with', async () => {
-  const route = await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'compare', compareSpec: '1.0.0', compareMode: 'code' }, () => true, () => {})
+  const route = await openVersion({ bundleTab: 'compare', compareSpec: '1.0.0', compareMode: 'code' })
   assert.deepEqual(state.bundleCompare, { bundle: 'sha512-pkg', target: '1.0.0', mode: 'code' })
   assert.equal(managedRoutePath(route), '/npm/@scope/pkg@1.2.3/compare/1.0.0/code')
-  const treemap = await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'treemap' }, () => true, () => {})
+  const treemap = await openVersion({ bundleTab: 'treemap' })
   assert.equal(managedRoutePath(treemap), '/npm/@scope/pkg@1.2.3/treemap')
   assert.deepEqual(state.bundleCompare, { bundle: 'sha512-pkg', target: '1.0.0', mode: 'code' }, 'kept while another tab of the version is open')
-  const back = await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'compare' }, () => true, () => {})
+  const back = await openVersion({ bundleTab: 'compare' })
   assert.equal(managedRoutePath(back), '/npm/@scope/pkg@1.2.3/compare/1.0.0/code', 'and Compare opens with it again')
   answer = () => Promise.resolve({ ...data, version: '2.0.0', integrity: 'sha512-other' })
-  await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '2.0.0' }, () => true, () => {})
+  await openVersion({ packageSpec: '2.0.0' })
   assert.equal(state.bundleCompare, null, 'not by another version')
 })
 
 test('a review link draws its diff as its URL names, what it doesn\'t name off, and ends on a route naming it alike; another tab\'s link changes none', async t => {
   const { prefs } = await import('../ui/view/bundle-compare-prefs.js')
   t.after(() => { Object.assign(prefs, { ignoreWhitespace: false, ignoreTypes: false }); state.bundleSourcePretty = false })
-  const review = { view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'review', reviewPackage: '@scope/pkg', reviewSpec: '1.0.0' }
-  const opened = await openNpmRoute({ ...review, hideWhitespace: true, pretty: 'folded' }, () => true, () => {})
+  const review = { bundleTab: 'review', reviewPackage: '@scope/pkg', reviewSpec: '1.0.0' }
+  const opened = await openVersion({ ...review, hideWhitespace: true, pretty: 'folded' })
   assert.deepEqual([prefs.ignoreWhitespace, prefs.ignoreTypes, state.bundleSourcePretty], [true, false, 'folded'])
   assert.equal(managedRoutePath(opened), '/npm/@scope/pkg@1.2.3/review/@scope/pkg@1.0.0?hide=whitespace&pretty=folded')
   assert.deepEqual(state.npmReview, { bundle: 'sha512-pkg', reviewPackage: '@scope/pkg', reviewSpec: '1.0.0' }, 'the review asked for keeps none of it')
   prefs.ignoreTypes = true
-  const plain = await openNpmRoute(review, () => true, () => {})
+  const plain = await openVersion(review)
   assert.deepEqual([prefs.ignoreWhitespace, prefs.ignoreTypes, state.bundleSourcePretty], [false, false, false], 'a link naming none, all off')
   assert.equal(managedRoutePath(plain), '/npm/@scope/pkg@1.2.3/review/@scope/pkg@1.0.0')
   Object.assign(prefs, { ignoreWhitespace: true }); state.bundleSourcePretty = 'indented'
-  await openNpmRoute({ ...review, bundleTab: 'compare', compareSpec: '1.0.0' }, () => true, () => {})
+  await openVersion({ ...review, bundleTab: 'compare', compareSpec: '1.0.0' })
   assert.deepEqual([prefs.ignoreWhitespace, state.bundleSourcePretty], [true, 'indented'])
 })
 
@@ -304,8 +309,7 @@ test('a version shows as a bundle of its files, sized by their bytes, text alone
 
 test('opening a version shows it in the bundle view, and its route names the exact version', async () => {
   const rendered = []
-  const route = await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: null, bundleTab: 'code', file: 2, line: 4 }, () => true,
-    () => rendered.push([state.currentView, state.npmOpening]))
+  const route = await openVersion({ packageSpec: null, bundleTab: 'code', file: 2, line: 4 }, () => true, () => rendered.push([state.currentView, state.npmOpening]))
   assert.deepEqual(requests, [['@scope/pkg', 'latest']])
   assert.equal(state.currentView, 'bundles')
   assert.equal(state.selectedBundle, 'sha512-pkg')
@@ -318,30 +322,30 @@ test('opening a version shows it in the bundle view, and its route names the exa
     'its header shows meanwhile, on the tab its route names')
   // Another tab of the version shown keeps it, without asking again.
   const details = state.bundleDetails
-  const overview = await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '1.2.3', bundleTab: 'overview' }, () => true, () => {})
+  const overview = await openVersion({ bundleTab: 'overview' })
   assert.equal(requests.length, 1)
   assert.equal(state.bundleDetails, details)
   assert.equal(managedRoutePath(overview), '/npm/@scope/pkg@1.2.3')
   answer = () => Promise.resolve({ ...data, version: '2.0.0', integrity: 'sha512-other' })
   rendered.length = 0
-  await openNpmRoute({ view: 'npm', packageName: '@scope/pkg', packageSpec: '2.0.0' }, () => true, () => rendered.push([state.currentView, state.npmOpening]))
+  await openVersion({ packageSpec: '2.0.0' }, () => true, () => rendered.push([state.currentView, state.npmOpening]))
   assert.deepEqual(rendered, [['bundles', null]], 'another version keeps the one shown until it opens')
 })
 
 test('a version that fails to open leaves the lookup page saying why', async () => {
   answer = () => Promise.reject(Object.assign(new Error('No such package version, or it is not available to you.'), { status: 404 }))
-  const route = await openNpmRoute({ view: 'npm', packageName: 'missing', packageSpec: '1.0.0', bundleTab: 'overview' }, () => true, () => {})
+  const route = await openVersion({ packageName: 'missing', packageSpec: '1.0.0', bundleTab: 'overview' })
   assert.deepEqual(route, { view: 'npm' })
   assert.equal(state.currentView, 'npm')
   assert.deepEqual(state.npmLookup, { input: 'missing@1.0.0', error: 'No such package version, or it is not available to you.' })
   assert.equal(state.npmOpening, null)
   // A navigation that moved on meanwhile takes nothing over.
   state.currentView = 'findings'
-  assert.equal(await openNpmRoute({ view: 'npm', packageName: 'missing', bundleTab: 'overview' }, () => false, () => {}), false)
+  assert.equal(await openVersion({ packageName: 'missing', packageSpec: undefined, bundleTab: 'overview' }, () => false), false)
   assert.equal(state.currentView, 'npm')
   assert.deepEqual(state.npmOpening, { name: 'missing', spec: null, tab: 'overview' }, 'only the page it showed while opening')
   answer = () => Promise.reject(new DOMException('Managed session changed', 'AbortError'))
-  assert.equal(await openNpmRoute({ view: 'npm', packageName: 'missing', bundleTab: 'overview' }, () => true, () => {}), false)
+  assert.equal(await openVersion({ packageName: 'missing', packageSpec: undefined, bundleTab: 'overview' }), false)
 })
 
 test('the lookup page keeps what it was last asked for', async () => {
@@ -392,10 +396,9 @@ test('a private version is asked for each time it opens, as access may be lost m
 })
 
 test('a search kept once it opens: newest first, for its user alone, each removable, ten at most', async t => {
-  const stored = new Map()
-  globalThis.localStorage = { getItem: key => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)) }
+  globalThis.localStorage = createLocalStorage()
   t.after(() => { delete globalThis.localStorage })
-  const open = (name, spec = null) => openNpmRoute({ view: 'npm', packageName: name, packageSpec: spec }, () => true, () => {})
+  const open = (name, spec = null) => openVersion({ packageName: name, packageSpec: spec })
   const search = async (input, name, spec = null) => { searchNpm(input); await open(name, spec) }
   await search(' @scope/pkg@1.2.3 ', '@scope/pkg', '1.2.3')
   await search('https://www.npmjs.com/package/lodash', 'lodash')
@@ -417,7 +420,7 @@ test('a search kept once it opens: newest first, for its user alone, each remova
   assert.deepEqual(npmRecentSearches(), Array.from({ length: 10 }, (_, i) => `pkg-${11 - i}`))
   state.managedSession = user
   assert.deepEqual(npmRecentSearches(), ['@scope/pkg@1.2.3'])
-  stored.set(`deepview.npm.recent.${user.id}`, '{not json')
+  localStorage.setItem(`deepview.npm.recent.${user.id}`, '{not json')
   assert.deepEqual(npmRecentSearches(), [], 'a list that does not read is none')
 })
 

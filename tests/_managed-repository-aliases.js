@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { setup } from './_managed-mutation-safety.js'
-import { hashToken } from '../server-managed/crypto.ts'
+import { sidOf } from './_managed-reviewers.js'
 import { ourRepositoryNames } from '../server-managed/repository-aliases.ts'
 
 export async function checkRepositoryAliases(db) {
-  const session = await setup(db), sid = hashToken(session.setCookie.split(';')[0].slice(4))
+  const session = await setup(db), sid = sidOf(session)
   const root = await db.saveRepositoryAlias(sid, null, { oldRepo: 'https://github.com/Org/Old', oldPath: '', repoId: 2, newPath: './projects/a/' })
   assert.deepEqual(root, { id: root.id, oldRepo: 'org/old', oldPath: '', repoId: 2, newPath: 'projects/a' })
   const nested = await db.saveRepositoryAlias(sid, null, { oldRepo: 'org/old', oldPath: 'a/', repoId: 1, newPath: '' })
@@ -47,7 +47,7 @@ export async function checkRepositoryAliases(db) {
 // repository, or something here has it: a repository connected, active or
 // not, or an alias of a whole repository.
 export async function checkRepositoryRenames(db) {
-  const session = await setup(db), sid = hashToken(session.setCookie.split(';')[0].slice(4))
+  const session = await setup(db), sid = sidOf(session)
   const connect = (repoId, fullName) => db.selectRepo({ repoId, fullName, private: false, installationId: null, defaultBranch: 'main',
     htmlUrl: `https://github.com/${fullName}`, addedBy: session.userId }, Date.now())
   const rename = (repoId, from, fullName, redirected = true) => db.renameRepository({ repoId, fullName, htmlUrl: `https://github.com/${fullName}` }, from, redirected)

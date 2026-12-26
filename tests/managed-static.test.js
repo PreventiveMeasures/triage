@@ -2,16 +2,15 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { tmpdir } from 'node:os'
 import { loadManagedStatic } from '../server-managed/static.ts'
 import { loadStatic } from '../server-e2e/static.ts'
 import { MANAGED_PAGES } from '../common/managed/routes.js'
+import { tempDir } from './_temp-dir.js'
 
 test('managed page GET/HEAD share HTML; API and missing assets never fall back; E2E unchanged', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-static-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await tempDir(t)
   const html = '<!doctype html><html><head><base href="/"><link rel="modulepreload" href="./view.js"><script type="module" src="./view.js"></script></head><body>App</body></html>'
   await writeFile(join(dir, 'index.html'), html)
   await writeFile(join(dir, 'view.js'), 'export const app = true')

@@ -41,15 +41,15 @@ function versionOf(name, version) {
   return { kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, ...known, npm: { manifest: {}, ...known.npm } }
 }
 
-// Each account's standing on a package when a version of it was published
-// (`at`), as the server tells it of npm's document (release.js
-// npmAccountStanding), of the versions of it held, each published as it says
-// or as `times` say.
 // The versions of a package held, as npm's document lists them to risk
 // (risk/npm/registry.js), each published as it says or as `times` say.
 const releasesOf = (name, times) => [...held.values()].filter(({ npm }) => npm.name === name).map(({ npm }) => ({ version: npm.version,
   publisher: npm.manifest?.publisher ?? null, known: Boolean(npm.manifest?.knownAccounts), deprecated: Boolean(npm.manifest?.deprecated), removed: false,
   published: npm.published ?? times[npm.version] ?? null }))
+// Each account's standing on a package when a version of it was published
+// (`at`), as the server tells it of npm's document (release.js
+// npmAccountStanding), of the versions of it held, each published as it says
+// or as `times` say.
 const standingOf = (name, at, times) => npmAccountStanding(releasesOf(name, times), at)
 
 // What the server answers of `name@version` against `otherVersion`, else the

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { setImmediate } from 'node:timers/promises'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { test } from 'node:test'
 import { Bundle } from '@exodus/stasis-core/bundle'
@@ -10,11 +10,13 @@ import { buildGitHubBundle } from '@exodus/stasis/vfs-bundle'
 import { buildErrorCode, buildStasisBundle, buildStasisLockfile, instanceCache, lockfileAdvised, lockfileDependencies } from '../server-managed/bundle-build-worker.js'
 import { buildRepositoryBundle, buildRepositoryLockfile, githubBundleFilename, parseBundleBuild, withBundleBuildLease } from '../server-managed/bundle-build.ts'
 import { HttpError } from '@preventive/upstream/github.js'
-import { packageOf, registry } from './_managed-npm.js'
+import { packageOf, registry, sri, tar } from './_managed-npm.js'
+import { tempDir } from './_temp-dir.js'
 import { parseStasisTgz } from '../common/stasis-tgz.js'
 
 const commit = 'a'.repeat(40)
 const conditions = { preset: 'node', conditions: ['node'], platforms: [] }
+const presetOf = preset => ({ preset, conditions: [preset === 'metro' ? 'react-native' : preset], platforms: ['ios', 'android'] })
 const input = (entries = ['index.ts'], extra = {}) => parseBundleBuild({ repoId: 1, commit, entries, conditions, ...extra })
 
 test('build requests pin commits, reject unsafe inputs, and apply presets', () => {
@@ -24,7 +26,7 @@ test('build requests pin commits, reject unsafe inputs, and apply presets', () =
   assert.deepEqual(input(['a.ts']).options, { conditions: ['node'] }, 'Stasis detects TypeScript itself')
   assert.deepEqual(input(['a.js'], { conditions: { preset: 'browser', conditions: ['browser', 'development'], platforms: [] } }).options,
     { conditions: ['browser', 'development'], mainFields: ['browser', 'module', 'main'] })
-  assert.deepEqual(input(['a.js'], { conditions: { preset: 'metro', conditions: ['react-native'], platforms: ['ios', 'android'] } }).options,
+  assert.deepEqual(input(['a.js'], { conditions: presetOf('metro') }).options,
     { metro: true, platforms: ['ios', 'android'], jsx: true })
   for (const entries of [[], ['../a.js'], ['/a.js'], ['a/./b.js'], ['a\\b.js'], ['a.js\n'], ['a.js', 'a.sol'], ['a.tsx', 'a.sol'],
     ['file.json'], ['main.rs'], ['component.tsx.map'], ['dir.jsx/source.sol', 'component.jsx'], Array.from({ length: 101 }, () => 'a.js')]) {
@@ -53,7 +55,7 @@ test('a build request names the branch its commit was picked by, where it was, a
 
 test('JSX and TSX entry points use the same build options as other scripts for every preset', () => {
   for (const preset of ['node', 'browser', 'metro']) {
-    const extra = { conditions: { preset, conditions: [preset === 'metro' ? 'react-native' : preset], platforms: ['ios', 'android'] } }
+    const extra = { conditions: presetOf(preset) }
     const entries = ['src/component.jsx', 'src/view.tsx', 'src/main.ts']
     const parsed = input(entries, extra)
     assert.deepEqual(parsed.entries, entries)
@@ -80,31 +82,11 @@ test('filenames follow Stasis github-bundle defaults and portable truncation', (
   assert.match(tgz, /_[a-f\d]{8}\.aaaaaaa\.stasis\.tgz$/u)
 })
 
-// Minimal regular-file tar fixture; GitHub client verification is upstream's
-// responsibility. The real Stasis builder unpacks and resolves these bytes.
-function tarball(files) {
-  const blocks = []
-  for (const [name, text] of Object.entries(files)) {
-    const body = Buffer.from(text)
-    const header = Buffer.alloc(512)
-    header.write(`tree/${name}`)
-    header.write('0000644\0', 100)
-    header.write('0000000\0', 108)
-    header.write('0000000\0', 116)
-    header.write(body.length.toString(8).padStart(11, '0') + '\0', 124)
-    header.write('00000000000\0', 136)
-    header.fill(32, 148, 156)
-    header.write('0', 156)
-    header.write('ustar\0', 257)
-    header.write('00', 263)
-    header.write([...header].reduce((a, b) => a + b, 0).toString(8).padStart(6, '0') + '\0 ', 148)
-    blocks.push(header, body, Buffer.alloc((512 - body.length % 512) % 512))
-  }
-  return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
-}
-
+// GitHub, serving org/repo at `commit` as `files`; its client's checks of what
+// it is sent are upstream's to test.
 function projectClient(files) {
   const trees = new Map()
+  const tarball = tree => Promise.resolve(gzipSync(tar(Object.entries(tree).map(([path, data]) => ({ name: `tree/${path}`, data })))))
   return {
     listRepoDir({ repo, sha, directory }) {
       assert.equal(repo, 'org/repo'); assert.equal(sha, commit)
@@ -126,12 +108,11 @@ function projectClient(files) {
       assert.equal(repo, 'org/repo')
       assert.ok(trees.has(tree))
       const prefix = trees.get(tree) + '/'
-      return Promise.resolve(tarball(Object.fromEntries(Object.entries(files)
-        .filter(([path]) => path.startsWith(prefix)).map(([path, text]) => [path.slice(prefix.length), text]))))
+      return tarball(Object.fromEntries(Object.entries(files).filter(([path]) => path.startsWith(prefix)).map(([path, text]) => [path.slice(prefix.length), text])))
     },
     getRepoTarball({ repo, sha }) {
       assert.equal(repo, 'org/repo'); assert.equal(sha, commit)
-      return Promise.resolve(tarball(files))
+      return tarball(files)
     },
     getRepoFile({ repo, path, ref }) {
       assert.equal(repo, 'org/repo'); assert.equal(ref, commit)
@@ -154,26 +135,56 @@ function projectClient(files) {
   }
 }
 
+const lockOf = (root, packages = {}) => JSON.stringify({ name: root.name, version: root.version, lockfileVersion: 3, requires: true,
+  packages: { '': root, ...packages } }, null, 2) + '\n'
+const under = (directory, tree) => Object.fromEntries(Object.entries(tree).map(([path, text]) => [`${directory}/${path}`, text]))
 const files = {
   'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module', scripts: { install: 'must never execute' } }),
-  'package-lock.json': JSON.stringify({ name: 'fixture', version: '1.0.0', lockfileVersion: 3, requires: true, packages: { '': { name: 'fixture', version: '1.0.0' } } }, null, 2) + '\n',
+  'package-lock.json': lockOf({ name: 'fixture', version: '1.0.0' }),
   'index.ts': 'import { value } from "./value.js"; export const result: number = value',
   'value.ts': 'export const value: number = 42',
 }
+// npm's workspace of one package, `tree` in `app`, by its `name`, which npm
+// locks where it isn't its folder's.
+const workspaceOf = (name, tree) => {
+  const root = { name: 'root', version: '1.0.0', workspaces: ['app'] }
+  return { 'package.json': JSON.stringify(root), 'package-lock.json': lockOf(root, { app: { ...name === 'app' ? {} : { name }, version: '1.0.0' }, [`node_modules/${name}`]: { resolved: 'app', link: true } }), ...under('app', tree) }
+}
+// The project `app`, which npm installs `packages` for, with `tree`.
+const appOf = (packages, tree) => {
+  const root = { name: 'app', version: '1.0.0', dependencies: Object.fromEntries(packages.map(({ doc }) => [doc.name, doc.version])) }
+  const locked = ({ doc }) => ({ version: doc.version, resolved: doc.dist.tarball, integrity: doc.dist.integrity, ...doc.bin && { bin: doc.bin } })
+  return { 'package.json': JSON.stringify({ ...root, type: 'module' }),
+    'package-lock.json': lockOf(root, Object.fromEntries(packages.map(pkg => [`node_modules/${pkg.doc.name}`, locked(pkg)]))), ...tree }
+}
+const foundry = { 'foundry.toml': '[profile.default]\nsrc = "src"\nlibs = ["dependencies"]\n[dependencies]\n', 'soldeer.lock': 'version = 2\ndependencies = []\n' }
+const contracts = { 'Token.sol': 'pragma solidity ^0.8.0; import "./Base.sol"; contract Token is Base {}', 'Base.sol': 'pragma solidity ^0.8.0; contract Base {}' }
+const soldeer = { ...foundry, ...under('src', contracts) }
+const configOf = (entries, more) => ({ 'stasis.config.json': JSON.stringify({ entries, ...more }) })
+
+// A build's job, and its build of `project`; one by the options
+// stasis.config.json lists its entries with; and a lockfile's.
+const jobOf = (asked, more) => ({ input: asked, github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null], ...more })
+const buildOf = (project, asked, more, ...watch) => buildStasisBundle(jobOf(asked, more), projectClient(project), ...watch)
+const configured = (project, entries, extra) => buildOf(project, parseBundleBuild({ repoId: 1, commit, entries, ...extra }))
+const lockfileJob = (config = 'stasis.config.json') => ({ input: { repoId: 1, commit, config }, github: 'org/repo', token: null })
+const bundleOf = ({ bytes }) => Bundle.parse(brotliDecompressSync(bytes).toString())
+const entriesOf = async built => [...bundleOf(await built).entries]
+const codeOf = promise => promise.then(() => null, error => buildErrorCode(error, error.message))
 
 test('real Stasis builds a commit-pinned TypeScript import graph and produces readable Brotli bytes', async () => {
   const stages = []
-  const result = await buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(files), stage => stages.push(stage))
+  const result = await buildOf(files, input(), {}, stage => stages.push(stage))
   assert.deepEqual(stages, ['build', 'scope', 'serialize', 'compress'])
-  const bundle = Bundle.parse(brotliDecompressSync(result.bytes).toString())
+  const bundle = bundleOf(result)
   assert.equal(result.filename, 'org-repo.aaaaaaa.stasis.code.br')
   assert.equal(result.directory, '')
   assert.deepEqual({ ...bundle.repo }, { github: 'org/repo', commit, directory: '' })
   assert.ok(bundle.sources.has('index.ts'))
   assert.ok(bundle.sources.has('value.ts'))
   assert.deepEqual([...bundle.entries], ['index.ts'])
-  await assert.rejects(buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1, scopes: [null] }, projectClient(files)), /too-large/u)
-  await assert.rejects(buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: ['src'] }, projectClient(files)), /build-scope/u)
+  await assert.rejects(buildOf(files, input(), { maxBytes: 1 }), /too-large/u)
+  await assert.rejects(buildOf(files, input(), { scopes: ['src'] }), /build-scope/u)
 })
 
 for (const preset of ['node', 'browser', 'metro']) {
@@ -184,12 +195,11 @@ for (const preset of ['node', 'browser', 'metro']) {
         [entry]: 'import { view } from "./view.tsx"; export const app = <main>{view}</main>',
         'src/view.tsx': 'const label: string = "ready"; export const view = <span>{label}</span>',
       }
-      const request = input([entry], { conditions: { preset, conditions: [preset === 'metro' ? 'react-native' : preset], platforms: ['ios', 'android'] } })
+      const request = input([entry], { conditions: presetOf(preset) })
       // Extension-based parsing works without the option for JSX inside .js files.
       delete request.options.jsx
-      const result = await buildStasisBundle({ input: request, github: 'org/repo', token: null,
-        maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-      const bundle = Bundle.parse(brotliDecompressSync(result.bytes).toString())
+      const result = await buildOf(project, request)
+      const bundle = bundleOf(result)
       assert.equal(result.directory, '')
       assert.deepEqual([...bundle.entries], [entry])
       assert.equal(bundle.sources.get(entry), project[entry])
@@ -199,27 +209,19 @@ for (const preset of ['node', 'browser', 'metro']) {
 }
 
 test('real Stasis uses the innermost package root and checks access when imports widen it', async () => {
-  const root = { name: 'fixture', version: '1.0.0', workspaces: ['app'] }
-  const app = { name: 'app', version: '1.0.0', type: 'module' }
-  const project = {
-    'package.json': JSON.stringify(root),
-    'package-lock.json': JSON.stringify({ name: root.name, version: root.version, lockfileVersion: 3, requires: true,
-      packages: { '': root, app: { version: app.version }, 'node_modules/app': { resolved: 'app', link: true } } }, null, 2) + '\n',
-    'app/package.json': JSON.stringify(app),
-    'app/src/index.ts': files['index.ts'], 'app/src/value.ts': files['value.ts'],
-  }
-  const request = { input: input(['app/src/index.ts']), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: ['app'] }
-  const result = await buildStasisBundle(request, projectClient(project))
-  const bundle = Bundle.parse(brotliDecompressSync(result.bytes).toString())
+  const project = workspaceOf('app', { 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module' }), 'src/index.ts': files['index.ts'], 'src/value.ts': files['value.ts'] })
+  const build = scopes => buildOf(project, input(['app/src/index.ts']), { scopes })
+  const result = await build(['app'])
+  const bundle = bundleOf(result)
   assert.equal(result.filename, 'app.aaaaaaa.stasis.code.br')
   assert.equal(result.directory, 'app')
   assert.deepEqual([...bundle.entries], ['src/index.ts'])
   assert.ok(bundle.sources.has('src/value.ts'))
   project['shared.ts'] = 'export const shared = 1'
   project['app/src/index.ts'] += '; export { shared } from "../../shared.ts"'
-  await assert.rejects(buildStasisBundle(request, projectClient(project)), /build-scope/u)
-  const wider = await buildStasisBundle({ ...request, scopes: [null] }, projectClient(project))
-  const widerBundle = Bundle.parse(brotliDecompressSync(wider.bytes).toString())
+  await assert.rejects(build(['app']), /build-scope/u)
+  const wider = await build([null])
+  const widerBundle = bundleOf(wider)
   assert.equal(wider.filename, 'app.aaaaaaa.stasis.code.br')
   assert.equal(wider.directory, '')
   assert.deepEqual([...widerBundle.entries], ['app/src/index.ts'])
@@ -227,21 +229,16 @@ test('real Stasis uses the innermost package root and checks access when imports
 })
 
 test('real Stasis names a standalone package’s bundle for its package.json', async () => {
-  const app = { name: '@org/org-app', version: '1.0.0', type: 'module' }
-  const project = {
-    'app/package.json': JSON.stringify(app),
-    'app/package-lock.json': JSON.stringify({ name: app.name, version: app.version, lockfileVersion: 3, requires: true,
-      packages: { '': { name: app.name, version: app.version } } }, null, 2) + '\n',
-    'app/src/index.ts': files['index.ts'], 'app/src/value.ts': files['value.ts'],
-  }
-  const result = await buildStasisBundle({ input: input(['app/src/index.ts']), github: 'org/repo', token: null,
-    maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
+  const app = { name: '@org/org-app', version: '1.0.0' }
+  const project = under('app', { 'package.json': JSON.stringify({ ...app, type: 'module' }), 'package-lock.json': lockOf(app),
+    'src/index.ts': files['index.ts'], 'src/value.ts': files['value.ts'] })
+  const result = await buildOf(project, input(['app/src/index.ts']))
   assert.equal(result.filename, 'org-app.aaaaaaa.stasis.code.br')
   assert.equal(result.directory, 'app')
 })
 
 test('worker cancellation releases the per-user build slot and prevents duplicate builds', async () => {
-  const request = { input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }
+  const request = jobOf(input())
   const controller = new AbortController()
   const pending = buildRepositoryBundle('test-user', request, controller.signal)
   await assert.rejects(buildRepositoryBundle('test-user', request, new AbortController().signal), { code: 'build-busy' })
@@ -254,35 +251,21 @@ test('worker cancellation releases the per-user build slot and prevents duplicat
 })
 
 test('real Stasis builds Solidity with Soldeer and follows local imports', async () => {
-  const project = {
-    'foundry.toml': '[profile.default]\nsrc = "src"\nlibs = ["dependencies"]\n[dependencies]\n',
-    'soldeer.lock': 'version = 2\ndependencies = []\n',
-    'Token.sol': 'pragma solidity ^0.8.0; import "./Base.sol"; contract Token is Base {}',
-    'Base.sol': 'pragma solidity ^0.8.0; contract Base {}',
-  }
-  const built = await buildStasisBundle({ input: input(['Token.sol']), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-  const bundle = Bundle.parse(brotliDecompressSync(built.bytes).toString())
+  const bundle = bundleOf(await buildOf({ ...foundry, ...contracts }, input(['Token.sol'])))
   assert.deepEqual([...bundle.entries], ['Token.sol'])
   assert.equal(bundle.formats.get('Base.sol'), 'solidity')
 })
 
 test('real Stasis builds a Soldeer project beside or below a JS lockfile', async () => {
-  const foundry = '[profile.default]\nsrc = "src"\nlibs = ["dependencies"]\n[dependencies]\n'
-  const contracts = {
-    'foundry.toml': foundry, 'soldeer.lock': 'version = 2\ndependencies = []\n',
-    'src/Token.sol': 'pragma solidity ^0.8.0; import "./Base.sol"; contract Token is Base {}',
-    'src/Base.sol': 'pragma solidity ^0.8.0; contract Base {}',
-  }
   const pnpm = { 'package.json': '{"name":"app","version":"1.0.0"}', 'pnpm-lock.yaml': "lockfileVersion: '9.0'\n\nimporters:\n\n  .: {}\n" }
   const npm = { 'package.json': '{"name":"app","version":"1.0.0"}', 'package-lock.json': files['package-lock.json'] }
-  const nested = Object.fromEntries(Object.entries(contracts).map(([path, text]) => [`contracts/${path}`, text]))
   for (const [project, entry, directory] of [
-    [{ ...pnpm, ...nested }, 'contracts/src/Token.sol', 'contracts'],
-    [{ ...pnpm, ...contracts }, 'src/Token.sol', ''],
-    [{ ...npm, ...contracts }, 'src/Token.sol', ''],
+    [{ ...pnpm, ...under('contracts', soldeer) }, 'contracts/src/Token.sol', 'contracts'],
+    [{ ...pnpm, ...soldeer }, 'src/Token.sol', ''],
+    [{ ...npm, ...soldeer }, 'src/Token.sol', ''],
   ]) {
-    const result = await buildStasisBundle({ input: input([entry]), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-    const bundle = Bundle.parse(brotliDecompressSync(result.bytes).toString())
+    const result = await buildOf(project, input([entry]))
+    const bundle = bundleOf(result)
     assert.equal(result.directory, directory, entry)
     assert.deepEqual([...bundle.entries], ['src/Token.sol'])
     assert.equal(bundle.formats.get('src/Base.sol'), 'solidity')
@@ -325,110 +308,68 @@ test('missing, ambiguous and named-but-missing lockfiles are reported as the loc
 })
 
 test('real Stasis builds nested Solidity from its dependency files despite a closer package.json', async () => {
-  const project = {
-    'contracts/foundry.toml': '[profile.default]\nsrc = "src"\nlibs = ["dependencies"]\n[dependencies]\n',
-    'contracts/soldeer.lock': 'version = 2\ndependencies = []\n',
-    'contracts/package.json': '{"name":"@org/contracts","version":"1.0.0"}',
-    'contracts/src/package.json': '{"name":"unrelated"}',
-    'contracts/src/Token.sol': 'pragma solidity ^0.8.0; import "./Base.sol"; contract Token is Base {}',
-    'contracts/src/Base.sol': 'pragma solidity ^0.8.0; contract Base {}',
-  }
-  const result = await buildStasisBundle({ input: input(['contracts/src/Token.sol']), github: 'org/repo', token: null,
-    maxBytes: 1_000_000, scopes: ['contracts'] }, projectClient(project))
-  const bundle = Bundle.parse(brotliDecompressSync(result.bytes).toString())
+  const project = under('contracts', { ...soldeer, 'package.json': '{"name":"@org/contracts","version":"1.0.0"}', 'src/package.json': '{"name":"unrelated"}' })
+  const result = await buildOf(project, input(['contracts/src/Token.sol']), { scopes: ['contracts'] })
+  const bundle = bundleOf(result)
   assert.equal(result.filename, 'org-repo.contracts.aaaaaaa.stasis.code.br')
   assert.equal(result.directory, 'contracts')
   assert.deepEqual([...bundle.entries], ['src/Token.sol'])
   assert.equal(bundle.formats.get('src/Base.sol'), 'solidity')
 })
 
+// Its value one for browsers, by the condition package.json maps it by.
+const browserFork = { ...files, 'index.ts': 'export { value } from "#value";', 'browser.ts': 'export const value = "browser"',
+  'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module', imports: { '#value': { browser: './browser.ts', default: './value.ts' } } }) }
+
 test('Stasis honors Browser conditions and Metro platform-specific imports', async () => {
-  const project = { ...files, 'index.ts': 'export { value } from "#value";',
-    'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module',
-      imports: { '#value': { browser: './browser.ts', default: './value.ts' } } }),
-    'browser.ts': 'export const value = "browser"',
-  }
-  const built = await buildStasisBundle({ input: input(['index.ts'], { conditions: { preset: 'browser', conditions: ['browser'], platforms: [] } }),
-    github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-  const bundle = Bundle.parse(brotliDecompressSync(built.bytes).toString())
+  const bundle = bundleOf(await buildOf(browserFork, input(['index.ts'], { conditions: presetOf('browser') })))
   assert.ok(bundle.sources.has('browser.ts'))
   assert.equal(bundle.sources.has('value.ts'), false)
   const metro = { ...files, 'index.ts': 'export { value } from "./value";',
     'value.ios.ts': 'export const value = "ios"', 'value.android.ts': 'export const value = "android"' }
-  const mobile = await buildStasisBundle({ input: input(['index.ts'], { conditions: { preset: 'metro', conditions: ['react-native'], platforms: ['ios', 'android'] } }),
-    github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(metro))
-  const mobileBundle = Bundle.parse(brotliDecompressSync(mobile.bytes).toString())
+  const mobileBundle = bundleOf(await buildOf(metro, input(['index.ts'], { conditions: presetOf('metro') })))
   assert.ok(mobileBundle.sources.has('value.ios.ts'))
   assert.ok(mobileBundle.sources.has('value.android.ts'))
 })
 
 test('real Stasis builds the entries stasis.config.json lists with their options there, into one bundle', async () => {
-  const project = { ...files, 'index.ts': 'export { value } from "#value";', 'worker.ts': 'export { value } from "#value";',
-    'package.json': JSON.stringify({ name: 'fixture', version: '1.0.0', type: 'module',
-      imports: { '#value': { browser: './browser.ts', default: './value.ts' } } }),
-    'browser.ts': 'export const value = "browser"',
-    'stasis.config.json': JSON.stringify({ entries: { 'index.ts': { conditions: ['browser'] }, './worker.ts': {} } }),
-  }
-  const request = { input: parseBundleBuild({ repoId: 1, commit, entries: ['index.ts', 'worker.ts'] }), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }
-  assert.equal(request.input.conditions, null)
-  const built = await buildStasisBundle(request, projectClient(project))
-  const bundle = Bundle.parse(brotliDecompressSync(built.bytes).toString())
+  const project = { ...browserFork, 'worker.ts': browserFork['index.ts'], ...configOf({ 'index.ts': { conditions: ['browser'] }, './worker.ts': {} }) }
+  const asked = parseBundleBuild({ repoId: 1, commit, entries: ['index.ts', 'worker.ts'] })
+  assert.equal(asked.conditions, null)
+  const built = await buildOf(project, asked)
+  const bundle = bundleOf(built)
   assert.equal(built.directory, '')
   assert.deepEqual([...bundle.entries].toSorted(), ['index.ts', 'worker.ts'])
   assert.ok(bundle.sources.has('browser.ts'), 'index.ts resolves with its browser condition')
   assert.ok(bundle.sources.has('value.ts'), 'worker.ts resolves without it')
-  await assert.rejects(buildStasisBundle({ ...request, input: input(['index.ts']) }, projectClient(project)), { message: 'config-conditions' })
+  await assert.rejects(buildOf(project, input(['index.ts'])), { message: 'config-conditions' })
 })
 
 test('real Stasis refuses stasis.config.json entries that run code, or that it can’t build with their options', async () => {
-  const project = { ...files, 'index.js': '// @flow\nconst value: number = 1\nexport default value\n' }
-  const build = async options => {
-    project['stasis.config.json'] = JSON.stringify({ entries: { 'index.js': options } })
-    return await buildStasisBundle({ input: parseBundleBuild({ repoId: 1, commit, entries: ['index.js'] }), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-  }
-  const refused = async options => {
-    const error = await build(options).then(() => null, failure => failure)
-    assert.ok(error, JSON.stringify(options))
-    return buildErrorCode(error, error.message)
-  }
-  const flow = Bundle.parse(brotliDecompressSync((await build({ flow: true })).bytes).toString())
-  assert.deepEqual([...flow.entries], ['index.js'], 'Stasis strips Flow with its own flow-remove-types, running nothing of the repo')
+  const build = options => configured({ ...files, 'index.js': '// @flow\nconst value: number = 1\nexport default value\n', ...configOf({ 'index.js': options }) }, ['index.js'])
+  assert.deepEqual(await entriesOf(build({ flow: true })), ['index.js'], 'Stasis strips Flow with its own flow-remove-types, running nothing of the repo')
   for (const options of [{ metro: true, platforms: ['ios'], babel: true }, { metro: true, platforms: ['ios'], 'metro-resolver': true }]) {
-    assert.equal(await refused(options), 'config-runs-code', JSON.stringify(options))
+    assert.equal(await codeOf(build(options)), 'config-runs-code', JSON.stringify(options))
   }
   for (const options of [{ unknown: true }, { output: 'x.br' }, { metro: true }, { conditions: [] }]) {
-    assert.equal(await refused(options), 'config-invalid', JSON.stringify(options))
+    assert.equal(await codeOf(build(options)), 'config-invalid', JSON.stringify(options))
   }
 })
 
-const lockOf = (root, packages) => JSON.stringify({ name: root.name, version: root.version, lockfileVersion: 3, requires: true,
-  packages: { '': root, ...packages } }, null, 2) + '\n'
-const soldeer = {
-  'foundry.toml': '[profile.default]\nsrc = "src"\nlibs = ["dependencies"]\n[dependencies]\n', 'soldeer.lock': 'version = 2\ndependencies = []\n',
-  'src/Token.sol': 'pragma solidity ^0.8.0; import "./Base.sol"; contract Token is Base {}', 'src/Base.sol': 'pragma solidity ^0.8.0; contract Base {}',
-}
-const under = (directory, tree) => Object.fromEntries(Object.entries(tree).map(([path, text]) => [`${directory}/${path}`, text]))
-const configured = (project, entries, extra = {}) => buildStasisBundle({ input: parseBundleBuild({ repoId: 1, commit, entries, ...extra }), github: 'org/repo', token: null,
-  maxBytes: 1_000_000, scopes: [null] }, projectClient(project))
-const entriesOf = async built => [...Bundle.parse(brotliDecompressSync((await built).bytes).toString()).entries]
-const codeOf = promise => promise.then(() => null, error => buildErrorCode(error, error.message))
-
 test('real Stasis lays out the lockfiles stasis.config.json names, a JS workspace’s above it and a Soldeer project’s alike', async () => {
-  const root = { name: 'root', version: '1.0.0', workspaces: ['app'] }
-  const workspace = { 'package.json': JSON.stringify(root), 'package-lock.json': lockOf(root, { app: { version: '1.0.0' }, 'node_modules/app': { resolved: 'app', link: true } }),
-    ...under('app', { 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module' }), 'index.ts': files['index.ts'], 'value.ts': files['value.ts'],
-      'stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['../package-lock.json'] }) }) }
+  const workspace = workspaceOf('app', { 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module' }), 'index.ts': files['index.ts'], 'value.ts': files['value.ts'],
+    ...configOf({ 'index.ts': {} }, { lockfiles: ['../package-lock.json'] }) })
   assert.deepEqual(await entriesOf(configured(workspace, ['app/index.ts'])), ['index.ts'])
-  const contracts = { ...under('contracts', soldeer), 'contracts/stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} }, lockfiles: ['soldeer.lock'] }) }
-  assert.deepEqual(await entriesOf(configured(contracts, ['contracts/src/Token.sol'])), ['src/Token.sol'], 'no package manager given beside them')
-  const unnamed = { ...under('contracts', soldeer), 'contracts/stasis.config.json': JSON.stringify({ lockfiles: ['soldeer.lock'] }) }
-  assert.deepEqual(await entriesOf(configured(unnamed, ['contracts/src/Token.sol'])), ['src/Token.sol'], 'named by a config listing no entries')
-  const missing = { ...files, 'stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, lockfiles: ['app/package-lock.json'] }) }
+  for (const [entries, message] of [[{ 'src/Token.sol': {} }, 'no package manager given beside them'], [undefined, 'named by a config listing no entries']]) {
+    const project = under('contracts', { ...soldeer, ...configOf(entries, { lockfiles: ['soldeer.lock'] }) })
+    assert.deepEqual(await entriesOf(configured(project, ['contracts/src/Token.sol'])), ['src/Token.sol'], message)
+  }
+  const missing = { ...files, ...configOf({ 'index.ts': {} }, { lockfiles: ['app/package-lock.json'] }) }
   assert.equal(await codeOf(configured(missing, ['index.ts'])), 'config-invalid', 'one naming no file is the config’s')
 })
 
 test('real Stasis writes a .stasis.tgz where the stasis.config.json a build is built from says format tgz, a stasis.code.br else', async () => {
-  const project = (config = {}) => ({ ...files, 'stasis.config.json': JSON.stringify({ entries: { 'index.ts': {} }, ...config }) })
+  const project = config => ({ ...files, ...configOf({ 'index.ts': {} }, config) })
   const tgz = await configured(project({ format: 'tgz' }), ['index.ts'])
   assert.equal(tgz.filename, 'org-repo.aaaaaaa.stasis.tgz')
   const bundle = await parseStasisTgz(tgz.bytes)
@@ -439,15 +380,14 @@ test('real Stasis writes a .stasis.tgz where the stasis.config.json a build is b
   for (const config of [{ format: 'br' }, {}]) {
     const br = await configured(project(config), ['index.ts'])
     assert.equal(br.filename, 'org-repo.aaaaaaa.stasis.code.br', JSON.stringify(config))
-    assert.deepEqual([...Bundle.parse(brotliDecompressSync(br.bytes).toString()).entries], ['index.ts'])
+    assert.deepEqual(await entriesOf(br), ['index.ts'])
   }
   assert.equal(await codeOf(configured(project({ format: 'zip' }), ['index.ts'])), 'config-invalid', 'a format Stasis refuses is the config’s')
-  await assert.rejects(buildStasisBundle({ input: parseBundleBuild({ repoId: 1, commit, entries: ['index.ts'] }), github: 'org/repo', token: null, maxBytes: 100, scopes: [null] },
-    projectClient(project({ format: 'tgz' }))), /too-large/u, 'held to the size a bundle is')
+  await assert.rejects(buildOf(project({ format: 'tgz' }), parseBundleBuild({ repoId: 1, commit, entries: ['index.ts'] }), { maxBytes: 100 }), /too-large/u, 'held to the size a bundle is')
 })
 
 test('real Stasis holds a bundle to stasis.config.json’s policy, the file’s or an entry’s', async () => {
-  const policed = policy => ({ ...files, 'stasis.config.json': JSON.stringify({ entries: { 'index.ts': policy.entry ?? {} }, ...policy.file }) })
+  const policed = policy => ({ ...files, ...configOf({ 'index.ts': policy.entry ?? {} }, policy.file) })
   assert.deepEqual(await entriesOf(configured(policed({ entry: { allowedPaths: ['*.ts', 'package.json'] } }), ['index.ts'])), ['index.ts'])
   for (const policy of [{ file: { disallowedPaths: ['value.ts'] } }, { entry: { disallowedPaths: ['value.ts'] } }, { entry: { allowedPaths: ['index.ts'] } }]) {
     assert.equal(await codeOf(configured(policed(policy), ['index.ts'])), 'config-policy', JSON.stringify(policy))
@@ -461,90 +401,70 @@ test('real Stasis holds a build to the repository’s stasis.lock.json, by the l
   const locked = { ...files, 'stasis.lock.json': built.lockfile.serialize() }
   assert.deepEqual(await entriesOf(configured(locked, ['index.ts'], { conditions })), ['index.ts'], 'one agreeing with it builds')
   assert.equal(await codeOf(configured({ ...locked, 'value.ts': 'export const value: number = 43' }, ['index.ts'], { conditions })), 'stasis-lock', 'one that disagrees is refused')
-  const frozen = JSON.stringify({ entries: { 'index.ts': {} }, lock: 'frozen' })
-  assert.deepEqual(await entriesOf(configured({ ...locked, 'stasis.config.json': frozen }, ['index.ts'])), ['index.ts'])
-  assert.equal(await codeOf(configured({ ...files, 'stasis.config.json': frozen }, ['index.ts'])), 'stasis-lock', 'frozen, it needs one there')
+  const frozen = configOf({ 'index.ts': {} }, { lock: 'frozen' })
+  assert.deepEqual(await entriesOf(configured({ ...locked, ...frozen }, ['index.ts'])), ['index.ts'])
+  assert.equal(await codeOf(configured({ ...files, ...frozen }, ['index.ts'])), 'stasis-lock', 'frozen, it needs one there')
 })
 
+const cliTool = packageOf('tool', '1.0.0', { 'package.json': JSON.stringify({ name: 'tool', version: '1.0.0', type: 'module', bin: { tool: 'cli.js' } }),
+  'cli.js': 'import { run } from "./lib/run.js"\nrun()\n', 'lib/run.js': 'export const run = () => {}\n' }, { bin: { tool: 'cli.js' } })
+
 test('real Stasis builds the entries stasis.config.json lists in a package the lockfile installs, which the repository doesn’t hold', async t => {
-  const tool = packageOf('tool', '1.0.0', { 'package.json': JSON.stringify({ name: 'tool', version: '1.0.0', type: 'module', bin: { tool: 'cli.js' } }),
-    'cli.js': 'import { run } from "./lib/run.js"\nrun()\n', 'lib/run.js': 'export const run = () => {}\n' })
-  registry(t, [tool])
-  const app = { name: 'app', version: '1.0.0', type: 'module', dependencies: { tool: '1.0.0' } }
-  const project = { 'package.json': JSON.stringify(app), 'index.js': 'export const app = 1\n',
-    'package-lock.json': lockOf({ name: app.name, version: app.version, dependencies: app.dependencies },
-      { 'node_modules/tool': { version: '1.0.0', resolved: tool.doc.dist.tarball, integrity: tool.doc.dist.integrity, bin: { tool: 'cli.js' } } }),
-    'stasis.config.json': JSON.stringify({ entries: { 'index.js': {}, 'node_modules/tool/cli.js': {} } }) }
+  registry(t, [cliTool])
+  const project = appOf([cliTool], { 'index.js': 'export const app = 1\n', ...configOf({ 'index.js': {}, 'node_modules/tool/cli.js': {} }) })
   const built = await configured(project, ['index.js', 'node_modules/tool/cli.js'])
-  const bundle = Bundle.parse(brotliDecompressSync(built.bytes).toString())
+  const bundle = bundleOf(built)
   assert.equal(built.directory, '')
   assert.deepEqual([...bundle.entries].toSorted(), ['index.js', 'node_modules/tool/cli.js'])
   assert.ok(bundle.sources.has('node_modules/tool/lib/run.js'), 'what it imports, from the tree laid out')
 })
 
 test('real Stasis leaves out the packages stasis.config.json’s excludeModules names: a build needing one is the policy’s', async t => {
-  const tool = packageOf('tool', '1.0.0', { 'package.json': JSON.stringify({ name: 'tool', version: '1.0.0', type: 'module', bin: { tool: 'cli.js' } }),
-    'cli.js': 'import { run } from "./lib/run.js"\nrun()\n', 'lib/run.js': 'export const run = () => {}\n' })
-  registry(t, [tool])
-  const app = { name: 'app', version: '1.0.0', type: 'module', dependencies: { tool: '1.0.0' } }
-  const project = (index, config) => ({ 'package.json': JSON.stringify(app), 'index.js': index,
-    'package-lock.json': lockOf({ name: app.name, version: app.version, dependencies: app.dependencies },
-      { 'node_modules/tool': { version: '1.0.0', resolved: tool.doc.dist.tarball, integrity: tool.doc.dist.integrity, bin: { tool: 'cli.js' } } }),
-    'stasis.config.json': JSON.stringify(config) })
-  const plain = 'export const app = 1\n'
-  assert.deepEqual(await entriesOf(configured(project(plain, { entries: { 'index.js': {} }, excludeModules: ['tool'] }), ['index.js'])), ['index.js'], 'one nothing needs')
-  assert.equal(await codeOf(configured(project('import "tool/lib/run.js"\nexport const app = 1\n', { entries: { 'index.js': {} }, excludeModules: ['tool'] }), ['index.js'])),
-    'config-policy', 'one an import needs')
-  assert.equal(await codeOf(configured(project(plain, { entries: { 'index.js': {}, 'node_modules/tool/cli.js': {} }, excludeModules: ['tool'] }), ['index.js', 'node_modules/tool/cli.js'])),
-    'config-policy', 'one an entry is in')
-  assert.equal(await codeOf(configured(project(plain, { entries: { 'index.js': {} }, excludeModules: 'tool' }), ['index.js'])), 'config-invalid', 'one Stasis can’t read')
+  registry(t, [cliTool])
+  const build = ({ index = 'export const app = 1\n', entries = ['index.js'], excludeModules = ['tool'] } = {}) =>
+    configured(appOf([cliTool], { 'index.js': index, ...configOf(Object.fromEntries(entries.map(entry => [entry, {}])), { excludeModules }) }), entries)
+  assert.deepEqual(await entriesOf(build()), ['index.js'], 'one nothing needs')
+  assert.equal(await codeOf(build({ index: 'import "tool/lib/run.js"\nexport const app = 1\n' })), 'config-policy', 'one an import needs')
+  assert.equal(await codeOf(build({ entries: ['index.js', 'node_modules/tool/cli.js'] })), 'config-policy', 'one an entry is in')
+  assert.equal(await codeOf(build({ excludeModules: 'tool' })), 'config-invalid', 'one Stasis can’t read')
 })
 
 // A package as npm's registry serves it, of one module.
 const moduleOf = (name, version) => packageOf(name, version, { 'package.json': JSON.stringify({ name, version, type: 'module', main: 'index.js' }), 'index.js': `export const ${name} = () => {}\n` })
-// A file's integrity, as a Stasis lockfile records it.
-const sha512 = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
-// Its npm versions; `advised` those of other ecosystems.
-const builtOf = (project, config = 'stasis.config.json', ...more) => buildStasisLockfile({ input: { repoId: 1, commit, config }, github: 'org/repo', token: null },
-  projectClient(project), ...more)
-const lockfileOf = (...args) => builtOf(...args).then(({ dependencies }) => dependencies)
+// A lockfile's build: its npm versions, `dependencies`, and those of other
+// ecosystems, `advised`; and the former alone.
+const lockfileBuilt = (project, config, more, ...watch) => buildStasisLockfile({ ...lockfileJob(config), ...more }, projectClient(project), ...watch)
+const lockfileOf = async (...args) => (await lockfileBuilt(...args)).dependencies
 
 test('real Stasis builds a lockfile in place of a bundle, as `stasis github-bundle --lockfile-only` does: the versions the entries stasis.config.json lists reach, never the lockfile', async t => {
   const [tool, unused] = [moduleOf('tool', '1.0.0'), moduleOf('unused', '2.0.0')]
   registry(t, [tool, unused])
-  const app = { name: 'app', version: '1.0.0', type: 'module', dependencies: { tool: '1.0.0', unused: '2.0.0' } }
-  const locked = pkg => ({ version: pkg.doc.version, resolved: pkg.doc.dist.tarball, integrity: pkg.doc.dist.integrity })
-  const project = { 'package.json': JSON.stringify(app), 'index.js': 'import { tool } from "tool"\ntool()\n',
-    'package-lock.json': lockOf({ name: app.name, version: app.version, dependencies: app.dependencies }, { 'node_modules/tool': locked(tool), 'node_modules/unused': locked(unused) }),
-    'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) }
+  const project = appOf([tool, unused], { 'index.js': 'import { tool } from "tool"\ntool()\n', ...configOf({ 'index.js': {} }) })
   const notes = [], stages = []
-  const built = await lockfileOf(project, 'stasis.config.json', stage => stages.push(stage), (event, details) => notes.push([event, details.project ?? details.tree]))
-  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, files: { 'index.js': sha512('export const tool = () => {}\n') }, reason: { bundle: 1 } }],
+  const built = await lockfileOf(project, undefined, {}, stage => stages.push(stage), (event, details) => notes.push([event, details.project ?? details.tree]))
+  assert.deepEqual(built, [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, files: { 'index.js': sri('export const tool = () => {}\n') }, reason: { bundle: 1 } }],
     'the one its entry imports, with the integrity it was installed by, the file of it reached with its own and who reached it; one the lockfile locks that nothing reaches, not')
   assert.deepEqual(stages, ['build', 'lockfile'], 'nothing serialized or compressed')
   assert.deepEqual(notes, [['project', ''], ['download', 'repo']])
   assert.deepEqual(await lockfileOf(under('app', project), 'app/stasis.config.json'), built, 'in a directory of its own')
-  assert.deepEqual(await builtOf(project, 'nowhere/stasis.config.json'), { dependencies: [], advised: [] }, 'a commit with no such file reaches nothing')
-  assert.deepEqual((await builtOf(project)).advised, [], 'nor anything of other ecosystems where npm installs all')
+  assert.deepEqual(await lockfileBuilt(project, 'nowhere/stasis.config.json'), { dependencies: [], advised: [] }, 'a commit with no such file reaches nothing')
+  assert.deepEqual((await lockfileBuilt(project)).advised, [], 'nor anything of other ecosystems where npm installs all')
   assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': '{' })), 'config-invalid')
-  assert.equal(await codeOf(lockfileOf({ ...project, 'stasis.config.json': JSON.stringify({ entries: { 'index.js': { babel: true, metro: true, platforms: ['ios'] } } }) })), 'config-runs-code')
-  assert.deepEqual(await builtOf({ ...soldeer, 'stasis.config.json': JSON.stringify({ entries: { 'src/Token.sol': {} } }) }), { dependencies: [], advised: [] },
+  assert.equal(await codeOf(lockfileOf({ ...project, ...configOf({ 'index.js': { babel: true, metro: true, platforms: ['ios'] } }) })), 'config-runs-code')
+  assert.deepEqual(await lockfileBuilt({ ...soldeer, ...configOf({ 'src/Token.sol': {} }) }), { dependencies: [], advised: [] },
     'of a Solidity build, its lockfile of its bundle: none, Soldeer installing nothing of npm, nor anything here')
 })
 
 test('real Stasis’s lockfile of entries not all JS, of their bundle, tells the npm versions they reach, as of a JS build', async t => {
-  const contracts = packageOf('@openzeppelin/contracts', '5.0.0', { 'package.json': JSON.stringify({ name: '@openzeppelin/contracts', version: '5.0.0' }),
-    'token/Base.sol': 'pragma solidity ^0.8.0; contract Base {}', 'unused/Other.sol': 'pragma solidity ^0.8.0; contract Other {}' })
+  const zeppelin = packageOf('@openzeppelin/contracts', '5.0.0', { 'package.json': JSON.stringify({ name: '@openzeppelin/contracts', version: '5.0.0' }),
+    'token/Base.sol': contracts['Base.sol'], 'unused/Other.sol': 'pragma solidity ^0.8.0; contract Other {}' })
   const tool = moduleOf('tool', '1.0.0')
-  registry(t, [contracts, tool])
-  const locked = pkg => ({ version: pkg.doc.version, resolved: pkg.doc.dist.tarball, integrity: pkg.doc.dist.integrity })
-  const dependencies = { '@openzeppelin/contracts': '5.0.0', tool: '1.0.0' }
-  const project = entries => ({ 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module', dependencies }),
-    'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, { 'node_modules/@openzeppelin/contracts': locked(contracts), 'node_modules/tool': locked(tool) }),
+  registry(t, [zeppelin, tool])
+  const project = entries => appOf([zeppelin, tool], {
     'contracts/Token.sol': 'pragma solidity ^0.8.0; import "@openzeppelin/contracts/token/Base.sol"; contract Token is Base {}',
-    'index.js': 'import { tool } from "tool"\ntool()\n', 'stasis.config.json': JSON.stringify({ entries: Object.fromEntries(entries.map(entry => [entry, {}])) }) })
-  const openzeppelin = { name: '@openzeppelin/contracts', version: '5.0.0', integrity: contracts.doc.dist.integrity,
-    files: { 'token/Base.sol': sha512('pragma solidity ^0.8.0; contract Base {}') }, reason: { bundle: 1 } }
+    'index.js': 'import { tool } from "tool"\ntool()\n', ...configOf(Object.fromEntries(entries.map(entry => [entry, {}]))) })
+  const openzeppelin = { name: '@openzeppelin/contracts', version: '5.0.0', integrity: zeppelin.doc.dist.integrity,
+    files: { 'token/Base.sol': sri(contracts['Base.sol']) }, reason: { bundle: 1 } }
   assert.deepEqual(await lockfileOf(project(['contracts/Token.sol'])), [openzeppelin], 'a Solidity build’s, npm installing what it imports')
   const [both, js] = [await lockfileOf(project(['contracts/Token.sol', 'index.js'])), await lockfileOf(project(['index.js']))]
   assert.deepEqual(both.map(({ name }) => name), ['@openzeppelin/contracts', 'tool'], 'beside a JS build, both’s')
@@ -562,9 +482,9 @@ test('real Stasis’s lockfile tells a version pnpm patches with its patch’s h
 \nsnapshots:\n\n  tool@1.0.0(patch_hash=${hash}): {}\n`
   const project = under('app', { 'package.json': JSON.stringify(app), 'index.js': 'import { tool } from "tool"\ntool()\n', 'pnpm-lock.yaml': lock,
     'pnpm-workspace.yaml': 'patchedDependencies:\n  tool@1.0.0: patches/tool@1.0.0.patch\n', 'patches/tool@1.0.0.patch': patch,
-    'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }) })
+    ...configOf({ 'index.js': {} }) })
   assert.deepEqual(await lockfileOf(project, 'app/stasis.config.json'), [{ name: 'tool', version: '1.0.0', integrity: tool.doc.dist.integrity, patch: hash,
-    files: { 'index.js': sha512('export const tool = () => 1\n') }, reason: { bundle: 1 } }])
+    files: { 'index.js': sri('export const tool = () => 1\n') }, reason: { bundle: 1 } }])
 })
 
 // How many bytes the files in `dir` hold.
@@ -573,17 +493,9 @@ const sizeOf = async dir => (await Promise.all((await readdir(dir)).map(name => 
 test('a lockfile’s build keeps what it downloads of npm in its instance’s directory, where no cache is set: the builds after it there download none of it again', async t => {
   const [tool, other] = [moduleOf('tool', '1.0.0'), moduleOf('other', '1.0.0')]
   const calls = registry(t, [tool, other])
-  const dir = await mkdtemp(join(tmpdir(), 'triage-instance-cache-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const locked = pkg => ({ version: pkg.doc.version, resolved: pkg.doc.dist.tarball, integrity: pkg.doc.dist.integrity })
-  const project = (...packages) => {
-    const dependencies = Object.fromEntries(packages.map(pkg => [pkg.doc.name, pkg.doc.version]))
-    return { 'package.json': JSON.stringify({ name: 'app', version: '1.0.0', type: 'module', dependencies }),
-      'index.js': packages.map(pkg => `import "${pkg.doc.name}"\n`).join(''), 'stasis.config.json': JSON.stringify({ entries: { 'index.js': {} } }),
-      'package-lock.json': lockOf({ name: 'app', version: '1.0.0', dependencies }, Object.fromEntries(packages.map(pkg => [`node_modules/${pkg.doc.name}`, locked(pkg)]))) }
-  }
-  const build = (tree, instanceDir = dir) => buildStasisLockfile({ input: { repoId: 1, commit, config: 'stasis.config.json' }, github: 'org/repo', token: null, instanceDir }, projectClient(tree))
-    .then(({ dependencies }) => dependencies)
+  const dir = await tempDir(t)
+  const project = (...packages) => appOf(packages, { 'index.js': packages.map(pkg => `import "${pkg.doc.name}"\n`).join(''), ...configOf({ 'index.js': {} }) })
+  const build = (tree, instanceDir = dir) => lockfileOf(tree, undefined, { instanceDir })
   // Sorted: a version's document and its tarball are asked for at once, so npm sees them in either order.
   const asked = () => calls.splice(0).map(({ url }) => url.slice('https://registry.npmjs.org/'.length)).toSorted()
   assert.deepEqual((await build(project(tool))).map(one => one.name), ['tool'])
@@ -596,7 +508,7 @@ test('a lockfile’s build keeps what it downloads of npm in its instance’s di
   assert.equal(asked().length, 2, 'with no directory, nothing is kept, as before')
   // A bundle's build reads and keeps them there too.
   const bundled = { ...project(tool, other), 'index.ts': 'import "tool"\nimport "other"\n' }
-  await buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null], instanceDir: dir }, projectClient(bundled))
+  await buildOf(bundled, input(), { instanceDir: dir })
   assert.deepEqual(asked(), [], 'a bundle’s build asks npm for none of them either')
 
   // As much as its budget: nothing written past it; found past it, emptied; a file half-written removed; none but npm’s kept.
@@ -678,14 +590,14 @@ test('a Stasis lockfile’s versions of other ecosystems are those a bundle’s 
 })
 
 test('a lockfile’s build, behind no request, gives its slot up to a build asked for, and is refused while one holds it', async () => {
-  const request = { input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }
-  const lockfile = { input: { repoId: 1, commit, config: 'stasis.config.json' }, github: 'org/repo', token: null, cacheDir: null }
+  const request = jobOf(input())
+  const lockfile = { ...lockfileJob(), cacheDir: null }
   // The deployment's lease, claimed as its one builder of them, and released.
   const leases = { claimed: [], claimBundleBuildLease(user) { this.claimed.push(user); return Promise.resolve(true) }, releaseBundleBuildLease: () => Promise.resolve() }
   const behind = buildRepositoryLockfile(leases, lockfile, new AbortController().signal)
   const settled = behind.then(() => null, error => error.code)
   // Once it holds the slot, its lease claimed.
-  await new Promise(resolve => { setImmediate(resolve) })
+  await setImmediate()
   const asked = new AbortController()
   const building = buildRepositoryBundle('test-user', request, asked.signal)
   assert.equal(await settled, 'build-yielded', 'told to yield, for its asker to build again later')
@@ -695,13 +607,13 @@ test('a lockfile’s build, behind no request, gives its slot up to a build aske
   await assert.rejects(building, { code: 'build-cancelled' })
   const stopping = new AbortController()
   const again = buildRepositoryLockfile(leases, lockfile, stopping.signal)
-  await new Promise(resolve => { setImmediate(resolve) })
+  await setImmediate()
   stopping.abort()
   await assert.rejects(again, { code: 'build-cancelled' }, 'the slot free again')
 })
 
 test('a build asked for takes this instance’s lockfile build’s lease too: that one yields, its lease released, before the one asked for claims its own', async () => {
-  const lockfile = { input: { repoId: 1, commit, config: 'stasis.config.json' }, github: 'org/repo', token: null, cacheDir: null }
+  const lockfile = { ...lockfileJob(), cacheDir: null }
   // The deployment's two leases, one a user's at a time, the first held by another instance.
   const store = () => {
     const held = new Map([['another', 'another-user']]), log = []
@@ -722,7 +634,7 @@ test('a build asked for takes this instance’s lockfile build’s lease too: th
     const leases = store()
     const behind = buildRepositoryLockfile(leases, lockfile, new AbortController().signal).then(() => null, error => error.code)
     if (building) {
-      await new Promise(resolve => { setImmediate(resolve) })
+      await setImmediate()
       assert.deepEqual([...leases.held.values()], ['another-user', 'background'], 'every lease held, one by the build behind no request')
     }
     assert.equal(await withBundleBuildLease(leases, 'test-user', new AbortController().signal, () => Promise.resolve('built')), 'built', 'not refused as busy')
@@ -748,23 +660,18 @@ test('real Stasis lays a pnpm tree out for no Node: engineStrict takes an engine
 test('real Stasis’s build notes the directory it builds from and each tree it downloads of the repo, the whole repo’s or a directory’s', async () => {
   const noted = async project => {
     const notes = []
-    await buildStasisBundle({ input: input(['app/index.ts']), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, projectClient(project), () => {},
-      (event, details) => notes.push([event, details]))
+    await buildOf(project, input(['app/index.ts']), {}, () => {}, (event, details) => notes.push([event, details]))
     return notes
   }
-  const app = under('app', files)
-  const alone = await noted(app)
+  const alone = await noted(under('app', files))
   assert.deepEqual(alone.map(([event, details]) => [event, details.project ?? details.tree]), [['project', 'app'], ['download', 'directory']], 'a directory standing alone')
   assert.equal(alone[0][1].configured, false)
   assert.ok(alone[1][1].bytes > 0)
-  const workspace = { ...app, 'app/package-lock.json': undefined, 'package.json': JSON.stringify({ name: 'root', version: '1.0.0', workspaces: ['app'] }),
-    'package-lock.json': lockOf({ name: 'root', version: '1.0.0', workspaces: ['app'] }, { app: { name: 'fixture', version: '1.0.0' }, 'node_modules/fixture': { resolved: 'app', link: true } }) }
-  delete workspace['app/package-lock.json']
-  const notes = await noted(workspace)
+  const { 'package-lock.json': _own, ...app } = files
+  const notes = await noted(workspaceOf('fixture', app))
   assert.deepEqual(notes.map(([event, { tree }]) => [event, tree]), [['project', undefined], ['download', 'repo']], 'a workspace’s, the whole repo')
   assert.ok(notes[1][1].bytes > 0)
 })
-
 
 test('real Stasis holds the commit to the repo’s own history: a fork’s, which GitHub serves through the repo’s name too, is refused', async () => {
   const other = 'b'.repeat(40)
@@ -773,11 +680,9 @@ test('real Stasis holds the commit to the repo’s own history: a fork’s, whic
     compareCommits: () => Promise.resolve({ status: 'diverged', aheadBy: 1, behindBy: 1, mergeBase: other }),
     listRepoTags: () => Promise.resolve([]),
     listRepoBranches: () => Promise.resolve([{ branch: 'main', oid: other }]) }
-  const error = await buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, forked).then(() => null, failure => failure)
-  assert.ok(error, 'refused')
-  assert.equal(buildErrorCode(error, error.message), 'commit-not-own')
+  assert.equal(await codeOf(buildStasisBundle(jobOf(input()), forked)), 'commit-not-own', 'refused')
   const behind = { ...forked, compareCommits: ({ base, head }) => Promise.resolve(base === commit && head === 'main' ? { status: 'ahead', aheadBy: 1, behindBy: 0, mergeBase: commit } : { status: 'diverged' }) }
-  const built = await buildStasisBundle({ input: input(), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, behind)
+  const built = await buildStasisBundle(jobOf(input()), behind)
   assert.ok(built.bytes.length > 0, 'one in its default branch’s history builds')
 })
 
@@ -794,12 +699,11 @@ test('real Stasis asks the branch a commit was picked by first: one in its histo
     },
     compareCommits: ({ base, head }) => Promise.resolve(base === commit && holds.includes(head) ? { status: 'ahead', aheadBy: 1, behindBy: 0, mergeBase: commit } : { status: 'diverged' }),
     listRepoTags: notListed('tags'), listRepoBranches: notListed('branches') })
-  const build = (client, branch) => buildStasisBundle({ input: input(['index.ts'], { branch }), github: 'org/repo', token: null, maxBytes: 1_000_000, scopes: [null] }, client)
+  const build = (client, branch) => buildStasisBundle(jobOf(input(['index.ts'], { branch })), client)
   assert.ok((await build(repo(['feature']), 'feature')).bytes.length > 0, 'its branch has it')
   assert.deepEqual(asked, ['feature'], 'asked of that branch alone')
   const listed = { ...repo([]), listRepoTags: () => Promise.resolve([]), listRepoBranches: () => Promise.resolve([{ branch: 'main', oid: main }, { branch: 'feature', oid: feature }]) }
   for (const branch of ['feature', 'gone']) {
-    const error = await build(listed, branch).then(() => null, failure => failure)
-    assert.equal(error && buildErrorCode(error, error.message), 'commit-not-own', `a branch ${branch === 'gone' ? 'GitHub hasn’t' : 'without it'} tells nothing`)
+    assert.equal(await codeOf(build(listed, branch)), 'commit-not-own', `a branch ${branch === 'gone' ? 'GitHub hasn’t' : 'without it'} tells nothing`)
   }
 })

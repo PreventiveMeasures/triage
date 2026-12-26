@@ -1,24 +1,30 @@
 // Async test doubles preserve the network API contract.
 /* eslint-disable require-await */
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { brotliCompressSync, brotliDecompressSync } from 'node:zlib'
-import { createServer, request as httpRequest } from 'node:http'
+import { buffer } from 'node:stream/consumers'
 import { Bundle } from '@exodus/stasis-core/bundle'
-import { vercelStores } from './_managed-storage.js'
 import { createBundleCache } from '../server-managed/bundle-cache.ts'
 import { bundleIntegrity } from '../server-managed/bundle.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
 import { MAX_UPLOAD_BYTES, UPLOAD_CHUNK_BYTES, deleteUpload, putUploadPart, readUpload, validUploadPart } from '../server-managed/uploads.ts'
-import { parseStorageKey } from '../server-common/storage-crypto.ts'
 import { openVercelObjectStorage } from '../server-managed/object-storage-vercel.ts'
-import { createEncryptedObjectStorage } from '../server-managed/storage-encryption.ts'
-import { createManagedStores } from '../server-managed/storage-stores.ts'
+import { config } from './_managed-repository.js'
+import { openDb, routesOf, signIn } from './_managed-server.js'
+import { overSocket } from './_managed-socket.js'
+import { insertBundle, insertReport, storageTestKey } from './_managed-storage-db.js'
+import { managedStores, vercelStores } from './_managed-storage.js'
+import { BlobStoreNotFoundError, listByOffset, sdkFixture } from './_managed-vercel.js'
 
-import { BlobStoreNotFoundError, sdkFixture } from './_managed-vercel.js'
+const consume = opened => buffer(opened.stream)
+
+// Stores with a key for their encryption, enabled unless `encrypted` says.
+async function keyedStores(t, sdk, encrypted = true) {
+  const db = openDb(t, { storageEncryptionKey: storageTestKey })
+  if (encrypted) await db.enableStorageEncryption()
+  return managedStores(t, await openVercelObjectStorage('secret', sdk), { db, key: storageTestKey })
+}
 
 test('private managed blobs and avatars survive independent instances without namespace collisions', async t => {
   const { sdk, objects, calls } = sdkFixture()
@@ -97,15 +103,13 @@ test('cache deletion removes every version across pages without touching other s
   const retained = [`.managed/cache/bundles/${other}/v1-metadata.json.br`, `.managed/cache/bundles/${id}-other/metadata.json.br`,
     `.managed/bundles/${id}`, `.managed/bundles/${id}.map.br`, `.managed/reports/${id}`, `.managed/uploads/${id}`]
   for (const path of [...versions.map(file => prefix + file), ...retained]) objects.set(path, { bytes: Buffer.from('stored') })
+  const list = listByOffset(objects)
   let pages = 0
-  sdk.list = async options => {
+  sdk.list = options => {
     assert.equal(options.token, 'secret')
     assert.ok([prefix, prefix.replace('/cache/', '/cache-encrypted-v1/')].includes(options.prefix))
     pages++
-    const paths = [...objects.keys()].filter(path => path.startsWith(options.prefix)).toSorted()
-    const start = Number(options.cursor ?? 0)
-    const end = start + 2
-    return { blobs: paths.slice(start, end).map(pathname => ({ pathname })), hasMore: end < paths.length, cursor: String(end) }
+    return list(options)
   }
   const storage = await vercelStores(t, 'secret', sdk)
   const cache = createBundleCache(storage.cacheStorage, {}, storage.bundleStore)
@@ -246,103 +250,72 @@ test('a cache builder does not leave derivatives after another instance deletes 
   assert.equal([...objects.keys()].some(key => key.includes('/cache/')), false)
 })
 
-async function consume(opened) {
-  const chunks = []
-  for await (const bytes of opened.stream) chunks.push(bytes)
-  return Buffer.concat(chunks)
-}
-
 for (const kind of ['sourcemap', 'stasis']) {
   for (const encrypted of [false, true]) {
-  test(`private Blob ${kind} (encrypted=${encrypted}) uploads preserve identity and stream Brotli contents and downloads`, async t => {
-    const { sdk, objects } = sdkFixture()
-    const key = parseStorageKey(Buffer.alloc(32, 123).toString('base64'))
-    const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
-    if (encrypted) await db.enableStorageEncryption()
-    const storage = createManagedStores(await createEncryptedObjectStorage(await openVercelObjectStorage('secret', sdk), db, key), false)
-    const config = { serverless: true, sessionCookieName: 'sid', sessionTtlMs: 3_600_000, cookieSecure: false, maxBundleBytes: 104_857_600 }
-    const cache = createBundleCache(storage.cacheStorage, db, storage.bundleStore)
-    const server = createServer(createManagedRequestHandler({
-      config, db, ...storage, bundleCache: cache, originGate: { isOriginAllowed: () => true },
-      isShuttingDown: () => false, track() {},
-    }))
-    await new Promise(resolve => { server.listen(0, '127.0.0.1', resolve) })
-    t.after(async () => { await new Promise(resolve => { server.close(resolve) }); await db.close() })
-    const session = await createSession(config, db, { githubUserId: 1, login: 'admin', name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, 'admin')
-    async function send(path, method = 'GET', body, headers = {}) {
-      return new Promise((resolve, reject) => {
-        const req = httpRequest({ hostname: '127.0.0.1', port: server.address().port, path, method, headers: {
-          cookie: session.setCookie.split(';')[0], 'x-csrf-token': session.csrfToken, ...headers,
-        } }, res => {
-          const chunks = []
-          res.on('data', bytes => chunks.push(bytes))
-          res.on('end', () => { resolve({ status: res.statusCode, headers: res.headers, bytes: Buffer.concat(chunks) }) })
-          res.on('error', reject)
-        })
-        req.on('error', reject)
-        req.end(body)
-      })
-    }
-    const source = 'export default "private €😀"\n'
-    const decoded = Buffer.from(kind === 'sourcemap'
-      ? JSON.stringify({ version: 3, sources: ['hello.js'], sourcesContent: [source], mappings: '' })
-      : new Bundle({ entries: new Set(['hello.js']), modules: new Map([['.', { name: 'app', version: '1', files: { 'hello.js': source } }]]), formats: new Map(), imports: new Map() }).serialize())
-    const body = kind === 'sourcemap' ? decoded : brotliCompressSync(decoded)
-    const filename = kind === 'sourcemap' ? 'source.map' : 'source.stasis.code.br'
-    const upload = await send('/api/admin/bundles', 'POST', body, { 'x-bundle-filename': filename })
-    assert.equal(upload.status, 201)
-    const { id, integrity, byteSize } = JSON.parse(upload.bytes)
-    assert.equal(integrity, bundleIntegrity(body))
-    assert.equal(byteSize, body.length)
-    const logical = `bundles/${id}${kind === 'sourcemap' ? '.map.br' : ''}`
-    const path = `.managed/${logical}`
-    assert.deepEqual([...objects.keys()], [path], 'only the stored archive exists before metadata is requested')
-    const encoded = await consume(await storage.bundleStore.open(id, kind))
-    if (encrypted) assert.notDeepEqual(objects.get(path).bytes, encoded)
-    assert.deepEqual(brotliDecompressSync(encoded), decoded)
-    if (kind === 'stasis') assert.deepEqual(encoded, body)
-    const duplicate = await send('/api/admin/bundles', 'POST', body, { 'x-bundle-filename': filename })
-    assert.equal(duplicate.status, 200)
-    assert.equal(JSON.parse(duplicate.bytes).id, id)
-    t.mock.method(storage.bundleStore, 'get', () => { throw new Error('contents/downloads must stream, not buffer') })
-    for (const part of ['contents', 'download']) {
-      const url = `/api/bundles/${id}/${part}`
-      for (const method of ['GET', 'HEAD']) {
-        const response = await send(url, method)
-        assert.equal(response.status, 200)
-        assert.equal(response.headers['content-encoding'], part === 'contents' || kind === 'sourcemap' ? 'br' : undefined)
-        assert.equal(Number(response.headers['content-length']), encoded.length)
-        assert.deepEqual(response.bytes, method === 'HEAD' ? Buffer.alloc(0) : encoded)
-      }
-    }
-    assert.deepEqual([...objects.keys()], [path], 'contents never build a metadata cache')
-    t.mock.restoreAll()
-    const metadata = await send(`/api/bundles/${id}/metadata`)
-    assert.equal(metadata.status, 200)
-    assert.equal(metadata.headers['content-encoding'], 'br')
-    assert.equal(JSON.parse(brotliDecompressSync(metadata.bytes)).id, id)
-    const get = sdk.get
-    for (const size of [0, null]) {
-      // Private SDK GET responses can return zero even with a nonempty body.
-      sdk.get = async (...args) => { const result = await get(...args); return result ? { ...result, blob: { ...result.blob, size } } : null }
-      for (const part of ['metadata', 'contents', 'download']) {
+    test(`private Blob ${kind} (encrypted=${encrypted}) uploads preserve identity and stream Brotli contents and downloads`, async t => {
+      const { sdk, objects } = sdkFixture()
+      const { db, ...storage } = await keyedStores(t, sdk, encrypted)
+      const cache = createBundleCache(storage.cacheStorage, db, storage.bundleStore)
+      const routes = routesOf(db, { config: { ...config, serverless: true, maxBundleBytes: 104_857_600 }, ...storage, bundleCache: cache })
+      const send = await overSocket(t, routes, await signIn(db, 'admin', { role: 'admin' }))
+      const source = 'export default "private €😀"\n'
+      const decoded = Buffer.from(kind === 'sourcemap'
+        ? JSON.stringify({ version: 3, sources: ['hello.js'], sourcesContent: [source], mappings: '' })
+        : new Bundle({ entries: new Set(['hello.js']), modules: new Map([['.', { name: 'app', version: '1', files: { 'hello.js': source } }]]), formats: new Map(), imports: new Map() }).serialize())
+      const body = kind === 'sourcemap' ? decoded : brotliCompressSync(decoded)
+      const filename = kind === 'sourcemap' ? 'source.map' : 'source.stasis.code.br'
+      const upload = await send('/api/admin/bundles', 'POST', body, { 'x-bundle-filename': filename })
+      assert.equal(upload.status, 201)
+      const { id, integrity, byteSize } = JSON.parse(upload.bytes)
+      assert.equal(integrity, bundleIntegrity(body))
+      assert.equal(byteSize, body.length)
+      const path = `.managed/bundles/${id}${kind === 'sourcemap' ? '.map.br' : ''}`
+      assert.deepEqual([...objects.keys()], [path], 'only the stored archive exists before metadata is requested')
+      const encoded = await consume(await storage.bundleStore.open(id, kind))
+      if (encrypted) assert.notDeepEqual(objects.get(path).bytes, encoded)
+      assert.deepEqual(brotliDecompressSync(encoded), decoded)
+      if (kind === 'stasis') assert.deepEqual(encoded, body)
+      const duplicate = await send('/api/admin/bundles', 'POST', body, { 'x-bundle-filename': filename })
+      assert.equal(duplicate.status, 200)
+      assert.equal(JSON.parse(duplicate.bytes).id, id)
+      t.mock.method(storage.bundleStore, 'get', () => { throw new Error('contents/downloads must stream, not buffer') })
+      for (const part of ['contents', 'download']) {
+        const url = `/api/bundles/${id}/${part}`
         for (const method of ['GET', 'HEAD']) {
-          const unknownSize = await send(`/api/bundles/${id}/${part}`, method)
-          assert.equal(unknownSize.status, 200)
-          const expected = part === 'metadata' ? metadata.bytes : encoded
-          assert.equal(unknownSize.headers['content-length'], encrypted ? String(expected.length) : undefined)
-          assert.deepEqual(unknownSize.bytes, method === 'HEAD' ? Buffer.alloc(0) : part === 'metadata' ? metadata.bytes : encoded)
+          const response = await send(url, method)
+          assert.equal(response.status, 200)
+          assert.equal(response.headers['content-encoding'], part === 'contents' || kind === 'sourcemap' ? 'br' : undefined)
+          assert.equal(Number(response.headers['content-length']), encoded.length)
+          assert.deepEqual(response.bytes, method === 'HEAD' ? Buffer.alloc(0) : encoded)
         }
       }
-    }
-    assert.equal((await send(`/api/admin/bundles/${id}`, 'DELETE')).status, 200)
-    if (encrypted) {
-      assert.equal(await storage.bundleStore.open(id, kind), null, 'deletion revokes the reference immediately')
-      assert.equal(await storage.cacheStorage.exists(id, 'v2-metadata.json.br'), false)
-      assert.equal(objects.size, 0)
-    } else assert.equal(objects.size, 0, 'deletion removes the archive and cached metadata')
-  })
+      assert.deepEqual([...objects.keys()], [path], 'contents never build a metadata cache')
+      t.mock.restoreAll()
+      const metadata = await send(`/api/bundles/${id}/metadata`)
+      assert.equal(metadata.status, 200)
+      assert.equal(metadata.headers['content-encoding'], 'br')
+      assert.equal(JSON.parse(brotliDecompressSync(metadata.bytes)).id, id)
+      const get = sdk.get
+      for (const size of [0, null]) {
+        // Private SDK GET responses can return zero even with a nonempty body.
+        sdk.get = async (...args) => { const result = await get(...args); return result ? { ...result, blob: { ...result.blob, size } } : null }
+        for (const part of ['metadata', 'contents', 'download']) {
+          for (const method of ['GET', 'HEAD']) {
+            const unknownSize = await send(`/api/bundles/${id}/${part}`, method)
+            assert.equal(unknownSize.status, 200)
+            const expected = part === 'metadata' ? metadata.bytes : encoded
+            assert.equal(unknownSize.headers['content-length'], encrypted ? String(expected.length) : undefined)
+            assert.deepEqual(unknownSize.bytes, method === 'HEAD' ? Buffer.alloc(0) : expected)
+          }
+        }
+      }
+      assert.equal((await send(`/api/admin/bundles/${id}`, 'DELETE')).status, 200)
+      if (encrypted) {
+        assert.equal(await storage.bundleStore.open(id, kind), null, 'deletion revokes the reference immediately')
+        assert.equal(await storage.cacheStorage.exists(id, 'v2-metadata.json.br'), false)
+      }
+      assert.equal(objects.size, 0, 'deletion removes the archive and cached metadata')
+    })
   }
 }
 
@@ -357,14 +330,12 @@ test('upload reaping lists all pages before deleting stale parts and preserves r
   }
   const report = `.managed/reports/${randomUUID()}`
   objects.set(report, { bytes: Buffer.from('report'), uploadedAt: new Date(0) }); preserved.push(report)
+  const list = listByOffset(objects)
   let pages = 0
-  sdk.list = async ({ cursor, prefix: requested }) => {
-    assert.equal(requested, prefix)
-    const paths = [...objects.keys()].filter(path => path.startsWith(prefix)).toSorted()
-    const start = Number(cursor ?? 0)
-    const end = start + 2
+  sdk.list = options => {
+    assert.equal(options.prefix, prefix)
     pages++
-    return { blobs: paths.slice(start, end).map(pathname => ({ pathname, uploadedAt: objects.get(pathname).uploadedAt })), hasMore: end < paths.length, cursor: String(end) }
+    return list(options)
   }
   const { reapUploads } = await vercelStores(t, 'secret', sdk)
   await reapUploads()
@@ -394,7 +365,6 @@ for (const failure of ['network', 'missing cursor', 'cyclic cursor']) {
   })
 }
 
-
 test('a second Blob-backed instance reads the bounded package inventory without fetching full metadata', async t => {
   const { sdk, calls, objects } = sdkFixture()
   const storage = await vercelStores(t, 'secret', sdk)
@@ -420,16 +390,10 @@ test('a second Blob-backed instance reads the bounded package inventory without 
 
 test('encrypted metadata hits need one row lookup and GET, without HEADs or an unrelated inventory', async t => {
   const { sdk, calls } = sdkFixture()
-  const key = parseStorageKey(Buffer.alloc(32, 123).toString('base64'))
-  const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
-  t.after(() => db.close())
-  await db.enableStorageEncryption()
-  const raw = await openVercelObjectStorage('secret', sdk)
-  const objects = await createEncryptedObjectStorage(raw, db, key), storage = createManagedStores(objects, false)
+  const { db, ...storage } = await keyedStores(t, sdk)
   const bytes = Buffer.from('source bytes'), id = randomUUID()
   const dataKey = await storage.bundleStore.put(id, bytes, 'stasis')
-  await db.insertBundle({ id, filename: 'bundle.stasis', integrity: 'sha512-test', kind: 'stasis', byteSize: bytes.length,
-    uploadedBy: null, repoId: null, dataKey }, 1)
+  await insertBundle(db, id, bytes, { kind: 'stasis', dataKey })
   await storage.cacheStorage.put(id, 'v6-metadata.json.br', Buffer.from('already cached'))
   const record = await db.getBundle(id)
   const cache = createBundleCache(storage.cacheStorage, db, {
@@ -450,21 +414,15 @@ test('encrypted metadata hits need one row lookup and GET, without HEADs or an u
 
 test('reports opened together read their rows by one statement, each as fresh as alone', async t => {
   const { sdk } = sdkFixture()
-  const key = parseStorageKey(Buffer.alloc(32, 123).toString('base64'))
-  const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
-  t.after(() => db.close())
-  await db.enableStorageEncryption()
-  const raw = await openVercelObjectStorage('secret', sdk)
-  const seed = createManagedStores(await createEncryptedObjectStorage(raw, db, key), false)
+  const { db, raw, ...seed } = await keyedStores(t, sdk)
   const ids = Array.from({ length: 20 }, () => randomUUID())
   for (const id of ids) {
     const bytes = Buffer.from(`report ${id}`)
     const dataKey = await seed.reportStore.put(id, bytes)
-    await db.insertReport({ id, filename: 'r.json', contentType: 'application/json', byteSize: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64url'),
-      uploadedBy: null, repoId: null, visible: true, dataKey }, 1)
+    await insertReport(db, id, bytes, { dataKey })
   }
   // Another instance, which knows none of them.
-  const { reportStore } = createManagedStores(await createEncryptedObjectStorage(raw, db, key), false)
+  const { reportStore } = await managedStores(t, raw, { db, key: storageTestKey })
   const asked = [], several = db.getStorageRows, single = db.getStorageRow
   db.getStorageRow = (type, id) => { asked.push([id]); return single(type, id) }
   db.getStorageRows = (type, wanted) => { asked.push(wanted); return several(type, wanted) }
