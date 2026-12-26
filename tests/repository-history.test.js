@@ -437,6 +437,47 @@ test('every branch\'s history kept a while ago is asked for again a second later
   assert.deepEqual(requests.at(-1)[3].from, [x], 'on from the oldest')
 })
 
+test('every branch\'s history read again while its older commits are read keeps the commits pushed off its first page, and where both go on from', async t => {
+  const at = 1_800_000_000_000
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: at })
+  const page = (commits, tip, more) => ({ all: true, commits, branches: [{ name: 'main', sha: tip }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
+  const first = page([commit(b, [c], 40), commit(c, [d], 30)], b, { stale: at - 5 * 60_000 })
+  let firsts = 0, older = Promise.withResolvers(), refresh = Promise.withResolvers()
+  answer = (repoId, ref, path, { page: number }) => number > 1 ? older.promise : firsts++ % 2 === 0 ? Promise.resolve(first) : refresh.promise
+  // Its first page read again while the next is: a merge of x pushed, b and c off its end.
+  const read = async view => {
+    view.pick('all')
+    view.render()
+    await setImmediate()
+    t.mock.timers.tick(1100)
+    view.render()
+    view.history('all').more()
+    refresh.resolve(page([commit(a, [b, x], 50)], a))
+    await setImmediate()
+  }
+  const listed = view => view.history('all').entry.commits.map(item => item.sha[0])
+  const view = shownAt(b)
+  await read(view)
+  assert.deepEqual(listed(view), ['a', 'b', 'c'])
+  older.resolve({ all: true, page: 2, commits: [commit(d, [e], 20)], more: true })
+  await setImmediate()
+  assert.deepEqual(listed(view), ['a', 'b', 'c', 'd'])
+  older = Promise.withResolvers()
+  view.history('all').more()
+  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [x, e]])
+  // The page failing, a click asks for it again.
+  state.managedSession = { id: `s-${++session}`, role: 'admin' }
+  requests.length = 0
+  refresh = Promise.withResolvers()
+  older = Promise.withResolvers()
+  await read(view)
+  older.reject(new Error('GitHub’s API rate limit has been reached.'))
+  await setImmediate()
+  assert.match(templateText(view.render()), /3\+ commits [^]*role="alert">GitHub’s API rate limit has been reached\.[^]*>Older commits</u)
+  view.history('all').more()
+  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [d]])
+})
+
 test('every branch\'s history, where branches past those GitHub listed are left out, says so, however far it reads', async () => {
   answer = () => Promise.resolve({ ...allAnswer, cut: true, more: true })
   const view = shownAt(a)

@@ -54,7 +54,7 @@ function readEntry(answer, settle, sought = new Set()) {
 // tags and open pull requests as they are now, its commits added to those held.
 function renewed(held, answer, settle) {
   const fresh = readEntry(answer, null, held.sought)
-  if (held.page === 1) {
+  if (held.page === 1 && !held.loadingMore) {
     const { loadingMore: _loadingMore, moreError: _moreError, ...first } = fresh
     Object.assign(held, first, { asked: undefined })
   } else {
@@ -64,7 +64,7 @@ function renewed(held, answer, settle) {
       branches: fresh.branches, tags: fresh.tags, defaultBranch: fresh.defaultBranch, unread: fresh.unread, cut: fresh.cut, openPulls: fresh.openPulls })
     addPulls(held, fresh.pulls)
   }
-  settle?.(held)
+  settle?.(held, held.loadingMore)
   return held
 }
 
@@ -131,11 +131,13 @@ function refreshHistory(key, held, ask, settle, commit) {
 
 // As each page of a whole repository's history is read, the next reads on
 // from the parents not listed and the branches not read, the newest first
-// (a parent by its child's time), ALL_STARTS at most, none twice.
-function settleFrontier(entry) {
+// (a parent by its child's time), ALL_STARTS at most, none twice. While a
+// page is read (`reading`), it stays where that one was asked from, which may fail and be asked again.
+function settleFrontier(entry, reading = false) {
   const listed = new Set(entry.commits.map(commit => commit.sha))
   entry.branches = [...entry.branches, ...entry.unread.flatMap(({ name, sha }) => listed.has(sha) ? [{ name, sha }] : [])]
   entry.unread = entry.unread.filter(head => !listed.has(head.sha))
+  if (reading) return entry
   entry.asked ??= new Set()
   const starts = new Map()
   const start = (sha, at) => { if (!entry.asked.has(sha)) starts.set(sha, Math.max(starts.get(sha) ?? Number.NEGATIVE_INFINITY, at ?? 0)) }

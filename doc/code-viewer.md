@@ -175,6 +175,7 @@ Closed is at `issues/closed` or `pulls/closed`.
 A **Filter** matches every typed word against number, title, author, labels and branch.
 Items load fifty at a time, and more load as the scroll nears the end.
 Where GitHub takes too long over fifty pull requests, they load twenty or five at a time, and fifty are tried again a day later.
+Where more than fifty changed since the list shown was read, it starts over from its first page, as those between were never read.
 
 A tile shows the title, number, author, age, labels and comment count, and for a pull request its branches, lines changed, review state and checks.
 An open pull request's tile also shows its reviews:

@@ -38,13 +38,16 @@ function checked(answer) {
     readAt: readAtOf(answer), stale: staleOf(answer) }
 }
 
-// A list's first page read again: those past it, read before, stay beneath it,
-// with where they go on from; those it no longer holds, in the span it does, go.
+// A list's first page read again: those past it, read before or being read, stay
+// beneath it, with where they go on from; those it no longer holds, in the span
+// it does, go. None stay where it ends newer than all held: some between were
+// read by neither.
 function renewed(held, answer) {
   const oldest = answer.items.at(-1)?.updatedAt ?? 0
-  const past = held.paged && answer.more ? held.items.filter(item => (item.updatedAt ?? 0) <= oldest) : []
+  const paged = (held.paged || held.loadingMore) && answer.more && oldest <= (held.items[0]?.updatedAt ?? 0)
+  const past = paged ? held.items.filter(item => (item.updatedAt ?? 0) <= oldest) : []
   Object.assign(held, { items: withNew(answer.items, past, item => item.number), readAt: answer.readAt, moreError: null },
-    held.paged && answer.more ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
+    paged ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
   return held
 }
 

@@ -111,17 +111,22 @@ export function staleNote({ stale, updating }) {
 }
 
 // A list read a page at a time: the first by `first`, the next (`more`) by
-// `next(entry.after)`, added by `merge` while it is still the one held. The
-// first read again (`renew`) keeps the pages read past it.
+// `next(entry.after)`, added by `merge` while it is still the one held, and
+// goes on from there. The first read again (`renew`) keeps the pages read past
+// it, where it reaches them.
 export function pagedRead(kept, key, { first, next, ready, renew, merge, message, repaint }) {
   const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew, message, repaint })
-  return { key, entry, more: () => readMore(entry, { held: () => kept().get(key) === entry, ask: () => next(entry.after), error: 'More could not be read.', repaint,
-    merge: answer => {
-      entry.more = answer.more
-      entry.after = answer.after
-      entry.paged = true
-      merge(entry, answer)
-    } }) }
+  const more = () => {
+    const { after } = entry
+    readMore(entry, { held: () => kept().get(key) === entry && entry.after === after, ask: () => next(after), error: 'More could not be read.', repaint,
+      merge: answer => {
+        entry.more = answer.more
+        entry.after = answer.after
+        entry.paged = true
+        merge(entry, answer)
+      } })
+  }
+  return { key, entry, more }
 }
 
 export function withNew(list, more, key) {
@@ -194,10 +199,12 @@ export function shownElements(Base) {
   return { Shown, shown, repaint }
 }
 
-// Kept while it reads, however long it was held already. A failure but an abort's
-// is said (`moreError`) for a click to read on.
+// Kept while it reads, however long it was held already; one to be asked for
+// again soon (askedAgain) is, as it was due, once the page settles. A failure
+// but an abort's is said (`moreError`) for a click to read on.
 export function readMore(entry, { held, ask, merge, error, repaint }) {
   if (entry.loadingMore || !entry.more) return
+  const due = entry.until
   entry.loadingMore = true
   entry.moreError = null
   entry.until = Date.now() + KEEP_MS
@@ -212,6 +219,7 @@ export function readMore(entry, { held, ask, merge, error, repaint }) {
     return null
   }).finally(() => {
     entry.loadingMore = false
+    if (entry.updating) entry.until = due
     repaint()
   })
 }

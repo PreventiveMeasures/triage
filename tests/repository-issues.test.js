@@ -411,6 +411,99 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   assert.equal(requests.at(-1)[2].after, 'p_2', 'on from the last page read')
 })
 
+test('a list kept a while ago, its next page read at once, is still asked for again: once the page lands, or when it was due', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const at = Date.now()
+  const old = at - 5 * 60_000
+  const page = (numbers, more, updatedAt = old) => ({ items: numbers.map((number, i) => issue(number, { updatedAt: updatedAt - i })), counts: { open: 9, closed: 0 }, more: true, readAt: old, ...more })
+  let first = page([5, 4], { after: 'p_1', stale: old })
+  let next = Promise.withResolvers()
+  answer = (repoId, kind, { after }) => after ? next.promise : Promise.resolve(first)
+  const view = shown()
+  const numbers = () => view.list('open').entry.items.map(item => item.number)
+  view.render()
+  await setImmediate()
+  view.list('open').more()
+  first = { ...page([5], { after: 'p_9', readAt: at }), items: [issue(6, { updatedAt: at }), issue(5, { updatedAt: old })] }
+  // Due while the page is read, which is waited for.
+  t.mock.timers.tick(1100)
+  view.render()
+  assert.equal(requests.length, 2)
+  next.resolve(page([3], { after: 'p_2' }, old - 9))
+  await setImmediate()
+  view.render()
+  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null }])
+  await setImmediate()
+  assert.deepEqual(numbers(), [6, 5, 4, 3])
+  // Another session's, its page landing before it is due.
+  state.managedSession = { id: `s-${++session}`, role: 'admin' }
+  requests.length = 0
+  first = page([5, 4], { after: 'p_1', stale: old })
+  next = Promise.withResolvers()
+  view.render()
+  await setImmediate()
+  view.list('open').more()
+  next.resolve(page([3], { after: 'p_2' }, old - 9))
+  await setImmediate()
+  view.render()
+  assert.equal(requests.length, 2, 'not before its second is up')
+  t.mock.timers.tick(1100)
+  view.render()
+  assert.equal(requests.length, 3)
+})
+
+test('a list read again while its next page is read keeps those the new ones push off its first page, and the page goes on beneath them', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const at = Date.now()
+  const old = at - 5 * 60_000
+  const list = (items, more) => ({ items, counts: { open: 9, closed: 0 }, more: true, readAt: at, ...more })
+  const held = [7, 6, 5].map((number, i) => issue(number, { updatedAt: old - i }))
+  const next = Promise.withResolvers(), refresh = Promise.withResolvers()
+  let firsts = 0
+  answer = (repoId, kind, { after }) => after ? next.promise : firsts++ === 0 ? Promise.resolve(list(held, { after: 'p_1', stale: old, readAt: old })) : refresh.promise
+  const view = shown()
+  const numbers = () => view.list('open').entry.items.map(item => item.number)
+  view.render()
+  await setImmediate()
+  t.mock.timers.tick(1100)
+  view.render()
+  view.list('open').more()
+  refresh.resolve(list([issue(9, { updatedAt: at }), issue(8, { updatedAt: at - 1 }), held[0]], { after: 'p_9' }))
+  await setImmediate()
+  assert.deepEqual(numbers(), [9, 8, 7, 6, 5])
+  next.resolve(list([issue(4, { updatedAt: old - 9 })], { after: 'p_2' }))
+  await setImmediate()
+  assert.deepEqual(numbers(), [9, 8, 7, 6, 5, 4])
+  view.list('open').more()
+  assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', 'p_2'])
+})
+
+test('a list changed by more than a page since starts over from what it is now, a page being read past the old one left out: what lies between is read next', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const at = Date.now()
+  const old = at - 5 * 60_000
+  const list = (items, more) => ({ items, counts: { open: 9, closed: 0 }, more: true, readAt: at, ...more })
+  const next = Promise.withResolvers()
+  let firsts = 0
+  answer = (repoId, kind, { after }) => after === 'p_1' ? next.promise : after ? Promise.resolve(list([issue(7, { updatedAt: at - 2 }), issue(5, { updatedAt: old })], { after: 'p_10' }))
+    : Promise.resolve(firsts++ === 0 ? list([issue(5, { updatedAt: old })], { after: 'p_1', stale: old, readAt: old }) : list([issue(9, { updatedAt: at }), issue(8, { updatedAt: at - 1 })], { after: 'p_9' }))
+  const view = shown()
+  const numbers = () => view.list('open').entry.items.map(item => item.number)
+  view.render()
+  await setImmediate()
+  t.mock.timers.tick(1100)
+  view.render()
+  view.list('open').more()
+  await setImmediate()
+  next.resolve(list([issue(4, { updatedAt: old - 9 })], { after: 'p_2' }))
+  await setImmediate()
+  assert.deepEqual(numbers(), [9, 8])
+  view.list('open').more()
+  await setImmediate()
+  assert.deepEqual(numbers(), [9, 8, 7, 5])
+  assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', 'p_9'])
+})
+
 test('a list still kept from a while ago is asked for again a second after, twice as long each, six times, then said as of when it was', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const old = Date.now() - 2 * 24 * 3_600_000
