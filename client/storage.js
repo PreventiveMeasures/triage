@@ -558,9 +558,19 @@ async function readBundleMeta(dir) {
 async function writeBundleMeta(dir, meta) {
   let bytes = encodeUtf8(JSON.stringify(meta))
   bytes = await sealForStorage(bytes, sealForBundle, BUNDLE_META_SLOT, 'bundle metadata')
-  try { await dir.removeEntry(BUNDLE_META_FILE) } catch {}
-  const fh = await dir.getFileHandle(BUNDLE_META_FILE, { create: true })
-  await writeOpfsFile(fh, bytes)
+  await replaceBundleFile(dir, BUNDLE_META_FILE, bytes)
+}
+
+// No removeEntry first: the old bytes stay until the new ones commit, so a
+// failed write loses neither the index nor a bundle stored before.
+async function replaceBundleFile(dir, name, bytes) {
+  const fh = await dir.getFileHandle(name, { create: true })
+  try {
+    await writeOpfsFile(fh, bytes)
+  } catch (err) {
+    await removeIfTruncated(dir, fh, name)
+    throw err
+  }
 }
 
 // Serializes `_meta.json` read-modify-writes, so concurrent saves and
@@ -573,8 +583,8 @@ function lockBundleMeta(work) {
 export async function listBundles() {
   const dir = await getOpfsBundlesDir()
   if (!dir) return []
-  // Writers remove and recreate _meta.json, so a reader shares their lock
-  // rather than see an in-progress rewrite as an empty collection.
+  // The first write of _meta.json has it empty until it commits, so a reader
+  // shares the writers' lock rather than see an empty collection.
   const meta = await navigator.locks.request(BUNDLE_META_LOCK, { mode: 'shared' }, () => readBundleMeta(dir))
   return meta.toSorted((a, b) => a.name.localeCompare(b.name))
 }
@@ -617,20 +627,23 @@ export async function saveBundle(name, content) {
     : bytes
   return mutateStoredItem('bundle', integrity, async () => {
     storeBytes = await sealForStorage(storeBytes, sealForBundle, integrity, `bundle "${name}"`)
-    try { await dir.removeEntry(opfsKey) } catch {}
-    const fh = await dir.getFileHandle(opfsKey, { create: true })
-    await writeOpfsFile(fh, storeBytes)
-    // On a metadata failure the bytes are removed, as nothing could list them.
+    await replaceBundleFile(dir, opfsKey, storeBytes)
+    // On a metadata failure the bytes are removed, as nothing could list them,
+    // unless they were listed already.
+    let listed = false
     try {
       await lockBundleMeta(async () => {
         const meta = await readBundleMeta(dir)
         const idx = meta.findIndex((e) => e.integrity === integrity)
-        if (idx >= 0) meta[idx] = { integrity, name }
+        listed = idx >= 0
+        if (listed) meta[idx] = { integrity, name }
         else meta.push({ integrity, name })
         await writeBundleMeta(dir, meta)
       })
     } catch (err) {
-      try { await dir.removeEntry(opfsKey); notifyBundleMutated(integrity, 'delete') } catch {}
+      if (!listed) {
+        try { await dir.removeEntry(opfsKey); notifyBundleMutated(integrity, 'delete') } catch {}
+      }
       throw err
     }
     notifyBundleMutated(integrity, 'save')

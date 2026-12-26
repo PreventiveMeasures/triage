@@ -9,7 +9,7 @@ import * as vault from '../client/passkey-vault.js'
 
 const files = new Map()
 const missing = () => new DOMException('Missing', 'NotFoundError')
-let failMetadata, failRemove, heldMetadata, heldRead
+let failBytes, failMetadata, failRemove, heldMetadata, heldRead
 const dir = {
   getFileHandle(name, { create = false } = {}) {
     if (!files.has(name)) { if (!create) throw missing(); files.set(name, new Uint8Array()) }
@@ -33,7 +33,7 @@ const dir = {
             if (name === '_meta.json') {
               if (heldMetadata) { heldMetadata.started.resolve(); await heldMetadata.resume.promise }
               if (failMetadata) throw new Error('metadata write failed')
-            }
+            } else if (failBytes) throw new Error('bundle write failed')
             files.set(name, pending)
           },
           abort() {},
@@ -53,7 +53,7 @@ beforeEach(() => {
   files.clear()
   vault.__test__.reset()
   localStorage.clear()
-  heldRead = heldMetadata = failRemove = failMetadata = null
+  heldRead = heldMetadata = failRemove = failMetadata = failBytes = null
 })
 
 async function pendingImport() {
@@ -108,6 +108,37 @@ test('metadata cleanup failure cannot allow a deleted bundle snapshot to upload'
   heldRead.resume.resolve()
   await assert.rejects(current.promise, /bundle changed/u)
   assert.equal(current.uploaded(), undefined)
+})
+
+test('a failed metadata write keeps every bundle stored before listed', async () => {
+  const first = await storage.saveBundle('first.stasis', 'first bytes')
+  const second = await storage.saveBundle('second.stasis', 'second bytes')
+  failMetadata = true
+  await assert.rejects(storage.saveBundle('third.stasis', 'third bytes'), /metadata write failed/u)
+  assert.deepEqual(await storage.listBundles(), [first, second])
+  assert.deepEqual([...files.keys()].toSorted(), ['_meta.json', key(first.integrity), key(second.integrity)].toSorted())
+  // Dropped again under another name, it stays under the one it is listed by.
+  await assert.rejects(storage.saveBundle('renamed.stasis', 'first bytes'), /metadata write failed/u)
+  assert.deepEqual(await storage.listBundles(), [first, second])
+  assert.equal(new TextDecoder().decode(await storage.readBundle(first.integrity)), 'first bytes')
+  failMetadata = false
+  const third = await storage.saveBundle('third.stasis', 'third bytes')
+  assert.deepEqual(await storage.listBundles(), [first, second, third])
+})
+
+test('a failed first metadata write leaves nothing behind', async () => {
+  failMetadata = true
+  await assert.rejects(storage.saveBundle('first.stasis', 'first bytes'), /metadata write failed/u)
+  assert.deepEqual([...files.keys()], [])
+})
+
+test('a failed write of a bundle already stored keeps its bytes', async () => {
+  const stored = await storage.saveBundle('stored.stasis', 'stored bytes')
+  failBytes = true
+  await assert.rejects(storage.saveBundle('stored.stasis', 'stored bytes'), /bundle write failed/u)
+  await assert.rejects(storage.saveBundle('new.stasis', 'new bytes'), /bundle write failed/u)
+  assert.equal(new TextDecoder().decode(await storage.readBundle(stored.integrity)), 'stored bytes')
+  assert.deepEqual([...files.keys()].toSorted(), ['_meta.json', key(stored.integrity)].toSorted())
 })
 
 test('a rejected bundle deletion that leaves the bytes intact does not cancel import', async () => {
