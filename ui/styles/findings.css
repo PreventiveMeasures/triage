@@ -201,7 +201,6 @@
 .kanban-card .kanban-action {
   display: inline-flex;
   align-items: center; justify-content: center;
-  padding: 0;
   border: 0;
   background: none;
   line-height: 0;
@@ -231,7 +230,6 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: none;
-  padding: 0;
   display: flex; flex-direction: column;
 }
 
@@ -639,7 +637,6 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
     font: inherit;
     text-transform: inherit; letter-spacing: inherit;
     color: inherit;
-    cursor: default;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 
     /* No focus ring: Chromium matches `:focus-visible` on a clicked <select>
@@ -661,7 +658,6 @@ body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0;
   display: flex; flex-direction: column;
 }
 .kanban-detail-side-body {
@@ -963,7 +959,6 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
   font-weight: 600;
 }
 .focus-code-source {
-  margin: 0;
   padding: .25rem .5rem;
   background: transparent;
   white-space: pre;

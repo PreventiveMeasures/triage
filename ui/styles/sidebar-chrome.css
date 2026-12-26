@@ -4,7 +4,6 @@
   position: fixed;
   /* A popover: undo the UA's centering so the inline top / left apply. */
   inset: auto;
-  margin: 0;
   overflow: visible;
   background: rgb(28 28 28 / .95);
   backdrop-filter: var(--glass-blur);
