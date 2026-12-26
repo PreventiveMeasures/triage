@@ -1388,7 +1388,7 @@ function repositoryFilelessTab(repository, tab) {
       .riskView=${state.riskView}></managed-admin-repo-risk>`)
       : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
   }
-  prefetchActivityView(repository.repoId, tab)
+  prefetchActivityView(repository.repoId, tab, repository.path)
   return withRepositoryActivity(() => tab === 'commits' ? html`<repository-history .repository=${repository} .repo=${repositoryFullName(repository)}
     .refs=${repositoryRefs(repository.repoId)}></repository-history>`
     : tab === 'agents' ? html`<repository-agents .repository=${repository} .repo=${repositoryFullName(repository)}></repository-agents>`

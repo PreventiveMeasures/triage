@@ -33,6 +33,11 @@ test('while the bundle loads, a view\'s first read is asked for, in the sub-tab 
   prefetchActivityView(7, 'pulse')
   assert.deepEqual(prefetches, [[7, 'issues', { state: 'open', weeks: 4 }], [7, 'pulls', { state: 'closed', weeks: 4 }], [7, 'pulse', { state: 'open', weeks: 4 }],
     [7, 'pulse', { state: 'open', weeks: 13 }]])
+  // A repository's commits, not a directory's, listed from the commit it opens at.
+  prefetchActivityView(7, 'commits', '')
+  prefetchActivityView(7, 'commits', 'src')
+  prefetchActivityView(7, 'issues', 'src')
+  assert.deepEqual(prefetches.splice(4).map(([, tab]) => tab), ['commits', 'issues'])
 })
 
 test('the Activity views wait for their bundle, loaded once, and draw once it lands', async () => {

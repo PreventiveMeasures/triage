@@ -76,7 +76,7 @@ test('an Activity view drawn, as the strip\'s tab switches to it, asks for its f
   templateText(renderBundlesList([entry]))
   state.bundleDetailsTab = 'code'
   templateText(renderBundlesList([entry]))
-  assert.deepEqual(prefetches, [[7, 'pulse']])
+  assert.deepEqual(prefetches, [[7, 'pulse', entry.repository.path]])
 })
 
 test('Activity\'s picker: an icon each, Replay\'s a play button, its name to read, no tooltip, opening each view as its tab does, the one shown pressed', () => {

@@ -453,8 +453,8 @@ test('Risk, reading none of the directory\'s files, opens alone at a route of it
 const sub = (tab, subtab = null, path = '') => at(tab, { path, ...subtab ? { subtab } : {} })
 
 test('an Activity view\'s route opening asks for its first read as its bundle loads, before the commit it opens at is read, in the sub-tab it names; Code\'s none', async () => {
-  for (const route of [at('issues'), sub('pulls', 'closed'), at('agents'), sub('pulse', 'year')]) await open(route)
-  assert.deepEqual(prefetches, [[7, 'issues'], [7, 'pulls'], [7, 'agents'], [7, 'pulse']])
+  for (const route of [at('issues'), sub('pulls', 'closed'), at('agents'), sub('pulse', 'year', 'src')]) await open(route)
+  assert.deepEqual(prefetches, [[7, 'issues', ''], [7, 'pulls', ''], [7, 'agents', ''], [7, 'pulse', 'src']])
   assert.equal(activitySubtab('pulse'), 'year', 'its sub-tab shown as it asks')
   await open(at('pulls'))
   await open(at('pulse'))

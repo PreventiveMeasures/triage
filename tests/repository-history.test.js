@@ -4,7 +4,9 @@ import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
 import { keyedValue, repeatKeys, templateText, templates } from './_lit.js'
+import { answerFetch } from './_fetch.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
+import { fetchRepositoryHistory, prefetchActivity } from '../ui/managed/bundle-data.js'
 import { firstParentLine, historyLayout, historyOrder } from '../ui/view/history-graph.js'
 
 const state = {}
@@ -272,6 +274,19 @@ test('the tab reads every branch at the root, marks the commit shown, and shows 
   unnamed.repo = 'org/named'
   assert.match(templateText(unnamed.render()), new RegExp(`<a class="history-sha" href=https://github.com/org/named/commit/${a} `, 'u'))
   assert.equal(requests.length, 2, 'what was read is kept')
+})
+
+test('what the tab first asks is what was asked for ahead, as its bundle loaded: asked once', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const urls = []
+  answerFetch(t, url => { urls.push(url); return allAnswer })
+  prefetchActivity(7, 'commits')
+  answer = fetchRepositoryHistory
+  const view = shownAt(a)
+  view.render()
+  await setImmediate()
+  assert.match(templateText(view.render()), /2 commits on 1 branch</u)
+  assert.deepEqual(urls, ['/api/admin/repositories/history?repoId=7&ref=&path=&page=1&all=true&now=1'])
 })
 
 test('every branch\'s history as the server kept it, missing the commit a branch has reached since, is read again afresh and shows it', async () => {

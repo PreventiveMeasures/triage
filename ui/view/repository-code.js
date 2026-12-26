@@ -266,7 +266,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   // An Activity view's first read is asked for before the commit it opens at
   // is read (not Risk's, which reads its own).
   if (fileless) {
-    if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab)
+    if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab, path)
     claimCodeLoad(repoId, routeRef(route), path)
   }
   const revision = route.revision === undefined ? commit ? revisionNamed(repoId, commit) : route.ref ? null : { kind: 'branch', name: null } : route.revision

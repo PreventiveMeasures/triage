@@ -207,9 +207,11 @@ const REPOSITORY_HISTORY_ERRORS = {
 // The History tab's commits, a `page` at a time from a revision, or across
 // the most recently updated branches (`all`), on from those `from` names; with
 // `now`, what the server has of them, told at once, or `only` a page's 'pulls'.
-export function fetchRepositoryHistory(repoId, ref, path, { page = 1, all = false, fresh = false, now = false, only = null, from = null, signal, ...how } = {}) {
-  return requestRepository('history', { repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {}, ...now ? { now: '1' } : {}, ...reread(how),
-    ...only ? { only } : {}, ...from ? { from: from.join(',') } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
+const historyUrl = (repoId, ref, path, { page = 1, all = false, fresh = false, now = false, only = null, from = null, ...how }) =>
+  `/api/admin/repositories/history?${new URLSearchParams({ repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {}, ...now ? { now: '1' } : {},
+    ...reread(how), ...only ? { only } : {}, ...from ? { from: from.join(',') } : {} })}`
+export function fetchRepositoryHistory(repoId, ref, path, { signal, ...how } = {}) {
+  return request(historyUrl(repoId, ref, path, how), REPOSITORY_HISTORY_ERRORS, json, signal)
 }
 
 // What a team's Repositories tab's row shows of the default branch within `path`
@@ -416,11 +418,13 @@ export function fetchRepositoryPulse(repoId, weeks, { signal, ...how } = {}) {
 }
 
 // The first reads an Activity view opening on `tab` makes, prefetched while
-// its bundle loads (repository-code.js).
+// its bundle loads (repository-code.js); Commits' of every branch, as it opens
+// at a repository's root.
 export function prefetchActivity(repoId, tab, { state = 'open', weeks = 4 } = {}) {
   if (tab === 'issues' || tab === 'pulls') prefetch(issuesUrl(repoId, tab, state, null))
   else if (tab === 'agents') for (const part of AGENT_PARTS) prefetch(agentsUrl(repoId, part, null))
   else if (tab === 'pulse') prefetch(pulseUrl(repoId, weeks))
+  else if (tab === 'commits') prefetch(historyUrl(repoId, '', '', { all: true, now: true }))
 }
 
 // The Pulse tab's pull requests and issues from `from` to `to` (YYYY-MM-DD,
