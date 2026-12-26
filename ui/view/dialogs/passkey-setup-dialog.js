@@ -1,6 +1,6 @@
 // Opt-in to passkey-derived encryption at rest, from the sidebar's "Enable
-// encryption". Resolves true once the vault is on and local data is sealed; the
-// sweep is passkey-vault's enableEncryption, inside the vault's Web Lock.
+// encryption". The sweep that seals local data is passkey-vault's
+// enableEncryption, inside the vault's Web Lock.
 import { html, nothing, unsafeCSS } from 'lit'
 import { enableEncryption, hasOrphanedUserId, isEncryptionEnabled, isPasskeyEnvironmentSupported, migrateOpfsBundlesEncrypt, migrateOpfsFilesEncrypt, migrateSecureStorageToEncrypted, migrateTriageToEncrypted, onVaultStateChange, wipeAllVaultData } from '#client/index.js'
 import { actions, button } from './actions.js'
@@ -75,11 +75,10 @@ class PasskeySetupDialog extends AttemptDialog {
     this._vaultStateUnsub = null
   }
 
-  _onClose = () => this._finish(this._success)
   // The Cancel button, disabled while blocked, and Esc's native `cancel`.
   _onCancel = (e) => {
     if (this._busy && !this._canCancel) e?.preventDefault()
-    else this._finish(false)
+    else this._onClose()
   }
 
   _onNameInput = (e) => { this._userName = e.target.value }
@@ -246,7 +245,7 @@ class PasskeySetupDialog extends AttemptDialog {
         files are now sealed under your passkey. You'll be asked to
         unlock with the passkey on every fresh load.
       </p>
-      ${actions(button('Close', () => this._finish(true), { kind: 'primary' }))}
+      ${actions(button('Close', this._onClose, { kind: 'primary' }))}
     `
   }
 

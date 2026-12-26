@@ -1,5 +1,5 @@
 // The sync badge's "N cloud" prompt: downloads reports and bundles from the
-// workspace's remote inventory. Resolves `{ downloaded, failed }`.
+// workspace's remote inventory.
 import { html } from 'lit'
 import { addBundleToWorkspace, state } from '#client/index.js'
 import { downloadFileFromRemote, fetchBundleFromRemote } from '../client-sync.js'
@@ -11,7 +11,6 @@ class SyncDownloadDialog extends TransferDialog {
   static copy = {
     verb: 'Download',
     heading: 'Download from remote',
-    key: 'downloaded',
     one: (label) => html`Download <strong>"${label}"</strong> from the workspace's remote inventory?`,
     many: (count, kinds) => html`Download <strong>${count}</strong> remote ${kinds} into this workspace?`,
   }

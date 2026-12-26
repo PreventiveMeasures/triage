@@ -430,7 +430,7 @@ export async function switchToFile(name, content, { workspaceId } = {}) {
               items: [{ kind: 'report', identifier: name }],
             })
             if (isStaleLoad(gen)) return
-            if (result?.downloaded?.some((d) => d.kind === 'report' && d.identifier === name)) {
+            if (result?.some((d) => d.kind === 'report' && d.identifier === name)) {
               await switchToFile(name)
               return
             }

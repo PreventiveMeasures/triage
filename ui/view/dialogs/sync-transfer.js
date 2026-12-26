@@ -17,8 +17,9 @@ const itemLabel = (item) => item.kind === 'bundle'
 const displayKind = (item) => item.kind === 'bundle' ? 'bundle' : isLinksFile(item.identifier) ? 'links file' : 'report'
 
 // Subclasses give `copy` ({ verb, heading, one(label), many(count, kinds),
-// note, key }) and `transfer(item)`, which resolves a failure's reason or
-// undefined, and may follow up on what moved in `transferred(moved)`.
+// note }) and `transfer(item)`, which resolves a failure's reason or undefined,
+// and may follow up on what moved in `transferred(moved)`. Resolves the
+// `{ kind, identifier }` of each once all have moved, or null on close.
 export class TransferDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
 
@@ -37,8 +38,6 @@ export class TransferDialog extends AppDialog {
     this.renderRoot.querySelector(`button[data-role="${this.copy.verb.toLowerCase()}"]`)?.focus()
   }
 
-  _onClose = () => this._finish({ [this.copy.key]: [], failed: [] })
-
   transferred() {}
 
   _onRun = async () => {
@@ -46,7 +45,6 @@ export class TransferDialog extends AppDialog {
     this._running = true
     this._errors = []
     const moved = []
-    const failed = []
     for (const item of this.items) {
       const { kind, identifier } = item
       let reason
@@ -55,17 +53,13 @@ export class TransferDialog extends AppDialog {
       } catch (err) {
         reason = err?.message ?? String(err)
       }
-      if (reason === undefined) {
-        moved.push({ kind, identifier })
-        continue
-      }
-      failed.push({ kind, identifier, reason })
-      this._errors = [...this._errors, { label: itemLabel(item), reason }]
+      if (reason === undefined) moved.push({ kind, identifier })
+      else this._errors = [...this._errors, { label: itemLabel(item), reason }]
     }
     this._running = false
     this._done = true
     await this.transferred(moved)
-    if (failed.length === 0) this._finish({ [this.copy.key]: moved, failed })
+    if (moved.length === this.items.length) this._finish(moved)
   }
 
   render() {

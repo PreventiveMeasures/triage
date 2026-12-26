@@ -70,8 +70,8 @@ class WorkspaceExportDialog extends PasswordDialog {
       this._error = 'No workspace selected.'
       return
     }
-    const { workspace, _tab: tab } = this
-    const build = tab === 'raw'
+    const { workspace } = this
+    const build = this._tab === 'raw'
       ? () => buildRawReportsExportGzip(workspace)
       : () => buildWorkspaceExportBundle(workspace, {
         password: this._noPassword ? undefined : this._password,
@@ -79,7 +79,7 @@ class WorkspaceExportDialog extends PasswordDialog {
       })
     void this._attempt(build, ({ blob, filename }) => {
       downloadBlob(blob, filename)
-      this._finish({ ok: true, tab })
+      this._finish(null)
     })
   }
 
@@ -163,6 +163,6 @@ class WorkspaceExportDialog extends PasswordDialog {
   }
 }
 
-// Resolves `{ ok: true, tab }` once the download fires, or null on cancel.
-// Rejects when another modal is open, so the caller can say so.
+// Resolves, to nothing, once the download fires or on cancel. Rejects when
+// another modal is open, so the caller can say so.
 export const openWorkspaceExportDialog = defineDialog('workspace-export-dialog', WorkspaceExportDialog, { exclusive: true, conflict: rejectStacked })
