@@ -3,7 +3,8 @@
 import { html } from 'lit'
 import { readFileBytes } from '#client/index.js'
 import { putBundleToRemote, putFile } from '../client-sync.js'
-import { TransferDialog, openTransferDialog } from './sync-transfer.js'
+import { defineDialog } from './app-dialog.js'
+import { TransferDialog } from './sync-transfer.js'
 
 class SyncUploadDialog extends TransferDialog {
   static copy = {
@@ -26,8 +27,4 @@ class SyncUploadDialog extends TransferDialog {
   }
 }
 
-customElements.define('sync-upload-dialog', SyncUploadDialog)
-
-export function openSyncUploadDialog(options) {
-  return openTransferDialog('sync-upload-dialog', options)
-}
+export const openSyncUploadDialog = defineDialog('sync-upload-dialog', SyncUploadDialog)

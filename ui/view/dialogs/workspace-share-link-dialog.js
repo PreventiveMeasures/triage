@@ -5,7 +5,7 @@ import { html } from 'lit'
 import { buildShareUrl, encodeShareLink } from '#client/index.js'
 import { actions, button } from './actions.js'
 import { Copied } from '../copied.js'
-import { openAppDialog, rejectStacked } from './app-dialog.js'
+import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
@@ -96,13 +96,5 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
   }
 }
 
-customElements.define('workspace-share-link-dialog', WorkspaceShareLinkDialog)
-
 // Resolves, to nothing, on close; rejects when the dialog can't open.
-export function openWorkspaceShareLinkDialog({ id, name, privateKeyBase64 } = {}) {
-  return openAppDialog('workspace-share-link-dialog', {
-    workspaceId: id ?? '',
-    initialName: name ?? '',
-    privateKeyBase64: privateKeyBase64 ?? '',
-  }, { conflict: rejectStacked }).then(() => undefined)
-}
+export const openWorkspaceShareLinkDialog = defineDialog('workspace-share-link-dialog', WorkspaceShareLinkDialog, { conflict: rejectStacked })

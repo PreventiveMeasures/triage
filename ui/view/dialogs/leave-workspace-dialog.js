@@ -1,7 +1,7 @@
 // Fronts a workspace's Leave button: attached reports are detached or deleted
 // with it. Either way the server-side chain stays, so peers aren't disturbed.
 import { html, nothing } from 'lit'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ConfirmationDialog, optionHint, orphanedTriage, radioOption } from './confirmation-dialog.js'
 
 class LeaveWorkspaceDialog extends ConfirmationDialog {
@@ -18,7 +18,7 @@ class LeaveWorkspaceDialog extends ConfirmationDialog {
   // 'keep' unless deleting strands triage.
   confirmationResult(confirmed) {
     const mode = this.reportCount > 0 ? this._mode : 'detach'
-    const triage = mode === 'delete' && this.orphanedTriage > 0 ? this._triage : 'keep'
+    const triage = mode === 'delete' && this.triageImpact.orphanedCount > 0 ? this._triage : 'keep'
     return { confirmed, mode, triage }
   }
 
@@ -49,12 +49,12 @@ class LeaveWorkspaceDialog extends ConfirmationDialog {
       : nothing
     return this.prompt({
       title: 'Leave workspace', action: 'Leave',
-      body: html`Leave workspace <strong>"${this.workspaceName}"</strong> on this device?`,
+      body: html`Leave workspace <strong>"${this.name}"</strong> on this device?`,
       notes: html`${n > 0 ? this._modeChoice()
         : html`<p class="lwd-empty">No reports are attached to this workspace${b > 0 ? ' (only bundles, see below)' : ''}.</p>`}
         ${bundles}
         ${this._mode === 'delete' && n > 0 ? orphanedTriage({
-          name: 'lwd-triage', orphaned: this.orphanedTriage, shared: this.sharedTriage,
+          name: 'lwd-triage', orphaned: this.triageImpact.orphanedCount, shared: this.triageImpact.sharedCount,
           current: this._triage, change: this._onTriageChange, subject: n === 1 ? 'this report' : 'these reports',
         }) : nothing}
         <ul class="lwd-list">
@@ -64,16 +64,6 @@ class LeaveWorkspaceDialog extends ConfirmationDialog {
   }
 }
 
-customElements.define('leave-workspace-dialog', LeaveWorkspaceDialog)
-
 // Resolves `{ confirmed, mode, triage }`: `mode` 'detach' or 'delete',
 // `triage` 'keep' or 'wipe'.
-export function openLeaveWorkspaceDialog({ name, reportCount, bundleCount, triageImpact } = {}) {
-  return openAppDialog('leave-workspace-dialog', {
-    workspaceName: name ?? '',
-    reportCount: reportCount ?? 0,
-    bundleCount: bundleCount ?? 0,
-    orphanedTriage: triageImpact?.orphanedCount ?? 0,
-    sharedTriage: triageImpact?.sharedCount ?? 0,
-  })
-}
+export const openLeaveWorkspaceDialog = defineDialog('leave-workspace-dialog', LeaveWorkspaceDialog)

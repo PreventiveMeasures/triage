@@ -49,7 +49,7 @@ class ImportConflictDialog extends ConfirmationDialog {
   // reject behind a generic alert.
   _renameError(trimmed) {
     if (!trimmed) return 'Enter a new name.'
-    if (trimmed === this.reportName) return 'Pick a name different from the original.'
+    if (trimmed === this.name) return 'Pick a name different from the original.'
     if (trimmed.includes('\0')) return 'The new name cannot contain a NUL byte.'
     if (trimmed.includes('/') || trimmed.includes('\\')) return 'The new name cannot contain "/" or "\\".'
     if (this.existingNames.has(trimmed)) return `A file named "${trimmed}" already exists — pick something else.`
@@ -66,7 +66,7 @@ class ImportConflictDialog extends ConfirmationDialog {
       : nothing
     return this.prompt({
       title: 'Import conflict',
-      body: html`<strong>"${this.reportName}"</strong> already exists with different content.`,
+      body: html`<strong>"${this.name}"</strong> already exists with different content.`,
       notes: html`<fieldset class="lwd-choice">
         <legend>What should happen?</legend>
         ${radioOption({ ...option, value: 'replace', title: 'Replace' }, optionHint(this._replaceHint()))}
@@ -94,21 +94,15 @@ customElements.define('import-conflict-dialog', ImportConflictDialog)
 
 // Resolves `{ action: 'replace' | 'cancel' }` or `{ action: 'rename', newName }`.
 // One that can't show cancels, so the import flow doesn't hang.
-export function openImportConflictDialog({ name, workspaceNames, existingNames } = {}) {
-  const existing = existingNames instanceof Set ? existingNames : new Set(existingNames ?? [])
-  return openAppDialog('import-conflict-dialog', {
-    reportName: name ?? '',
-    workspaceNames: Array.isArray(workspaceNames) ? workspaceNames : [],
-    existingNames: existing,
-    _newName: suggestUniqueName(name ?? '', existing),
-  }, { conflict: () => ({ action: 'cancel' }) })
+export function openImportConflictDialog(props) {
+  const _newName = suggestUniqueName(props.name, props.existingNames)
+  return openAppDialog('import-conflict-dialog', { ...props, _newName }, { conflict: () => ({ action: 'cancel' }) })
 }
 
 // `original` with `-N` before its extension, N the first not in `taken`. Not
 // " (N)", which the drop router reads as a browser's download-duplicate marker
 // (`stripDownloadDup` in ingest.js).
 function suggestUniqueName(original, taken) {
-  if (typeof original !== 'string' || original.length === 0) return ''
   const dot = original.lastIndexOf('.')
   // No extension, or a leading dot (".hidden"): the counter goes at the end.
   const stem = dot > 0 ? original.slice(0, dot) : original

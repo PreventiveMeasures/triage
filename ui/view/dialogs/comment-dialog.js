@@ -2,7 +2,7 @@
 // finding annotated shown above it.
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import severityCSS from './dialog-severity.css'
 import findingCSS from './dialog-finding.css'
 import commentCSS from './dialog-comment.css'
@@ -38,7 +38,7 @@ class CommentDialog extends FieldDialog {
     return html`<dialog @close=${this._onClose}>
       <header>
         <h3>${hasInitial ? 'Edit comment' : 'Add comment'}</h3>
-        ${findingContext(this.finding ?? {})}
+        ${findingContext(this.finding)}
       </header>
       <textarea
         class="dlg-field"
@@ -54,10 +54,6 @@ class CommentDialog extends FieldDialog {
   }
 }
 
-customElements.define('comment-dialog', CommentDialog)
-
 // Resolves the trimmed new text ('' on Clear), or null on cancel or an
 // unchanged save. `finding` gives the context, `initial` the current comment.
-export function openCommentDialog({ initial = '', finding = null } = {}) {
-  return openAppDialog('comment-dialog', { initial: initial ?? '', finding })
-}
+export const openCommentDialog = defineDialog('comment-dialog', CommentDialog)

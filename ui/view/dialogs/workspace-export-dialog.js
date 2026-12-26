@@ -6,7 +6,7 @@ import { buildRawReportsExportGzip, buildWorkspaceExportBundle } from '#client/i
 import { downloadBlob } from '../dom.js'
 import { dialogTabs, tabPanel } from '../header-tabs.js'
 import { actions, button } from './actions.js'
-import { openAppDialog, rejectStacked } from './app-dialog.js'
+import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine } from './workspace-dialog.js'
 import tabsCSS from './dialog-tabs.css'
@@ -163,10 +163,6 @@ class WorkspaceExportDialog extends PasswordDialog {
   }
 }
 
-customElements.define('workspace-export-dialog', WorkspaceExportDialog)
-
 // Resolves `{ ok: true, tab }` once the download fires, or null on cancel.
 // Rejects when another modal is open, so the caller can say so.
-export function openWorkspaceExportDialog({ workspace } = {}) {
-  return openAppDialog('workspace-export-dialog', { workspace: workspace ?? null }, { exclusive: true, conflict: rejectStacked })
-}
+export const openWorkspaceExportDialog = defineDialog('workspace-export-dialog', WorkspaceExportDialog, { exclusive: true, conflict: rejectStacked })

@@ -3,7 +3,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { isHttpUrl } from '../format.js'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import severityCSS from './dialog-severity.css'
 import findingCSS from './dialog-finding.css'
 import fixLinkCSS from './dialog-fix-link.css'
@@ -40,7 +40,7 @@ class FixLinkDialog extends FieldDialog {
     return html`<dialog @close=${this._onClose}>
       <header>
         <h3>${hasInitial ? 'Edit fix link' : 'Add fix link'}</h3>
-        ${findingContext(this.finding ?? {})}
+        ${findingContext(this.finding)}
       </header>
       <div class="input-row">
         <input
@@ -67,10 +67,6 @@ class FixLinkDialog extends FieldDialog {
   }
 }
 
-customElements.define('fix-link-dialog', FixLinkDialog)
-
 // Resolves `{ value, scope }`: the trimmed link ('' on Clear), scope 'group' for
 // Apply to whole group, else 'finding'. Null on cancel or an unchanged save.
-export function openFixLinkDialog({ initial = '', finding = null, canApplyToGroup = false } = {}) {
-  return openAppDialog('fix-link-dialog', { initial: initial ?? '', finding, canApplyToGroup })
-}
+export const openFixLinkDialog = defineDialog('fix-link-dialog', FixLinkDialog)

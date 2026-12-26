@@ -4,7 +4,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { openSyncDownloadDialog } from './sync-download-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
 import listCSS from './dialog-list.css'
@@ -200,14 +200,6 @@ class ObjstoreRecoveryDialog extends AppDialog {
   }
 }
 
-customElements.define('objstore-recovery-dialog', ObjstoreRecoveryDialog)
-
-export function openObjstoreRecoveryDialog({ workspaceId, cloudCount, localFileNames, localBundles, autoRun } = {}) {
-  return openAppDialog('objstore-recovery-dialog', {
-    workspaceId: workspaceId ?? '',
-    cloudCount: typeof cloudCount === 'number' ? cloudCount : 0,
-    localFileNames: Array.isArray(localFileNames) ? [...localFileNames] : [],
-    localBundles: Array.isArray(localBundles) ? [...localBundles] : [],
-    autoRun: autoRun === true,
-  })
-}
+// Takes `{ workspaceId, cloudCount, localFileNames, localBundles }`, and
+// `autoRun` to check as it opens.
+export const openObjstoreRecoveryDialog = defineDialog('objstore-recovery-dialog', ObjstoreRecoveryDialog)

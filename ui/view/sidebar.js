@@ -612,7 +612,7 @@ const SIDEBAR_CLICKS = [
   ['[data-action="share-workspace"]', (el) => {
     const ws = workspaceOf(el)
     if (ws) {
-      openWorkspaceShareLinkDialog({ id: ws.id, name: ws.name, privateKeyBase64: ws.privateKey })
+      openWorkspaceShareLinkDialog({ workspaceId: ws.id, initialName: ws.name, privateKeyBase64: ws.privateKey })
         .catch((err) => alert(`Failed to open share dialog: ${err.message}`))
     }
   }],

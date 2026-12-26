@@ -3,7 +3,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { isLinksFile } from '../file-display.js'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog } from './app-dialog.js'
 import listCSS from './dialog-list.css'
 
 // The explicit label, a short hash for a bundle, else the report's filename.
@@ -99,8 +99,4 @@ export class TransferDialog extends AppDialog {
       `)}
     </dialog>`
   }
-}
-
-export function openTransferDialog(tagName, { workspaceId, items } = {}) {
-  return openAppDialog(tagName, { workspaceId: workspaceId ?? '', items: Array.isArray(items) ? [...items] : [] })
 }
