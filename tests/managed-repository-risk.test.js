@@ -1551,6 +1551,10 @@ test('a lockfile a scan reads is read at a commit, by admins, of a connected rep
   read.length = 0
   assert.deepEqual(JSON.parse((await ask({ query: npm })).text), { text: files['package-lock.json'], manifest: null }, 'a later npm’s, alone')
   assert.deepEqual(read, [`package-lock.json@${commit}`])
+  // pnpm's of a branch, as its gitBranchLockfile names it.
+  files['web/pnpm-lock.feature!x.yaml'] = 'lockfileVersion: \'9.0\'\n'
+  const branch = await ask({ query: `/lockfile?repoId=1&commit=${commit}&path=${encodeURIComponent('web/pnpm-lock.feature!x.yaml')}` })
+  assert.deepEqual([branch.status, JSON.parse(branch.text)], [200, { text: files['web/pnpm-lock.feature!x.yaml'], manifest: null }])
 })
 
 test('repository risk reads a team’s repositories or one, where there is such a team or connected repository', async t => {
