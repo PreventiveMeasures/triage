@@ -1109,10 +1109,12 @@ function renderBundleGraph(details) {
 
 function renderImpl() {
   if (!getLinksPreview()) closeLinksPreview()
+  // The deps dir before any helper consults it (isModule / packageOf / …). With
+  // no report loaded, that of the report a finding is previewed from.
+  const previewed = state.reports.length === 0 && getLinksPreview()?.group
+  configureDepsDir(previewed ? [{ groups: [previewed], treeDependencies: previewed[0]._depsDirectory }] : state.reports)
   mountBundleSourceOverlay()
   mountFindingPreview()
-  // The deps dir before any helper consults it (isModule / packageOf / …).
-  configureDepsDir(state.reports)
   configureDependencyRepos(state.reports)
   if (migrateLoadedIgnores()) queueMicrotask(() => { void saveTriage() })
   // Read off the reports, not the groups the upstream lens itself left

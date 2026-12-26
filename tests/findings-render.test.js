@@ -18,7 +18,10 @@ class Slot extends EventTarget {
   style = {}
   dataset = {}
   get firstElementChild() { return this.children[0] ?? null }
-  append(...nodes) { this.children.push(...nodes) }
+  append(...nodes) {
+    for (const node of nodes) node.parentElement = this
+    this.children.push(...nodes)
+  }
   replaceChildren(...nodes) { this.children = nodes }
   setAttribute() {}
   removeAttribute() {}
@@ -40,7 +43,10 @@ globalThis.window = Object.assign(new EventTarget(), { location: new URL('https:
 const { state } = await import('../client/state.ts')
 const { deleteCurrentBundle } = await import('../ui/view/ingest.js')
 const { render } = await import('../ui/view/render.js')
-const { canTriageFinding } = await import('../ui/view/group.js')
+const { canTriageFinding, findingRepoTarget } = await import('../ui/view/group.js')
+const { findingUrl } = await import('../ui/view/format.js')
+const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
+const { saveFile } = await import('../client/storage.js')
 
 const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
   findings: findings.map(f => ({ severity: 'high', line: 1, title: f.id, description: `About ${f.id}.`, ...f })) }))
@@ -50,6 +56,7 @@ const columns = () => Object.fromEntries([...drawn('findings-body-slot').matchAl
   .map(([, key, count]) => [key, Number(count)]).filter(([, count]) => count > 0))
 
 beforeEach(() => {
+  closeLinksPreview()
   report.replaceChildren()
   state.reports = []
   state.triage.clear()
@@ -112,5 +119,30 @@ test('the file sort orders by file, then line, in every view', async () => {
     const gids = viewMode === 'table' ? document.querySelector('.finding-table-slot').children[0].items.map(g => g[0].id)
       : [...drawn('findings-body-slot').replace(/<div class=focus-main[\s\S]*?<aside/u, '').matchAll(/data-gid=(\S+)/gu)].map(m => m[1])
     assert.deepEqual(gids, ['a.js:2', 'a.js:9', 'm.js:1', 'z.js:1', 'z.js:5'], viewMode)
+  }
+})
+
+test('a finding previewed with no report loaded links as it does on its report\'s page', async () => {
+  const data = { repo: { github: 'acme/app' }, findings: [
+    { id: 'own-repo', file: 'node_modules/lodash/index.js', line: 3, repo: { github: 'lodash/lodash' } },
+    { id: 'no-repo', file: 'node_modules/left-pad/index.js', line: 3 },
+    { id: 'own', file: 'vendor/a.js', line: 3 },
+  ] }
+  const links = () => findingUrl(getLinksPreview().group[0], findingRepoTarget(getLinksPreview().group[0]))
+  const expected = { 'own-repo': 'https://github.com/lodash/lodash/blob/HEAD/index.js#L3', 'no-repo': null, own: 'https://github.com/acme/app/blob/HEAD/vendor/a.js#L3' }
+  await saveFile('app.json', JSON.stringify(data))
+  state.currentView = 'links'
+  state.currentLinks = { name: 'l.links', groups: [['own', 'own-repo']], skipped: 0 }
+  for (const [id, url] of Object.entries(expected)) {
+    await openLinksPreview(id, 'app.json')
+    render()
+    assert.equal(links(), url, `Links: ${id}`)
+  }
+  state.currentView = 'findings'
+  const host = Object.assign(new Slot(), { isConnected: true })
+  for (const [id, url] of Object.entries(expected)) {
+    assert.equal(openFindingPreview(host, { id, report: { id: 'r', filename: 'app.json', repo: { github: 'acme/app', directory: '' }, data } }), true)
+    render()
+    assert.equal(links(), url, `another page: ${id}`)
   }
 })
