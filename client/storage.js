@@ -110,7 +110,10 @@ async function quarantineEmptyEntry(name, observedAtGen) {
         const file = await (await dir.getFileHandle(name)).getFile()
         kept = !await isEmptyStored(new Uint8Array(await file.arrayBuffer()), name)
         if (!kept) await dir.removeEntry(name)
-      } catch {}
+      } catch (err) {
+        // Still there, it would be read again, ahead of any localStorage copy.
+        if (!(err instanceof DOMException) || err.name !== 'NotFoundError') return false
+      }
     }
     const stored = readLsRaw(name)
     if (stored !== null) {

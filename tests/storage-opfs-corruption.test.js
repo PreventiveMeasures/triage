@@ -275,6 +275,28 @@ describe('storage OPFS branch — corruption artifacts read as missing', () => {
     await deleteFile(name)
   })
 
+  it('a corrupt OPFS entry that cannot be removed reads as missing, its localStorage copy kept', async () => {
+    const name = uniqueName('stuck')
+    const dir = await reportsDir()
+    dir.files.set(name, new Uint8Array(0))
+    const stored = (await gzipBytes(encodeUtf8(REPORT))).toBase64()
+    localStorage.setItem(LS_REPORT_PREFIX + name, stored)
+    const { removeEntry } = dir
+    let tries = 0
+    dir.removeEntry = (entry) => {
+      // Ends the read even if it asks again and again.
+      if (++tries > 3) return removeEntry(entry)
+      throw new DOMException('in use', 'NoModificationAllowedError')
+    }
+    try {
+      await assert.rejects(readFile(name), NOT_FOUND_SHAPE)
+      assert.equal(tries, 1)
+      assert.equal(localStorage.getItem(LS_REPORT_PREFIX + name), stored)
+    } finally { dir.removeEntry = removeEntry }
+    assert.equal(await readFile(name), REPORT, 'served once the entry can be removed')
+    await deleteFile(name)
+  })
+
   it('saveFile refuses empty content and leaves existing bytes intact', async () => {
     const name = uniqueName('no-empty')
     await saveFile(name, REPORT)
