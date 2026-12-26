@@ -714,6 +714,18 @@ test('branches moved are told by the next answer with their history, both read b
   await request({ repoId: '1', ref: 'heads/main' })
   await request.settled()
   assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 })
+  // Nor does one that finds none moved, a pull request alone updated: the pages kept are read for the answer alone.
+  await ask()
+  const pages = ['getUpstreamCacheEntries', 'getFirstUpstreamCacheEntries'].map(name => t.mock.method(request.db, name))
+  const reads = () => pages.flatMap(({ mock }) => { const { calls } = mock; mock.resetCalls(); return calls }).filter(call => call.arguments[0][0]?.startsWith('repository/history/')).length
+  await ask()
+  const answering = reads()
+  t.mock.timers.setTime(now += 3 * 60_000)
+  state.moved.pulls++
+  read()
+  await ask()
+  assert.ok(answering > 0)
+  assert.deepEqual([read(), reads()], [{ stamp: 1, heads: 2, openPulls: 1 }, answering])
 })
 
 test('a history that names no page, all branches of a directory, or reads on from what is no commit, is a bad request', async t => {

@@ -2004,13 +2004,17 @@ async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: strin
 }
 
 // The repository's branches and tags, as every tab keeps them: read now where `fresh`, or where stale and
-// `current`. Those read behind an answer are gone on from by `behind`, for the next to find it done.
+// `current`. Where one read behind an answer is at a commit none was, they are gone on from by `behind`,
+// for the next to find it done.
 function allHeads(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string,
   { fresh = false, current = false, behind }: { fresh?: boolean; current?: boolean; behind?: (heads: AllHeads) => Promise<unknown> } = {}): Promise<KeptAnswer<AllHeads>> {
   const key = `${repoId}\0heads`, stamp = refsStampOf(deps, repoId, fullName, token)
   const read = async (held: AllHeads | null) => {
     const heads = await repositoryAllHeads(fullName, token, held)
-    if (held && !fresh && behind) trackBehind(deps, behind(heads).catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
+    if (held && !fresh && behind) {
+      const were = new Set(held.heads.map(head => head.sha))
+      if (heads.heads.some(head => !were.has(head.sha))) trackBehind(deps, behind(heads).catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
+    }
     return heads
   }
   return current ? currentAnswer(deps, key, read, stamp) : keptAnswer(deps, key, read, { fresh, stamp: fresh ? null : stamp, view: true })
