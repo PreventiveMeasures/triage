@@ -54,7 +54,7 @@ svg .dotted { stroke-dasharray: 1 2.2; }
   & li + li { border-top: 1px solid var(--border); }
 }
 .dependency-review-copy-button {
-  display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center; width: 1.6rem; height: 1.6rem;
   border: 0; border-radius: var(--ui-radius, 4px); background: transparent; color: var(--muted);
   &:hover { background: var(--surface-active); color: var(--text); }
   &.copied { color: var(--green); }
@@ -113,7 +113,7 @@ span.repo-item-row:hover { background: none; }
 }
 .repo-item-unreviewed {
   margin-top: .6rem;
-  & summary { color: var(--medium); cursor: default; }
+  & summary { color: var(--medium); }
   & ul { margin-top: .3rem; }
 }
 .repo-item-tag {
@@ -136,6 +136,5 @@ span.repo-item-row:hover { background: none; }
   }
   &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
-a, button { cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .repo-item-body:focus { outline: none; }

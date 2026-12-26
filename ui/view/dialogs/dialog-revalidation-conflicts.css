@@ -31,7 +31,7 @@ dt { margin-top: .5rem; color: var(--muted); font-size: .72rem; }
   max-width: 100%; min-height: 22px; padding: 0 .4rem 0 0;
   border: 1px solid var(--border); border-radius: var(--ui-radius, 4px); overflow: hidden;
   background: var(--bg); color: var(--text); font: inherit; font-size: .72rem;
-  cursor: default; text-align: left;
+  text-align: left;
   & > span:last-child { min-width: 0; overflow-wrap: anywhere; }
   &:hover { border-color: var(--accent); }
 }

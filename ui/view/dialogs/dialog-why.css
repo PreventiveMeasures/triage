@@ -46,7 +46,7 @@ header h3 { display: flex; flex-wrap: wrap; gap: .35rem .7rem; min-width: 0; mar
 }
 .cycle-label { position: absolute; top: 7px; left: 14px; color: var(--muted); font-size: .63rem; user-select: none; }
 .cycle-toggle {
-  display: flex; align-items: center; gap: .4rem; padding: 0; border: 0;
+  display: flex; align-items: center; gap: .4rem; border: 0;
   background: transparent; font-family: inherit; line-height: 16px;
 }
 .cycle-toggle:hover { color: var(--text); }

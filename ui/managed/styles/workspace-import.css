@@ -20,7 +20,7 @@ input:not([type=radio]), select {
   padding: .55rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 5px);
   color: var(--text); background: var(--bg); font: inherit;
 }
-.import-preview input:not([type=radio]), .import-preview select { width: 100%; box-sizing: border-box; }
+.import-preview input:not([type=radio]), .import-preview select { width: 100%; }
 fieldset { display: grid; gap: .8rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 5px); }
 fieldset label { display: flex; gap: .5rem; align-items: center; }
 li { padding: .4rem 0; overflow-wrap: anywhere; }

@@ -349,11 +349,11 @@ span:is(.advisory-id, .advisory-cwe) { color: var(--muted); }
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: .92em; overflow-wrap: anywhere;
   color: var(--accent); text-decoration: none;
+  cursor: default;
 
   &:is(a, [role='link']):hover { text-decoration: underline; }
   &:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; border-radius: var(--ui-radius, 2px); }
 }
-:is(.line-num a, .evidence-ref, .gh-ref-btn) { cursor: default; }
 /* A reference with nowhere to go, muted (the panel span has a role). */
 span.evidence-ref:not([role]) { color: var(--muted); }
 /* flowText already rejoined soft breaks; `pre-wrap` keeps meaningful ones. */
