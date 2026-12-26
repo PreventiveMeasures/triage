@@ -95,7 +95,7 @@ A new scan takes the previous scan's model.
 It groups them by repository, with a filter and a checkbox for all of a repository's lockfiles.
 A repository with none is counted, not shown.
 A lockfile without a `stasis.config.json` beside it is marked, as every run skips it.
-Save stays disabled until the schedule is complete; the footer says what is missing.
+Save stays disabled until the schedule is complete and within the server's limits; the footer says what is missing or over.
 `schedule-format.js` converts between the editor's drafts and the server's `ScheduleInput` (common/managed/scan-schedule.ts).
 
 ## Reports and Advanced Code scans

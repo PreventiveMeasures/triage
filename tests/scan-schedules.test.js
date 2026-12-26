@@ -58,6 +58,17 @@ describe('Schedule drafts', () => {
     assert.deepEqual(scheduleInput({ ...modelled, cadence: { every: 'day', weekday: 4, hour: 6 } }).input.cadence, { every: 'day', hour: 6 }, 'Daily drops its weekday')
   })
 
+  test('a prompt or regimes over what the server takes are told by their limit, before saving', () => {
+    const drafted = scan => scheduleInput(scheduleDraft(listed({ scans: [scan] })))
+    const efforts = ['low', 'high', 'max']
+    const regimes = ['security', 'generic', 'correctness'].flatMap(mode => efforts.flatMap(effort => [true, false].map(isolate => ({ mode, model: opus.model, effort, isolate }))))
+    const advanced = count => drafted({ ...SCANS[1], regimes: regimes.slice(0, count) })
+    const agentic = length => drafted({ ...SCANS[3], prompts: ['Auth', ` ${'x'.repeat(length)} `] })
+    for (const { input } of [advanced(16), agentic(4000)]) assert.equal(parseScheduleInput(input, MODELS).ok, true)
+    assert.deepEqual(advanced(17), { input: null, missing: 'Finish scan 1: use at most 16 regimes.' })
+    assert.deepEqual(agentic(4001), { input: null, missing: `Finish scan 1: shorten prompt 2 to ${(4000).toLocaleString()} characters.` })
+  })
+
   test('labels: cadence, scans, next run, errors', () => {
     assert.equal(cadenceLabel({ every: 'day', hour: 6 }), 'Daily at 06:00 UTC')
     assert.equal(cadenceLabel({ every: 'week', weekday: 0, hour: 23 }), 'Weekly on Sunday at 23:00 UTC')

@@ -1,5 +1,5 @@
 import { effortName, modelName } from '../view/scan-models.js'
-import { MAX_SCHEDULE_PROMPTS, MAX_SCHEDULE_SCANS, nextScheduleRun, parseScheduleName } from '../../common/managed/scan-schedule.ts'
+import { MAX_SCHEDULE_PROMPT, MAX_SCHEDULE_PROMPTS, MAX_SCHEDULE_REGIMES, MAX_SCHEDULE_SCANS, nextScheduleRun, parseScheduleName } from '../../common/managed/scan-schedule.ts'
 import { duplicateRegimes } from './regimes.js'
 
 // Drafts are what the editor holds while a schedule is changed; scheduleInput
@@ -51,9 +51,11 @@ export function scanDraft(scan = NEW_SCAN) {
 
 export const promptDraft = (text = '') => ({ id: draftId(), text })
 
+const overlong = prompt => prompt.text.trim().length > MAX_SCHEDULE_PROMPT
+
 export function scheduleScan(draft) {
   if (draft.mode === 'code' && draft.analyzer === 'advanced') {
-    return draft.regimesReady && draft.regimes.length > 0 && draft.appModel && !duplicateRegimes(draft.regimes).includes(true)
+    return draft.regimesReady && draft.regimes.length > 0 && draft.regimes.length <= MAX_SCHEDULE_REGIMES && draft.appModel && !duplicateRegimes(draft.regimes).includes(true)
       ? { mode: 'code', analyzer: 'advanced', regimes: draft.regimes.map(({ mode, model, effort, isolate }) => ({ mode, model, effort, isolate })), appModel: { model: draft.appModel.model, effort: draft.appModel.effort } }
       : null
   }
@@ -62,7 +64,7 @@ export function scheduleScan(draft) {
   if (draft.mode === 'code') return { mode: 'code', analyzer: draft.analyzer, isolate: draft.isolate, ...model }
   if (draft.mode === 'dependencies') return { mode: 'dependencies', ...model }
   const prompts = draft.prompts.map(prompt => prompt.text.trim()).filter(Boolean)
-  return prompts.length > 0 ? { mode: 'agentic', prompts, ...model } : null
+  return prompts.length > 0 && !draft.prompts.some(overlong) ? { mode: 'agentic', prompts, ...model } : null
 }
 
 export function scheduleDraft(schedule = null) {
@@ -92,8 +94,12 @@ export function scheduleInput(draft) {
 
 export function scanProblem(draft) {
   if (scheduleScan(draft)) return null
-  if (draft.mode === 'code' && draft.analyzer === 'advanced') return 'its regimes are loading or repeat one another.'
+  if (draft.mode === 'code' && draft.analyzer === 'advanced') {
+    return draft.regimes.length > MAX_SCHEDULE_REGIMES ? `use at most ${MAX_SCHEDULE_REGIMES} regimes.` : 'its regimes are loading or repeat one another.'
+  }
   if (!draft.model) return 'choose a model.'
+  const long = draft.prompts.findIndex(overlong)
+  if (draft.mode === 'agentic' && long >= 0) return `shorten prompt ${long + 1} to ${MAX_SCHEDULE_PROMPT.toLocaleString()} characters.`
   return 'write at least one prompt.'
 }
 
