@@ -995,9 +995,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   const zIn = root.querySelector('#g2-zoom-in')
   const zOut = root.querySelector('#g2-zoom-out')
   const zFit = root.querySelector('#g2-zoom-fit')
-  zIn?.addEventListener('click', () => zoomAt(viewport.k * 1.4, W / 2, H / 2))
-  zOut?.addEventListener('click', () => zoomAt(viewport.k / 1.4, W / 2, H / 2))
-  zFit?.addEventListener('click', () => { fitToView(); requestDraw() })
+  zIn?.addEventListener('click', () => zoomAt(viewport.k * 1.4, W / 2, H / 2), { signal })
+  zOut?.addEventListener('click', () => zoomAt(viewport.k / 1.4, W / 2, H / 2), { signal })
+  zFit?.addEventListener('click', () => { fitToView(); requestDraw() }, { signal })
 
   // A resized stage (sidebar collapse, window resize) refits the viewport
   // but keeps the layout: relaying out on every drag of a window edge would

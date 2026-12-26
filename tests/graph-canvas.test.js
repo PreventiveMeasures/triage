@@ -205,3 +205,13 @@ test('a fullscreen toggle\'s late resize spares the canvas of a later attachment
   t.mock.timers.tick(80)
   assert.equal(sized, 0, 'sizing the canvas would clear what it shows')
 })
+
+test('the zoom buttons listen for the attached canvas alone, however often renders re-attached it', t => {
+  const canvas = stubStage(t), signals = []
+  canvas.attach(graphOf(PACKAGE))
+  for (const id of ['in', 'out', 'fit']) {
+    canvas.elements[`#g2-zoom-${id}`].addEventListener = (type, listener, options) => { signals.push(options?.signal) }
+  }
+  for (let i = 0; i < 3; i++) canvas.attach(graphOf(PACKAGE))
+  assert.deepEqual(signals.map(signal => signal?.aborted), [true, true, true, true, true, true, false, false, false])
+})
