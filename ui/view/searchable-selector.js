@@ -3,6 +3,7 @@ import { live } from 'lit/directives/live.js'
 import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { installShadowTooltipListener } from './tooltip.js'
+import { whileConnected } from './while-connected.js'
 
 // The option the arrow `key` moves to from `options[index]`: the one beside it, or in rows as
 // wide as the first, the one in line on the row below or above (the last where that row is
@@ -123,23 +124,15 @@ export class SearchableSelector extends LitElement {
     this._facet = null
     this._open = false
     this._menuHeight = null
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    installShadowTooltipListener(this.renderRoot)
-    this._listening = new AbortController()
-    const options = { capture: true, signal: this._listening.signal }
-    const place = () => this._position()
-    window.addEventListener('resize', place, options)
-    window.addEventListener('scroll', place, options)
-    // Scroll events inside managed list panes do not cross shadow boundaries.
-    for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) root.addEventListener('scroll', place, options)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._listening?.abort()
+    whileConnected(this, signal => {
+      installShadowTooltipListener(this.renderRoot)
+      const options = { capture: true, signal }
+      const place = () => this._position()
+      window.addEventListener('resize', place, options)
+      window.addEventListener('scroll', place, options)
+      // Scroll events inside managed list panes do not cross shadow boundaries.
+      for (let root = this.getRootNode(); root.host; root = root.host.getRootNode()) root.addEventListener('scroll', place, options)
+    })
   }
 
   render() {

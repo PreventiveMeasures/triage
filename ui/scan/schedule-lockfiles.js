@@ -2,6 +2,7 @@ import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { limiter } from '../view/server-asks.js'
 import { emit } from '../view/emit.js'
+import { whileConnected } from '../view/while-connected.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 
 // Each listing is a GitHub tree read; keep the burst small.
@@ -49,19 +50,15 @@ export class ScheduleLockfiles extends LitElement {
     this._found = new Map()
     this._query = ''
     this._controller = null
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._controller?.abort()
-    this._controller = null
-    // Aborted listings are retried on reconnect.
-    this._found = new Map([...this._found].filter(([, found]) => found.status !== 'loading'))
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    if (this.hasUpdated) this._listMissing()
+    whileConnected(this, () => {
+      if (this.hasUpdated) this._listMissing()
+      return () => {
+        this._controller?.abort()
+        this._controller = null
+        // Aborted listings are retried on reconnect.
+        this._found = new Map([...this._found].filter(([, found]) => found.status !== 'loading'))
+      }
+    })
   }
 
   updated(changed) {

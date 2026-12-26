@@ -12,6 +12,7 @@ import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.
 import { SWITCH_STYLES } from './switch-styles.js'
 import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, lastRunSummary, localTime, nextRun, promptDraft, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
 import { plainPlural } from '../view/count.js'
+import { whileConnected } from '../view/while-connected.js'
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
 const errorText = err => err?.code || err?.status ? scheduleErrorMessage(err.code, err.status) : String(err?.message ?? err)
@@ -66,16 +67,10 @@ export class ScanSchedules extends LitElement {
     Object.assign(this, { host: null, repositories: [], loadModels: null, loadingRepositories: false, _schedules: null, _error: null, _draft: null,
       _expanded: null, _saving: false, _saveError: null, _busy: null, _notice: null })
     this._lockfiles = (repoId, signal) => this.host.lockfiles(repoId, signal)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._controller?.abort()
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    if (this.hasUpdated && this._schedules == null) void this._load()
+    whileConnected(this, () => {
+      if (this.hasUpdated && this._schedules == null) void this._load()
+      return () => this._controller?.abort()
+    })
   }
 
   updated(changed) {
