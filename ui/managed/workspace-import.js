@@ -1,5 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { FileDrop, ManagedPage } from './page.js'
+import { FileDrop, ManagedPage, initially } from './page.js'
 import { pickFiles } from './file-uploads.js'
 import commonStyles from './styles/common.css'
 import importStyles from './styles/workspace-import.css'
@@ -13,13 +13,11 @@ import { prepareLocalTriageComparison } from '../../client/managed/triage-compar
 class WorkspaceImport extends ManagedPage {
   static view = 'manage-import'
   static styles = [unsafeCSS(commonStyles), unsafeCSS(importStyles)]
-  static properties = { localDeps: { attribute: false }, _busy: { state: true }, _message: { state: true },
-    _plan: { state: true }, _catalog: { state: true }, _localOpen: { state: true }, _workspaces: { state: true }, _localId: { state: true },
-    _triage: { state: true }, _repo: { state: true } }
+  static properties = { localDeps: { attribute: false }, _busy: initially(false), _error: initially(''), _message: initially(''),
+    _plan: initially(null), _catalog: initially(null), _localOpen: initially(false), _workspaces: initially(() => []), _localId: initially(''),
+    _triage: initially(''), _repo: initially(null) }
   constructor() {
     super()
-    this._busy = false; this._error = ''; this._message = ''; this._plan = null
-    this._catalog = null; this._workspaces = []; this._localOpen = false; this._localId = ''; this._triage = ''; this._repo = null
     this._files = []; this._local = false
     this._drop = new FileDrop(this)
     // What to do again once a change to local data stops the operation reading it.

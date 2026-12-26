@@ -5,21 +5,24 @@ import { pickFiles } from './file-uploads.js'
 import { emit } from '../view/emit.js'
 import { installPageTooltips } from '../view/tooltip.js'
 
+// A page's reactive state, starting as `initial`, or as what it returns.
+export const initially = initial => ({ state: true, initial })
+
 // The host passes its session across the lazy-bundle boundary rather than each
 // page probing for it. A page names what it loads as `static collection = [key,
 // label, fetch]`, each result shown by `_show`; one that loads otherwise overrides `_load`.
 export class ManagedPage extends LitElement {
-  static properties = { session: { attribute: false }, allowShare: { attribute: false }, _loading: { state: true }, _data: { state: true }, _error: { state: true } }
+  static properties = { session: { attribute: false, initial: null }, allowShare: { attribute: false, initial: false },
+    _loading: initially(false), _data: initially(null), _error: initially(null) }
 
+  // Each property, a subclass's too, starts as its `initial`, where it names one.
   constructor() {
     super()
-    this.session = null
-    this.allowShare = false
     this.appState = managedAppState
-    this._loading = false
     this._loadRequest = null
-    this._data = null
-    this._error = null
+    for (const [name, { initial }] of this.constructor.elementProperties) {
+      if (initial !== undefined) this[name] = typeof initial === 'function' ? initial() : initial
+    }
   }
 
   get _role() { return this.session?.role ?? null }

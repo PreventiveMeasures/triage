@@ -3,7 +3,7 @@
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
 import { html, nothing, unsafeCSS } from 'lit'
 import { reportRepoGithub } from '@preventive/report'
-import { FileDrop, ManagedPage, emptyState, errorMessage, loadingRows } from './page.js'
+import { FileDrop, ManagedPage, emptyState, errorMessage, initially, loadingRows } from './page.js'
 import { appMarkup } from '../view/markup.js'
 import { ROLES, roleAtLeast } from '../../common/managed/roles.ts'
 import { VISIBILITY_PERMISSION_LABELS } from '../../common/managed/permissions.ts'
@@ -128,12 +128,11 @@ customElements.define('managed-admin-home', ManagedAdminHome)
 
 class ManagedAdminHistory extends ManagedPage {
   static view = 'manage-history'
-  static properties = { _page: { state: true }, _history: { state: true }, _total: { state: true }, _filter: { state: true }, _query: { state: true }, _repo: { state: true }, _actor: { state: true }, _options: { state: true } }
+  static properties = { _page: initially(1), _history: initially(null), _total: initially(0), _filter: initially('all'), _query: initially(''), _repo: initially(''), _actor: initially(''), _options: initially(() => ({ repos: [], users: [] })) }
   static styles = [unsafeCSS(historyStyles), unsafeCSS(commonStyles)]
 
   constructor() {
     super()
-    Object.assign(this, { _history: null, _total: 0, _page: 1, _filter: 'all', _query: '', _repo: '', _actor: '', _options: { repos: [], users: [] } })
     this._searchTimer = null
     this._onActorFilter = (event) => {
       const actor = event.detail?.actor
@@ -266,14 +265,9 @@ function userTime(value) {
 
 class ManagedAdminUsers extends ManagedPage {
   static view = 'admin-users'
-  static properties = { _query: { state: true }, _users: { state: true }, _teams: { state: true } }
+  static properties = { _query: initially(''), _users: initially(null), _teams: initially(null) }
   static styles = [unsafeCSS(usersStyles), unsafeCSS(commonStyles)]
   static collection = ['users', 'users', signal => Promise.all([fetchUsers(signal), fetchTeams(signal)])]
-
-  constructor() {
-    super()
-    Object.assign(this, { _users: null, _query: '', _teams: null })
-  }
 
   _show([users, teamData]) {
     this._users = users
@@ -387,21 +381,13 @@ const ACCESS_ICONS = {
 class ManagedAdminRepos extends ManagedPage {
   static view = 'manage-repos'
   static properties = {
-    _publicRepoOpen: { state: true }, _publicRepository: { state: true }, _publicRepoError: { state: true }, _addingPublic: { state: true },
-    _actionError: { state: true }, _scope: { state: true }, _showAll: { state: true }, _query: { state: true }, _organization: { state: true },
-    _busy: { state: true }, _connectingApp: { state: true }, _detail: { state: true }, _aliases: { state: true },
-    _impact: { state: true }, _impactLoading: { state: true }, _removeOpen: { state: true }, _acknowledge: { state: true },
-    _deleteTriage: { state: true }, _confirmName: { state: true }, _reviewDraft: { state: true },
+    _publicRepoOpen: initially(false), _publicRepository: initially(''), _publicRepoError: initially(null), _addingPublic: initially(false),
+    _actionError: initially(null), _scope: initially('connected'), _showAll: initially(false), _query: initially(''), _organization: initially(null), _loading: initially(true),
+    _busy: initially(null), _connectingApp: initially(false), _detail: initially(null), _aliases: initially(false),
+    _impact: initially(null), _impactLoading: initially(false), _removeOpen: initially(false), _acknowledge: initially(false),
+    _deleteTriage: initially(false), _confirmName: initially(''), _reviewDraft: { state: true },
   }
   static styles = [unsafeCSS(reposStyles), unsafeCSS(commonStyles), unsafeCSS(teamAvatarStyles)]
-
-  constructor() {
-    super()
-    Object.assign(this, { _publicRepoOpen: false, _publicRepository: '', _publicRepoError: null, _addingPublic: false, _actionError: null,
-      _scope: 'connected', _showAll: false, _query: '', _organization: null, _loading: true, _busy: null, _connectingApp: false,
-      _detail: null, _aliases: false, _impact: null, _impactLoading: false, _impactFresh: false, _impactRequest: null })
-    this._resetRemoval()
-  }
 
   disconnectedCallback() {
     super.disconnectedCallback()
@@ -866,16 +852,14 @@ const locationOf = item => item.repoFullName ? `${item.repoFullName}${item.repoD
 // and located in a repository. A subclass names its `kind` and API.
 class ManagedUploadsPage extends ManagedPage {
   static properties = {
-    localImportSource: { attribute: false }, _query: { state: true }, _visibility: { state: true }, _busy: { state: true },
-    _locationId: { state: true }, _locationOrigin: { state: true }, _locationOriginError: { state: true },
-    _locationRepo: { state: true }, _locationDirectory: { state: true }, _locationBusy: { state: true },
+    localImportSource: { attribute: false }, _query: initially(''), _visibility: initially('all'), _busy: initially(false),
+    _locationId: initially(null), _locationOrigin: initially(null), _locationOriginError: initially(null),
+    _locationRepo: initially(null), _locationDirectory: initially(''), _locationBusy: initially(false),
   }
 
   constructor() {
     super()
     const { kind, upload, importFamilies, uploadFamilies } = this.constructor
-    Object.assign(this, { _query: '', _visibility: 'all', _busy: false, _locationId: null, _locationOrigin: null, _locationOriginError: null,
-      _locationRepo: null, _locationDirectory: '', _locationBusy: false })
     this._locationOriginRequest = null
     this._queue = [] // files awaiting upload; a drop during an in-flight upload joins it
     this._localImport = new ManagedLocalImport(this, kind, file => uploadLocalFile(this, file,
@@ -1040,16 +1024,8 @@ class ManagedAdminReports extends ManagedUploadsPage {
   static visibleFamilies = ['reports', 'history', 'scan-sources']
   static hintSource = 'report'
   static uploadCopy = 'Drop a report here or browse files above.'
-  static properties = { _preview: { state: true }, _previewLoading: { state: true }, _openingBusy: { state: true } }
+  static properties = { _preview: initially(null), _previewLoading: initially(null), _openingBusy: initially(null) }
   static styles = [unsafeCSS(fileIconStyles), unsafeCSS(reportsStyles), unsafeCSS(locationStyles), unsafeCSS(commonStyles), unsafeCSS(localImportStyles)]
-
-  constructor() {
-    super()
-    this._preview = null
-    this._previewLoading = null
-    this._previewRequest = null
-    this._openingBusy = null
-  }
 
   disconnectedCallback() {
     super.disconnectedCallback()
@@ -1194,16 +1170,8 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   static locationFamilies = ['bundles', 'teams', 'repo-impact', 'history', 'scan-sources']
   static hintSource = 'metadata'
   static uploadCopy = 'Drop source archives here or browse files above.'
-  static properties = {
-    createRepoId: { attribute: false },
-    _visibilityBusy: { state: true }, _deleting: { state: true }, _creating: { state: true },
-  }
+  static properties = { createRepoId: { attribute: false }, _visibilityBusy: initially(null), _deleting: initially(null), _creating: initially(false) }
   static styles = [unsafeCSS(bundlesStyles), unsafeCSS(locationStyles), unsafeCSS(commonStyles), unsafeCSS(localImportStyles)]
-
-  constructor() {
-    super()
-    Object.assign(this, { _visibilityBusy: null, _deleting: null, _creating: false })
-  }
 
   _acceptsDrop() { return !this._creating }
   _searchText(bundle) { return [bundle.filename, bundle.repoFullName, bundle.repoDirectory, bundle.kind, bundle.provenance === 'build' ? 'built' : null, bundle.uploadedByLogin] }
@@ -1326,13 +1294,12 @@ customElements.define('managed-admin-bundles', ManagedAdminBundles)
 // Manage supplies its own navigation and authenticated model transport.
 class ManagedAdminScans extends ManagedPage {
   static view = 'manage-scans'
-  static properties = { selection: { attribute: false }, _source: { state: true } }
+  static properties = { selection: { attribute: false }, _source: initially(null) }
   static styles = unsafeCSS(commonStyles)
   static collection = ['bundles', 'bundles', fetchBundles]
 
   constructor() {
     super()
-    this._source = null
     this._loadModels = (signal, apply) => this.appState.load('models', 'scan models', requestSignal => fetchScanModels(requestSignal, managedFetch), { signal, apply })
     this._loadReportSources = (consumerSignal, apply) => this.appState.load('scan-sources', 'scan report inputs', async signal => {
       const [catalogue, results] = await Promise.all([
@@ -1400,16 +1367,11 @@ function iconPickerHint(team, { organizations, unchecked }) {
 // with the dependencies and security permissions, both off by default).
 class ManagedAdminTeams extends ManagedPage {
   static view = 'manage-teams'
-  static properties = { _busy: { state: true }, _renamingId: { state: true }, _repoChoices: { state: true }, _memberChoices: { state: true }, _iconPicker: { state: true } }
+  // _iconPicker: the team whose icon is being chosen, { teamId, choices, error },
+  // `choices` null till they are read.
+  static properties = { _busy: initially(false), _renamingId: initially(null), _repoChoices: initially(() => new Map()), _memberChoices: initially(() => new Map()), _iconPicker: initially(null) }
   static styles = [unsafeCSS(teamsStyles), unsafeCSS(teamAvatarStyles), unsafeCSS(commonStyles)]
   static collection = ['teams', 'teams', fetchTeams]
-
-  constructor() {
-    super()
-    // _iconPicker: the team whose icon is being chosen, { teamId, choices, error },
-    // `choices` null till they are read.
-    Object.assign(this, { _busy: false, _renamingId: null, _repoChoices: new Map(), _memberChoices: new Map(), _iconPicker: null })
-  }
 
   // Run a mutation then reload. A team change can change which reviews count for
   // a repository's pull requests, so those read before are read again.

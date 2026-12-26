@@ -1,5 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { ManagedPage, errorMessage, loadingRows } from './page.js'
+import { ManagedPage, errorMessage, initially, loadingRows } from './page.js'
 import { jsonEndpoint } from './admin-api.js'
 import commonStyles from './styles/common.css'
 import aliasStyles from './styles/repository-aliases.css'
@@ -14,10 +14,9 @@ const request = jsonEndpoint('/api/admin/repositories/aliases', {
 })
 
 class ManagedRepositoryAliases extends ManagedPage {
-  static properties = { repositories: { attribute: false }, _edit: { state: true }, _busy: { state: true } }
+  static properties = { repositories: { attribute: false }, _edit: initially(null), _busy: initially(false) }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(aliasStyles)]
   static collection = ['repository-aliases', 'repository aliases', signal => request('', { signal })]
-  constructor() { super(); this._edit = null; this._busy = false }
   updated(changed) {
     if (changed.has('repositories') && changed.get('repositories') !== undefined) {
       this.appState.invalidate(['repository-aliases'])
