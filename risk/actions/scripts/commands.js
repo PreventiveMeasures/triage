@@ -156,7 +156,7 @@ function commandFinds(command) {
 
 const INSTALLS = new Map([['npm', new RegExp(`^(?:ci|clean-install|ic|install-clean|${NPM_INSTALLS})$`, 'u')], ['pnpm', /^(?:i|install|add)$/u], ['bun', /^(?:i|install|add)$/u]])
 // An install's options that leave the project's node_modules as they are.
-const NOT_LOCAL = /^(?:-g|--location=global|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
+const NOT_LOCAL = /^(?:-[ghv]|--location=global|--help|--version|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
 
 // A script's installs of a project's packages: each one's `order`, the
 // directory it installs into (`into`, from the step's, '' for it), and whether

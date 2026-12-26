@@ -70,7 +70,7 @@ const KEYWORDS_ALONE = new RegExp(String.raw`^\s*(?:${KEYWORDS}\s+)*$`, 'u')
 
 // What a command runs (`argv`): its words past keywords, settings, kept
 // (`env`), and wrappers, a wrapper's options and their values, and
-// `timeout`'s duration.
+// `timeout`'s duration; none for `command -v`, which only looks one up.
 function argvOf(words) {
   const env = {}
   let at = 0
@@ -80,6 +80,7 @@ function argvOf(words) {
     const wrapper = words[at]?.replace(/^.*\//u, '')
     if (!WRAPPERS.has(wrapper)) return { argv: words.slice(at), env }
     at++
+    if (wrapper === 'command' && /^-p?[vV]/u.test(words[at] ?? '')) return { argv: [], env }
     while (at < words.length && words[at].startsWith('-')) at += WRAPPER_VALUES.get(wrapper)?.test(words[at]) ? 2 : 1
     if (wrapper === 'timeout' && /^\d/u.test(words[at] ?? '')) at++
   }

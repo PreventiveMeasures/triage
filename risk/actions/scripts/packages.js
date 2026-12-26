@@ -86,12 +86,15 @@ const installs = (tool, words) => words.flatMap(text => fetched(tool, npmSpec(te
 export const NPM_INSTALLS = 'i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|it|install-test'
 const created = (tool, text) => text ? fetched(tool, createPackage(text)) : []
 const unlocked = tool => [{ kind: 'unlocked-install', tool }]
+// Whether a tool is asked its version or its help alone, whatever it would do.
+const isAsked = argv => argv.some(word => /^(?:-[vh]|--(?:version|help))$/u.test(word))
 const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|file:|link:|workspace:)/u.test(word)
 
 function npm(argv) {
   const [command = '', ...rest] = positional(argv, 1)
   if (command === 'exec' || command === 'x') return execPackages(`npm ${command}`, argv, argv.indexOf(command) + 1, true)
   if (/^(?:create|init|innit)$/u.test(command)) return created(`npm ${command}`, rest[0])
+  if (isAsked(argv)) return []
   if (new RegExp(`^(?:${NPM_INSTALLS})$`, 'u').test(command)) {
     const named = rest.filter(word => !isInstalled(word))
     if (argv.some(word => GLOBAL.test(word))) return installs(`npm ${command} -g`, named)
@@ -106,6 +109,7 @@ const pnpmLike = (program, exec, localFirst, anew, updates) => argv => {
   const [command = '', ...rest] = positional(argv, 1)
   if (command === exec) return execPackages(`${program} ${exec}`, argv, argv.indexOf(exec) + 1, localFirst)
   if (command === 'create') return created(`${program} create`, rest[0])
+  if (isAsked(argv)) return []
   const global = argv.some(word => GLOBAL.test(word)), installing = command === 'install' || command === 'i'
   if (command === 'add' || (installing && rest.length > 0)) return installs(`${program} ${command}${global ? ' -g' : ''}`, rest.filter(word => !isInstalled(word)))
   if (installing && anew(argv) !== null) return unlocked(`${program} ${command}${anew(argv)}`)
@@ -118,6 +122,7 @@ function yarn(argv) {
   const [command = '', ...rest] = positional(argv, 1)
   if (command === 'dlx') return execPackages('yarn dlx', argv, argv.indexOf('dlx') + 1, false)
   if (command === 'create') return created('yarn create', rest[0])
+  if (isAsked(argv)) return []
   if (command === 'global' && rest[0] === 'add') return installs('yarn global add', rest.slice(1))
   if (command === 'add') return installs('yarn add', rest.filter(word => !isInstalled(word)))
   const frozen = argv.some(word => /^--(?:frozen-lockfile|immutable)$/u.test(word))
