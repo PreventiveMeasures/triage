@@ -28,6 +28,10 @@ let saveBundle
 let saveFileBytes
 
 const sessions = new Map()
+// workspaceId → when the session closed with a delete still running is gone.
+const closing = new Map()
+// How long such a delete may still take.
+const CLOSING_DELETE_MS = 10_000
 
 // How long after a save of a report to check it for a local change —
 // for saves nobody announced (`holdLocalChangeChecks`), so an upload
@@ -169,8 +173,10 @@ function openEntry(workspaceId) {
   if (!ws) return
   // The objstore client rides triage-sync's subscription and requires its
   // token; a workspace sync can't subscribe gets no presence session.
-  const subscription = triageSync.ensureSubscription(workspaceId)
+  let subscription = triageSync.ensureSubscription(workspaceId)
   if (!subscription) return
+  // The client takes one session per workspace.
+  const leaving = closing.get(workspaceId)
   // `fileTags` / `bundleTags` map local names / integrities to tags;
   // `remoteTags` is the server inventory; the `remote*ByTag` maps are the
   // reverse, filled by discovery and by uploads.
@@ -202,16 +208,19 @@ function openEntry(workspaceId) {
     inFlight: new Map(),
     // A download failed, and nothing has tried it again.
     interrupted: false,
-    // How many deletes it is open for alone (`openTemporarily`).
-    temporary: 0,
+    // The deletes running over it (`deleteOverSession`), and whether it is open
+    // for them alone.
+    deletes: new Set(),
+    temporary: false,
     // Resolved once `session` is there, before the inventory `ready` waits for.
     connected: Promise.withResolvers(),
-    err: null, disposed: false, ready: null,
+    // `disposed` once closed, `released` once its session and keys are gone too.
+    err: null, disposed: false, released: false, ready: null,
   }
   sessions.set(workspaceId, entry)
   entry.ready = (async () => {
     entry.keys = await deriveObjstoreKeys(ws.privateKey, ws.id)
-    if (entry.disposed) return
+    if (entry.released) return
     // Compute tags before opening the session so racing renders resolve;
     // the inverse maps let list() name attached items without `fetchByTag`.
     const attachedTagToName = new Map()
@@ -220,18 +229,18 @@ function openEntry(workspaceId) {
       entry.fileTags.set(name, tag)
       attachedTagToName.set(tag, name)
     }
-    if (entry.disposed) return
+    if (entry.released) return
     const attachedTagToIntegrity = new Map()
     for (const integrity of ws.bundles ?? []) {
       const tag = await computeBundleResourceTag(entry.keys.tagKey, integrity)
       entry.bundleTags.set(integrity, tag)
       attachedTagToIntegrity.set(tag, integrity)
     }
-    if (entry.disposed) return
+    if (entry.released) return
     // Label attached bundles from local metadata, without `fetchByTag`.
     try {
       const localBundles = await listBundles()
-      if (entry.disposed) return
+      if (entry.released) return
       for (const b of localBundles) {
         if (entry.bundleTags.has(b.integrity)) {
           entry.remoteBundleNameByIntegrity.set(b.integrity, b.name)
@@ -247,13 +256,21 @@ function openEntry(workspaceId) {
     if (!httpOrigin) return
     try {
       const c = ensureClient(httpOrigin)
+      if (leaving) {
+        await leaving
+        if (entry.released) return
+        // For an inventory from after the delete that one was open for.
+        subscription = triageSync.ensureSubscription(workspaceId)
+        if (!subscription) return
+      }
       const session = await c.openWorkspace(entry.keys, subscription)
-      if (entry.disposed) {
+      if (entry.released) {
         try { session.close() } catch {}
         return
       }
       entry.session = session
       entry.connected.resolve()
+      if (entry.disposed) return
       // Register before list(): the client drops broadcasts nobody handles,
       // with no replay.
       registerBroadcastHandlers()
@@ -335,6 +352,8 @@ function openEntry(workspaceId) {
       ensureRemoteNames(entry)
     })
     session.onDeleted(({ resourceTag }) => {
+      // Closed before its inventory came, it would save a cache without it.
+      if (entry.disposed) return
       entry.remoteTags.delete(resourceTag)
       entry.remoteMeta.delete(resourceTag)
       // The baseline is kept, so a re-upload under the same name (new
@@ -363,10 +382,30 @@ function openEntry(workspaceId) {
   entry.ready.catch(() => {})
 }
 
+// A delete still running goes through first: the user confirmed it, and the
+// file would come back.
 export function closeWorkspace(workspaceId) {
   const entry = sessions.get(workspaceId)
   if (!entry) return
   entry.disposed = true
+  sessions.delete(workspaceId)
+  if (entry.deletes.size === 0) releaseSession(entry)
+  else {
+    const released = releaseAfterDeletes(entry).finally(() => {
+      if (closing.get(workspaceId) === released) closing.delete(workspaceId)
+    })
+    closing.set(workspaceId, released)
+  }
+  notify()
+}
+
+async function releaseAfterDeletes(entry) {
+  try { await withTimeout(Promise.allSettled(entry.deletes), CLOSING_DELETE_MS) } catch {}
+  releaseSession(entry)
+}
+
+function releaseSession(entry) {
+  entry.released = true
   try { entry.session?.close() } catch {}
   // The session wipes only its own copies of the keys.
   if (entry.keys) {
@@ -374,8 +413,6 @@ export function closeWorkspace(workspaceId) {
     try { entry.keys.tagKey.fill(0) } catch {}
     entry.keys = null
   }
-  sessions.delete(workspaceId)
-  notify()
 }
 
 // Fetches what this browser doesn't have, or has an older copy of.
@@ -1061,11 +1098,8 @@ async function maybeAutoDownloadBundle(entry, tag, integrity, name, bytes) {
   emit(bundleAutoDownloadListeners, entry.workspaceId, integrity, fallbackName)
 }
 
-// With sync switched off no inventory comes, and a delete needs none.
 async function requireConnectedSession(entry) {
-  if (entry.ready && !entry.session) {
-    await (triageSync.isEnabled() ? entry.ready : Promise.race([entry.connected.promise, entry.ready]))
-  }
+  if (entry.ready && !entry.session) await entry.ready
   if (!entry.session) throw new Error(`Objstore session is not connected${formatEntryErr(entry.err)}`)
 }
 
@@ -1158,32 +1192,36 @@ async function recordOwnUpload(entry, fileName, tag, meta, content) {
   }
 }
 
-// The workspace's entry, opened until `closeTemporary` if it isn't open, with
-// sync switched off too: the user confirmed that the remote copy goes. An
-// `openWorkspace` meanwhile keeps it open.
-function openTemporarily(workspaceId) {
+// Runs a delete the user confirmed over the workspace's session: one opened for
+// it alone if there is none, with sync switched off too. An `openWorkspace`
+// meanwhile keeps that open.
+async function deleteOverSession(workspaceId, remove) {
   const existing = sessions.get(workspaceId)
   if (!existing || existing.err) openEntry(workspaceId)
   const entry = sessions.get(workspaceId)
   if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
-  if (!existing || existing.temporary > 0) entry.temporary += 1
-  return entry
-}
-
-function closeTemporary(entry) {
-  if (entry.temporary === 0) return
-  entry.temporary -= 1
-  if (entry.temporary === 0 && sessions.get(entry.workspaceId) === entry) closeWorkspace(entry.workspaceId)
+  if (!existing || existing.temporary) entry.temporary = true
+  const deletion = (async () => {
+    // Not for the inventory: a delete needs none, and none comes with sync off.
+    await Promise.race([entry.connected.promise, entry.ready])
+    await requireConnectedSession(entry)
+    requireKeys(entry)
+    return remove(entry)
+  })()
+  entry.deletes.add(deletion)
+  try {
+    return await deletion
+  } finally {
+    entry.deletes.delete(deletion)
+    if (entry.temporary && entry.deletes.size === 0 && !entry.disposed) closeWorkspace(workspaceId)
+  }
 }
 
 // Delete a report's remote copy, opening a temporary session if needed.
 // The local cache is dropped before the broadcast arrives, so a racing
 // discovery fetch can't restore the file.
-export async function deleteFromRemote(workspaceId, fileName) {
-  const entry = openTemporarily(workspaceId)
-  try {
-    await requireConnectedSession(entry)
-    requireKeys(entry)
+export function deleteFromRemote(workspaceId, fileName) {
+  return deleteOverSession(workspaceId, async (entry) => {
     if (!entry.fileTags.has(fileName)) {
       entry.fileTags.set(fileName, await computeResourceTag(entry.keys.tagKey, fileName))
     }
@@ -1204,9 +1242,7 @@ export async function deleteFromRemote(workspaceId, fileName) {
       }
       return result
     })
-  } finally {
-    closeTemporary(entry)
-  }
+  })
 }
 
 // Upload a local bundle (the workspace must be open), with its local name
@@ -1240,11 +1276,8 @@ export async function fetchBundleFromRemote(workspaceId, integrity) {
 
 // Bundle counterpart of `deleteFromRemote`. Tags are per workspace, so
 // other workspaces' uploads of the same integrity are untouched.
-export async function deleteBundleFromRemote(workspaceId, integrity) {
-  const entry = openTemporarily(workspaceId)
-  try {
-    await requireConnectedSession(entry)
-    requireKeys(entry)
+export function deleteBundleFromRemote(workspaceId, integrity) {
+  return deleteOverSession(workspaceId, async (entry) => {
     if (!entry.bundleTags.has(integrity)) {
       entry.bundleTags.set(integrity, await computeBundleResourceTag(entry.keys.tagKey, integrity))
     }
@@ -1257,9 +1290,7 @@ export async function deleteBundleFromRemote(workspaceId, integrity) {
       notify()
     }
     return result
-  } finally {
-    closeTemporary(entry)
-  }
+  })
 }
 
 // ── Objstore recovery ──────────────────────────────────────────────
