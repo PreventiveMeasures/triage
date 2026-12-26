@@ -196,6 +196,23 @@ test('a version\'s lines against another package\'s version, as the host may nam
   forked._unwatch()
 })
 
+test('a version of a name or a version the server takes none of is never asked, lest it refuse those asked with it, and told not counted', async () => {
+  const from = asked.length
+  const odd = [['-', '0.0.1', '(empty)'], ['odd', '1.0.0 beta', '(empty)'], ['odd', '1.0.0', '~1'], ['odd', '1.0.0', '1.0.0', null, '~odd']]
+  assert.deepEqual(odd.map(args => npmDelta(...args).status), ['error', 'error', 'error', 'error'])
+  assert.equal(npmDelta('beside-odd', '1.0.0', '(empty)').status, 'loading')
+  await frame()
+  assert.deepEqual(asked.slice(from), [[['beside-odd', '1.0.0', '(empty)']]])
+  pending.at(-1).tell({ name: 'beside-odd', version: '1.0.0', otherVersion: '(empty)', additions: 5, deletions: 0 })
+  pending.at(-1).resolve()
+  await setImmediate()
+  assert.equal(npmDelta('beside-odd', '1.0.0', '(empty)').additions, 5)
+  const row = Object.assign(new Delta(), { name: '-', version: '0.0.1', base: '(empty)' })
+  row._watch()
+  near.get(row)(true)
+  assert.match(templateText(row.render()), /is-error"[^]*?>\?<\/span>$/u)
+})
+
 test('a row with a tooltip of its own tells its lines there, its element none of its own: counting, then each count as read, drawn again as it is read; why where not counted', async () => {
   asked.length = 0
   pending.length = 0

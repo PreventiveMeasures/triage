@@ -1083,7 +1083,8 @@ test('a tab showing asks which of the versions it lists had reviews counting for
   Object.assign(dependencies, {
     '31#1': { cut: false, review: terms, lockfiles: [dir({ added: [wants('reviewed')] })] },
     '31#2': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched')], unreviewed: [wants('reviewed', { version: '2.0.0' })] })] },
-    '31#3': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched')] })] },
+    // A name the server takes none of, and refuses the whole request for.
+    '31#3': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched'), wants('-', { version: '0.0.1' })] })] },
   })
   // Each as it is told once asked again: the first's version reviewed once since, the second's other version passing, so listed no more.
   answers.set('31#1', { number: 1, cut: false, review: terms, lockfiles: [dir({ added: [wants('reviewed', { reviews: 1 })] })] })

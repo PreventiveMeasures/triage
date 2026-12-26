@@ -25,6 +25,7 @@ import { RETRY_MS, plainClick, sessionKept } from './activity-reads.js'
 import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
+import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
 import { keep } from './kept-entries.js'
 import { subscribers } from './while-connected.js'
 
@@ -509,7 +510,8 @@ class TeamDependencies extends StateElement {
 
   // Asks, while the page is seen, which listed versions had reviews published or
   // revoked since it last asked, and makes their pull requests stale. Versions
-  // listed once stay watched (`_watched`), lest a review revoked be missed.
+  // listed once stay watched (`_watched`), lest a review revoked be missed. One the
+  // server takes none of isn't, lest it refuse them all.
   async _askReviews() {
     const csrfToken = state.managedSession?.csrfToken, team = this.team
     if (!team || !csrfToken || this._askingReviews || globalThis.document?.hidden) return
@@ -519,7 +521,9 @@ class TeamDependencies extends StateElement {
     const listed = (this._listed ?? []).filter(({ entry }) => entry.status === 'ready').map(pull => {
       const key = `${pull.repo.repoId}#${pull.item.number}`
       const versions = keep(watched, key, () => new Set())
-      for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) if (pkg.version) versions.add(`${pkg.name}@${pkg.version}`)
+      for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) {
+        if (isNpmPackageName(pkg.name) && isNpmPackageSpec(pkg.version)) versions.add(`${pkg.name}@${pkg.version}`)
+      }
       return { pull, versions }
     })
     const asked = since === null ? [] : [...new Set(listed.flatMap(({ versions }) => [...versions]))].map(key => {

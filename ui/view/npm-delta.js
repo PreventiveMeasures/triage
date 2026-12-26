@@ -7,6 +7,7 @@ import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
 import { changedLines } from './repository-tiles.js'
 import { limiter } from './server-asks.js'
+import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
 import { subscribers, whileConnected } from './while-connected.js'
 
 const ASKED_TOGETHER = 50
@@ -28,6 +29,10 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
 const ready = (all, told) => ({ status: 'ready', until: Number.POSITIVE_INFINITY, ...all, best: lines(told.best), binary: told.binary === true })
 const failed = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
+// A lockfile may lock names and versions the server takes none of: it would
+// refuse all those asked with one.
+const askable = (name, version, base, baseName) => isNpmPackageName(name) && isNpmPackageSpec(version) && (base === '(empty)' || (isNpmPackageName(baseName) && isNpmPackageSpec(base)))
+const UNASKABLE = { status: 'error', until: Number.POSITIVE_INFINITY, error: 'Packages of this name or version aren’t read here.' }
 
 const keyOf = (name, version, base, patchHash, baseName = name) =>
   `${name}\0${version}\0${baseName === name ? '' : `${baseName}@`}${base}${patchHash ? `\0${patchHash}` : ''}`
@@ -39,6 +44,7 @@ export function npmDelta(name, version, base, patch = null, baseName = name) {
   const key = keyOf(name, version, base, patch?.hash, baseName)
   const entry = data.get(key)
   if (entry && Date.now() < entry.until) return entry
+  if (!askable(name, version, base, baseName)) return UNASKABLE
   const loading = { status: 'loading', until: Number.POSITIVE_INFINITY }
   data.set(key, loading)
   const asked = baseName === name ? [name, version, base, ...patch ? [patch] : []] : [name, version, base, patch, baseName]
