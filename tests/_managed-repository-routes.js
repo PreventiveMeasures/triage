@@ -1,6 +1,7 @@
 // A connected repository as its readers ask of it, by the routes under
 // /api/admin/repositories/.
 import { syncBuiltinESMExports } from 'node:module'
+import { setImmediate } from 'node:timers/promises'
 import { createSession } from '../server-managed/session.ts'
 import { config as sessionConfig } from './_managed-repository.js'
 import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
@@ -36,6 +37,17 @@ export function mockWaits(t, now) {
     t.mock.timers.reset()
     syncBuiltinESMExports()
   })
+}
+
+// What `queries` of `request` answer an admin, `reader`, who may read nothing
+// by when what they wait for `ends`.
+export async function deniedMeanwhile(request, reader, queries, ends) {
+  await request.db.setUserRole(reader.userId, 'admin')
+  const waiting = queries.map(query => request(query, { as: reader }))
+  for (let turn = 0; turn < 50; turn++) await setImmediate()
+  await request.db.setUserRole(reader.userId, 'none')
+  ends()
+  return Promise.all(waiting)
 }
 
 // Another user of the app, who reads, by their account on GitHub: their session.

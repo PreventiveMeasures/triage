@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { config, userTokens } from './_managed-repository.js'
 import { TIMED_OUT, answerEach, mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
-import { mockWaits, repositoryRoute } from './_managed-repository-routes.js'
+import { deniedMeanwhile, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
 import { signIn } from './_managed-server.js'
 
 // The endpoint, on a deployment `serverless` or not, its reader signed in as
@@ -486,14 +486,17 @@ test('a page none kept asked for by several readers at once is read once, with t
 })
 
 // The issues, kept three minutes ago as titled 'Kept', now 'Changed', GitHub's
-// answer but to the repository's stamp waiting on what `held` is: `list` as
-// first asked for, `again` as asked for again, `reads` how often GitHub was asked
-// for them, by whose token.
+// answer waiting on what `gate` holds, `stamped` for the repository's stamp and
+// `held` for all else: `list` as first asked for, `again` as asked for again,
+// `reads` how often GitHub was asked for them, by whose token.
 async function keptIssues(t, limited = () => null) {
   let title = 'Kept'
-  const gate = { held: null }
+  const gate = { held: null, stamped: null }
   const asked = mockGraphql(t, async ({ query }) => {
-    if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: title }] } })
+    if (query.includes('pushedAt')) {
+      await gate.stamped?.promise
+      return stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: title }] } })
+    }
     await gate.held?.promise
     return limited() ?? listing(title)
   })
@@ -572,17 +575,20 @@ for (const kind of ['issues', 'pulls']) {
   })
 }
 
-test('one waiting for a list who may no longer read it is told so, as is what GitHub refuses meanwhile, then kept no longer', async t => {
+test('one waiting for a list who may no longer read it is told so, however that ends: five seconds gone by, found unchanged, or read', async t => {
+  const { request, other, again, gate } = await keptIssues(t)
+  for (const [held, minutes, ends] of [['held', 0, () => t.mock.timers.tick(5000)], ['stamped', 3, () => gate.stamped.resolve()], ['held', 61, () => gate.held.resolve()]]) {
+    t.mock.timers.setTime(Date.now() + minutes * 60_000)
+    gate[held] = Promise.withResolvers()
+    assert.deepEqual(await deniedMeanwhile(request, other, [again], ends), [{ status: 403, body: { error: 'forbidden' } }], `${held}, ${minutes} minutes on`)
+    gate[held].resolve()
+    await request.settled()
+  }
+})
+
+test('what GitHub refuses as a list is waited for is told, then kept no longer', async t => {
   let refused = null
-  const { request, other, list, again, gate } = await keptIssues(t, () => refused)
-  gate.held = Promise.withResolvers()
-  const waiting = request(again, { as: other })
-  await turns()
-  await request.db.setUserRole(other.userId, 'none')
-  gate.held.resolve()
-  assert.deepEqual(await waiting, { status: 403, body: { error: 'forbidden' } })
-  await request.settled()
-  t.mock.timers.setTime(Date.now() + 61 * 60_000)
+  const { request, list, again } = await keptIssues(t, () => refused)
   t.mock.method(console, 'warn', () => {})
   refused = { data: null, errors: [{ type: 'FORBIDDEN' }] }
   assert.deepEqual(titleOf(await request(again)), ['github-status-403', undefined])

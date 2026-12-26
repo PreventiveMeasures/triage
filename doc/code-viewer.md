@@ -144,10 +144,10 @@ None of these views reads the directory's files, so they work where the director
 The server keeps what each view opens with for 30 days, and shares it with everyone whose grants reach the whole repository.
 A view first opened within two minutes of the last read shows what was read, asking GitHub nothing.
 Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again and shows what changed in place, keeping any older pages already loaded.
+The server answers that ask once it has read GitHub, or after five seconds with what it has; where that is still old, the tab asks again after a second, then twice as long each time, seven times in all.
 A reader who comes back to a view, or to the browser tab showing it, sees what it showed, read again the same way where that was over half a minute ago (a minute for pull requests).
 Once the first page of issues or pull requests is read again, so is the second where it is loaded, so one closed since leaves the open ones.
 Where the first was read over five seconds before the second, as for another reader, one that neither holds stays till they are next read, as it may have been updated in between.
-The server answers that ask once it has read GitHub, or after five seconds with what it has; where that is still old, the tab asks again after a second, then twice as long each time, seven times in all.
 A reader whose requests GitHub limits is shown what was kept until GitHub allows them again.
 A view left stops asking.
 A list's later pages and an item's popup are read from GitHub again before they show where they were kept over two minutes ago, and show as kept where GitHub fails.

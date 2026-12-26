@@ -63,10 +63,10 @@ const told = {
   pulse: more => ({ weeks: 4, since: Date.now() - 24 * hour, previousSince: null, merged: none, opened: none, closed: none, created: none, stats: null, reading: null, pending: false, ...more }),
 }
 const tells = more => { answer = view => Promise.resolve(told[view](more)) }
-// The same kept from now, till asked again.
-function tellsStale() {
+// The same kept from now, till asked again, then as `waited` answers.
+function tellsStale(waited = view => Promise.resolve(told[view]())) {
   const stale = Date.now()
-  answer = (view, what, { again }) => Promise.resolve(told[view](again ? {} : { stale, readAt: stale }))
+  answer = (view, what, { again }) => again ? waited(view) : Promise.resolve(told[view]({ stale, readAt: stale }))
 }
 const unanswered = () => new Promise(() => {})
 const tellsNothing = () => { answer = unanswered }
@@ -372,6 +372,28 @@ test('an item in neither of a list\'s first two pages stays where it was, the fi
   await setImmediate()
   assert.deepEqual(shows()[0], [4, 1, 2, 5, 6])
 })
+
+for (const [view, asksOf] of [['commits', 1], ['issues', 1], ['pulls', 1], ['agents', 4], ['pulse', 1]]) {
+  test(`${view}: asked for again as it is being read again, where that fails, a second after, then twice as long each time, what is held shown`, async t => {
+    clocked(t)
+    tellsStale(() => Promise.reject(new Error('Bad gateway')))
+    const element = await opened(t, view)
+    const before = templateText(element.render())
+    t.mock.timers.tick(0)
+    await setImmediate()
+    assert.deepEqual(how(), Array.from({ length: 2 * asksOf }, (_, at) => at < asksOf ? {} : { again: true }))
+    for (const seconds of [1, 2, 4]) {
+      requests.length = 0
+      t.mock.timers.tick(seconds * 1000 - 1)
+      element.render()
+      assert.deepEqual(requests, [], `not ${seconds} seconds after`)
+      t.mock.timers.tick(50)
+      await setImmediate()
+      assert.deepEqual(how(), Array.from({ length: asksOf }, () => ({ again: true })))
+    }
+    assert.equal(templateText(element.render()), before)
+  })
+}
 
 test('the squashed pull requests GitHub is still looking up are asked for one ask at a time, each three seconds, however many answers say so, till ten after the last that did', async t => {
   clocked(t)

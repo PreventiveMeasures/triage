@@ -15,7 +15,8 @@ import { releaseChanges, releaseCommits } from '../server-managed/release-commit
 import { keptPages, keptRows } from './_managed-kept.js'
 import { config, mockGithub, userTokens } from './_managed-repository.js'
 import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, stampAnswer } from './_managed-repository-graphql.js'
-import { mockWaits, repositoryRoute } from './_managed-repository-routes.js'
+import { deniedMeanwhile, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
+import { signIn } from './_managed-server.js'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -1109,6 +1110,23 @@ test('a pulse asked for again waits for its year and period to be read as they a
   held.resolve()
   await request.settled()
   assert.deepEqual(await ask({ again: '1' }), [121, 4, null, false])
+})
+
+test('one waiting for a pulse who may no longer read it is told so, five seconds gone by or once it is read, where all but whose its commits are was read lately', async t => {
+  mockWaits(t, Date.now())
+  const request = await fixture(t)
+  const other = await signIn(request.db, 'other', { role: 'admin', tokens: userTokens, githubUserId: 2 })
+  github(t, { commits: chain(50, Date.now()), graphql: mergedPulls([mergedPull(3)]) })
+  await request({ repoId: '1' })
+  await request.settled()
+  for (const ends of [() => t.mock.timers.tick(5000), release => { release() }]) {
+    await age(repositoryViewStore(request.db), MERGES_KEPT)
+    await age(pullListStore(request.db), PULLS_KEPT)
+    const release = holdGraphql(t)
+    assert.deepEqual(await deniedMeanwhile(request, other, [{ repoId: '1', again: '1' }], () => ends(release)), [{ status: 403, body: { error: 'forbidden' } }])
+    release()
+    await request.settled()
+  }
 })
 
 test('a pulse counted from the branches the Commits tab read is told as counted from those again, not from a head read before them', async t => {

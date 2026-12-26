@@ -11,7 +11,8 @@ import { pulseSince } from '../server-managed/repository-pulse.ts'
 import { ISSUES_LIST_READ_VERSION } from '../server-managed/repository-pulls.ts'
 import { config, userTokens } from './_managed-repository.js'
 import { PULLS_KEPT, PULLS_LISTED, TIMED_OUT, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, signals, stampAnswer } from './_managed-repository-graphql.js'
-import { repositoryRoute } from './_managed-repository-routes.js'
+import { deniedMeanwhile, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
+import { signIn } from './_managed-server.js'
 
 test('the app agents are those of GITHUB_AGENTS with branches of their own, each told by its prefix and its fingerprint', () => {
   assert.deepEqual(APP_AGENTS, [
@@ -24,7 +25,8 @@ test('the app agents are those of GITHUB_AGENTS with branches of their own, each
 
 const DAY = 86_400_000
 
-const fixture = (t, options) => repositoryRoute(t, 'agents', { tokens: userTokens, config: { ...config, sessionTtlMs: 60 * DAY }, ...options })
+const lasting = { ...config, sessionTtlMs: 60 * DAY }
+const fixture = (t, options) => repositoryRoute(t, 'agents', { tokens: userTokens, config: lasting, ...options })
 
 // What names each query, and those of `asked` it does.
 const HISTORY = 'nodes { ...historyCommit }', PULLED = '... on Commit { associatedPullRequests', TIPS = '... on Commit { message author'
@@ -686,6 +688,23 @@ test('a part asked for again is told once read again: a pull request updated sin
   failing = () => ({ errors: [{ type: 'FORBIDDEN' }] })
   assert.deepEqual(await told('pulls'), ['github-status-403', false])
   assert.equal(await pullListStore(request.db).read(PULLS_KEPT), null)
+})
+
+test('one waiting for a part who may no longer read it is told so, five seconds gone by or once it is read', async t => {
+  mockWaits(t, Date.parse('2026-10-16T00:00:00Z'))
+  const request = await fixture(t)
+  const other = await signIn(request.db, 'other', { role: 'admin', tokens: userTokens, githubUserId: 2, config: lasting })
+  mockGraphql(t, graphql)
+  const parts = ['pulls', 'commits', 'branches', 'issues'].map(part => ({ repoId: '1', part, again: '1' }))
+  await Promise.all(parts.map(query => request(query)))
+  await request.settled()
+  for (const ends of [() => t.mock.timers.tick(5000), release => { release() }]) {
+    t.mock.timers.setTime(Date.now() + 61 * 60_000)
+    const release = holdGraphql(t)
+    assert.deepEqual(await deniedMeanwhile(request, other, parts, () => ends(release)), parts.map(() => ({ status: 403, body: { error: 'forbidden' } })))
+    release()
+    await request.settled()
+  }
 })
 
 test('the parts a reader comes back to are told as kept, then, asked for again, as they are: what they are made of read again too, however lately another tab read it', async t => {
