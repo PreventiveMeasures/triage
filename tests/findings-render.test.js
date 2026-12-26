@@ -68,6 +68,8 @@ beforeEach(() => {
   state.shownTriage = null
   state.currentWorkspace = null
   state.sortBy = 'severity'
+  state.currentFile = null
+  state.focusGid = null
 })
 
 test('a report without a tree opened from the graph draws the whole board', async () => {
@@ -161,4 +163,36 @@ test('the Repositories page links a repository typed as any GitHub URL, and its 
   state.repositoryDetailsTab = 'issues'
   render()
   assert.match(drawn('repositories-slot'), /href=https:\/\/github\.com\/acme\/typed\/blob\/HEAD\/src\/a\.js target/u)
+})
+
+test('Focus opens a report on its first finding, wherever the last one was left', async () => {
+  const open = async (name) => {
+    state.reports = []
+    state.currentFile = name
+    await load(name, [1, 2, 3].map(line => ({ id: `${name}:${line}`, file: 'src/a.js', line })))
+    render()
+  }
+  const position = () => /(\d+ \/ \d+)/u.exec(drawn('findings-body-slot').replace(/^[\s\S]*Up next/u, ''))[1]
+  state.viewMode = 'focus'
+  await open('a')
+  assert.equal(position(), '1 / 3')
+  state.focusGid = 'a:3'
+  render()
+  assert.equal(position(), '3 / 3')
+  // Read again, as after a sync: the finding picked is still the one shown.
+  await open('a')
+  assert.equal(position(), '3 / 3')
+  await open('b')
+  assert.equal(position(), '1 / 3', 'with the finding picked in another report')
+  state.focusGid = 'b:2'
+  render()
+  state.triage.set('b:2', { triage: 'fixed' })
+  render()
+  assert.equal(position(), '2 / 2', 'triaging the one shown moves on to the next')
+  // Left for the board, which forgets the pick (events.js).
+  Object.assign(state, { viewMode: 'kanban', focusGid: null })
+  render()
+  state.viewMode = 'focus'
+  render()
+  assert.equal(position(), '1 / 2')
 })

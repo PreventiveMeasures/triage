@@ -368,8 +368,10 @@ let pendingTableItems = null
 
 // The focus view's last index. A triage that drops the focused finding out
 // of the list leaves `state.focusGid` matching nothing; the same index then
-// lands on the finding that shifted up into its slot — the next one.
+// lands on the finding that shifted up into its slot — the next one. Only
+// within the report or workspace it was in (`focusedIn`): another opens on its first.
 let prevFocusedIdx = 0
+let focusedIn = ''
 
 // Kept across renders as a plain child of the static `.finding-table-slot`
 // div, which Lit never touches, so the table's rows and scroll position
@@ -1356,6 +1358,9 @@ function renderImpl() {
   }
   const wrapperClass = ['findings-content', tableWithDetails && 'with-details', g2DataForBody && 'with-graph', isKanban && 'with-kanban',
     state.viewMode === 'focus' && 'with-focus'].filter(Boolean).join(' ')
+  const openIn = JSON.stringify([state.currentWorkspace, state.currentManagedReport, state.currentFile])
+  if (openIn !== focusedIn) prevFocusedIdx = 0
+  focusedIn = openIn
   const selectedGroup = findingDetailGroup(filtered, state, prevFocusedIdx)
   // Reset on every path, so a graph render can't reattach a stale list.
   pendingTableItems = null
