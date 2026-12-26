@@ -10,7 +10,7 @@ import { bundleFilesAsMap, bundlePackageDirs, bundlePackageRepos, bundleSourcesA
 import { bundleSourceImports, sourceLinkResolver } from '../../common/bundle-source-links.js'
 import { controlMarkup } from './control-chars.js'
 import { historyFor } from './focus-code-history.js'
-import { readKept, trimKept } from './kept-entries.js'
+import { keep, readKept, trimKept } from './kept-entries.js'
 import { lineRange } from './format.js'
 import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
 import { render } from './render.js'
@@ -218,8 +218,7 @@ function managedSource(reportId, file, kick) {
   file = data.paths.get(file) ?? file
   const content = data.sources.get(file)
   if (typeof content !== 'string') return null
-  let highlights = managedHighlights.get(data)
-  if (!highlights) { highlights = { cache: new Map(), pending: new Set() }; managedHighlights.set(data, highlights) }
+  const highlights = keep(managedHighlights, data, () => ({ cache: new Map(), pending: new Set() }))
   kickHighlight(data.integrity, file, content, data.formats?.get(file), sourceLinkResolver(data.sources, file, data.imports, data.sources, data.packageDirs), highlights.cache, highlights.pending)
   return { content, highlighted: highlights.cache.get(`${data.integrity}\0${file}`) ?? null, loading: false }
 }
