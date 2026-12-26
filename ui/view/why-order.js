@@ -33,7 +33,7 @@ export function placeWhyCycle(members, imports, cols) {
     cells.set(from, new Map())
     for (const to of imports.get(from) ?? []) {
       if (from === to || !known.has(to)) continue
-      cells.get(from).set(to, { to, count: 1 })
+      cells.get(from).set(to, { to, cycleCount: 1 })
       neighbors.get(from).set(to, (neighbors.get(from).get(to) ?? 0) + 1)
       neighbors.get(to).set(from, (neighbors.get(to).get(from) ?? 0) + 1)
     }

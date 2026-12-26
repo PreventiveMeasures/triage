@@ -544,18 +544,28 @@ function clusteredCycle(count) {
   return { ids, imports }
 }
 
+// The grid distance all of a placement's imports cover.
+function gridDistance(placement, imports) {
+  const positions = new Map(placement.map(node => [node.id, node]))
+  let total = 0
+  for (const [from, targets] of imports) {for (const to of targets) {
+    const a = positions.get(from), b = positions.get(to)
+    total += Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
+  }}
+  return total
+}
+
+test('a cycle is placed from its dependency order, where that is shorter than by name or cluster', () => {
+  // a → c → h → g → d → e → j → f → b → i, which imports a, d and h.
+  const imports = new Map([...'achgdejfbi'].map((id, i, ring) => [id, new Set([ring[(i + 1) % ring.length]])]))
+  for (const id of 'dh') imports.get('i').add(id)
+  assert.equal(gridDistance(placeWhyCycle([...imports.keys()], imports, 3), imports), 14)
+})
+
 test('40- and 190-package cycles place connected packages closer than alphabetical rows', () => {
   for (const count of [40, 190]) {
     const { ids, imports } = clusteredCycle(count)
-    const distance = placement => {
-      const positions = new Map(placement.map(node => [node.id, node]))
-      let total = 0
-      for (const [from, targets] of imports) {for (const to of targets) {
-        const a = positions.get(from), b = positions.get(to)
-        total += Math.abs(a.col - b.col) + Math.abs(a.row - b.row)
-      }}
-      return total
-    }
+    const distance = placement => gridDistance(placement, imports)
     const baseline = ids.toSorted().map((id, i) => ({ id, col: i % 5, row: Math.floor(i / 5) }))
     const placement = placeWhyCycle(ids, imports, 5)
     assert.ok(distance(placement) < distance(baseline) / 2, 'connected clusters shorten imports')
