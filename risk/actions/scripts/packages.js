@@ -91,7 +91,8 @@ const created = (tool, text) => text ? fetched(tool, createPackage(text)) : []
 const unlocked = tool => [{ kind: 'unlocked-install', tool }]
 // Whether a tool is asked its version or its help alone, whatever it would do.
 const isAsked = argv => argv.some(word => /^(?:-[vh]|--(?:version|help))$/u.test(word))
-const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|file:|link:|workspace:)/u.test(word)
+// A path, the project's own or a tarball's, not a package fetched.
+const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|\/|~\/|file:|link:|workspace:)/u.test(word) || (/\.(?:tgz|tar|tar\.gz)$/iu.test(word) && !word.includes('://'))
 
 function npm(argv) {
   const [command = '', ...rest] = positional(argv, 1)
@@ -126,7 +127,7 @@ function yarn(argv) {
   if (command === 'dlx') return execPackages('yarn dlx', argv, argv.indexOf('dlx') + 1, false)
   if (command === 'create') return created('yarn create', rest[0])
   if (isAsked(argv)) return []
-  if (command === 'global' && rest[0] === 'add') return installs('yarn global add', rest.slice(1))
+  if (command === 'global' && rest[0] === 'add') return installs('yarn global add', rest.slice(1).filter(word => !isInstalled(word)))
   if (command === 'add') return installs('yarn add', rest.filter(word => !isInstalled(word)))
   const frozen = argv.some(word => /^--(?:frozen-lockfile|immutable)$/u.test(word))
   if ((command === '' || command === 'install') && !frozen) return unlocked(command ? 'yarn install' : 'yarn')

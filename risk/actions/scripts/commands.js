@@ -126,10 +126,10 @@ function cargo(argv) {
   return specs.flatMap(spec => fetched(`cargo ${argv[1]}`, { ...spec, spec: spec.spec ?? version, exact: spec.exact || (!git && EXACT_SEMVER(version ?? '')), locked }, { ecosystem: 'crates' }))
 }
 
-// `gem install x [-v 1.2.3]`, `gem install x:1.2.3`.
+// `gem install x [-v 1.2.3]`, `gem install x:1.2.3`, not a gem's own file.
 function gem(argv) {
   const options = optionsOf(argv, 2, /^(?:-v|--version|-i|--install-dir|-s|--source|-n|--bindir)$/u), [version = null] = valuesOf(options, '-v', '--version')
-  return options.operands.flatMap(text => {
+  return options.operands.filter(text => !text.endsWith('.gem')).flatMap(text => {
     const [name, spec = version] = text.split(':')
     return fetched('gem install', { name, spec, exact: /^=?\s*\d+(?:\.\d+)+$/u.test(spec ?? ''), registry: true }, { ecosystem: 'rubygems' })
   })

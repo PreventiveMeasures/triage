@@ -80,6 +80,7 @@ describe('what a script runs past a pin', () => {
       ['unlocked-install', 'npm install', 1], ['unlocked-install', 'pnpm i --no-frozen-lockfile', 3], ['unlocked-install', 'yarn', 4], ['unlocked-install', 'bun install', 7], ['unlocked-install', 'npm update', 8],
     ])
     assert.deepEqual(finds('npm install --save-dev left-pad ./local file:../x'), [['package', 'npm install', 'left-pad', null, false, 0]])
+    assert.deepEqual(finds('npm i -g dist/x-1.0.0.tgz /tmp/y.tar.gz\nyarn global add ./x\ngem install pkg/x-1.0.gem ./y.gem\nnpm i https://x.dev/z.tgz').map(([, tool, name]) => [tool, name]), [['npm i', 'https://x.dev/z.tgz']], 'a file it holds no package fetched')
   })
 
   it('a tool asked for its version or its help, or looked for, installs nothing', () => {
