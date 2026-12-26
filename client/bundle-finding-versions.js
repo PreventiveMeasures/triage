@@ -15,7 +15,8 @@ export function isPlaceholderNpmPackage(npm) {
 
 // The stamped `package.npm.version` (unless placeholder), else the version in
 // pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null.
-// The peer-dep suffix is cut first, or the last `@` would be the peer's.
+// The version follows the first `@` past a scope's: the name may hold a `_`
+// itself, and a peer brings its own `@`.
 export function packageVersionOf(f) {
   const npm = f?.package?.npm
   const stamped = npm?.version
@@ -24,13 +25,9 @@ export function packageVersionOf(f) {
   if (!file) return null
   const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\//u.exec(file)
   if (!m) return null
-  let segment = m[1]
-  const underIdx = segment.indexOf('_')
-  if (underIdx > 0) segment = segment.slice(0, underIdx)
-  const atIdx = segment.lastIndexOf('@')
-  if (atIdx <= 0) return null
-  const version = segment.slice(atIdx + 1)
-  return version || null
+  const atIdx = m[1].indexOf('@', 1)
+  if (atIdx < 0) return null
+  return m[1].slice(atIdx + 1).split('_')[0] || null
 }
 
 // Package, repo and per-version buckets: `_keyReports` maps each dedupe key

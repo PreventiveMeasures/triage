@@ -583,6 +583,15 @@ describe('bundle-finding-index — per-version sub-buckets', () => {
     assert.ok(bucket.byVersion.get('1.2.3'), 'bare version, no peer-dep tail')
   })
 
+  it('reads the version past an underscore in the package name itself', () => {
+    const versionAt = (dir, name) => packageVersionOf({ file: `node_modules/.pnpm/${dir}/node_modules/${name}/index.js` })
+    assert.equal(versionAt('string_decoder@1.3.0', 'string_decoder'), '1.3.0')
+    assert.equal(versionAt('@types+babel__core@7.20.5', '@types/babel__core'), '7.20.5')
+    assert.equal(versionAt('string_decoder@1.3.0_react@18.0.0', 'string_decoder'), '1.3.0')
+    assert.equal(versionAt('@scope+a_b@1.0.0_@babel+core@7.0.0', '@scope/a_b'), '1.0.0')
+    assert.equal(versionAt('unversioned', 'unversioned'), null)
+  })
+
   it('extracts the version for @scope/name packages encoded with `+`', async () => {
     const tag = `scoped${Date.now()}`
     await seedReport({
