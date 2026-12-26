@@ -2,7 +2,7 @@
 // way sync can't settle, so the badge's quiet "N differ" isn't missed (when:
 // view/sync-suggest.js). "Sync" hands over to the re-check dialog.
 import { html, nothing, unsafeCSS } from 'lit'
-import { actions, button } from './actions.js'
+import { actions, button, cornerClose } from './actions.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
 import listCSS from './dialog-list.css'
@@ -33,7 +33,7 @@ class SyncSuggestDialog extends AppDialog {
       ? html`Your copy of <strong>"${this.names[0]}"</strong> no longer matches its cloud copy, so other members may be seeing a different version.`
       : html`<strong>${this.names.length}</strong> reports no longer match their cloud copies, so other members may be seeing different versions.`
     return html`<dialog @close=${this._onClose}>
-      <button type="button" class="detail-action corner-close" data-role="close" aria-label="Close" @click=${this._onClose}>×</button>
+      ${cornerClose(this._onClose)}
       <header><h3>Reports out of sync</h3></header>
       <p class="lwd-body">${intro}</p>
       ${this._list()}

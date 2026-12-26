@@ -14,6 +14,7 @@ const PAGE_SIZE = 50
 
 class ReportCompareDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(reportCompareCSS)]
+  static initialFocus = ['select']
   static properties = {
     _names: { state: true }, _sides: { state: true }, _catalogError: { state: true },
     _catalogLoading: { state: true }, _diff: { state: true }, _query: { state: true }, _limits: { state: true },
@@ -32,7 +33,6 @@ class ReportCompareDialog extends AppDialog {
   }
 
   beforeOpen() { void this._loadCatalog() }
-  focusInitial() { this.renderRoot.querySelector('select')?.focus() }
 
   async _loadCatalog() {
     try {

@@ -51,11 +51,10 @@ export class AppDialog extends LitElement {
   // Seed state from the props the open helper assigned, before showModal.
   beforeOpen() {}
 
+  // What takes focus as the dialog opens: the first of these it has.
+  static initialFocus = ['input, textarea', 'button.primary', 'button']
   focusInitial() {
-    const el = this.renderRoot.querySelector('input, textarea')
-      ?? this.renderRoot.querySelector('button.primary')
-      ?? this.renderRoot.querySelector('button')
-    el?.focus()
+    this.constructor.initialFocus.map((selector) => this.renderRoot.querySelector(selector)).find(Boolean)?.focus()
   }
 
   // The whole dialog: `title` as its heading, `extra` after it in the header, then

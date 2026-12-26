@@ -4,6 +4,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
 import { Copied } from '../copied.js'
+import { cornerClose } from './actions.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { highlight, splitHighlightedLines } from '../prism-highlight.js'
 import { unwatchNearViewport, watchNearViewport } from '../lazy-render.js'
@@ -45,9 +46,7 @@ class ExportViewDialog extends AppDialog {
   }
 
   // Nothing to type into or commit: focus the way out.
-  focusInitial() {
-    this.renderRoot.querySelector('button[data-role="cancel"]')?.focus()
-  }
+  static initialFocus = ['button[data-role="cancel"]']
 
   willUpdate(changed) {
     if (!changed.has('markdown')) return
@@ -68,13 +67,7 @@ class ExportViewDialog extends AppDialog {
     // Close leads the source, pinned in the corner where a reader tabbing in
     // meets it. `--evd-chunk-lines` sizes a chunk while skipped.
     return html`<dialog @close=${this._onClose}>
-      <button
-        type="button"
-        class="detail-action corner-close"
-        data-role="cancel"
-        aria-label="Close"
-        @click=${this._onClose}
-      >×</button>
+      ${cornerClose(this._onClose, 'cancel')}
       <header>
         <h3>Report markdown</h3>
         <span class="evd-meta">· ${count} ${count === 1 ? 'line' : 'lines'} · ${this._kb} KB</span>
