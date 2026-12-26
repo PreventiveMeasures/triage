@@ -422,17 +422,14 @@ function lockfileLink(used, links, alerts, chains, owner, proof) {
   const dismissed = why.length > 0 ? html`<span class="sr-only"> (${why.join(', ')})</span>` : nothing
   // Its findings' chips on one line with it, centered alike.
   const withRefs = placed => proof?.findings.length ? html`<span class="risk-used-line">${placed}${findingRefs(proof.findings)}</span>` : placed
-  if (alerted && !chainable) {
-    return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${alerted.url} target="_blank" rel="noopener noreferrer">${icon(DEPENDABOT_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
-  }
-  const href = link?.href
+  const href = alerted?.url ?? link?.href, mark = icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)
   if (chainable) {
     const [name, versions, only = null] = chains(used)
     return withRefs(html`<span class="risk-used${crossed}"><button type="button" class="risk-name risk-used-why" aria-haspopup="dialog" aria-label=${`What depends on ${name} in ${used}`}
-      @click=${() => openChains(used, link, name, versions, only)}>${icon(alerted ? DEPENDABOT_ICON_SVG : GITHUB_ICON_SVG)}${place}${dismissed}</button><a class="risk-used-external" href=${alerted?.url ?? href} target="_blank"
+      @click=${() => openChains(used, link, name, versions, only)}>${mark}${place}${dismissed}</button><a class="risk-used-external" href=${href} target="_blank"
       rel="noopener noreferrer" aria-label=${alerted ? `${alertName(alerted)} on GitHub` : `${used} on GitHub`}>${EXTERNAL_LINK_ICON}</a></span>`)
   }
-  if (href) return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${icon(GITHUB_ICON_SVG)}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
+  if (href) return withRefs(html`<a class=${`risk-name risk-used${crossed}`} href=${href} target="_blank" rel="noopener noreferrer">${mark}${place}${dismissed}${EXTERNAL_LINK_ICON}</a>`)
   return withRefs(crossed ? html`<span class="risk-used${crossed}">${place}${dismissed}</span>` : place)
 }
 
@@ -1296,13 +1293,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       }
       for (const [usedIn, alert] of row.alerts ?? []) if (!row.versionsIn.get(usedIn)?.size) told[alert.dev ? 'development' : 'production'].set(usedIn, new Set())
       const all = { ...row, dev: told.production.size === 0 }
-      kinds.all.push(all)
       if (row.malware) {
-        kinds.production.push(all)
-        kinds.development.push(all)
-        for (const kind of Object.keys(reach.kinds)) kinds[kind].push(all)
+        for (const rows of Object.values(kinds)) rows.push(all)
         continue
       }
+      kinds.all.push(all)
       // A kind's lockfiles alone, with their versions there.
       const kindOf = (at, dev) => ({ ...row, dev, versions: new Set(versions.filter(version => [...at.values()].some(each => each.has(version)))),
         usedIn: new Set([...row.usedIn].filter(usedIn => at.has(usedIn))) })
@@ -1332,11 +1327,11 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
   // which are of lockfiles' installs, but where it is malware, as npm's.
   _otherKinds(kinds, row, reach) {
     const all = { ...row, dev: false }
-    kinds.all.push(all)
     if (row.malware) {
-      for (const kind of ['production', 'development', ...Object.keys(reach.kinds)]) kinds[kind].push(all)
+      for (const rows of Object.values(kinds)) rows.push(all)
       return
     }
+    kinds.all.push(all)
     for (const [kind, { versions: reached, at }] of Object.entries(reach.kinds)) {
       const built = [...row.versions].filter(version => reached.has(advisedKey({ ...row, version })))
       if (built.length === 0) continue
