@@ -1,11 +1,11 @@
 // `ui/view/sbom.js` — SBOM (CycloneDX 1.5 + SPDX 2.3) serializers for
-// stasis bundles. Pure module (no Lit / DOM / state), so the test
-// imports it straight, like `bundle-pkg-of.test.js`.
+// stasis bundles. No DOM or state, so the test imports it straight, like
+// `bundle-pkg-of.test.js`.
 //
 // Under test: the stasis `modules` inventory (Map<dir, {name, version,
 // files}>) maps onto SBOM components — the `.` workspace module is the
 // document's root/primary component, `node_modules/...` modules are its
-// dependencies, name@version is de-duped, npm purls encode scopes, and
+// dependencies, an ecosystem's name@version is de-duped, purls encode scopes, and
 // both documents pin their nondeterministic bits via the `{ now, uuid }`
 // options.
 
@@ -17,12 +17,12 @@ const NOW = new Date('2026-06-13T15:04:11.123Z')
 const UUID = '00000000-0000-4000-8000-000000000000'
 const OPTS = { now: NOW, uuid: UUID }
 
-// Build a fake parsed stasis `details`. `mods` is [dir, name, version][].
+// Build a fake parsed stasis `details`. `mods` is [dir, name, version, ecosystem?, files?][].
 function stasis(mods, { integrity = 'sha512-test' } = {}) {
   return {
     kind: 'stasis',
     integrity,
-    bundle: { modules: new Map(mods.map(([dir, name, version]) => [dir, { name, version, files: {} }])) },
+    bundle: { modules: new Map(mods.map(([dir, name, version, ecosystem, files = {}]) => [dir, { name, version, ecosystem, files }])) },
   }
 }
 
@@ -189,6 +189,40 @@ test('npm purl lowercases the package name (purl spec) but preserves the display
   const doc = JSON.parse(bundleToCycloneDx(mods, ENTRY, OPTS))
   assert.equal(doc.components[0].purl, 'pkg:npm/uglifyjs@2.0.0-RC.1')
   assert.equal(doc.components[0].name, 'UglifyJS')
+})
+
+test('a package of another ecosystem has its own purl, or none where no purl type names it, and is no copy of an npm one', () => {
+  const mixed = stasis([
+    ['.', 'app', '1.0.0'],
+    ['node_modules/log', 'log', '0.4.22'],
+    ['vendor/log', 'log', '0.4.22', 'cargo'],
+    ['vendor/Inflector', 'Inflector', '0.11.4', 'cargo'],
+    ['vendor/forked', 'forked', '1.0.0', 'cargo-git'],
+    ['vendor/Monolog/monolog', 'Monolog/monolog', '3.7.0', 'composer'],
+    // Recorded before modules had an ecosystem.
+    ['vendor/psr/log', 'psr/log', '3.0.0', undefined, { 'src/LoggerInterface.php': '<?php' }],
+    ['.github/actions/checkout', 'Actions/Checkout', '4.1.0', 'github'],
+    ['.github/actions/checkout-copy', 'actions/checkout', '4.1.0', 'github'],
+    ['dependencies/solady', 'solady', '0.1.0', 'soldeer'],
+    ['node_modules/local', 'local', '1.0.0', 'npm:directory'],
+  ])
+  const expected = [
+    ['log', 'pkg:npm/log@0.4.22'],
+    ['log', 'pkg:cargo/log@0.4.22'],
+    ['Inflector', 'pkg:cargo/Inflector@0.11.4'],
+    ['forked', undefined],
+    ['Monolog/monolog', 'pkg:composer/monolog/monolog@3.7.0'],
+    ['psr/log', 'pkg:composer/psr/log@3.0.0'],
+    ['Actions/Checkout', 'pkg:github/actions/checkout@4.1.0'],
+    ['solady', undefined],
+    ['local', undefined],
+  ]
+  const { components } = JSON.parse(bundleToCycloneDx(mixed, ENTRY, OPTS))
+  assert.deepEqual(components.map((c) => [c.name, c.purl]), expected)
+  assert.deepEqual(components.filter((c) => !c.purl).map((c) => c['bom-ref']), ['cargo-git:forked@1.0.0', 'soldeer:solady@0.1.0', 'npm:directory:local@1.0.0'])
+  assert.equal(new Set(components.map((c) => c['bom-ref'])).size, components.length)
+  const [, ...packages] = JSON.parse(bundleToSpdx(mixed, ENTRY, OPTS)).packages
+  assert.deepEqual(packages.map((p) => [p.name, p.externalRefs?.[0].referenceLocator]), expected)
 })
 
 test('bundleToSpdx: synthesizes a version-less, ref-less root package when there is no `.` module', () => {

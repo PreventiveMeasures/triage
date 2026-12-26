@@ -2,17 +2,25 @@
 // `modules` inventory. A flat inventory: the bundle inlines the transitive set
 // without per-edge provenance, so no edges beyond root → component are claimed.
 
+import { moduleEcosystem } from './bundle-source-tree.js'
+
 // The SBOM's creating tool: this package.
 const TOOL_NAME = '@preventive/triage'
 
-// npm purl (`pkg:npm/%40scope/pkg@1.2.3`): the name lowercased, the scope a
-// percent-encoded namespace; the version percent-encoded (so a build-metadata
-// `+` survives) but not lowercased, being case-sensitive.
-function npmPurl(name, version) {
-  const lower = name.toLowerCase()
-  const slash = lower.startsWith('@') ? lower.indexOf('/') : -1
-  const path = slash > 0 ? `${encodeURIComponent(lower.slice(0, slash))}/${encodeURIComponent(lower.slice(slash + 1))}` : encodeURIComponent(lower)
-  return `pkg:npm/${path}@${encodeURIComponent(version)}`
+// The ecosystems a purl type names. Soldeer has none, and a crate vendored from
+// git or a package installed from a directory may be no registry's.
+const PURL_TYPES = new Set(['npm', 'cargo', 'composer', 'github'])
+
+// `pkg:npm/%40scope/pkg@1.2.3`, null where no type names the ecosystem. Names
+// are lowercased, but a crate's; an npm scope, Composer vendor or GitHub owner
+// is a percent-encoded namespace; the version is percent-encoded (so a
+// build-metadata `+` survives) but not lowercased, being case-sensitive.
+function purlOf(ecosystem, name, version) {
+  if (!PURL_TYPES.has(ecosystem)) return null
+  const cased = ecosystem === 'cargo' ? name : name.toLowerCase()
+  const slash = ecosystem !== 'npm' || cased.startsWith('@') ? cased.indexOf('/') : -1
+  const path = slash > 0 ? `${encodeURIComponent(cased.slice(0, slash))}/${encodeURIComponent(cased.slice(slash + 1))}` : encodeURIComponent(cased)
+  return `pkg:${ecosystem}/${path}@${encodeURIComponent(version)}`
 }
 
 // A bundle's name without its stasis suffix (`ses.stasis.code.br` or
@@ -26,23 +34,25 @@ export function sbomBaseName(name) {
 // A module carrying a concrete name and version.
 const named = (info) => info?.name && typeof info.version === 'string' && info.version
 
-// Every named module, de-duped by `name@version`. On a collision the
-// workspace root (`.`) claims the slot, so a package pulling a registry copy
-// of itself stays the document root. Empty for sourcemaps and v0 bundles.
+// Every named module, de-duped by ecosystem, name and version: its purl, else
+// all three, which is its `ref` in a document. On a collision the workspace
+// root (`.`) claims the slot, so a package pulling a registry copy of itself
+// stays the document root. Empty for sourcemaps and v0 bundles.
 export function bundleSbomComponents(details) {
   const out = []
   if (details?.kind !== 'stasis' || !details.bundle?.modules) return out
-  const indexByKey = new Map()
+  const indexByRef = new Map()
   for (const [dir, info] of details.bundle.modules) {
     if (!named(info)) continue
-    const key = `${info.name}@${info.version}`
-    const seenAt = indexByKey.get(key)
+    const { name, version } = info, ecosystem = moduleEcosystem(dir, info) ?? 'npm'
+    const purl = purlOf(ecosystem, name, version), ref = purl ?? `${ecosystem}:${name}@${version}`
+    const seenAt = indexByRef.get(ref)
     if (seenAt !== undefined) {
       if (dir === '.') out[seenAt].dir = '.'
       continue
     }
-    indexByKey.set(key, out.length)
-    out.push({ name: info.name, version: info.version, dir })
+    indexByRef.set(ref, out.length)
+    out.push({ name, version, dir, purl, ref })
   }
   return out
 }
@@ -66,21 +76,19 @@ export const bundleHasSbomComponents = details => someModule(details, (dir, info
 function splitRoot(components, entry) {
   const rootComp = components.find((c) => c.dir === '.') ?? null
   const rest = rootComp ? components.filter((c) => c !== rootComp) : components
-  const root = rootComp
-    ? { name: rootComp.name, version: rootComp.version, purl: npmPurl(rootComp.name, rootComp.version) }
-    : { name: sbomBaseName(entry?.name ?? 'bundle'), version: null, purl: null }
-  return { root, rest }
+  if (rootComp) return { root: rootComp, rest }
+  const name = sbomBaseName(entry?.name ?? 'bundle')
+  return { root: { name, version: null, purl: null, ref: `application:${name}` }, rest }
 }
 
 const newUuid = (uuid) => uuid ?? globalThis.crypto.randomUUID()
 
 // CycloneDX 1.5: the root is the metadata component (an application),
-// every other package a library with its purl as bom-ref. Pretty-printed,
-// with a trailing newline.
+// every other package a library. Pretty-printed, with a trailing newline.
 export function bundleToCycloneDx(details, entry, { now = new Date(), uuid } = {}) {
   const components = bundleSbomComponents(details)
   const { root, rest } = splitRoot(components, entry)
-  const rootComponent = { type: 'application', 'bom-ref': root.purl ?? `application:${root.name}`, name: root.name }
+  const rootComponent = { type: 'application', 'bom-ref': root.ref, name: root.name }
   if (root.version) rootComponent.version = root.version
   if (root.purl) rootComponent.purl = root.purl
   const doc = {
@@ -93,10 +101,7 @@ export function bundleToCycloneDx(details, entry, { now = new Date(), uuid } = {
       tools: { components: [{ type: 'application', name: TOOL_NAME }] },
       component: rootComponent,
     },
-    components: rest.map((c) => {
-      const purl = npmPurl(c.name, c.version)
-      return { type: 'library', 'bom-ref': purl, name: c.name, version: c.version, purl }
-    }),
+    components: rest.map((c) => ({ type: 'library', 'bom-ref': c.ref, name: c.name, version: c.version, ...c.purl && { purl: c.purl } })),
   }
   return `${JSON.stringify(doc, null, 2)}\n`
 }
@@ -132,7 +137,7 @@ export function bundleToSpdx(details, entry, { now = new Date(), uuid } = {}) {
   ]
   rest.forEach((c, i) => {
     const id = `SPDXRef-Package-${i + 1}`
-    packages.push(mkPackage(id, c.name, c.version, npmPurl(c.name, c.version)))
+    packages.push(mkPackage(id, c.name, c.version, c.purl))
     relationships.push({ spdxElementId: rootId, relationshipType: 'DEPENDS_ON', relatedSpdxElement: id })
   })
 
