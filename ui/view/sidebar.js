@@ -874,7 +874,8 @@ function episodeDialog(subscribe, active, open, retryAfter, onShown = () => {}) 
     const result = await open()
     inFlight = false
     if (result.shown) {
-      shown = true
+      // Closed after its episode cleared, it is not the next one's.
+      shown = active()
       onShown(result)
       return
     }

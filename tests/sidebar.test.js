@@ -1,6 +1,7 @@
 // The sidebar's handlers and rows (ui/view/sidebar.js), mounted over stub elements.
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import './_polyfills.js'
 import * as lit from 'lit'
 import { templateText } from './_lit.js'
@@ -37,6 +38,20 @@ mock.module('../ui/view/dom.js', { exports: { report: host(), dropZone: null, si
 mock.module('../ui/view/render.js', { exports: none('configureReportRevalidation refreshGraph2Sidebar refreshGraph2TopPkgs render renderEmptyWorkspace renderTriageLoading') })
 mock.module('../ui/view/ingest.js', { exports: { BUNDLE_TABS,
   ...none('beginViewNavigation bundleKind currentViewGeneration deleteCurrent deleteCurrentBundle goHome leaveWorkspace persistLastBundle resetForClientModeTransition switchToFile switchToManagedDeduplication switchToManagedTeam switchToWorkspace switchToWorkspaceContent') } })
+// The sync's latches, and the dialog each opens, which stays till it is answered.
+const latches = {
+  persistenceDegraded: { on: 'onPersistenceDegraded', answers: [] },
+  proxyAuthRequired: { on: 'onProxyAuthRequired', answers: [] },
+}
+const triageSync = { status: 'off', openSessions: [], ...none('onServerInfo onStatusChange setForcedOff setProtocolLocked'), isEnabled: () => false }
+for (const [name, latch] of Object.entries(latches)) {
+  latch.open = () => new Promise(resolve => { latch.answers.push(resolve) })
+  triageSync[name] = false
+  triageSync[latch.on] = listener => { latch.turn = to => { triageSync[name] = to; listener(to) } }
+}
+mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), triageSync } })
+mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'), openPersistenceDegradedDialog: latches.persistenceDegraded.open } })
+mock.module('../ui/view/dialogs/proxy-auth-dialog.js', { exports: { openProxyAuthDialog: latches.proxyAuthRequired.open } })
 const { state, writeCachedServerInfo } = await import('../client/index.js')
 writeCachedServerInfo({ mode: 'managed', managed: null })
 const { renderSidebar } = await import('../ui/view/sidebar.js')
@@ -80,3 +95,37 @@ test('a report opened from its team stays the current row, and its team the rail
     assert.equal(text('#sidebar-rail').includes('aria-current=true'), current, `${currentView}: the rail`)
   }
 })
+
+for (const [name, { turn, answers }] of Object.entries(latches)) {
+  test(`the ${name} dialog opens once an episode, one that ended before it was closed never held against the next`, async () => {
+    const close = async () => {
+      answers.at(-1)({ shown: true })
+      await setImmediate()
+    }
+    turn(true)
+    assert.equal(answers.length, 1)
+    await close()
+    turn(true)
+    assert.equal(answers.length, 1, 'once an episode')
+    turn(false)
+
+    turn(true)
+    assert.equal(answers.length, 2)
+    turn(false)
+    await close()
+    turn(true)
+    assert.equal(answers.length, 3, 'the episode before ended with its dialog open')
+
+    turn(false)
+    turn(true)
+    assert.equal(answers.length, 3, 'the dialog still open tells of this one too')
+    await close()
+    turn(true)
+    assert.equal(answers.length, 3)
+    turn(false)
+    turn(true)
+    assert.equal(answers.length, 4)
+    await close()
+    turn(false)
+  })
+}
