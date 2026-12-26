@@ -1871,8 +1871,6 @@ const STAMP_TRUSTED_MS = 60 * 60_000
 interface KeptOptions<T> {
   // What is kept, where read already.
   stored?: { at: number; value: object } | null
-  // A failure of a read the kept answer stands through.
-  keepThrough?: (err: unknown) => boolean
   // Read now (unless read within the floor), falling back to the kept answer.
   fresh?: boolean
   // The same once stale, for what no one asks for again.
@@ -1924,7 +1922,7 @@ const isLimited = (deps: ManagedHttpDeps, { token }: Asker) => (limits(deps.db).
 // A repository read shared by every reader (whose access is checked before):
 // stale-while-revalidate past `staleMs`.
 async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: (madeOf: MadeOf, held: T | null) => Promise<T>,
-  { stored: given, keepThrough = () => false, fresh = false, current = false, asker, staleMs = asker?.staleMs ?? REPOSITORY_READ_FRESH_MS, stamp = null, view = false,
+  { stored: given, fresh = false, current = false, asker, staleMs = asker?.staleMs ?? REPOSITORY_READ_FRESH_MS, stamp = null, view = false,
     within = view ? REPOSITORY_VIEW_KEPT_MS : REPOSITORY_READ_KEPT_MS, unfinished = () => false }: KeptOptions<T> = {}): Promise<KeptAnswer<T>> {
   const store = (view ? repositoryViewStore : repositoryReadStore)(deps.db, deps.config.debug)
   // Expired entries linger until pruned as others are written.
@@ -1984,7 +1982,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   try {
     return await reread()
   } catch (err) {
-    if (held && (!refusedRead(err) || keepThrough(err))) return { value: held.value as T, kept: false, at: held.at, stale }
+    if (held && !refusedRead(err)) return { value: held.value as T, kept: false, at: held.at, stale }
     throw err
   }
 }
@@ -3186,7 +3184,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       const year = await walkTo(whole)
       if (year.complete) recounted.stats = await count(year, read, whole)
       return read
-    }, { keepThrough: () => true, current, asker, stamp: stampOf(deps, repoId, fullName, token, today()), view: true, unfinished: read => pullsReadTo(read) >= whole })
+    }, { current, asker, stamp: stampOf(deps, repoId, fullName, token, today()), view: true, unfinished: read => pullsReadTo(read) >= whole })
       .catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err); return null })
     return { stats: recounted.stats ?? stats, stale: headStale ?? (told?.stale ? told.at : null) }
   }
@@ -3226,7 +3224,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const counted = await keptAnswer(deps, `${repoId}\0pulse-stats`, async () => {
     const [stats, lines] = await Promise.all([repositoryStats(fullName, token), repositoryLines(fullName, token, first)])
     return withLines(stats, lines)
-  }, { keepThrough: computing, current, asker, view: true }).catch((err: unknown) => { if (computing(err)) return null; throw err })
+  }, { current, asker, view: true }).catch((err: unknown) => { if (computing(err)) return null; throw err })
   if (counted) return { ...unread, stats: counted.value, kept: counted.kept, stale: counted.stale ? counted.at : headStale }
   return { ...unread, stats: last?.stats ?? null, pending: true }
 }
