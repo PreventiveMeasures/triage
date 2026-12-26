@@ -57,6 +57,7 @@ beforeEach(() => {
   state.viewMode = 'kanban'
   state.shownTriage = null
   state.currentWorkspace = null
+  state.sortBy = 'severity'
 })
 
 test('a report without a tree opened from the graph draws the whole board', async () => {
@@ -98,4 +99,18 @@ test('deleting the last bundle leaves its page where no report is open', async (
   assert.deepEqual(await shown(), ['empty-workspace-slot'], 'the workspace it was opened from')
   await load('a.json', [{ id: 'a1', file: 'src/a.js' }])
   assert.equal((await shown())[0], 'header-slot', 'the report open under it')
+})
+
+test('the file sort orders by file, then line, in every view', async () => {
+  await load('a.json', [['z.js', 5], ['a.js', 9], ['m.js', 1], ['a.js', 2], ['z.js', 1]].map(([file, line]) => ({ id: `${file}:${line}`, file, line })))
+  // The table's rows are a property of an element the static slot holds.
+  document.querySelector('#findings-body-slot').append(Object.assign(new Slot(), { className: 'finding-table-slot' }))
+  state.sortBy = 'file'
+  for (const viewMode of ['kanban', 'focus', 'list', 'grouped', 'table']) {
+    state.viewMode = viewMode
+    render()
+    const gids = viewMode === 'table' ? document.querySelector('.finding-table-slot').children[0].items.map(g => g[0].id)
+      : [...drawn('findings-body-slot').replace(/<div class=focus-main[\s\S]*?<aside/u, '').matchAll(/data-gid=(\S+)/gu)].map(m => m[1])
+    assert.deepEqual(gids, ['a.js:2', 'a.js:9', 'm.js:1', 'z.js:1', 'z.js:5'], viewMode)
+  }
 })

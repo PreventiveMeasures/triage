@@ -15,7 +15,7 @@ import { installPageTooltips } from './tooltip.js'
 import { replaceReport, report, reportSlot, showReport } from './dom.js'
 import { SEVERITIES, canDropRevalidation, configureDependencyRepos, configureDepsDir, configureRevalidation, depsDirName, displayedSeverity, fileLink, findingDisplayName, findingTitle, formatRunMeta, hasSeverityCorrection, isHttpUrl, isModule, isRevalidation, lineLink, lineRangeLabel, reachableRevalidateFilters, revalidateKind, revalidationShown, stampUpstreamFindings } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, clearMergedGroups, drawnTabs, findingRepoTarget, getMergedGroups, getRevalidationGroups, groupKey, groupState, primaryTab, triageEntry, triageScope, underlyingFindingsShown } from './group.js'
-import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, annotationsPresent, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed, sortByPrimary } from './filters.js'
+import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, annotationsPresent, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed } from './filters.js'
 import { reportDuplicateIds } from './report-duplicates.js'
 import { SOURCE_LABELS, TRIAGE_LABELS, revalidateKindOf } from '@preventive/report'
 import { COMBO_FIELDS, buildAnalyzerTags } from './analyzer-tags.js'
@@ -362,13 +362,6 @@ function toolbarTemplate({ filteredCount, allCount, triageCounts, counts, colorC
   </div>`
 }
 
-// The flat layouts' order: under the 'file' sort, file → line, as the
-// file-grouped layout reads (applySorting orders lines within a file only
-// for the other sorts).
-const flatOrder = (groups) => state.sortBy === 'file'
-  ? sortByPrimary(groups, (pa, pb) => pa.file.localeCompare(pb.file) || parseInt(pa.line, 10) - parseInt(pb.line, 10))
-  : groups
-
 // The table body's sorted groups, for render() to hand the persistent
 // <finding-table> once the slots land (a property keeps their identity).
 let pendingTableItems = null
@@ -677,9 +670,8 @@ function kanbanDetailTemplate(focusGroup, buckets = null, focusKey = null, previ
 // The rows are the persistent <finding-table>'s, appended by render() into
 // the static (binding-free) `.finding-table-slot`.
 function tableBody(filtered, selectedGroup) {
-  const items = flatOrder(filtered)
-  if (items.length === 0) return nothing
-  pendingTableItems = items
+  if (filtered.length === 0) return nothing
+  pendingTableItems = filtered
   return html`<div class=${selectedGroup ? 'findings-table-layout open' : 'findings-table-layout'}>
       <div class="findings-table-list"><div class="finding-table-slot"></div></div>
       ${selectedGroup ? html`<aside class="findings-table-details" id="findings-table-details" aria-label="Finding details">
@@ -765,11 +757,7 @@ function kanbanBody(filtered, selectedGroup, groupStates) {
 // so the first group's primary tab links the header.
 function groupedBody(filtered) {
   const byFile = Map.groupBy(filtered, (g) => primaryTab(g).file)
-  const fileKeys = state.sortBy === 'file' ? [...byFile.keys()].toSorted() : [...byFile.keys()]
-  return html`${repeat(fileKeys, (file) => file, (file) => {
-    const items = state.sortBy === 'file'
-      ? sortByPrimary(byFile.get(file), (pa, pb) => parseInt(pa.line, 10) - parseInt(pb.line, 10))
-      : byFile.get(file)
+  return html`${repeat(byFile, ([file]) => file, ([, items]) => {
     const probe = primaryTab(items[0])
     return html`<div class="file-group">
         <div class="file-header">
@@ -784,8 +772,7 @@ function groupedBody(filtered) {
 // Each group under a location header carrying the active tab's line row;
 // `:host([in-group]) .line-row` hides the card's own.
 function flatBody(filtered) {
-  const items = flatOrder(filtered)
-  return html`${repeat(items, groupKey, (g) => {
+  return html`${repeat(filtered, groupKey, (g) => {
     const p = activeTabFor(g)
     const lineLinkTpl = lineLink(p, findingRepoTarget(p))
     const meta = formatRunMeta(p)

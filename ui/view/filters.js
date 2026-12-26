@@ -450,16 +450,16 @@ const SORTERS = {
     || parseInt(pa.line, 10) - parseInt(pb.line, 10),
   'confidence-desc': confDescCmp,
   'confidence-asc':  confidenceSorter('asc'),
+  file: (pa, pb) => pa.file.localeCompare(pb.file) || parseInt(pa.line, 10) - parseInt(pb.line, 10),
 }
 const PRIORITY_SORTS = { 'priority-desc': 'desc', 'priority-asc': 'asc' }
 
 // The sort key is resolved once per group, not per comparison: primaryTab
 // re-sorts a multi-tab group's tabs on every call.
 const sortedBy = (groups, key, cmp) => groups.map((g) => ({ p: key(g), g })).toSorted(cmp).map((x) => x.g)
-export const sortByPrimary = (groups, cmp) => sortedBy(groups, primaryTab, (a, b) => cmp(a.p, b.p))
+const sortByPrimary = (groups, cmp) => sortedBy(groups, primaryTab, (a, b) => cmp(a.p, b.p))
 
-// An unrecognised `state.sortBy` ('file' is grouped elsewhere) keeps
-// insertion order.
+// An unrecognised `state.sortBy` keeps insertion order.
 export function applySorting(groups) {
   const dir = Object.hasOwn(PRIORITY_SORTS, state.sortBy) ? PRIORITY_SORTS[state.sortBy] : null
   if (dir) {
