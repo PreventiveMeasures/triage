@@ -134,7 +134,9 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
   let tagged = null
   if (cache && given !== undefined) {
     const wanted = given === null ? [version] : [version, given]
-    const [pkg, ...facts] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
+    const [pkg, ...held] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
+    // One kept when CircleCI, which npm trusts, was taken for an account is read anew.
+    const facts = held.map(fact => fact?.manifest?.publisher === 'CircleCI' ? null : fact)
     const gone = at => Object.hasOwn(pkg.removed, at)
     const stands = oldVersion !== true || fresh(picked) || picked.etag === pkg?.etag
     // A pick npm has since removed is picked again.

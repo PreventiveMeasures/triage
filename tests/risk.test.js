@@ -1194,6 +1194,22 @@ test('a trusted publisher replaced by an account is told, red, unless the proven
   assert.deepEqual(await told('1.0.5', '1.0.4'), [], 'nor one gained')
 })
 
+test('a package moving to a CI npm trusts and names in a word, `CircleCI`, changes no publisher; one kept as published by an account so named is read anew', async t => {
+  const by = user => ({ dependencies: {}, scripts: {}, _npmUser: user })
+  const ci = by({ name: 'CircleCI', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'circleci', oidcConfigId: 'oidc:1' } })
+  const of = (number, extra, days) => version('circled', number, { 'package.json': '{}' }, extra, ago(days))
+  const asked = npm(t, [{ name: 'circled', versions: [of('1.0.0', by({ name: 'someone', email: 'a@example.com' }), 400), of('1.0.1', ci, 300), of('1.0.2', by({ name: 'someone', email: 'a@example.com' }), 200)] }])
+  const cache = store()
+  const told = async (number, oldVersion) => (await assessNpm('circled', number, { oldVersion, now: NOW, downloads: false, advisories: false, cache })).findings
+  assert.deepEqual(await told('1.0.1', '1.0.0'), [])
+  await told('1.0.2', '1.0.0')
+  const kept = cache.kept.get('risk/npm/versions circled@1.0.1')
+  cache.kept.set('risk/npm/versions circled@1.0.1', { ...kept, manifest: { publisher: 'CircleCI' } })
+  asked.length = 0
+  assert.deepEqual(await told('1.0.2', '1.0.1'), [{ id: 'trusted-publisher-lost', severity: 'critical', was: 'CircleCI', now: 'someone' }])
+  assert.deepEqual([asked[0], cache.kept.get('risk/npm/versions circled@1.0.1')], [`${REGISTRY}/circled`, kept])
+})
+
 test('invisible characters enough to hide code are told, red where new to a file: each byte written as one, not a stray few nor a list of emoji', async t => {
   const meta = { dependencies: {}, scripts: {} }
   // A byte each: VS1–VS16, then the supplement's.
@@ -2415,6 +2431,8 @@ test('a version document read for what risk reads of it', () => {
     dependencies: { a: '1' }, devDependencies: { b: '1' }, dist: { attestations: { provenance: {} } } }),
   { deprecated: 'use another', publisher: known, knownAccounts: [known], dependencies: { a: '1' }, provenance: true, installScripts: { postinstall: 'node x.js' } })
   assert.deepEqual(npmVersionManifest({ _npmUser: { name: 'GitHub Actions', trustedPublisher: { id: 'github' } } }), { trustedPublisher: 'GitHub Actions' })
+  assert.deepEqual(npmVersionManifest({ _npmUser: { name: 'CircleCI', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'circleci' } } }), { trustedPublisher: 'CircleCI' }, 'named in a word, as an account is')
+  assert.deepEqual(npmVersionManifest({ _npmUser: { name: 'alice', email: 'a@example.com', trustedPublisher: { id: 'github' } } }), { publisher: 'alice' })
 })
 
 test('risk reads a scoped package with its scope\'s own npm token, else the general ones, and an unscoped one with none', async t => {

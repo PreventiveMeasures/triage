@@ -5,6 +5,9 @@ import scopes from '@preventive/publishers/npm-scopes.js'
 import { INSTALL_SCRIPTS } from './install-scripts.js'
 
 const NPM_ACCOUNT = /^[\w.-]{1,214}$/u
+// npm's address for a CI it trusts to publish, whose name may be one an
+// account could have (`CircleCI`).
+const TRUSTED_EMAIL = 'npm-oidc-no-reply@github.com'
 // Accounts with standing on one of npm's most downloaded packages.
 const KNOWN_PUBLISHERS = new Set(publishers.map(name => name.toLowerCase()))
 // The most downloaded packages' scopes, and known publishers' own: accounts
@@ -35,8 +38,9 @@ export function npmVersionManifest(json) {
   const pick = {}
   if (typeof json?.deprecated === 'string') pick.deprecated = json.deprecated
   const publisher = personName(json?._npmUser)
-  if (publisher && NPM_ACCOUNT.test(publisher)) pick.publisher = publisher
-  else if (publisher && publisher.length <= 64 && plainObject(json._npmUser.trustedPublisher)) pick.trustedPublisher = publisher
+  const trusted = publisher !== null && plainObject(json._npmUser.trustedPublisher) && (json._npmUser.email === TRUSTED_EMAIL || !NPM_ACCOUNT.test(publisher))
+  if (trusted && publisher.length <= 64) pick.trustedPublisher = publisher
+  else if (publisher && !trusted && NPM_ACCOUNT.test(publisher)) pick.publisher = publisher
   if (pick.publisher && KNOWN_PUBLISHERS.has(pick.publisher.toLowerCase())) pick.knownAccounts = [pick.publisher]
   for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies']) {
     const record = stringRecord(json?.[key])
