@@ -10,9 +10,10 @@ import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './scri
 const NPM_MAX_HOSTS = 1000
 
 // A URL's host after its scheme (a regex's `https?://` too) and any user:
-// whole, not the start of one built at runtime (`api.service.com.${tld}`).
-const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?`
-const URL_HOST = new RegExp(String.raw`\b(?:https?|wss?|ftp)\??:\/\/(?:[^\s/@'"\x60]*@)?(${LABEL}(?:\.${LABEL})+)(?![\p{L}\p{N}-]|\.[\p{L}\p{N}_$-])`, 'giu')
+// whole, not the start of one built at runtime (`api.service.com.${tld}`),
+// and no longer than DNS takes (`name`).
+const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?`
+const URL_HOST = new RegExp(String.raw`\b(?:https?|wss?|ftp)\??:\/\/(?:${stretched(String.raw`[^\s/@'"\x60]`)}@)?(?<name>${LABEL}(?:\.${LABEL}){1,126})(?![\p{L}\p{N}-]|\.[\p{L}\p{N}_$-])`, 'giu')
 const NAMED = /\.(?:\p{L}{2,}|xn--[a-z0-9-]+)$/u
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/u
 // Hosts no code calls out to: this machine, RFC 2606/6761 names, local
@@ -34,10 +35,16 @@ const GITHUB_OWN = new Set(['sponsors', 'orgs', 'apps', 'marketplace', 'features
 const FILE_PATHS = new Set(['blob', 'tree', 'blame', 'wiki'])
 const FORMAT = /\.(?:patch|diff|atom)$/iu
 const GIT = /\.git$/iu
+// What follows a URL's github.com, read this far, or many run together in a
+// string would each be read to its end; one longer may be no page, so only its
+// repository is.
+const LONGEST_PATH = 4096
+const GITHUB_PATH = new RegExp(String.raw`[^\s'"\x60]{0,${LONGEST_PATH}}`, 'uy')
 const decoded = part => { try { return decodeURIComponent(part) } catch { return part } }
-function githubNamed(url) {
+function githubNamed(path) {
   let parsed = null
-  try { parsed = new URL(url.replace(/^(\w+)\?:/u, '$1:').replace(/[)\]}>.,;:!]+$/u, '')) } catch {}
+  const read = path.length < LONGEST_PATH ? path : path.split('/', 3).join('/')
+  try { parsed = new URL(`https://github.com${read.replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')}`) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
   const segments = parsed.pathname.split('/').slice(1).map(decoded)
@@ -63,10 +70,11 @@ export function npmHosts(path, text, script = false, commands = npmInstallComman
     if (!string.includes('://')) return
     const escapes = body.matchAll(ESCAPED)
     let escape = escapes.next().value, removed = 0
-    for (const { 1: name, index: at } of string.matchAll(URL_HOST)) {
+    for (const { 0: url, groups: { name }, index: at } of string.matchAll(URL_HOST)) {
       if (hosts.size >= NPM_MAX_HOSTS) break
       const host = name.toLowerCase()
-      const named = host === 'github.com' ? githubNamed(/^[^\s'"\u0060]*/u.exec(string.slice(at))[0]) : host
+      GITHUB_PATH.lastIndex = at + url.length
+      const named = host === 'github.com' ? githubNamed(GITHUB_PATH.exec(string)[0]) : host
       if (hosts.has(named) || !(NAMED.test(host) || IPV4.test(host)) || LOCAL.test(host)) continue
       for (; escape && escape.index - removed < at; escape = escapes.next().value) removed++
       hosts.set(named, lineAt(at + removed))
@@ -97,7 +105,7 @@ const host = (name, path = '') => new RegExp(String.raw`(?<!${NAME_CHAR})${name}
 // (`https://example.com/a//transfer.sh`) nor as the user itself. Read on from
 // the `//`, on the name's own line, so that no name looks back over those
 // before it; no host is longer than DNS takes.
-const inUrl = name => new RegExp(String.raw`(?<=(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:${stretched(String.raw`[^\s/@'"\x60]`)}@)?(?:${NAME_CHAR}{1,63}\.){0,127}${name}(?!\.?${NAME_CHAR}|(?::[^\s/@'"\x60]*)?@)`, 'giu')
+const inUrl = name => new RegExp(String.raw`(?<=(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:${stretched(String.raw`[^\s/@'"\x60]`)}@)?(?:${NAME_CHAR}{1,63}\.){0,127}${name}(?!\.?${NAME_CHAR}|(?::${stretched(String.raw`[^\s/@'"\x60]`)})?@)`, 'giu')
 // Each tag's severity (stamps.js SEVERITIES): Exfiltration has no use in a
 // package but catching what is sent; Remote could be fine; IP lookup usually is.
 export const HOST_TAGS = new Map([['Exfiltration', 'critical'], ['Remote', 'high'], ['IP lookup', 'moderate']])

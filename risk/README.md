@@ -117,6 +117,7 @@ Risk is bounded, however a package is made:
 
 - For each file, it reports the first 100 places the file does each thing it runs or names each exfiltration service.
 - For each file, it reports the first 1,000 hosts the file names.
+  A `github.com` URL whose path is 4,096 characters or longer is named by its repository, whatever page it is.
 - It judges how a file's lines are minified by the file's first 4 MiB.
 - It follows no file an install's command runs in a directory whose path is over 1,024 characters.
 - It refuses an assessment past 16 MiB as JSON (`package-too-large`).

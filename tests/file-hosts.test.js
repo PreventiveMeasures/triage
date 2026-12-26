@@ -86,6 +86,16 @@ test('request catchers and out-of-band hosts, services that could be fine, and I
   }
 })
 
+test('a URL of millions of characters read whole or passed over, and one repeated in one string read in time as its length: the host after them told', { timeout: 60_000 }, () => {
+  const han = '中文'.repeat(45e5)
+  for (const url of [`https://${han}@host.dev`, `https://${han}`, `https://${'ф.'.repeat(45e5)}`, `https://github.com/org/repo/issues/${han}`, `https://file.io:${han}`, 'https://github.com/org/repo/'.repeat(5e4)]) {
+    assert.equal(hosts('lib/a.js', `get("${url}")\nget("https://evil.dev/x")\n`)['evil.dev'], 2, url.slice(0, 40))
+    assert.deepEqual(exfiltration('lib/a.js', `get("${url}")\nget("https://transfer.sh/x")\n`)['transfer-sh'], [2], url.slice(0, 40))
+  }
+  assert.deepEqual(hosts('lib/a.js', `get("https://${'u'.repeat(1e4)}@host.dev")\nget("https://github.com/org/repo/issues/${'x'.repeat(1e4)}.patch")\n`), { 'host.dev': 1, 'github.com/org/repo': 2 },
+    'one of GitHub\'s too long to be read to its end named by its repository, as it may be no page')
+})
+
 test('a text read for the services it names in time as its length, whatever repeats in it', { timeout: 10_000 }, () => {
   for (const text of ['file.io.', 'transfer.sh.', '//a.file.io.', "'//a@", "'//file.io@"].map(repeated => repeated.repeat(1e5))
     .concat(`"//${'a'.repeat(1e7)}`, `"//${'фа'.repeat(5e6)}`, `"//${'a.'.repeat(5e6)}`)) {
