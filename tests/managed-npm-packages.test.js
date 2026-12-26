@@ -1962,6 +1962,11 @@ test('a GitLab project a package names as its repository is kept, in any form np
   ]) assert.equal(gitlab(repository), project, JSON.stringify(repository))
 })
 
+test('a `bin` of one file is a command by the package\'s name, its scope aside, as npm installs it', () => {
+  const bin = name => npmManifest({ name, bin: './cli.js' }).bin
+  assert.deepEqual(['doctor', '@yarnpkg/doctor'].map(bin), [{ doctor: './cli.js' }, { doctor: './cli.js' }])
+})
+
 test('a CI npm trusts to publish is named as npm names it, never as an account', () => {
   const manifest = npmManifest({ _npmUser: { name: 'GitHub Actions', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'github', oidcConfigId: 'oidc:1' } } })
   assert.equal(manifest.trustedPublisher, 'GitHub Actions')
