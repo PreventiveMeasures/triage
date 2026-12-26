@@ -48,6 +48,8 @@ const GITHUB_PATH = new RegExp(String.raw`[^\s'"\x60]{0,${LONGEST_PATH}}`, 'uy')
 // Escapes of ASCII alone, as the names a path is told by are: at a malformed one
 // decodeURIComponent throws, reading none beside it, and slow by the thousand.
 const decoded = part => part.includes('%') ? part.replaceAll(/%[2-7][\da-f]/giu, escape => String.fromCodePoint(Number.parseInt(escape.slice(1), 16))) : part
+// A name as it was written: a parsed URL has every letter past ASCII escaped.
+const legible = name => { try { return decodeURIComponent(name) } catch { return decoded(name) } }
 // `url` to its host, whose user may still end the host a request goes to
 // (`https://evil.example\\.@github.com`), and the `path` after it.
 function githubNamed(url, path) {
@@ -57,14 +59,14 @@ function githubNamed(url, path) {
   try { parsed = new URL(`${url.replace(/^(\w+)\?:/u, '$1:').replaceAll(/[?#]/gu, '_')}${read}`.replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
-  const segments = parsed.pathname.split('/').slice(1).map(decoded)
+  const parts = parsed.pathname.split('/').slice(1), segments = parts.map(decoded)
   if (segments.length > 1 && segments.at(-1) === '') segments.pop()
   const [owner, repo = '', section, ...rest] = segments
   const repositoryPage = owner !== '' && repo !== '' && !GIT.test(repo) && GITHUB_PAGES.has(section)
     && !(section === 'releases' && rest.includes('download')) && !(section === 'blob' && parsed.searchParams.has('raw'))
     && !(!FILE_PATHS.has(section) && FORMAT.test(segments.at(-1)))
   const page = parsed.hostname.replace(/\.$/u, '') === 'github.com' && (segments.length === 1 || GITHUB_OWN.has(owner) || repositoryPage)
-  return page ? 'github.com' : `github.com/${owner}/${repo.replace(GIT, '')}`.toLowerCase()
+  return page ? 'github.com' : `github.com/${legible(parts[0])}/${legible(parts[1] ?? '').replace(GIT, '')}`.toLowerCase()
 }
 
 // The hosts a script's strings, regexes and templates name, and those the
