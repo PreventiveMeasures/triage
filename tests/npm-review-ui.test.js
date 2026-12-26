@@ -878,6 +878,28 @@ test('a continuation with only a changed final comment is created at publication
   assert.deepEqual(requests[1][1], { action: 'publish', reviewId: 'continued', revision: 1, teamIds: ['one'], finalStatus: 'reject', finalComment: 'Updated summary' })
 })
 
+test('a continuation saved but not published stays in the panel as typed, and is published again from there', async () => {
+  const page = component(), source = { ...review, publishedAt: 200, status: 'reject', comment: 'Original summary' }
+  page._reviews = [source]; page._files = ['index.js']; page._path = 'index.js'
+  await page._change({ action: 'continue', reviewId: source.id, revision: source.revision })
+  page._selectedTeams = new Set(['one'])
+  await page._beginPublish()
+  page._finalComment = 'A new note'
+  const continued = { ...review, id: 'continued', comment: source.comment }, creating = Promise.withResolvers()
+  answer = creating.promise
+  const publishing = page._publish()
+  answer = new Error('Connection lost')
+  creating.resolve({ review: continued })
+  await publishing
+  assert.deepEqual([page._panel, page._error, page._finalComment, page._canPublish], ['publish', 'Connection lost', 'A new note', true])
+  requests.length = 0
+  answer = { review: { ...continued, publishedAt: 300, status: 'reject', comment: 'A new note' } }
+  await page._publish()
+  assert.deepEqual(requests.map(request => request[1]), [{ action: 'publish', reviewId: 'continued', revision: 1, teamIds: ['one'], finalStatus: 'reject', finalComment: 'A new note' }],
+    'the draft saved, no other made')
+  assert.equal(page._panel, null)
+})
+
 test('edits queued while creating a continuation use the new review and file IDs', async () => {
   const page = component(), published = { ...review, publishedAt: 200, revision: 4,
     entries: [file, { ...file, id: 'old-other', file: 'other.js', status: 'accept' }] }

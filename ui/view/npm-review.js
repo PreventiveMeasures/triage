@@ -465,6 +465,8 @@ export const ReviewTab = Base => class extends Base {
     if (change.finalStatus && this._continuation) {
       const continued = await this._persistContinuation()
       if (!continued) return null
+      // The panel's draft is the one saved, published as typed again should this fail.
+      this._publishRevision = continued.revision
       change = { ...change, reviewId: continued.id, revision: continued.revision }
     }
     return this._askedFor(change)
