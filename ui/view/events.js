@@ -16,9 +16,9 @@ import { applyOpeningFilters, clearFilterOverride, defaultConfidenceFloor, defau
 import { bundleDependencyRepo, focusCodeHistory, focusCodeLinkPosition, loadBundleDependencyRepos, revealFocusCodeLines } from './focus-code.js'
 import { pushed, stepped } from './focus-code-history.js'
 import { bundleFileHistory, stepBundleFile, visitBundleFile } from './bundle-code-history.js'
-import { refreshGraph2Sidebar, refreshGraph2TopPkgs, render } from './render.js'
+import { render } from './render.js'
 import { startViewTransition } from './render-transition.js'
-import { bundleSourceModalShown, refreshBundleGraphSidebar, refreshBundleGraphTopPkgs, revealBundleCodeCurrent, revealBundleSourceLine } from './render-bundle.js'
+import { bundleSourceModalShown, revealBundleCodeCurrent, revealBundleSourceLine } from './render-bundle.js'
 import { keepSourceLine, topSourceLine } from './source-wrap.js'
 import { togglePrettySource } from './pretty-source.js'
 import { toggleLockfileView } from './lockfile-view.js'
@@ -37,6 +37,7 @@ import { ensureBundleSources, handOffBundles, openBundle, prefetchBundleHashes, 
 import { renderSidebar, showStoredBundle } from './sidebar.js'
 import { BUNDLE_TABS, goHome, persistLastBundle, switchToFile, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
 import { treeAnchor } from './file-counts.js'
+import { loadedGraphMod } from './graph-attach.js'
 import { cleanupGraph2, graph2 } from './graph/state.js'
 import { hideToast, showToast } from './toast.js'
 import { toggled } from './toggled.js'
@@ -134,17 +135,6 @@ subscribeToLinkedFindings(() => {
   state.linksTick++
   render()
 })
-
-// The findings and bundle graph views share the chrome, not the data.
-const inBundleGraph = () => state.currentView === 'bundles' && state.bundleDetailsTab === 'graph'
-function refreshActiveGraphSidebar() {
-  if (inBundleGraph()) refreshBundleGraphSidebar()
-  else refreshGraph2Sidebar()
-}
-function refreshActiveGraphTopPkgs() {
-  if (inBundleGraph()) refreshBundleGraphTopPkgs()
-  else refreshGraph2TopPkgs()
-}
 
 // Drops the cached layout and the fields named, then remounts the canvas.
 function rebuildGraph(...reset) {
@@ -675,19 +665,19 @@ const REPORT_CLICKS = [
     const pkg = el.dataset.g2Pkg
     graph2.solo = graph2.solo === pkg ? null : pkg
     if (graph2.solo) graph2.selected = null
-    refreshActiveGraphSidebar()
-    refreshActiveGraphTopPkgs()
+    loadedGraphMod()?.refreshSidebar()
+    loadedGraphMod()?.refreshTopPkgs()
     graph2.graphState?.requestDraw?.()
   }],
   // The canvas paints the selection ring: redraw now, not on the next hover.
   [deep('[data-g2-select]'), (el) => {
     graph2.selected = el.dataset.g2Select
-    refreshActiveGraphSidebar()
+    loadedGraphMod()?.refreshSidebar()
     graph2.graphState?.requestDraw?.()
   }],
   [deep('[data-g2-top-pkgs]'), (el) => {
     graph2.topPkgsTab = el.dataset.g2TopPkgs
-    refreshActiveGraphTopPkgs()
+    loadedGraphMod()?.refreshTopPkgs()
   }],
   [deep('[data-g2-jump-findings]'), (el) => {
     // A bundle's file isn't in `state.reports`: its findings are the Issues tab.
@@ -1648,7 +1638,7 @@ function chipToggle(e, value, graphSet, filterSet) {
   toggleIn(graphSet, value)
   e.composedPath()[0].selected = [...graphSet]
   graph2.graphState?.requestDraw?.()
-  refreshActiveGraphTopPkgs()
+  loadedGraphMod()?.refreshTopPkgs()
 }
 report.addEventListener('severity-toggle', (e) => { chipToggle(e, e.detail.severity, graph2.selectedSeverities, state.filterSeverities) })
 report.addEventListener('color-toggle', (e) => { chipToggle(e, e.detail.color, graph2.selectedColors, state.filterColors) })

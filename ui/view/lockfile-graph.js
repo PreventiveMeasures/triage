@@ -82,15 +82,11 @@ class LockfileGraph extends LitElement {
     // The module loaded, the mount completes in this task: nothing else
     // mounts meanwhile, so the graph state it leaves is this graph's.
     const options = { showBundleLayouts: true, layouts: LOCKFILE_LAYOUTS }
-    await attachGraphLayout(slot, this._prep, options, () => this._refreshSidebar(), () => this._refreshTopPkgs())
+    await attachGraphLayout(slot, this._prep, options)
     this._graphState = graph2.graphState
   }
 
   get _host() { return this.renderRoot.querySelector('graph-layout') }
-
-  _refreshSidebar() { loadedGraphMod()?.refreshSidebar(this._prep, {}, this._host) }
-
-  _refreshTopPkgs() { loadedGraphMod()?.refreshTopPkgs(this._prep, this._host) }
 
   _click(e) {
     const at = selector => e.composedPath().find(el => el.matches?.(selector))
@@ -107,8 +103,8 @@ class LockfileGraph extends LitElement {
       }
     } else if (pkg !== undefined) {
       graph2.solo = graph2.solo === pkg ? null : pkg
-      this._refreshSidebar()
-      this._refreshTopPkgs()
+      loadedGraphMod()?.refreshSidebar(this._host)
+      loadedGraphMod()?.refreshTopPkgs(this._host)
       graph2.graphState?.requestDraw?.()
     } else if (at('#g2-path-filter-clear')) {
       graph2.pathFilter = ''
