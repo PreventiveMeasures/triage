@@ -176,3 +176,16 @@ test('only the pointer over the stage hovers: the side panel covers nodes past i
   assert.equal(canvas.tooltip.classList.contains('show'), false)
   assert.deepEqual(FILES.map(canvas.labelAlpha), [1, 1, 1, 1])
 })
+
+test('a tooltip shown before a render re-attached the canvas hides once the pointer leaves its node', t => {
+  const canvas = stubStage(t, { focusedPkg: 'dep' })
+  canvas.attach(graphOf(PACKAGE))
+  const { x, y } = canvas.ctx.labels.find(l => l.text === 'd.js')
+  const shown = () => canvas.tooltip.classList.contains('show')
+  canvas.move(x, y - 8)
+  assert.equal(shown(), true)
+  canvas.attach(graphOf(PACKAGE))
+  assert.equal(shown(), true, 'the pointer still rests on the node')
+  canvas.move(2, 2)
+  assert.equal(shown(), false)
+})

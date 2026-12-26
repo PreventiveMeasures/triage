@@ -928,7 +928,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     hovered = hit?.file ?? null
     canvas.style.cursor = 'default'
     if (hit) (selectsPackages() ? showPkgTooltip : showTooltip)(hit, e.clientX, e.clientY)
-    else if (prev) hideTooltip()
+    else hideTooltip() // also one a previous attachment showed
     if (hovered !== prev) requestDraw()
   }
   const onMouseUp = (e) => {
