@@ -3058,6 +3058,14 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) :is(repository-hist
   --lane-0: #2a78d6; --lane-1: #eb6834; --lane-2: #1baf7a; --lane-3: #eda100;
   --lane-4: #e87ba4; --lane-5: #008300; --lane-6: #6250d6; --lane-7: #e34948;
 }
+:is(.history-graph .lane-0, repository-replay .is-kind-0) { color: var(--lane-0); }
+:is(.history-graph .lane-1, repository-replay .is-kind-1) { color: var(--lane-1); }
+:is(.history-graph .lane-2, repository-replay .is-kind-2) { color: var(--lane-2); }
+:is(.history-graph .lane-3, repository-replay .is-kind-3) { color: var(--lane-3); }
+:is(.history-graph .lane-4, repository-replay .is-kind-4) { color: var(--lane-4); }
+:is(.history-graph .lane-5, repository-replay .is-kind-5) { color: var(--lane-5); }
+:is(.history-graph .lane-6, repository-replay .is-kind-6) { color: var(--lane-6); }
+:is(.history-graph .lane-7, repository-replay .is-kind-7) { color: var(--lane-7); }
 repository-history { container: history / inline-size; }
 .history-bar {
   display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .45rem .75rem;
@@ -3113,14 +3121,6 @@ repository-history { container: history / inline-size; }
   & .history-stub { stroke-dasharray: 0 4; opacity: .8; }
   & circle { fill: currentcolor; stroke: var(--bg); stroke-width: 1.5; }
   & circle.is-shown { fill: var(--bg); stroke: currentcolor; stroke-width: 2.5; }
-  & .lane-0 { color: var(--lane-0); }
-  & .lane-1 { color: var(--lane-1); }
-  & .lane-2 { color: var(--lane-2); }
-  & .lane-3 { color: var(--lane-3); }
-  & .lane-4 { color: var(--lane-4); }
-  & .lane-5 { color: var(--lane-5); }
-  & .lane-6 { color: var(--lane-6); }
-  & .lane-7 { color: var(--lane-7); }
 }
 .history-list { margin: 0; padding: 0; list-style: none; }
 /* Its button's ::before covers the whole line; the links sit above it. */
@@ -3749,14 +3749,6 @@ repository-replay {
   & .is-added { color: var(--replay-added); }
   & .is-modified { color: var(--replay-modified); }
   & .is-removed { color: var(--replay-removed); }
-  & .is-kind-0 { color: var(--lane-0); }
-  & .is-kind-1 { color: var(--lane-1); }
-  & .is-kind-2 { color: var(--lane-2); }
-  & .is-kind-3 { color: var(--lane-3); }
-  & .is-kind-4 { color: var(--lane-4); }
-  & .is-kind-5 { color: var(--lane-5); }
-  & .is-kind-6 { color: var(--lane-6); }
-  & .is-kind-7 { color: var(--lane-7); }
 }
 .replay-stage { position: relative; flex: 1; min-height: 12rem; overflow: hidden; }
 .replay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
