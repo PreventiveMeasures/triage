@@ -74,37 +74,50 @@ export class ScanPage extends LitElement {
   }
 
   willUpdate(changed) {
-    if (changed.has('selection')) this._pendingSelection = this.selection
+    if (changed.has('selection')) this._open(this.selection)
     if (changed.has('source')) {
       this._bundles = this.source?.bundles ?? []
       this._scans = this.source?.scans ?? []
     }
-    if (changed.has('source') || changed.has('selection')) {
-      const repo = this._repositories.find(item => item.id === this._selectedRepoId)
-      const requested = this._pendingSelection
-      const bundle = requested
-        ? this._bundles.find(item => item.id === requested.bundleId && (requested.repoId == null || item.repoId === requested.repoId))
-        : this._bundles.find(item => item.id === this._selectedBundleId && item.repoId === this._selectedRepoId)
-          ?? (this.scopeLabel === 'Workspace' ? null : this._bundles.find(item => item.id === this._selectedBundleId))
-          ?? (repo ? this._bundles.find(item => item.repoId === repo.id) : this._bundles[0])
-      this._show(bundle?.repoId ?? requested?.repoId ?? repo?.id ?? this._repositories[0]?.id ?? 'unattached', bundle)
-      if (requested) {
-        this._tab = 'new'
-        this._mode = ['report', 'dependencies'].includes(requested.mode) ? requested.mode : 'code'
-        if (requested.mode === 'report') {
-          this._reportMode = 'link'
-          this._reportRestore = null
-          this._reportInput = null
-          this._pendingSelection = null
-        }
-        this._notice = requested.mode === 'report' || bundle || this.source == null ? null : 'The selected bundle is no longer available in this source. Choose another bundle.'
-        if (bundle) this._pendingSelection = null
-      }
-    }
+    // Without a source there is nothing to choose from: the default waits for
+    // it, the same whether it arrives before this element upgrades or after.
+    if (this.source && (changed.has('source') || changed.has('selection'))) this._chooseBundle()
+  }
+
+  // What the host asks for. Its mode is applied once, here, so one the person
+  // picks while the source loads stays; its bundle waits for the source.
+  _open(requested) {
+    this._pendingSelection = requested?.mode === 'report' ? null : requested
+    if (!requested) return
+    this._tab = 'new'
+    this._mode = ['report', 'dependencies'].includes(requested.mode) ? requested.mode : 'code'
+    this._notice = null
+    if (requested.mode !== 'report') return
+    this._reportMode = 'link'
+    this._reportRestore = null
+    this._reportInput = null
+  }
+
+  // The bundle asked for; else the one already selected, or another of its
+  // repository's; else the first in the list.
+  _chooseBundle() {
+    const requested = this._pendingSelection
+    const repo = this._repositories.find(item => item.id === this._selectedRepoId)
+    const bundle = requested
+      ? this._bundles.find(item => item.id === requested.bundleId && (requested.repoId == null || item.repoId === requested.repoId))
+      : this._bundles.find(item => item.id === this._selectedBundleId && item.repoId === this._selectedRepoId)
+        ?? (this.scopeLabel === 'Workspace' ? null : this._bundles.find(item => item.id === this._selectedBundleId))
+        ?? (repo ? this._bundles.find(item => item.repoId === repo.id) : this._bundles[0])
+    this._show(bundle?.repoId ?? requested?.repoId ?? repo?.id ?? this._repositories[0]?.id ?? null, bundle)
+    if (!requested) return
+    if (bundle) this._pendingSelection = null
+    if (this._mode !== 'report') this._notice = bundle ? null : 'The selected bundle is no longer available in this source. Choose another bundle.'
   }
 
   updated(changed) {
-    if (changed.has('source') || changed.has('selection') || changed.has('loadBundle')) void this._loadSelectedBundle()
+    // Reports use no bundle: entering them drops its load, leaving them starts it.
+    const reports = changed.has('_mode') && (changed.get('_mode') === 'report') !== (this._mode === 'report')
+    if (reports || changed.has('source') || changed.has('selection') || changed.has('loadBundle')) void this._loadSelectedBundle()
     if (changed.has('schedules') && !this.schedules && this._tab === 'schedules') this._tab = 'new'
   }
 
@@ -113,7 +126,7 @@ export class ScanPage extends LitElement {
     this._loadingBundle = false
     this._bundleError = null
     const bundle = this._bundle
-    if (!this.loadBundle || !bundle || Array.isArray(bundle.files)) return
+    if (this._mode === 'report' || !this.loadBundle || !bundle || Array.isArray(bundle.files)) return
     const controller = this._bundleController = new AbortController()
     this._loadingBundle = true
     try {

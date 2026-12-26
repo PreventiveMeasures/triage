@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { ReactiveElement } from 'lit'
 import './_polyfills.js'
 import '../ui/scan/page.js'
 import { SCAN_REPOSITORY_FIXTURES, cloneScanFixtures } from './_scan-fixtures.js'
@@ -168,4 +169,118 @@ test('late bundle reads cannot replace a more recent selection', async () => {
   page._bundle.reasons.push({ id: 'reason:one', filePaths: [] })
   page._reason = 'reason:one'
   assert.deepEqual(page._files, [])
+})
+
+// The page through Lit's own update cycle, its first update included, drawing
+// nothing: `update()` runs those asked for.
+class UndrawnScans extends Scans {
+  createRenderRoot() { return {} }
+  update(changed) { ReactiveElement.prototype.update.call(this, changed) }
+}
+customElements.define('undrawn-scan-page', UndrawnScans)
+const update = page => { while (page.isUpdatePending) page.performUpdate() }
+
+const unloaded = () => cloneScanFixtures().map(bundle => ({ ...bundle, files: null, reasons: [] }))
+const listed = (bundles = unloaded()) => ({ bundles, repositories: SCAN_REPOSITORY_FIXTURES })
+// The element upgrades once its lazy bundle loads: after the source or before.
+const ORDERS = ['source before the first update', 'source after the first update']
+function openPage(order, source, properties = {}) {
+  const page = new UndrawnScans()
+  page.requests = []
+  page.loadBundle = (bundle, signal) => new Promise((resolve, reject) => { page.requests.push({ id: bundle.id, signal, resolve, reject }) })
+  Object.assign(page, properties)
+  if (order === ORDERS[1]) update(page)
+  page.source = source
+  update(page)
+  return page
+}
+const selected = page => [page._selectedRepoId, page._selectedBundleId]
+const requested = page => page.requests.map(request => request.id)
+
+test('the default is the first bundle listed, whether the source arrives before or after the first update', () => {
+  const [checkout, worker, unattached] = unloaded()
+  for (const order of ORDERS) {
+    for (const scopeLabel of ['Repository', 'Workspace']) {
+      for (const bundles of [[checkout, worker, unattached], [worker, unattached, checkout], [unattached, checkout]]) {
+        const page = openPage(order, listed(bundles), { scopeLabel })
+        assert.deepEqual(selected(page), [bundles[0].repoId, bundles[0].id], `${order}, ${scopeLabel}`)
+        assert.deepEqual(requested(page), [bundles[0].id], 'only the default is requested')
+      }
+    }
+    assert.deepEqual(selected(openPage(order, listed([]))), ['repo-checkout', null], order)
+    const missing = openPage(order, listed(), { selection: { bundleId: 'missing' } })
+    assert.deepEqual(selected(missing), ['repo-checkout', null], order)
+    assert.match(missing._notice, /no longer available/u)
+  }
+  const late = openPage(ORDERS[0], { bundles: [], repositories: [] })
+  late.source = listed()
+  update(late)
+  assert.deepEqual(selected(late), ['repo-checkout', 'bundle-checkout'], 'an empty source chose nothing')
+})
+
+test('Reports modes request no bundle and show no bundle error, in either order', async () => {
+  for (const order of ORDERS) {
+    const page = openPage(order, listed(), { selection: { mode: 'report', reportMode: 'link' } })
+    assert.equal(page._mode, 'report', order)
+    assert.deepEqual(selected(page), ['repo-checkout', 'bundle-checkout'], 'the default waits behind Reports')
+    page.source = listed()
+    update(page)
+    assert.deepEqual(requested(page), [], order)
+    assert.equal(page._loadingBundle, false)
+
+    page._changeMode('code')
+    update(page)
+    assert.deepEqual(requested(page), ['bundle-checkout'], 'a mode that uses the bundle requests it')
+    page._changeMode('dependencies')
+    update(page)
+    assert.equal(page.requests.length, 1, 'modes sharing the bundle share its request')
+    page.requests[0].reject(new Error('unavailable'))
+    await new Promise(setImmediate)
+    assert.equal(page._bundleError, 'unavailable')
+    page._changeMode('report')
+    update(page)
+    assert.equal(page._bundleError, null)
+
+    page._changeMode('code')
+    update(page)
+    assert.equal(page.requests.length, 2, 'and requests it again after a failure')
+    page._changeMode('report')
+    update(page)
+    assert.equal(page.requests[1].signal.aborted, true)
+    page.requests[1].reject(new Error('late'))
+    await new Promise(setImmediate)
+    assert.equal(page._bundleError, null, 'a request left behind reports nothing')
+    assert.equal(page._loadingBundle, false)
+  }
+})
+
+test('what the URL asks for and what the person picks win in either order, and survive source reloads', () => {
+  const reload = page => {
+    page.source = listed()
+    update(page)
+    page.source = null
+    update(page)
+    page.source = listed()
+    update(page)
+  }
+  for (const order of ORDERS) {
+    const asked = openPage(order, listed(), { selection: { bundleId: 'bundle-worker', mode: 'dependencies' } })
+    for (let i = 0; i < 2; i++) {
+      assert.deepEqual([...selected(asked), asked._mode], ['repo-worker', 'bundle-worker', 'dependencies'], order)
+      reload(asked)
+    }
+    asked._selectRepoById('unattached')
+    asked._changeMode('agentic')
+    reload(asked)
+    assert.deepEqual([...selected(asked), asked._mode], ['unattached', 'bundle-unattached', 'agentic'], order)
+  }
+  // Picked while the source still loads.
+  const page = new UndrawnScans()
+  page.selection = { bundleId: 'bundle-worker' }
+  update(page)
+  page._changeMode('report')
+  update(page)
+  reload(page)
+  assert.equal(page._mode, 'report')
+  assert.deepEqual(selected(page), ['repo-worker', 'bundle-worker'])
 })
