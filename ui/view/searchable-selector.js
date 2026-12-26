@@ -178,11 +178,12 @@ export class SearchableSelector extends LitElement {
   optionTooltip(option) { return option.label }
 
   // An option's `secondary` line under its name is flagged where it has a
-  // `secondaryWarning`, which its tooltip says.
+  // `secondaryWarning`, which its tooltip says. Its tab stop is `live`, the
+  // arrow keys moving it (_keyDown).
   _option(option, grouped, tabValue) {
     const label = option.displayLabel ?? (grouped ? option.name : option.label)
     const tooltip = this.optionTooltip(option)
-    return html`<button type="button" class="option" role="option" ?data-reset=${option.reset} ?disabled=${option.disabled} aria-label=${option.label} aria-selected=${option.value === this.value} tabindex=${option.value === tabValue ? 0 : -1} @click=${() => this._pick(option.value)}>
+    return html`<button type="button" class="option" role="option" ?data-reset=${option.reset} ?disabled=${option.disabled} aria-label=${option.label} aria-selected=${option.value === this.value} tabindex=${live(option.value === tabValue ? 0 : -1)} @click=${() => this._pick(option.value)}>
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="m3 8 3 3 7-7"/></svg>${this.optionIcon(option)}<span class="option-copy"><span class="name" ?data-tooltip-truncated=${label === tooltip} data-tooltip=${tooltip}>${label}</span>${option.secondary ? html`<span class=${option.secondaryWarning ? 'secondary is-warning' : 'secondary'} ?data-tooltip-truncated=${!option.secondaryWarning} data-tooltip=${option.secondaryWarning ?? option.secondary}>${option.secondary}</span>` : nothing}</span>${option.detail ? html`<span class=${option.detailNote ? 'detail is-noted' : 'detail'} data-tooltip=${option.detailNote ?? nothing}>${option.detail}</span>` : nothing}
     </button>`
   }
@@ -265,7 +266,8 @@ export class SearchableSelector extends LitElement {
       event.preventDefault(); this._query += event.key; input.focus(); return
     } else return
     event.preventDefault()
-    for (const [i, option] of options.entries()) option.tabIndex = i === next ? 0 : -1
+    // Tab still reaches the option left for the search field.
+    if (next >= 0) for (const [i, option] of options.entries()) option.tabIndex = i === next ? 0 : -1
     if (next < 0) input.focus()
     else options[next]?.focus()
   }
