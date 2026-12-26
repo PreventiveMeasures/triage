@@ -4092,24 +4092,6 @@ npm-downloads-chart {
 .npm-downloads-dot { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
 .npm-advisories-col .bundles-overview-col-body { container: npm-advisories / inline-size; }
 .npm-advisories-note { margin: 0 0 .5rem; color: var(--muted); font-size: .72rem; }
-.npm-advisory-group + .npm-advisory-group { margin-top: .9rem; }
-/* Every group inset alike, so titles line up across them too. */
-.npm-advisory-group > .bundle-advisories-rows {
-  padding: .1rem .55rem;
-  border: 1px solid transparent;
-  border-radius: var(--ui-radius, 4px);
-}
-.npm-advisory-group.is-affects {
-  & .npm-advisory-group-head { color: var(--critical); }
-  & > .bundle-advisories-rows {
-    background: color-mix(in srgb, var(--critical) 6%, var(--bg));
-    border-color: color-mix(in srgb, var(--critical) 55%, var(--border));
-  }
-}
-.npm-advisory-group.is-fixed {
-  & .bundle-advisory-title { color: var(--muted); text-decoration: line-through; }
-  & .bundle-advisory-severity { opacity: .55; }
-}
 .npm-advisories-active {
   padding: 0 .4rem;
   color: var(--muted);
