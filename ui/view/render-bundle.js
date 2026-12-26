@@ -1646,7 +1646,8 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
         const bare = fileToBare.get(file) ?? file
         const sortedFindings = findings.toSorted((a, b) => (SEVERITY_ORDER[b.severity] ?? 0) - (SEVERITY_ORDER[a.severity] ?? 0)
           || (parseInt(a.line, 10) || 0) - (parseInt(b.line, 10) || 0))
-        const repoFileUrl = kind === 'repository' ? fileUrl(file, null, bucketKey) : null
+        const [first] = sortedFindings
+        const repoFileUrl = kind === 'repository' ? fileUrl(file, first.repo, findingRepoTarget(first), first.auditedCommit) : null
         return html`<li class="bundle-issues-file-group">
           <header class="bundle-issues-file-header">
             ${kind === 'bundle'
