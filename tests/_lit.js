@@ -2,6 +2,7 @@
 import { guard } from 'lit/directives/guard.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { live } from 'lit/directives/live.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../ui/view/style-map.js'
 
 // `styleMap`'s and `guard`'s directives, to know their results by.
@@ -9,6 +10,7 @@ const STYLE_MAP = styleMap({})['_$litDirective$']
 const GUARD = guard([], () => null)['_$litDirective$']
 const LIVE = live(null)['_$litDirective$']
 const KEYED = keyed(null, null)['_$litDirective$']
+const REPEAT = repeat([], () => null)['_$litDirective$']
 
 // What a `keyed` draws, its key aside; null for any other value.
 export const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.values[1] : null
@@ -25,6 +27,10 @@ function repeated(value) {
   return items && typeof items !== 'string' && typeof items[Symbol.iterator] === 'function' && typeof template === 'function'
     ? [...items].map((item, i) => template(item, i)) : null
 }
+
+// What `repeat` tells its items apart by; null for any other value, and one
+// that tells them apart by their place alone.
+export const repeatKeys = value => value?.['_$litDirective$'] === REPEAT && value.values.length === 3 ? [...value.values[0]].map(value.values[1]) : null
 
 // A template's text, its values spelled out in place: arrays joined, and
 // `repeat`'s items, a `guard`'s, a `keyed`'s; a `styleMap`'s declarations as `name: value; …`;

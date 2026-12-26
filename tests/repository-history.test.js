@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText, templates } from './_lit.js'
+import { keyedValue, repeatKeys, templateText, templates } from './_lit.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 import { firstParentLine, historyLayout, historyOrder } from '../ui/view/history-graph.js'
 
@@ -142,6 +142,7 @@ test('Unmerged shows the branches every branch\'s holds not merged, read as ever
   assert.match(text, /<span>feature<\/span>[^]*Feature work/u)
   assert.doesNotMatch(text, /Main work|isn’t among these commits/u)
   assert.equal(requests.length, 1, 'every branch\'s, read once')
+  assert.deepEqual(listKeys(view), ['unmerged', [feature]], 'a list of its own')
   answer = () => Promise.resolve({ all: true, commits: [commit(main, [b], 30, 'Main work'), commit(b, [], 10, 'First')], branches: [{ name: 'main', sha: main }], tags: [],
     defaultBranch: 'main', more: false })
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
@@ -532,13 +533,20 @@ test('older commits read as their button nears the end of the scroll, again afte
 const lineSha = n => (n + 1000).toString(16).padStart(40, '0')
 const lineOf = (from, to) => Array.from({ length: to - from }, (_, i) => commit(lineSha(from + i), [lineSha(from + i + 1)], 10_000 - from - i))
 const linesOf = (from, to, more) => ({ all: true, commits: lineOf(from, to), branches: [{ name: 'main', sha: lineSha(from) }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
-// What `view` draws: its lines and their commits' nodes, the graph's height and
-// that kept for those not drawn, the lines Tab stops at, and whether it offers older commits.
+// What `view` draws: its lines and their commits' nodes, the lines from one down
+// to the next, the graph's height and that kept for those not drawn, the lines
+// Tab stops at, and whether it offers older commits.
 function drawnBy(view) {
   const text = templateText(view.render())
   const lines = text.split('<li ').slice(1)
-  return { lines: lines.length, nodes: text.split('<circle class=lane-').length - 1, graph: Number(/<svg class="history-graph" width=\d+ height=(\d+)/u.exec(text)[1]),
+  return { lines: lines.length, nodes: text.split('<circle class=lane-').length - 1, links: text.match(/M\d+ \d+V\d+/gu).length, graph: Number(/<svg class="history-graph" width=\d+ height=(\d+)/u.exec(text)[1]),
     rest: Number(/class="history-end" style=height: (\d+)px/u.exec(text)?.[1] ?? 0), stops: lines.flatMap((line, at) => line.includes('tabindex=0') ? [at] : []), older: text.includes('Older commits') }
+}
+
+// What the list `view` draws is drawn anew for, and what its lines are told apart by.
+function listKeys(view) {
+  const list = templates(view.render()).flatMap(template => template.values).find(keyedValue)
+  return [list?.values[0], repeatKeys(keyedValue(list))]
 }
 
 test('lines are drawn two hundred at a time as their end nears, the graph\'s with them and the rest\'s room kept, older commits offered under the last', async () => {
@@ -547,7 +555,7 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
   view.pick('all')
   view.render()
   await setImmediate()
-  assert.deepEqual(drawnBy(view), { lines: 200, nodes: 200, graph: 4800, rest: 6000, stops: [0], older: false }, 'the commit shown not drawn yet, Tab stops at the first')
+  assert.deepEqual(drawnBy(view), { lines: 200, nodes: 200, links: 200, graph: 4800, rest: 6000, stops: [0], older: false }, 'the commit shown not drawn yet, Tab stops at the first')
   const text = templateText(view.render())
   assert.match(text, />450\+ commits on 1 branch</u)
   assert.doesNotMatch(text, /among these commits/u)
@@ -558,9 +566,9 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
   updated(false)
   assert.equal(drawnBy(view).lines, 200)
   updated(true)
-  assert.deepEqual(drawnBy(view), { lines: 400, nodes: 400, graph: 9600, rest: 1200, stops: [300], older: false })
+  assert.deepEqual(drawnBy(view), { lines: 400, nodes: 400, links: 400, graph: 9600, rest: 1200, stops: [300], older: false })
   updated(true)
-  assert.deepEqual(drawnBy(view), { lines: 450, nodes: 450, graph: 10_800, rest: 0, stops: [300], older: true })
+  assert.deepEqual(drawnBy(view), { lines: 450, nodes: 450, links: 449, graph: 10_800, rest: 0, stops: [300], older: true })
   view.updated()
   assert.deepEqual([watching.has(end), watching.has(more)], [false, true])
   // Another commit shown leaves those drawn; another repository, or the other pick, starts over.
@@ -592,11 +600,13 @@ test('the lines drawn stay drawn as commits come above them, for the scroll to k
   view.render()
   await setImmediate()
   assert.equal(drawnBy(view).lines, 200)
+  assert.deepEqual(listKeys(view), ['all', lineOf(0, 200).map(item => item.sha)])
   first = linesOf(-30, 450)
   t.mock.timers.tick(1100)
   view.render()
   await setImmediate()
-  assert.deepEqual(drawnBy(view), { lines: 230, nodes: 230, graph: 5520, rest: 6000, stops: [30], older: false })
+  assert.deepEqual(drawnBy(view), { lines: 230, nodes: 230, links: 230, graph: 5520, rest: 6000, stops: [30], older: false })
+  assert.deepEqual(listKeys(view), ['all', lineOf(-30, 200).map(item => item.sha)], 'each line its commit\'s still')
 })
 
 test('every line held is drawn for paper, before the printer takes the page', async t => {
@@ -688,4 +698,28 @@ test('keys move up and down between lines\' buttons, and along a line through it
   lines[1].items[1].tabIndex = 0
   view.updated()
   assert.deepEqual(stops(), ['open 4'])
+})
+
+test('the list keeps one stop for Tab: a line clicked, whichever keys reached before; that line gone, the commit shown\'s, else the first', async () => {
+  answer = () => Promise.resolve(linesOf(0, 4))
+  const view = shownAt(lineSha(1))
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  // The lines' buttons, as first drawn.
+  const buttons = [0, 1, 2, 3].map(n => ({ n, tabIndex: n === 1 ? 0 : -1, isConnected: true }))
+  const stops = () => buttons.filter(button => button.tabIndex === 0).map(button => button.n)
+  const gone = n => { buttons.splice(buttons.findIndex(button => button.n === n), 1)[0].isConnected = false }
+  view.querySelectorAll = () => buttons
+  view.querySelector = selector => ({ '.history-row.is-shown .history-commit': buttons.find(button => button.n === 1), '.history-commit': buttons[0] })[selector] ?? null
+  view.stopAt(buttons[2])
+  const line = templates(view.render()).find(template => template.values.includes(`history-commit-${lineSha(3)}`))
+  line.values[line.strings.findIndex(part => part.endsWith('@click='))]({ currentTarget: buttons[3] })
+  assert.equal(navigations.at(-1).commit, lineSha(3))
+  assert.deepEqual(stops(), [3])
+  for (const [n, stop] of [[3, [1]], [1, [0]], [0, [2]], [2, []]]) {
+    gone(n)
+    view.updated()
+    assert.deepEqual(stops(), stop)
+  }
 })

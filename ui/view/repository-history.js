@@ -395,8 +395,10 @@ class RepositoryHistory extends Shown {
   // read as their button does, but not for Unmerged, a page of which may add no
   // line, and would read the whole history on its own.
   updated() {
+    // Its line gone, the commit shown's button is the stop, else the first line's.
+    if (this._stop && !this._stop.isConnected) this._stop = this.querySelector('.history-row.is-shown .history-commit') ?? this.querySelector('.history-commit')
     // The commit shown, its line drawn since, may be a stop too.
-    if (this._stop?.isConnected) this.stopAt(this._stop)
+    if (this._stop) this.stopAt(this._stop)
     const end = this.querySelector('.history-end')
     if (end) this.watchEnd(end, () => this.drawMore(end.closest('.history-scroll')))
     else this.watchMore(() => this._mode !== 'unmerged')

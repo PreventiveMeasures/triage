@@ -200,26 +200,26 @@ export function shownElements(Base) {
 }
 
 // Kept while it reads, however long it was held already; one to be asked for
-// again soon (askedAgain) is, as it was due, once the page settles. A failure
-// but an abort's is said (`moreError`) for a click to read on.
+// again soon (askedAgain) is, as it was due, once the page settles, or as a read
+// again that settled meanwhile says. A failure but an abort's is said
+// (`moreError`) for a click to read on, while the page is still wanted.
 export function readMore(entry, { held, ask, merge, error, repaint }) {
   if (entry.loadingMore || !entry.more) return
   const due = entry.until
   entry.loadingMore = true
   entry.moreError = null
-  entry.until = Date.now() + KEEP_MS
+  const kept = Date.now() + KEEP_MS
+  entry.until = kept
   repaint()
   ask().then(answer => {
-    if (!held()) return null
-    merge(answer)
-    entry.until = Date.now() + KEEP_MS
+    if (held()) merge(answer)
     return null
   }, err => {
-    if (err?.name !== 'AbortError') entry.moreError = err?.message || error
+    if (err?.name !== 'AbortError' && held()) entry.moreError = err?.message || error
     return null
   }).finally(() => {
     entry.loadingMore = false
-    if (entry.updating) entry.until = due
+    if (entry.updating && entry.until === kept) entry.until = due
     repaint()
   })
 }

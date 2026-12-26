@@ -452,6 +452,35 @@ test('a list kept a while ago, its next page read at once, is still asked for ag
   assert.equal(requests.length, 3)
 })
 
+test('a list read again while its next page is read, still kept from a while ago or failing, is asked for once its new wait is up, not as the page lands', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const old = Date.now() - 5 * 60_000
+  const list = (number, more) => ({ items: [issue(number, { updatedAt: old - 9 + number })], counts: { open: 9, closed: 0 }, more: true, readAt: old, ...more })
+  for (const [stale, held, lands, wait] of [[old, 1100, 'resolve', 2000], [old, 1100, 'reject', 30_000], [null, 6 * 60_000, 'reject', 30_000]]) {
+    state.managedSession = { id: `s-${++session}`, role: 'admin' }
+    requests.length = 0
+    const next = Promise.withResolvers(), refresh = Promise.withResolvers()
+    answer = (repoId, kind, { after }) => after ? next.promise : requests.length === 1 ? Promise.resolve(list(5, { after: 'p_1', stale })) : refresh.promise
+    const view = shown()
+    view.render()
+    await setImmediate()
+    t.mock.timers.tick(held)
+    view.render()
+    view.list('open').more()
+    refresh[lands](lands === 'resolve' ? list(5, { after: 'p_1', stale: old }) : new Error('GitHub’s API rate limit has been reached.'))
+    await setImmediate()
+    next.resolve(list(4, { after: 'p_2' }))
+    await setImmediate()
+    view.render()
+    t.mock.timers.tick(wait - 100)
+    view.render()
+    assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1'])
+    t.mock.timers.tick(200)
+    view.render()
+    assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', null])
+  }
+})
+
 test('a list read again while its next page is read keeps those the new ones push off its first page, and the page goes on beneath them', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const at = Date.now()
@@ -478,30 +507,34 @@ test('a list read again while its next page is read keeps those the new ones pus
   assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', 'p_2'])
 })
 
-test('a list changed by more than a page since starts over from what it is now, a page being read past the old one left out: what lies between is read next', async t => {
+test('a list changed by more than a page since starts over from what it is now, a page being read past the old one left out, or its failure: what lies between is read next', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const at = Date.now()
   const old = at - 5 * 60_000
   const list = (items, more) => ({ items, counts: { open: 9, closed: 0 }, more: true, readAt: at, ...more })
-  const next = Promise.withResolvers()
-  let firsts = 0
-  answer = (repoId, kind, { after }) => after === 'p_1' ? next.promise : after ? Promise.resolve(list([issue(7, { updatedAt: at - 2 }), issue(5, { updatedAt: old })], { after: 'p_10' }))
-    : Promise.resolve(firsts++ === 0 ? list([issue(5, { updatedAt: old })], { after: 'p_1', stale: old, readAt: old }) : list([issue(9, { updatedAt: at }), issue(8, { updatedAt: at - 1 })], { after: 'p_9' }))
-  const view = shown()
-  const numbers = () => view.list('open').entry.items.map(item => item.number)
-  view.render()
-  await setImmediate()
-  t.mock.timers.tick(1100)
-  view.render()
-  view.list('open').more()
-  await setImmediate()
-  next.resolve(list([issue(4, { updatedAt: old - 9 })], { after: 'p_2' }))
-  await setImmediate()
-  assert.deepEqual(numbers(), [9, 8])
-  view.list('open').more()
-  await setImmediate()
-  assert.deepEqual(numbers(), [9, 8, 7, 5])
-  assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', 'p_9'])
+  for (const lands of ['resolve', 'reject']) {
+    state.managedSession = { id: `s-${++session}`, role: 'admin' }
+    requests.length = 0
+    const next = Promise.withResolvers()
+    answer = (repoId, kind, { after }) => after === 'p_1' ? next.promise : after ? Promise.resolve(list([issue(7, { updatedAt: at - 2 }), issue(5, { updatedAt: old })], { after: 'p_10' }))
+      : Promise.resolve(requests.length === 1 ? list([issue(5, { updatedAt: old })], { after: 'p_1', stale: old, readAt: old }) : list([issue(9, { updatedAt: at }), issue(8, { updatedAt: at - 1 })], { after: 'p_9' }))
+    const view = shown()
+    const numbers = () => view.list('open').entry.items.map(item => item.number)
+    view.render()
+    await setImmediate()
+    t.mock.timers.tick(1100)
+    view.render()
+    view.list('open').more()
+    await setImmediate()
+    next[lands](lands === 'resolve' ? list([issue(4, { updatedAt: old - 9 })], { after: 'p_2' }) : new Error('GitHub’s API rate limit has been reached.'))
+    await setImmediate()
+    assert.deepEqual(numbers(), [9, 8])
+    assert.doesNotMatch(templateText(view.render()), /role="alert"/u)
+    view.list('open').more()
+    await setImmediate()
+    assert.deepEqual(numbers(), [9, 8, 7, 5])
+    assert.deepEqual(requests.map(([, , { after }]) => after), [null, null, 'p_1', 'p_9'])
+  }
 })
 
 test('a list still kept from a while ago is asked for again a second after, twice as long each, six times, then said as of when it was', async t => {
