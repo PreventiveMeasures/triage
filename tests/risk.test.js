@@ -602,6 +602,15 @@ test('the files a command runs by path: node\'s and a shell\'s, past its options
   assert.deepEqual([run('sh setup'), run('bash -e ./setup'), run('. ./env')], [['sh setup'], ['sh ./setup'], ['sh ./env']])
   assert.deepEqual(run('cd a; sh -ec "cd b && node c"'), ['node a/b/c'])
   assert.deepEqual(['node-gyp rebuild', 'prebuild-install', 'husky', 'node', 'node\nx', ''].flatMap(run), [], 'what runs none')
+  assert.deepEqual([run('cd ./a/../lib/; node x'), run('cd ../lib; cd ../b; node x'), run(`${'cd lib; cd ..; '.repeat(1000)}node x`)], [['node lib/x'], ['node ../b/x'], ['node x']], 'each `..` undone')
+  assert.deepEqual([run(`${'cd a; '.repeat(1000)}node x`), run('cd $(pwd)/..; node x')], [[], []], 'a directory longer than a path can be, or one printed')
+})
+
+test('the files an install script of many a `cd` runs found in time as its length', { timeout: 10_000 }, () => {
+  for (const postinstall of ['cd a;node b;'.repeat(2e4), 'cd a;node b;cd ..;'.repeat(2e4), `cd ${'a/'.repeat(1e5)};${'node b;'.repeat(2e4)}`]) {
+    const files = { 'package.json': JSON.stringify({ scripts: { preinstall: 'node data.txt', postinstall } }), 'data.txt': 'eval(x)\n' }
+    assert.deepEqual([...npmLoadedScripts({ ...holding(files), npm: { manifest: {} } })], ['data.txt'], postinstall.slice(0, 20))
+  }
 })
 
 test('the files a command only names, where it prints or copies them, told from those it runs: a wrapper\'s, and what a pipe or a file hands on, still followed', () => {
