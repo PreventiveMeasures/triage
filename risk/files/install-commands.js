@@ -300,10 +300,12 @@ export function npmCommandFiles(command, handed = handsOn(command)) {
     }
     at = pieces.lastIndex
     if (piece.space || piece.redirect) {
-      // The `2` of `2>` is no word.
-      if (piece.redirect && /^\d+$/u.test(state.word ?? '')) state.word = null
+      // The `2` of `2>` is no word, but which input or output it is.
+      const which = piece.redirect && /^\d+$/u.test(state.word ?? '') ? state.word : ''
+      if (which !== '') state.word = null
       endWord()
-      state.redirect = piece.redirect ?? state.redirect
+      // The standard input is 0, said or not.
+      if (piece.redirect) state.redirect = `${which.replace(/^0+/u, '')}${piece.redirect}`
       continue
     }
     // A substitution is a word, or a part of one, and may be run.
