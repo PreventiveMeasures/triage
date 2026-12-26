@@ -44,6 +44,14 @@ describe('buildSearchMatcher', () => {
     assert.deepEqual(sensitive.ranges('xFOOx foo'), [[6, 9]])
   })
 
+  it('substring mode: matches after a letter that lowers to two are marked at their own place', () => {
+    const line = "title: 'İstanbul Şehir Rehberi'"
+    const marked = query => buildSearchMatcher(query, false, false).ranges(line).map(([start, end]) => line.slice(start, end))
+    assert.deepEqual(marked('şehir'), ['Şehir'])
+    assert.deepEqual(marked('istanbul'), ['İstanbul'])
+    assert.deepEqual(marked('İSTANBUL'), ['İstanbul'])
+  })
+
   it('regex mode skips zero-width matches instead of spinning', () => {
     const m = buildSearchMatcher('a*', true, false)
     assert.deepEqual(m.ranges('bbb'), [])

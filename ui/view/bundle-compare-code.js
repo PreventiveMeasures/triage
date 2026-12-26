@@ -20,7 +20,7 @@ import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
 import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
-import { RAIL_MAX_FILES, buildSearchMatcher } from './bundle-search-scan.js'
+import { RAIL_MAX_FILES, buildSearchMatcher, foldCase } from './bundle-search-scan.js'
 import { searchCompareFiles } from './bundle-compare-search.js'
 import { railEmpty, railHitText, railModes, railResults } from './search-marks.js'
 import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
@@ -361,7 +361,7 @@ export class BundleCompareCode extends LitElement {
       const { path, line, query } = this.seek
       const entry = this._entries?.get(path)
       const after = entry ? fileContents(this.base, this.other, path, entry).after : null
-      const at = typeof after === 'string' ? textLines(after)[line]?.toLowerCase().indexOf(query.toLowerCase()) ?? -1 : -1
+      const at = typeof after === 'string' ? foldCase(textLines(after)[line] ?? '').indexOf(foldCase(query)) : -1
       this._sought = { path, side: 'b', line, at: Math.max(at, 0), query }
       this._soughtRow = null
       this._soughtSettling = false
@@ -714,7 +714,7 @@ export class BundleCompareCode extends LitElement {
     const solid = text => text.replaceAll(/\s+/gu, '')
     const raw = textLines(fileContents(this.base, this.other, path, entry)[side === 'a' ? 'before' : 'after'] ?? '')
     const offset = raw.slice(0, line).reduce((sum, text) => sum + solid(text).length, 0) + solid(raw[line]?.slice(0, at) ?? '').length
-    const needle = solid(query).toLowerCase()
+    const needle = foldCase(solid(query))
     // Read a piece at a time (a line, or SEEK_CHUNK of a minified one), keeping only
     // what a match may still start in, so nothing is read or folded past it.
     const first = (lines, found) => {
@@ -722,7 +722,7 @@ export class BundleCompareCode extends LitElement {
       let from = 0, index = 0, past = 0, text = ''
       for (const read of lines) {
         for (let piece = 0; piece < read.length; piece += SEEK_CHUNK) {
-          text += solid(read.slice(piece, piece + SEEK_CHUNK)).toLowerCase()
+          text += foldCase(solid(read.slice(piece, piece + SEEK_CHUNK)))
           for (let i = text.indexOf(needle, from); i !== -1; i = text.indexOf(needle, from), index++) {
             if (found(index, past + i)) return { index, start: past + i }
             from = i + needle.length

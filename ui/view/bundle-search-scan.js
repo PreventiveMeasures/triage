@@ -30,6 +30,10 @@ function compileSearchRegex(pattern, caseSensitive) {
   }
 }
 
+// Lower case at the text's own offsets: `İ` alone lowers to two units, which would
+// shift every match after it.
+export const foldCase = (text) => text.replaceAll('İ', 'i').toLowerCase()
+
 // `.ranges(line)` gives the [start, end) spans matching. Zero-width regex matches
 // are skipped, so `^`, `$` or `a*` can't spin: past a whole code point, as in
 // unicode mode a search from within a surrogate pair starts over at its front.
@@ -52,11 +56,11 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
       },
     }
   }
-  const needle = caseSensitive ? query : query.toLowerCase()
+  const needle = caseSensitive ? query : foldCase(query)
   const len = needle.length
   return {
     ranges(line) {
-      const hay = caseSensitive ? line : line.toLowerCase()
+      const hay = caseSensitive ? line : foldCase(line)
       const out = []
       let from = 0
       let idx
@@ -137,7 +141,7 @@ export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, or
   }
   // Substrings matching case-insensitively are the same search folded;
   // patterns compare verbatim, as `i` doesn't fold pattern text (`\W`).
-  const fold = useRegex || caseSensitive ? (q) => q : (q) => q.toLowerCase()
+  const fold = useRegex || caseSensitive ? (q) => q : foldCase
   const key = fold(query)
   let base = null
   let baseLen = -1

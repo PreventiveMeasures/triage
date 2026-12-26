@@ -1336,6 +1336,24 @@ test('a line asked for from without, as a new host Compare\'s chip opens, is ope
   assert.equal(again._sought, null)
 })
 
+test('a match after letters that lower to two is sought at its own place, as published and pretty-printed', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('dist/tr.min.js', [{ 'dist/tr.min.js': `var s="İİİ",a=x(1);${'q(Y);'.repeat(250)}\n` },
+    { 'dist/tr.min.js': `var s="İİİİ",a=x(1),b=x(1);${'q(X);'.repeat(250)}\n` }])
+  element.base.managedId = 'b51'
+  element.other.managedId = 'b52'
+  element.seek = { path: 'dist/tr.min.js', line: 0, query: 'b=X(1)' }
+  element.willUpdate(new Map([['seek']]))
+  assert.equal(element._sought.at, 20)
+  pretty.set('b51:dist/tr.min.js', 'var s = "İİİ",\n  a = x(1);\nq(Y);\n')
+  pretty.set('b52:dist/tr.min.js', 'var s = "İİİİ",\n  a = x(1),\n  b = x(1);\nq(X);\n')
+  state.bundleSourcePretty = 'indented'
+  for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
+  const { pretty: copies, model } = element._fileState('dist/tr.min.js', element._entries.get('dist/tr.min.js'))
+  element._sought = { path: 'dist/tr.min.js', side: 'b', line: 0, at: 22, query: 'x(1)' }
+  assert.deepEqual(element._soughtLine('dist/tr.min.js', element._entries.get('dist/tr.min.js'), copies, model), { side: 'b', line: 2 })
+})
+
 // A comparison's files as one of its scopes lists them (bundleCompareFiles):
 // `base` and `other` the files the scope's reason names on each side.
 const scopeFiles = (base, other) => computeBundleDiff(new Map(Object.entries(base)), new Map(Object.entries(other)), () => '__own__').files
