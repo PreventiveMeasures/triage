@@ -7,6 +7,7 @@ import { keyed } from 'lit/directives/keyed.js'
 import { bundleFileKinds, bundleFileSizes, bundlePackageDirs } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
+import { keep } from './kept-entries.js'
 import { placeAtPointer } from './place-popover.js'
 import { mixedColor, paletteColor, pkgColor } from './graph/utils.js'
 import { bundlePkgOf, pkgLabel } from '../../common/bundle-pkg-of.js'
@@ -340,17 +341,13 @@ class BundleTreemap extends LitElement {
       // file and another's directory ("x" and "x/a.js") is skipped.
       let node = root
       for (let d = 0; node && d < parts.length - 1; d++) {
-        if (!node.children.has(parts[d])) node.children.set(parts[d], { name: parts[d], children: new Map(), value: 0, isFile: false })
-        const child = node.children.get(parts[d])
+        const child = keep(node.children, parts[d], () => ({ name: parts[d], children: new Map(), value: 0, isFile: false }))
         node = child.isFile ? null : child
       }
       if (!node) continue
       const base = parts.at(-1)
-      if (!node.children.has(base)) {
-        node.children.set(base, { name: base, isFile: true, value: 0, origPath: origPaths[i], pkg: pkgs[i], group: groups.get(stripped[i]) ?? null,
-          resource: isResource(origPaths[i]) || this.details.listedOnly === true })
-      }
-      const leaf = node.children.get(base)
+      const leaf = keep(node.children, base, () => ({ name: base, isFile: true, value: 0, origPath: origPaths[i], pkg: pkgs[i],
+        group: groups.get(stripped[i]) ?? null, resource: isResource(origPaths[i]) || this.details.listedOnly === true }))
       if (!leaf.isFile) continue
       leaf.value += size
       total += size

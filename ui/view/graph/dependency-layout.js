@@ -2,6 +2,7 @@
 // dependency ordering, then relax it into a compact graph: ranks guide direction
 // but do not reserve slots or bands. A spatial grid bounds local repulsion work.
 import { condense } from './strong-components.js'
+import { keep } from '../kept-entries.js'
 
 export function layoutPackageDependencies(ids, importsOf, roots = [], { width = 1200, height = 800, cycleImportsOf = importsOf } = {}) {
   ids = [...new Set(ids)].toSorted()
@@ -66,9 +67,7 @@ export function layoutPackageDependencies(ids, importsOf, roots = [], { width = 
       p.fx = (spanX / 2 - p.x) * .002
       p.fy = (p.anchorY - p.y) * .018
       p.gx = Math.floor(p.x / cell); p.gy = Math.floor(p.y / cell)
-      const key = `${p.gx},${p.gy}`
-      if (!grid.has(key)) grid.set(key, [])
-      grid.get(key).push(i)
+      keep(grid, `${p.gx},${p.gy}`, () => []).push(i)
     }
     for (let i = 0; i < list.length; i++) {
       const a = list[i]

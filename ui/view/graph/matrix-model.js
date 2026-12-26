@@ -5,18 +5,16 @@ import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { fileLabelOf } from './file-label.js'
 import { countsTowardsCycles } from './cycle-imports.js'
 import { stronglyConnected } from './strong-components.js'
+import { keep } from '../kept-entries.js'
 
 export function buildDependencyMatrix(graph, { expanded = new Set(), order = 'structure', query = '', neighborhood = null, cyclesOnly = false } = {}) {
   const byId = new Map(), fileRow = new Map(), originalPaths = new Map()
   for (const file of graph.nodes) {
     const isFile = expanded.has(file.pkg)
     const id = `${isFile ? 'f' : 'p'}:${isFile ? file.file : file.pkg}`
-    if (!byId.has(id)) {
-      byId.set(id, { id, pkg: file.pkg, file: isFile ? file.file : null,
-        label: isFile ? fileLabelOf(file) : pkgLabel(file.pkg),
-        files: [], size: 0, issues: 0, incoming: 0, outgoing: 0, importers: 0, dependencies: 0 })
-    }
-    const row = byId.get(id)
+    const row = keep(byId, id, () => ({ id, pkg: file.pkg, file: isFile ? file.file : null,
+      label: isFile ? fileLabelOf(file) : pkgLabel(file.pkg),
+      files: [], size: 0, issues: 0, incoming: 0, outgoing: 0, importers: 0, dependencies: 0 }))
     row.files.push(file.file)
     row.size += file.size ?? 0
     row.issues += file.totalIssues ?? 0
@@ -32,9 +30,7 @@ export function buildDependencyMatrix(graph, { expanded = new Set(), order = 'st
     for (const target of new Set(imports)) {
       const to = fileRow.get(target)
       if (!to) continue
-      if (!cells.has(from)) cells.set(from, new Map())
-      if (!cells.get(from).has(to)) cells.get(from).set(to, { from, to, count: 0, cycleCount: 0, examples: [] })
-      const cell = cells.get(from).get(to)
+      const cell = keep(keep(cells, from, () => new Map()), to, () => ({ from, to, count: 0, cycleCount: 0, examples: [] }))
       cell.count++
       const cycleImport = countsTowardsCycles(originalPaths.get(file), originalPaths.get(target),
         graph.ownSourceFiles?.has(target), graph.ownSourceFiles?.has(file))
@@ -101,13 +97,13 @@ export function buildDependencyMatrix(graph, { expanded = new Set(), order = 'st
   }
   const q = query.trim().toLowerCase()
   const matches = new Set(ids.filter((id) => !q || byId.get(id).files.some((f) => f.toLowerCase().includes(q)) || byId.get(id).label.toLowerCase().includes(q)))
-  const keep = new Set(neighborhood ? [neighborhood] : matches)
+  const kept = new Set(neighborhood ? [neighborhood] : matches)
   // A search result retains immediate neighbors, so its dependencies stay legible.
   if (q || neighborhood) {
     for (const [from, targets] of cells) {
       for (const to of targets.keys()) {
-        if (neighborhood ? from === neighborhood : matches.has(from)) keep.add(to)
-        if (neighborhood ? to === neighborhood : matches.has(to)) keep.add(from)
+        if (neighborhood ? from === neighborhood : matches.has(from)) kept.add(to)
+        if (neighborhood ? to === neighborhood : matches.has(to)) kept.add(from)
       }
     }
   }
@@ -135,7 +131,7 @@ export function buildDependencyMatrix(graph, { expanded = new Set(), order = 'st
     }
     return alphabetical(a, b)
   }
-  const rows = [...byId.values()].filter((n) => keep.has(n.id) && (!cyclesOnly || n.cyclic)).toSorted(compare)
+  const rows = [...byId.values()].filter((n) => kept.has(n.id) && (!cyclesOnly || n.cyclic)).toSorted(compare)
   const index = new Map(rows.map((row, i) => [row.id, i]))
   const visibleCells = []
   for (const [from, targets] of cells) {

@@ -1,13 +1,12 @@
+import { keep } from '../kept-entries.js'
+
 // Layout positions stay fixed while the viewport pans/zooms. Index world-space
 // cells once per layout so pointer movement only visits nearby nodes.
 export function createNodePicker(nodes) {
   const cellSize = 32, columns = new Map()
   for (const [index, node] of nodes.entries()) {
     const x = Math.floor(node.x / cellSize), y = Math.floor(node.y / cellSize)
-    if (!columns.has(x)) columns.set(x, new Map())
-    const column = columns.get(x)
-    if (!column.has(y)) column.set(y, [])
-    column.get(y).push({ node, index })
+    keep(keep(columns, x, () => new Map()), y, () => []).push({ node, index })
   }
   return (sx, sy, viewport, maxRadius, radius) => {
     const { k, tx, ty } = viewport
