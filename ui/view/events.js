@@ -1641,13 +1641,11 @@ report.addEventListener('source-toggle', (e) => {
   render()
 })
 // Each cycles '' → 'with' → 'without'. Duplicates is a single report's filter.
-const ANNOTATION_FILTERS = { 'comment': 'filterComment', 'issue': 'filterIssue', 'fix': 'filterFix', 'flag': 'filterFlagged', 'duplicates': 'filterDuplicates', 'cross-context': 'filterCrossContext', 'app-stacked': 'filterAppStacked', 'security': 'filterSecurity' }
 report.addEventListener('annotation-filter-toggle', (e) => {
-  const key = e.detail?.key
-  if (!Object.hasOwn(ANNOTATION_FILTERS, key) || (key === 'duplicates' && state.currentWorkspace)) return
-  const slot = ANNOTATION_FILTERS[key]
-  const v = state[slot]
-  state[slot] = v === '' ? 'with' : v === 'with' ? 'without' : ''
+  const { field } = e.detail
+  if (field === 'filterDuplicates' && state.currentWorkspace) return
+  const v = state[field]
+  state[field] = v === '' ? 'with' : v === 'with' ? 'without' : ''
   render()
 })
 report.addEventListener('slide-triage-toggle', (e) => {

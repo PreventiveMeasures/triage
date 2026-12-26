@@ -350,6 +350,11 @@ function matchesAnnotationFilters(group) {
   return ANNOTATION_FILTERS.every(([key, has]) => triState(F[key], () => group.some(has)))
 }
 
+// By filter, whether some finding of the groups carries its annotation.
+export function annotationsPresent(groups) {
+  return Object.fromEntries(ANNOTATION_FILTERS.map(([key, has]) => [key, groups.some((g) => g.some(has))]))
+}
+
 // The stamped npm package, else the one its dependency path names.
 function npmPackageOfFinding(f) {
   const npm = f?.package?.npm

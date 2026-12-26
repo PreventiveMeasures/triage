@@ -14,14 +14,14 @@ import { installPageTooltips } from './tooltip.js'
 import { replaceReport, report, reportSlot, showReport } from './dom.js'
 import { SEVERITIES, canDropRevalidation, configureDependencyRepos, configureDepsDir, configureRevalidation, depsDirName, displayedSeverity, fileLink, findingDisplayName, findingTitle, formatRunMeta, hasSeverityCorrection, isHttpUrl, isModule, isRevalidation, lineLink, lineRangeLabel, reachableRevalidateFilters, revalidateKind, revalidationShown, stampUpstreamFindings } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, clearMergedGroups, drawnTabs, findingRepoTarget, getMergedGroups, getRevalidationGroups, groupKey, groupState, primaryTab, triageEntry, triageScope, underlyingFindingsShown } from './group.js'
-import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed, sortByPrimary } from './filters.js'
+import { NO_REPO_SENTINEL, NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, annotationsPresent, applyFilters, applyScopeFilters, applySorting, hasSecurityContrast, isAppStackedGroup, isCrossContextGroup, isUnrevalidatedGroup, modelOfFinding, priorityApplies, rangeApplies, repositoryFilterValues, runFilterValue, runFiltersOffered, scopeRows, shouldLockConfirmed, sortByPrimary } from './filters.js'
 import { reportDuplicateIds } from './report-duplicates.js'
 import { SOURCE_LABELS, TRIAGE_LABELS, revalidateKindOf } from '@preventive/report'
 import { COMBO_FIELDS, buildAnalyzerTags } from './analyzer-tags.js'
 import { badgeLabel } from './render-finding.js'
 import { computeFindingCountsByFile, computeTransitiveCounts, emptySeverityCounts, fileHasFindings, mergeReportsTree } from './file-counts.js'
 import { renderTreeView } from './render-files.js'
-import { automaticFixFor, cardLinkFor, managedIssueFor } from './managed-issues.js'
+import { cardLinkFor } from './managed-issues.js'
 import { graph2 } from './graph/state.js'
 import { attachGraphLayout } from './graph-attach.js'
 import { attachTerminal } from './terminal-attach.js'
@@ -307,7 +307,7 @@ const anyCount = (counts, selected) => Object.values(counts).some((n) => n > 0) 
 // Each control is offered only where it can do something (what renderImpl
 // found of the set).
 function toolbarTemplate({ filteredCount, allCount, triageCounts, counts, colorCounts, analyzerSelect, repoOptions, showSource, hasAnyConfidence,
-  hasAnyPriority, treeAvailable, hasMultipleFiles, isKanban, hasComment, hasIssue, hasFix, hasFlagged, hasDuplicates, hasCrossContext, hasAppStacked, showSecurity,
+  hasAnyPriority, treeAvailable, hasMultipleFiles, isKanban, present,
   hasCorrectedSeverity, revalidateOptions, showPartial, canDropLayer, canDetailLayer, canUpstreamLens, confirmedLocked }) {
   const viewModes = treeAvailable ? 'kanban,focus,table,list,grouped,graph' : 'kanban,focus,table,list,grouped'
   // An unscored finding disables the confidence range but leaves the outcome
@@ -329,14 +329,14 @@ function toolbarTemplate({ filteredCount, allCount, triageCounts, counts, colorC
             ?has-partial=${showPartial}
           ></conf-filter>`
         : nothing}
-      ${hasComment || hasIssue || hasFix || hasFlagged || state.filterComment || state.filterIssue || state.filterFix || state.filterFlagged
-        ? html`<annotation-filter .hasComment=${hasComment} .hasIssue=${hasIssue} .hasFix=${hasFix} .hasFlagged=${hasFlagged}></annotation-filter>`
+      ${['filterComment', 'filterIssue', 'filterFix', 'filterFlagged'].some((k) => present[k] || state[k])
+        ? html`<annotation-filter .present=${present}></annotation-filter>`
         : nothing}
       ${isKanban ? nothing : html`<triage-selector .counts=${triageCounts}></triage-selector>`}
       <div class="toolbar-end">
         <download-button></download-button>
-        ${(!state.currentWorkspace && (hasDuplicates || state.filterDuplicates)) || hasCrossContext || hasAppStacked || showSecurity || state.filterCrossContext || state.filterAppStacked
-          ? html`<annotation-filter group="context" .hasDuplicates=${hasDuplicates} .hasCrossContext=${hasCrossContext} .hasAppStacked=${hasAppStacked} .hasSecurityContrast=${showSecurity}></annotation-filter>`
+        ${(!state.currentWorkspace && present.filterDuplicates) || present.filterCrossContext || present.filterAppStacked || present.filterSecurity
+          ? html`<annotation-filter group="context" .present=${present}></annotation-filter>`
           : nothing}
         ${canDropLayer || state.revalidateConflicts.size > 0
           ? html`<revalidation-switch
@@ -1247,32 +1247,19 @@ function renderImpl() {
   // filters, though a workspace removed those copies before its rows merged.
   Object.defineProperty(allGroups, 'ruledOutIds', { value: mergedGroups.ruledOutIds })
   // Over the whole loaded set, not the bucket.
-  let hasComment = false, hasFix = false, hasFlagged = false, hasIssue = false
-  let hasCorrectedSeverity = false
-  for (const g of mergedGroups) {
-    for (const f of g) {
-      if (hasSeverityCorrection(f)) hasCorrectedSeverity = true
-      const e = triageEntry(f)
-      if (managedIssueFor(f)) hasIssue = true
-      if (automaticFixFor(f)) hasFix = true
-      if (!e) continue
-      if (e.comment) hasComment = true
-      if (e.fix) hasFix = true
-      if (e.flagged === true) hasFlagged = true
-    }
-  }
+  const hasCorrectedSeverity = mergedGroups.some((g) => g.some(hasSeverityCorrection))
   // Unlike the annotation chips, these filters go (and their selection with
   // them) once no qualifying row remains. Security is tested before filters
   // so a side can't hide its own toggle.
   const duplicateIds = reportDuplicateIds()
-  const hasDuplicates = mergedGroups.some((g) => g.some((f) => duplicateIds.has(f.id)))
-  if (!hasDuplicates) state.filterDuplicates = ''
-  const hasCrossContext = allGroups.some(isCrossContextGroup)
-  const hasAppStacked = allGroups.some(isAppStackedGroup)
-  if (!hasCrossContext) state.filterCrossContext = ''
-  if (!hasAppStacked) state.filterAppStacked = ''
-  const showSecurity = hasSecurityContrast(allGroups)
-  if (!showSecurity) state.filterSecurity = ''
+  const contextual = {
+    filterDuplicates: mergedGroups.some((g) => g.some((f) => duplicateIds.has(f.id))),
+    filterCrossContext: allGroups.some(isCrossContextGroup),
+    filterAppStacked: allGroups.some(isAppStackedGroup),
+    filterSecurity: hasSecurityContrast(allGroups),
+  }
+  for (const [key, found] of Object.entries(contextual)) if (!found) state[key] = ''
+  const present = { ...annotationsPresent(mergedGroups), ...contextual }
   // Over the bucket the reader is in: walking into a bucket nothing was
   // stamped for hands back the range rather than a list filtered to nothing.
   const revalidateKinds = new Set()
@@ -1407,8 +1394,8 @@ function renderImpl() {
       // Counts use the scope-filtered rows; the option lists stay stable so
       // values those filters exclude can still show zero.
       analyzerSelect: { shown: runFiltersShown, analyzers: analyzerOptions, models: modelOptions, validationModels: validationModelOptions, groups: scopeRows(allGroups) },
-      showSource, hasAnyConfidence, hasAnyPriority, treeAvailable, hasMultipleFiles, isKanban, hasComment, hasIssue, hasFix, hasFlagged, hasDuplicates,
-      hasCrossContext, hasAppStacked, showSecurity, hasCorrectedSeverity, revalidateOptions, showPartial, canDropLayer, canDetailLayer, canUpstreamLens, confirmedLocked,
+      showSource, hasAnyConfidence, hasAnyPriority, treeAvailable, hasMultipleFiles, isKanban, present,
+      hasCorrectedSeverity, revalidateOptions, showPartial, canDropLayer, canDetailLayer, canUpstreamLens, confirmedLocked,
     }),
     'empty-state-slot': state.shownTriage && allGroups.length === 0 ? notice(MUTED, `No ${state.shownTriage} findings.`)
       : filtered.length === 0 && allGroups.length > 0 && !isKanban ? notice(MUTED, 'No findings match the current filters.')
