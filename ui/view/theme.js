@@ -127,22 +127,20 @@ class ThemeToggle extends LitElement {
   constructor() {
     super()
     this._theme = currentTheme
+    this.addEventListener('click', this._toggle)
+    this.addEventListener('keydown', this._onKeydown)
   }
 
   connectedCallback() {
     super.connectedCallback()
     // The host is the button.
     ensureHostAria(this, { role: 'button', tabindex: '0', 'aria-label': 'toggle theme' })
-    this.addEventListener('click', this._toggle)
-    this.addEventListener('keydown', this._onKeydown)
     window.addEventListener(THEME_CHANGED, this._onThemeChanged)
     this._onThemeChanged()
   }
 
   disconnectedCallback() {
     window.removeEventListener(THEME_CHANGED, this._onThemeChanged)
-    this.removeEventListener('click', this._toggle)
-    this.removeEventListener('keydown', this._onKeydown)
     super.disconnectedCallback()
   }
 
