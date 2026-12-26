@@ -1,7 +1,7 @@
 // The bundle view: graph data prep, the bundle slide and its tabs, the source viewer modal, and
 // `renderIssuesGroupedByFile` (shared with the package and repository Issues slides).
 import { sharedFindingTriage, usesReportIgnore } from '../../client/ignored-triage.js'
-import { html, nothing } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { store } from '@rray/frontend/state-management'
 import { getPublicShare } from '../../client/managed/public-share.js'
 import { loadManagedBundle } from './client-managed.js'
@@ -82,7 +82,7 @@ import { bundleValidationFact } from './bundle-validation.js'
 // hoisted functions are used, and only after init.
 import { renderHighlighted } from './render-finding.js'
 import { render } from './render.js'
-import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, PREV_ICON, TERMINAL_ICON, WRAP_ICON } from './lit-icons.js'
+import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, PREV_ICON, TERMINAL_ICON, WRAP_ICON, lineIcon } from './lit-icons.js'
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
 import { grouped, plainPlural } from './count.js'
@@ -1692,11 +1692,7 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
 }
 
 // A tray with a down arrow, in the text's color.
-const DOWNLOAD_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M8 2v8"/>
-  <path d="m4.5 7 3.5 3.5L11.5 7"/>
-  <path d="M2.5 13h11"/>
-</svg>`
+const DOWNLOAD_ICON = lineIcon(svg`<path d="M8 2v8"/><path d="m4.5 7 3.5 3.5L11.5 7"/><path d="M2.5 13h11"/>`, 1.3, 12)
 
 // SPDX's mark, monochrome, from the CC0 Simple Icons set. CycloneDX's stays
 // text alone: its logo is CC BY-ND, so no monochrome variant can ship.

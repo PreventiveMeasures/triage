@@ -1,10 +1,13 @@
 // Button glyphs several views draw as Lit templates. icons.js keeps the
 // raw-string set that also feeds the static drop zone.
-import { html, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { appMarkup } from './markup.js'
 import { GITHUB_ICON_SVG } from './icons.js'
 
 const small = shapes => (size = 11) => html`<svg viewBox="0 0 16 16" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`
+// `shapes` outlined with rounded ends, `width` the line's; without a `size`, its sheet's.
+export const lineIcon = (shapes, width, size = nothing) => html`<svg viewBox="0 0 16 16" width=${size} height=${size} fill="none" stroke="currentColor" stroke-width=${width} stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes}</svg>`
+
 // Two offset sheets: copy a finding, a path, a file's contents.
 export const copyIcon = small(svg`<rect x="3" y="2.5" width="8" height="10" rx="1"/><rect x="5.5" y="5" width="8" height="9" rx="1"/>`)
 export const COPY_ICON = copyIcon()
@@ -27,21 +30,17 @@ export const MENU_CHEVRON = html`<svg viewBox="0 0 12 12" width="11" height="11"
 export const GITHUB_ICON = appMarkup(GITHUB_ICON_SVG)
 
 // Chevrons for previous / next steppers (findings, files, history).
-export const PREV_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M10 3 5 8l5 5"/>
-</svg>`
-export const NEXT_ICON = html`<svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M6 3 11 8l-5 5"/>
-</svg>`
+export const PREV_ICON = lineIcon(svg`<path d="M10 3 5 8l5 5"/>`, 2, 12)
+export const NEXT_ICON = lineIcon(svg`<path d="M6 3 11 8l-5 5"/>`, 2, 12)
 
 // Line-wrap toggle of a source or diff viewer.
-export const WRAP_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3.5h12M2 8h9a2.5 2.5 0 0 1 0 5H8.5M10 11.5 8.5 13l1.5 1.5M2 13h3.5"/></svg>`
+export const WRAP_ICON = lineIcon(svg`<path d="M2 3.5h12M2 8h9a2.5 2.5 0 0 1 0 5H8.5M10 11.5 8.5 13l1.5 1.5M2 13h3.5"/>`, 1.3, 13)
 
 // "Collapse directories" in a file tree rail.
 export const COLLAPSE_DIRS_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><path d="M5 2h8a1 1 0 0 1 1 1v8M3 5h7a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1ZM4.5 9.5h4"/></svg>`
 
 // A prompt in a window: the Code tab's rail opens its terminal pane.
-export const TERMINAL_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8.5 10h3"/></svg>`
+export const TERMINAL_ICON = lineIcon(svg`<rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="m4.5 6 2 2-2 2M8.5 10h3"/>`, 1.3, 14)
 
 // Takes an entry off a list.
 export const REMOVE_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m4 4 8 8m0-8-8 8"/></svg>`
@@ -49,10 +48,5 @@ export const REMOVE_ICON = html`<svg viewBox="0 0 16 16" fill="none" stroke="cur
 // The Code tab's rail search modes (bundle-code-search.js), as Compare's Code
 // rail offers them too: filter files (a folder, as the sidebar's packages
 // button draws one), and search code.
-export const FILES_MODE_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z"/>
-</svg>`
-export const CODE_MODE_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M5.5 4.5L2 8l3.5 3.5"/>
-  <path d="M10.5 4.5L14 8l-3.5 3.5"/>
-</svg>`
+export const FILES_MODE_ICON = lineIcon(svg`<path d="M2 4.5a1 1 0 0 1 1-1h3.2l1.3 1.5H13a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5Z"/>`, 1.3, 13)
+export const CODE_MODE_ICON = lineIcon(svg`<path d="M5.5 4.5L2 8l3.5 3.5"/><path d="M10.5 4.5L14 8l-3.5 3.5"/>`, 1.5, 13)

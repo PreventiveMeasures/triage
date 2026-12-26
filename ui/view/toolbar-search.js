@@ -1,18 +1,16 @@
 // `<toolbar-search>`: the search field of the findings toolbar and the Files
 // tab, with a negate toggle for findings while it has a query. The value binds
 // through `live()`, as resetFilters() can rewrite it after the user typed.
-import { nothing } from 'lit'
+import { nothing, svg } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { KindControl, pressButton } from './toolbar-control.js'
-import { SEARCH_ICON } from './lit-icons.js'
+import { SEARCH_ICON, lineIcon } from './lit-icons.js'
 
 // The logic-NOT sign (¬), which reads as "negate the query" where a
 // circle-slash would read as "clear the field".
-const NEGATE_ICON = html`<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M3 6h10v4"/>
-</svg>`
+const NEGATE_ICON = lineIcon(svg`<path d="M3 6h10v4"/>`, 1.75, 13)
 
 class ToolbarSearch extends KindControl {
   static kinds = {

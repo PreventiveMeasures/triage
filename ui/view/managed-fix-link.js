@@ -1,15 +1,15 @@
-import { css, html, nothing } from 'lit'
+import { css, html, nothing, svg } from 'lit'
 import { HoverPreviewElement } from './hover-preview.js'
 import { isHttpUrl } from '@preventive/report'
 import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.ts'
 import { managedFixes, subscribeFixes } from './managed-pull-requests.js'
-import { GITHUB_ICON } from './lit-icons.js'
+import { GITHUB_ICON, lineIcon } from './lit-icons.js'
 import { whileConnected } from './while-connected.js'
 
 const labels = { open: 'Open', draft: 'Draft', closed: 'Closed', merged: 'Merged', completed: 'Completed', not_planned: 'Not planned', duplicate: 'Duplicate', unknown: 'Closed' }
-const prIcon = html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4" cy="3" r="1.75"/><circle cx="4" cy="13" r="1.75"/><circle cx="12" cy="13" r="1.75"/><path d="M4 4.75v6.5M12 11.25V5a2 2 0 0 0-2-2H8m2-2L8 3l2 2"/></svg>`
+const prIcon = lineIcon(svg`<circle cx="4" cy="3" r="1.75"/><circle cx="4" cy="13" r="1.75"/><circle cx="12" cy="13" r="1.75"/><path d="M4 4.75v6.5M12 11.25V5a2 2 0 0 0-2-2H8m2-2L8 3l2 2"/>`, 1.5, 16)
 const issueIcon = html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/></svg>`
-const completedIssueIcon = html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="m5 8 2 2 4-4"/></svg>`
+const completedIssueIcon = lineIcon(svg`<circle cx="8" cy="8" r="6.25"/><path d="m5 8 2 2 4-4"/>`, 1.5, 16)
 const notPlannedIssueIcon = html`<svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="8" cy="8" r="6.25"/><path d="m3.5 12.5 9-9"/></svg>`
 const issueIcons = { completed: completedIssueIcon, not_planned: notPlannedIssueIcon }
 
