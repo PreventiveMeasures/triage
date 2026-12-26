@@ -18,6 +18,11 @@ const TABS = [
 
 const count = (list) => (Array.isArray(list) ? list.length : 0)
 
+const optOut = (checked, change, label) => html`<label class="wsl-optout">
+  <input type="checkbox" .checked=${checked} @change=${change}>
+  <span>${label}</span>
+</label>`
+
 class WorkspaceExportDialog extends PasswordDialog {
   static styles = [...PasswordDialog.styles, unsafeCSS(tabsCSS)]
 
@@ -96,24 +101,9 @@ class WorkspaceExportDialog extends PasswordDialog {
         workspace after download.
       </p>
       ${this.newPasswordFields('dv-export-pw', this._noPassword)}
-      <label class="wsl-optout">
-        <input
-          type="checkbox"
-          .checked=${this._noPassword}
-          @change=${this._onNoPasswordToggle}
-        >
-        <span>Export without password (not recommended)</span>
-      </label>
-      ${bundleCount > 0 ? html`
-        <label class="wsl-optout">
-          <input
-            type="checkbox"
-            .checked=${this._includeBundleBytes}
-            @change=${this._onIncludeBundleBytesToggle}
-          >
-          <span>Include bundle bytes (${bundleCount} bundle${bundleCount === 1 ? '' : 's'}; significantly larger file)</span>
-        </label>
-      ` : nothing}
+      ${optOut(this._noPassword, this._onNoPasswordToggle, 'Export without password (not recommended)')}
+      ${bundleCount > 0 ? optOut(this._includeBundleBytes, this._onIncludeBundleBytesToggle,
+        `Include bundle bytes (${bundleCount} bundle${bundleCount === 1 ? '' : 's'}; significantly larger file)`) : nothing}
       ${this._noPassword ? html`
         <p class="wsl-error wsl-warning">
           Anyone who obtains this file can attach the workspace and
