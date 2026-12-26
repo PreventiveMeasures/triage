@@ -23,10 +23,9 @@ import codeTokensCSS from '../../styles/code-tokens.css'
 import viewerCSS from './dialog-viewer.css'
 import styles from './dialog-repository-item.css'
 import appUserCSS from '../../styles/app-user.css'
-import { grouped, plural } from '../count.js'
+import { grouped, plural, shortDate } from '../count.js'
 
 const SESSION_STATES = { open: ['open', 'Open'], merged: ['merged', 'Merged'], closed: ['closed', 'Closed'], branch: ['draft', 'A branch alone'] }
-const date = at => at == null ? '' : new Date(at).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
 const external = (href, label, primary = false) => href
   ? html`<a class=${primary ? 'primary' : ''} href=${href} target="_blank" rel="noopener noreferrer">${label}</a>` : nothing
 const codes = paths => paths.map((path, at) => html`${at > 0 ? ', ' : ''}<code>${path}</code>`)
@@ -133,9 +132,9 @@ class RepositoryItemDialog extends AppDialog {
     const body = html`
       <p class="repo-item-meta">
         ${item ? html`<span class=${`repo-item-badge is-${stateClass}`}>${stateName}</span>` : nothing}
-        ${item?.author ? html`<span><strong>${githubUser(item.author)}</strong> opened ${date(item.createdAt)}</span>` : item?.createdAt ? html`<span>Opened ${date(item.createdAt)}</span>` : nothing}
-        ${item?.state === 'merged' ? html`<span>merged${full?.mergedBy ? html` by <strong>${githubUser(full.mergedBy)}</strong>` : nothing} ${date(item.mergedAt ?? item.closedAt)}</span>`
-          : item?.closedAt && item.state !== 'open' ? html`<span>closed ${date(item.closedAt)}</span>` : nothing}
+        ${item?.author ? html`<span><strong>${githubUser(item.author)}</strong> opened ${shortDate(item.createdAt)}</span>` : item?.createdAt ? html`<span>Opened ${shortDate(item.createdAt)}</span>` : nothing}
+        ${item?.state === 'merged' ? html`<span>merged${full?.mergedBy ? html` by <strong>${githubUser(full.mergedBy)}</strong>` : nothing} ${shortDate(item.mergedAt ?? item.closedAt)}</span>`
+          : item?.closedAt && item.state !== 'open' ? html`<span>closed ${shortDate(item.closedAt)}</span>` : nothing}
         ${item?.comments > 0 ? html`<span class="repo-item-mark">${COMMENT_ICON}${plural(item.comments, 'comment')}</span>` : nothing}
       </p>
       ${item?.labels?.length > 0 ? html`<p class="repo-item-labels">${item.labels.map(label => html`<span class="repo-item-label"
@@ -286,8 +285,8 @@ class RepositoryItemDialog extends AppDialog {
       <p class="repo-item-meta">
         <span class=${`repo-item-badge is-${stateClass}`}>${stateName}</span>
         ${session.authors.length > 0 ? html`<span><strong>${githubUsers(session.authors).map((login, at) => html`${at > 0 ? ', ' : ''}${githubUser(login)}`)}</strong></span>` : nothing}
-        ${session.startedAt == null ? nothing : html`<span>${date(session.startedAt)}${session.updatedAt != null && date(session.updatedAt) !== date(session.startedAt)
-          ? ` – ${date(session.updatedAt)}` : ''}</span>`}
+        ${session.startedAt == null ? nothing : html`<span>${shortDate(session.startedAt)}${session.updatedAt != null && shortDate(session.updatedAt) !== shortDate(session.startedAt)
+          ? ` – ${shortDate(session.updatedAt)}` : ''}</span>`}
         <span>${tasks > 0 ? plural(tasks, 'task') : 'no pull request'}</span>
         ${session.additions || session.deletions ? html`<span>${changedLines(session)}</span>` : nothing}
       </p>

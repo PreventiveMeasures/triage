@@ -25,7 +25,8 @@ import { heldRead } from './held-read.js'
 import './repository-selector.js'
 import './revision-select.js'
 
-const COMMIT = /^[a-f\d]{40}$/iu
+// A commit's whole name.
+export const COMMIT = /^[a-f\d]{40}$/iu
 
 // A directory as a route or an entry names it: its repository's id, the
 // commit and its path, `''` the root.

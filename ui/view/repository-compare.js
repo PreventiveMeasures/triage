@@ -3,21 +3,15 @@
 // dependencies. The other side is named by the commit read, as the route is.
 import { LitElement, html } from 'lit'
 import { fetchRepositoryCode } from './client-managed.js'
-import { navigateToRepositoryCode, rememberRevision, repositoryCodeDetails, repositoryCodeEntry, repositoryRefs, revisionNamed, revisionPicked,
+import { COMMIT, navigateToRepositoryCode, rememberRevision, repositoryCodeDetails, repositoryCodeEntry, repositoryRefs, revisionNamed, revisionPicked,
   revisionRef, shownRevision } from './repository-code.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon } from './source-file-icon.js'
 import { currentViewSignal } from './view-navigation.js'
 import './revision-select.js'
 
-const COMMIT = /^[a-f\d]{40}$/iu
 // A directory's files are its own: it lists no packages, as a bundle does,
 // nor dependencies in their place, as an npm version does.
 const NO_DEPENDENCIES = { removed: [], added: [], changed: [] }
-
-// What a revision is compared by: its commit, where it names one whole,
-// else the ref the server reads (`heads/<branch>`, `tags/<tag>`, a commit's
-// first digits).
-const revisionId = revision => revision.kind === 'commit' && COMMIT.test(revision.name) ? revision.name.toLowerCase() : revisionRef(revision)
 
 // The revision an id names: a commit by the name it was read by, where it
 // was read by one; its default branch's name once its branches arrive.
@@ -65,7 +59,7 @@ export function repositoryCompareSource(entry) {
     files: { icon: (file, sides) => sourceFileIcon(file, sides.map(([details, at]) => fileIconFormat(details, at)).find(isNotTextFormat)) },
     select: (side, label) => html`<repository-revision-pick .refs=${refs.status === 'ready' ? refs.value : null} label=${label} ?empty=${!side.value}
       .revision=${side.value ? side.value === commit ? shown : idRevision(repoId, side.value, refs) : null}
-      @revision-pick=${event => side.pick(revisionId(event.detail))}></repository-revision-pick>`,
+      @revision-pick=${event => side.pick(revisionRef(event.detail))}></repository-revision-pick>`,
   }
 }
 
