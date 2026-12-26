@@ -585,7 +585,7 @@ test('all branches names the branches it didn\'t read, newest first, and reads o
 
 test('branches read again are read at once from where their pages last ended, five at a time, and told as pages read one after another tell them', async () => {
   const names = Array.from({ length: 16 }, (_, index) => `b-${String(index).padStart(2, '0')}`)
-  let asked = 0, asking = 0, most = 0
+  let asked = 0, asking = 0, most = 0, refused = false
   const fetchImpl = async (url, options) => {
     const { variables: { after, first } } = JSON.parse(options.body)
     asked++
@@ -593,9 +593,11 @@ test('branches read again are read at once from where their pages last ended, fi
     // The first page answers before those asked beside it.
     for (let turns = after === null ? 1 : 5; turns > 0; turns--) await setImmediate()
     asking--
+    if (refused) return Response.json({ message: 'Bad credentials' }, { status: 401 })
     return Response.json({ data: { repository: refsAfter(after, 2, a, { main: names[0], branches: names.map(name => branch(name, a)),
       tags: first ? [{ name: 'v1', target: { __typename: 'Commit', oid: b } }] : [] }) } })
   }
+  const settled = async () => { for (let turns = 0; turns < 50; turns++) await setImmediate() }
   const reading = async was => {
     asked = most = 0
     const read = await repositoryAllHeads('org/repo', 'token', was, fetchImpl)
@@ -616,6 +618,13 @@ test('branches read again are read at once from where their pages last ended, fi
   names.length = 3
   const fewer = await reading(moved.read)
   assert.deepEqual([fewer.read, fewer.read.heads.length], [(await reading(null)).read, 3])
+  // Nor any once one is refused, but the one begun as it was answered.
+  await settled()
+  refused = true
+  assert.equal(moved.read.cursors.length, 8)
+  await assert.rejects(reading(moved.read), { status: 401 })
+  await settled()
+  assert.ok(asked <= 6, `${asked} asked`)
 })
 
 test('all branches says where branches past the fifty pages it lists are left out', async t => {
