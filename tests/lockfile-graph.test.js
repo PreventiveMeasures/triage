@@ -255,6 +255,17 @@ describe('<lockfile-graph>', () => {
     assert.equal(graph2.bundleLayout, 'flow')
   })
 
+  it('leaves fullscreen as it leaves the page, its button going with it', t => {
+    const classes = new Set()
+    globalThis.document = { body: { classList: { toggle: name => classes.add(name), remove: name => classes.delete(name) } } }
+    t.after(() => { delete globalThis.document })
+    const el = new (customElements.get('lockfile-graph'))()
+    assert.equal(click(el, '#g2-fullscreen'), true)
+    assert.deepEqual([...classes], ['report-fullscreen'])
+    el.disconnectedCallback()
+    assert.deepEqual([...classes], [])
+  })
+
   it('mounts only its latest attachment, and none once off the page, so a late one leaves the graph on screen alone', async t => {
     keep(t, 'bundleLayout')
     const el = new (customElements.get('lockfile-graph'))()
