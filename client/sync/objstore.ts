@@ -139,6 +139,10 @@ type WireMessage = { type?: unknown; workspaceTag?: unknown; resourceTag?: unkno
 // that a flapping socket surfaces its error.
 const MAX_SESSION_RESTART_RETRIES = 5
 
+// A relay drops, with no reply, what one socket sends beyond its in-flight cap
+// (64 by default), and discovery asks for up to 100 objects at once.
+const MAX_WS_FETCHES = 16
+
 // A REST GET can race a commit (404) or blob propagation lag (503): re-mint
 // with backoff. A truly absent resource fails the mint, so this never loops.
 const REST_RACE_MAX_ATTEMPTS = 6
@@ -598,7 +602,23 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'not-found' }
     | { kind: 'unauthorized' }
 
+  let wsFetches = 0
+  const wsFetchQueue: Array<() => void> = []
   async function wsFetchToken(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
+    if (wsFetches < MAX_WS_FETCHES) wsFetches++
+    else await new Promise<void>((resolve) => { wsFetchQueue.push(resolve) })
+    try {
+      if (state.closed) throw new Error('objstore: session closed')
+      return await wsFetchTokenNow(state, resourceTag)
+    } finally {
+      // The next in line takes over this one's place.
+      const next = wsFetchQueue.shift()
+      if (next) next()
+      else wsFetches--
+    }
+  }
+
+  async function wsFetchTokenNow(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
     const signature = await signForSocket((nonce) => signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, nonce))
     const reply = await request({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
