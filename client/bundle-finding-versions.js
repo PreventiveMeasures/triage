@@ -53,11 +53,13 @@ export function addFindingToBucket(bucket, key, name, f) {
 }
 
 // The caller decides whether the bucket is now empty and recomputes `reports`.
-export function dropKeyFromBucket(bucket, key, file, keyOf) {
+// The path is the held finding's own: its reports may each give another one.
+export function dropKeyFromBucket(bucket, key, keyOf) {
   bucket._keyReports.delete(key)
   bucket.keys.delete(key)
   const idx = bucket.findings.findIndex((f) => keyOf(f) === key)
-  if (idx >= 0) bucket.findings.splice(idx, 1)
+  if (idx < 0) return
+  const [{ file }] = bucket.findings.splice(idx, 1)
   const fileList = bucket.files.get(file)
   if (!fileList) return
   const fi = fileList.findIndex((f) => keyOf(f) === key)
@@ -83,13 +85,13 @@ export function indexFindingByVersion(pBucket, version, f, key, name) {
 }
 
 // An emptied version slot is removed, so no phantom zero-finding version shows.
-export function pruneVersionSlot(pBucket, version, key, file, name, keyOf) {
+export function pruneVersionSlot(pBucket, version, key, name, keyOf) {
   const vBucket = pBucket.byVersion.get(version)
   if (!vBucket) return
   const vKrSet = vBucket._keyReports.get(key)
   if (vKrSet) {
     vKrSet.delete(name)
-    if (vKrSet.size === 0) dropKeyFromBucket(vBucket, key, file, keyOf)
+    if (vKrSet.size === 0) dropKeyFromBucket(vBucket, key, keyOf)
   }
   if (vBucket._keyReports.size === 0) {
     pBucket.byVersion.delete(version)

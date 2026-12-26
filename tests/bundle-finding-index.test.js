@@ -1227,6 +1227,25 @@ describe('bundle-finding-index — pBucket.repos pruning on invalidation', () =>
     assert.deepEqual(versions(), [['2.0.0', 1, [other]]])
   })
 
+  it('drops a finding\'s file with its last report, whichever path that report gave it', async () => {
+    const tag = `two-paths-${Date.now()}`
+    const repo = `acme/${tag}`
+    for (const [index, key, dir] of [[getPackagesIndex(), tag, `node_modules/${tag}/`], [getRepositoriesIndex(), repo, '']]) {
+      const at = (id, file) => seedReport({ findings: [{ id: `${tag}-${id}`, severity: 'high', file, description: 'd', repo: { github: repo } }] })
+      const first = await at('shared', `${dir}src/db.js`)
+      const second = await at('shared', `packages/core/${dir}src/db.js`)
+      await at('other', `${dir}src/z.js`)
+      await ensureBundleFindingsIndexed()
+      await deleteFile(first)
+      assert.equal(index.get(key).findings.length, 2)
+      await deleteFile(second)
+      for (const bucket of [index.get(key), ...index.get(key).byVersion?.values() ?? []]) {
+        assert.deepEqual(bucket.findings.map(f => f.id), [`${tag}-other`])
+        assert.deepEqual([...bucket.files], [[`${dir}src/z.js`, bucket.findings]])
+      }
+    }
+  })
+
   it('keeps unrelated packages\' repos untouched when one report is deleted', async () => {
     const tagA = `repos-isolation-a-${Date.now()}`
     const tagB = `repos-isolation-b-${Date.now()}`
