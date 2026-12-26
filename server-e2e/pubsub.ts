@@ -44,9 +44,10 @@ export type NeonClient = {
   connect: () => Promise<void>
   query: (text: string, params?: readonly unknown[]) => Promise<unknown>
   end: () => Promise<void>
-  on: (event: 'notification', listener: (msg: { channel: string; payload?: string }) => void) => void
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  once?: (event: string, listener: (...args: any[]) => void) => void
+  on: {
+    (event: 'notification', listener: (msg: { channel: string; payload?: string }) => void): void
+    (event: 'error', listener: (err: Error) => void): void
+  }
 }
 
 export type NeonClientCtor = new (connectionString: string) => NeonClient
@@ -110,8 +111,9 @@ async function tryConnect(state: NeonState): Promise<void> {
     await c.connect()
     c.on('notification', (n) => dispatchNotification(state, n))
     // Reconnect from a microtask so a notification in progress finishes
-    // first; the gate skips errors from clients already replaced.
-    c.once?.('error', (err: Error) => {
+    // first; the gate skips errors from clients already replaced. The driver
+    // emits two for one abrupt drop, and one without a listener would throw.
+    c.on('error', (err) => {
       if (state.debug) console.warn('pubsub: client error:', errStack(err))
       queueMicrotask(() => { if (state.client === c) void reconnect(state) })
     })
