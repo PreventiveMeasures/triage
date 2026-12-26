@@ -278,7 +278,7 @@ export function prettyRepoLabel(s) {
 // A typed repo (URL, `github.com/user/repo` or a slug) as a base URL: a GitHub
 // one without the page, query or `.git` it was copied with.
 export function repoBaseUrl(s) {
-  if (!s) return null
+  if (typeof s !== 'string') return null
   const slug = reportRepoGithub({ repo: { github: s } })
   if (slug) return `https://github.com/${slug}`
   const trimmed = s.trim().replace(/\/$/u, '')
@@ -838,11 +838,8 @@ export function lineLink(f, repoFallback) {
 }
 
 export function commitUrl(githubRepo, hash) {
-  if (!githubRepo || !hash) return null
-  const base = /^https?:/iu.test(githubRepo)
-    ? githubRepo.replace(/\/$/u, '')
-    : `https://github.com/${githubRepo}`
-  return `${base}/commit/${hash}`
+  const base = repoBaseUrl(githubRepo)
+  return base && hash ? `${base}/commit/${hash}` : null
 }
 
 const HANDOFF_SECTIONS = [

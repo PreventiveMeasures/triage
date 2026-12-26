@@ -108,6 +108,14 @@ describe('fileUrl — repository directory', () => {
     assert.equal(fileUrl('src/a.js', { github: 'https://gitlab.com/o/r' }, ''), 'https://gitlab.com/o/r/blob/HEAD/src/a.js')
   })
 
+  it('links the commit a finding was introduced in under that same slug', () => {
+    for (const github of ['o/r', 'https://github.com/o/r/', 'https://github.com/o/r.git', 'github.com/o/r/tree/main', 'https://www.github.com/o/r']) {
+      assert.equal(commitUrl(github, 'abcdef1'), 'https://github.com/o/r/commit/abcdef1', github)
+    }
+    assert.equal(commitUrl('https://gitlab.com/o/r/', 'abcdef1'), 'https://gitlab.com/o/r/commit/abcdef1')
+    for (const [github, hash] of [[undefined, 'abcdef1'], ['', 'abcdef1'], ['o/r', undefined]]) assert.equal(commitUrl(github, hash), null)
+  })
+
   // As copied from the browser's address bar into the repo chip.
   it('reads a typed GitHub URL down to its repository for every link', () => {
     for (const typed of ['https://github.com/o/r', 'https://github.com/o/r.git', 'https://github.com/o/r/tree/main', 'https://github.com/o/r?tab=readme-ov-file',
