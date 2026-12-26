@@ -23,6 +23,8 @@ const TOLD_PACKAGES = 20
 // How long before its reader comes to it a list was read to be asked for again;
 // a page of pull requests is read whole, their checks with it (http.ts).
 const RENEW_MS = { issues: 30_000, pulls: 60_000 }
+// How far apart a list's first two pages may be read and still tell of one time.
+const TOGETHER_MS = 5000
 
 const sessionLists = sessionKept(new Map())
 const { Shown, shown: shownLists, repaint, showing } = shownElements(StateElement)
@@ -55,14 +57,19 @@ function renewed(held, answer) {
   return held
 }
 
-// Its second page read again, on from the `first` as read again: those it no
-// longer holds, in the span it does, go too. It goes on from there where it
-// holds, or is reading, none past it.
+// Its second page read again, on from the `first` as read again: those neither
+// holds, in the span they do, go too, unless the two were read apart: one
+// updated in between has moved above the second, and the first lacks it. It
+// goes on from there where it holds, or is reading, none past it.
 function renewedNext(held, first, answer) {
   const oldest = answer.more ? answer.items.at(-1)?.updatedAt ?? 0 : Number.NEGATIVE_INFINITY
+  const past = item => (item.updatedAt ?? 0) <= oldest
+  const together = Math.abs(answer.readAt - first.readAt) <= TOGETHER_MS
   const read = withNew(first.items, answer.items, item => item.number)
-  const items = withNew(read, held.items.filter(item => (item.updatedAt ?? 0) <= oldest), item => item.number)
-  Object.assign(held, { items }, items.length > read.length || held.loadingMore ? {} : { more: answer.more, after: answer.after })
+  const items = withNew(read, held.items.filter(item => !together || past(item)), item => item.number)
+  const further = items.slice(read.length).some(past)
+  Object.assign(held, { items: items.toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)) },
+    further || held.loadingMore ? {} : { more: answer.more, after: answer.after })
 }
 
 // A list as now known: each item as read latest, those read since that are

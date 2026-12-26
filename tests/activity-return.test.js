@@ -341,6 +341,38 @@ test('a list\'s second page is asked for again with its first, once that is as i
   assert.doesNotMatch(templateText(element.render()), /role="alert"/u)
 })
 
+test('an item in neither of a list\'s first two pages stays where it was, the first read well before the second: updated in between, it may be above both; read together, it goes', async t => {
+  clocked(t)
+  const pages = { null: [[1, 2], 'p_1'], p_1: [[3, 4, 5], 'p_2'] }
+  // How long before it is asked for the first was read, as for another reader; the item updated since.
+  let ago = 0, updated = null
+  answer = (view, what, { after }) => {
+    const [numbers, next] = pages[after]
+    return Promise.resolve(listed([], { items: numbers.map(number => issue(number, number === updated ? { updatedAt: NOW } : {})), more: true, after: next, readAt: Date.now() - (after ? 0 : ago) }))
+  }
+  const element = await opened(t, 'issues')
+  const { entry } = element.list('open')
+  const shows = () => [entry.items.map(item => item.number), entry.after]
+  element.list('open').more()
+  await setImmediate()
+  // Issue 4 updated since the first was read, 6 now on the second for it; 3 closed before both.
+  pages.p_1 = [[5, 6], 'n_2']
+  ago = 8000
+  await away(t, 40_000)
+  await setImmediate()
+  assert.deepEqual(shows(), [[1, 2, 3, 4, 5, 6], 'n_2'], 'on from where the second ends, none held past it')
+  ago = 90_000
+  await away(t, 40_000)
+  await setImmediate()
+  assert.deepEqual(shows()[0], [1, 2, 3, 4, 5, 6])
+  pages.null = [[4, 1, 2], 'p_1']
+  updated = 4
+  ago = 2000
+  await away(t, 40_000)
+  await setImmediate()
+  assert.deepEqual(shows()[0], [4, 1, 2, 5, 6])
+})
+
 test('the commits read past the first page of every branch\'s stay as it is asked for again; a directory\'s own at a revision, which stay as they are, are not asked for', async t => {
   clocked(t)
   answer = (view, ref, { page: number }) => Promise.resolve(history(number > 1 ? { commits: [commit(OLDER, ['c'.repeat(40)])], branches: [] } : { commit: SHA }))

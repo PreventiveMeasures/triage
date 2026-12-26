@@ -146,6 +146,7 @@ A view first opened within two minutes of the last read shows what was read, ask
 Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again and shows what changed in place, keeping any older pages already loaded.
 A reader who comes back to a view, or to the browser tab showing it, sees what it showed, read again the same way where that was over half a minute ago (a minute for pull requests).
 Once the first page of issues or pull requests is read again, so is the second where it is loaded, so one closed since leaves the open ones.
+Where the first was read over five seconds before the second, as for another reader, one that neither holds stays till they are next read, as it may have been updated in between.
 The server answers that ask once it has read GitHub, or after five seconds with what it has; where that is still old, the tab asks again after a second, then twice as long each time, seven times in all.
 A reader whose requests GitHub limits is shown what was kept until GitHub allows them again.
 A view left stops asking.
