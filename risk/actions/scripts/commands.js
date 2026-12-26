@@ -48,22 +48,24 @@ const NODE_VALUED = new RegExp([String.raw`^(?:-C|--(?:allow-fs-(?:read|write)|b
   String.raw`test-(?:reporter-destination|rerun-failures|shard|skip-pattern|timeout)|title|tls-(?:cipher-list|keylog)|trace-(?:event-(?:categories|file-pattern)|require-module)`,
   String.raw`unhandled-rejections|use-largepages|v8-pool-size|watch-(?:kill-signal|path)))$`].join('|'), 'u')
 
-// Each interpreter's options naming the code or the module it runs (`code`),
-// those loading a file besides, joined to it or not (`loads`), others taking a
-// value, and one by which every word is a script (`all`); a shell's by default.
+// Each interpreter's options naming the code or the module it runs (`code`) and
+// those loading a file besides (`loads`), what is joined to one matched, others
+// taking a value, and one by which every word is a script (`all`); a shell's by
+// default.
 const INTERPRETERS = [
-  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm]/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u },
-  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print|run)(?:=.*)?)$/u, loads: /^(?:-r|--(?:require|import|loader|experimental-loader|test-reporter|test-global-setup|snapshot-blob)(?:=(.+))?)$/u, valued: NODE_VALUED, all: /^--test$/u },
-  { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE]/u, valued: /^-[acnpswW]*I$/u },
+  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm](.+)?$/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u },
+  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print|run)(?:=(.*))?)$/u, loads: /^(?:-r|--(?:require|import|loader|experimental-loader|test-reporter|test-global-setup|snapshot-blob)(?:=(.+))?)$/u, valued: NODE_VALUED, all: /^--test$/u },
+  { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE](.+)?$/u, valued: /^-[acnpswW]*I$/u },
   // A name joined to `-r` (`-rjson`) is a library's, a file's a path.
-  { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, loads: /^-[aclnpsSvwW0-7]*r([./].*)?$/u, valued: /^(?:-[aclnpsSvwW0-7]*[CEIX]|--(?:(?:(?:ex|in)ternal-)?encoding|enable|disable|dump|parser|backtrace-limit|crash-report))$/u },
-  { program: /^php$/u, code: /^(?:-[rR]|--(?:run|process-code)(?:=|$))/u, loads: /^(?:-[dz]|--(?:define|zend-extension)(?:=|$))(.+)?$/u, valued: /^(?:-[BEcSt]|--(?:php-ini|process-begin|process-end|server|docroot))$/u, fed: /^--$/u },
+  { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e(.+)?$/u, loads: /^-[aclnpsSvwW0-7]*r([./].*)?$/u, valued: /^(?:-[aclnpsSvwW0-7]*[CEIX]|--(?:(?:(?:ex|in)ternal-)?encoding|enable|disable|dump|parser|backtrace-limit|crash-report))$/u },
+  { program: /^php$/u, code: /^(?:-[rR]|--(?:run|process-code)(?:=|$))(.+)?$/u, loads: /^(?:-[dz]|--(?:define|zend-extension)(?:=|$))(.+)?$/u, valued: /^(?:-[BEcSt]|--(?:php-ini|process-begin|process-end|server|docroot))$/u, fed: /^--$/u },
   { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|inp|if|of?|v|version|w|windowstyle|wd|workingdirectory|config\w*|settings\w*|custompipename|psconsolefile)$/iu },
   // Its options are those of any cmdlet, which name no code: what it is fed
   // runs, else its words, a file they read (`(Get-Content x)`) too.
   { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu, all: /(?:)/u },
   { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, loads: /^--(?:rcfile|init-file)$/u, valued: /^[-+][a-zA-Z]*[oO][euvx]*$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
 ]
+const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u
 
 // What a shell or an interpreter runs: the files its options load and its
 // script (`files`), or what it is fed (`fed`) where it has no script, nor code
@@ -71,20 +73,21 @@ const INTERPRETERS = [
 function runBy([program, ...words]) {
   const { code, loads, valued, fed, all } = INTERPRETERS.find(each => each.program.test(programOf(program)))
   const files = []
-  let coded = false
-  for (let at = 0; at < words.length; at++) {
+  let at = 0, coded = false, every = false
+  for (; at < words.length; at++) {
     const word = words[at]
-    const load = loads?.exec(word)
+    const load = loads?.exec(word), named = code.exec(word)
+    if (all?.test(word)) every = true
     if (load) files.push(load[1] ?? words[++at])
-    else if (coded) { if (!/^[-+]/u.test(word)) break }
-    else if (code.test(word)) {
-      if (words[++at] === '-') return { files, fed: true }
+    else if (named) {
       coded = true
-    } else if (fed?.test(word) || /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u.test(word)) return { files, fed: true }
+      if (named[1] === undefined && words[++at] === '-') return { files, fed: true }
+    } else if (!coded && (fed?.test(word) || STDIN.test(word))) return { files, fed: true }
     else if (valued.test(word)) at++
-    else if (!/^[-+]/u.test(word)) return { files: [...files, ...words.slice(0, at + 1).some(each => all?.test(each)) ? words.slice(at) : [word]], fed: false }
+    else if (!/^[-+]/u.test(word)) break
   }
-  return { files, fed: !coded }
+  const scripts = coded ? [] : words.slice(at, every ? undefined : at + 1)
+  return { files: [...files, ...scripts], fed: !coded && scripts.length === 0 }
 }
 
 // The files a command runs: its program, and those of a shell or an

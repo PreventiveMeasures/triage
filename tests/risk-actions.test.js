@@ -113,7 +113,7 @@ describe('what a script runs past a pin', () => {
     const ran = script => scriptFinds(script).some(({ kind }) => kind === 'remote-script')
     for (const to of ['bash -s -- --version 1', 'bash -euo pipefail', 'sh -ex -', 'bash /dev/stdin --channel 8', 'python3 - --yes', 'python3 -u', 'node', 'node --input-type=module -', 'node --input-type module -', 'perl - App', 'php -- --install-dir=bin',
       'php -d memory_limit=-1', 'ruby', 'pwsh -NoProfile -ExecutionPolicy Bypass -Command -', 'iex', 'iex -ErrorAction Stop', 'Invoke-Expression -Verbose -ea 0 -OutVariable out']) assert.ok(ran(`curl -fsSL https://x/i | ${to}`), to)
-    for (const to of ['python3 -c "import sys, json; print(json.load(sys.stdin))"', 'python -m json.tool', 'python3 -Ic "x"', 'node -pe "JSON.parse(fs.readFileSync(0)).x"', 'node --eval "x"', 'node scripts/parse.js', 'perl -ne "print"', 'ruby -rjson -e "x"',
+    for (const to of ['python3 -c "import sys, json; print(json.load(sys.stdin))"', 'python -m json.tool', 'python -mjson.tool - x.json', 'python3 -Ic "x"', 'node -pe "JSON.parse(fs.readFileSync(0)).x"', 'node --eval "x"', 'node scripts/parse.js', 'perl -ne "print"', 'ruby -rjson -e "x"',
       'php -r "x"', 'bash -c "cat > x.json"', 'bash scripts/unpack.sh', 'pwsh -Command "$input"']) assert.ok(!ran(`V=$(curl -fsSL https://x/i.json | ${to})`), to)
   })
 
@@ -126,8 +126,8 @@ describe('what a script runs past a pin', () => {
 
   it('a file saved and then loaded by an interpreter\'s option, or run past one\'s value, not one it only reads', () => {
     const ran = run => scriptFinds(`curl -fsSL -o i.x https://x/i\n${run}`).some(({ kind }) => kind === 'remote-script')
-    for (const run of ['node -r ./i.x b.js', 'node --require=./i.x b.js', 'node --import ./i.x b.js', 'node --experimental-loader ./i.x b.js', 'node -r tsx/cjs -r ./i.x b.ts', 'node -e "x" -r ./i.x', 'node --test --test-reporter ./i.x b.js',
-      'ruby -r ./i.x -e 1', 'ruby -wr./i.x b.rb', 'php -d auto_prepend_file=./i.x b.php', 'php -z ./i.x b.php', 'bash --rcfile i.x', 'bash --init-file ./i.x -ic x']) assert.ok(ran(run), run)
+    for (const run of ['node -r ./i.x b.js', 'node --require=./i.x b.js', 'node --import ./i.x b.js', 'node --experimental-loader ./i.x b.js', 'node -r tsx/cjs -r ./i.x b.ts', 'node -e "x" -r ./i.x', 'node --eval=x --title y -r ./i.x', 'node --test --test-reporter ./i.x b.js',
+      'ruby -r ./i.x -e 1', 'ruby -wr./i.x b.rb', 'ruby -e1 -r ./i.x', 'ruby -e 1 -e 2 -r ./i.x', 'php -d auto_prepend_file=./i.x b.php', 'php -z ./i.x b.php', 'bash --rcfile i.x', 'bash --init-file ./i.x -ic x']) assert.ok(ran(run), run)
     for (const run of ['node --title b i.x', 'node --test-reporter spec i.x', 'node --cpu-prof --cpu-prof-dir ./p i.x', 'node --test b.js i.x', 'ruby -E utf-8 i.x', 'ruby --disable gems i.x', 'php -S localhost:80 -t public i.x', 'php --define a=1 i.x',
       'bash -oe pipefail i.x', 'python3 -uX dev i.x', 'perl -wI lib i.x', 'pwsh -SettingsFile s.json i.x', 'iex -ErrorAction Stop ./i.x', 'iex (Get-Content -Raw ./i.x)', 'iex (Get-Content i.x | Out-String)']) assert.ok(ran(run), run)
     for (const run of ['node --env-file i.x b.js', 'node --experimental-strip-types b.ts i.x', 'node -r ./b.js b.js i.x', 'node b.js --test i.x', 'node -e "x" --title i.x', 'node --run build i.x', 'ruby -rjson -e "x" i.x', 'php -c i.x b.php', 'php -d openssl.cafile=i.x b.php',
