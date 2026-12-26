@@ -212,7 +212,7 @@ function periodSince(weeks, now) {
 
 // Whether a year's statistics are counted whole from `since` on: all of
 // it, or read as far back.
-const wholeSince = (stats, since) => stats.from == null || stats.from < since
+const wholeSince = (stats, since) => stats.from == null || stats.from <= since
 
 // A period as the year another answer holds (`year`) shows it, with its own
 // answer's pull requests and issues where read (`own`).
