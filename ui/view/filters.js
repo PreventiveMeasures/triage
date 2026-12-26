@@ -356,7 +356,8 @@ export function annotationsPresent(groups) {
   return Object.fromEntries(ANNOTATION_FILTERS.map(([key, has]) => [key, groups.some((g) => g.some(has))]))
 }
 
-// The stamped npm package, else the one its dependency path names.
+// The stamped npm package, else the one its dependency path names, past
+// pnpm's `.pnpm` store.
 function npmPackageOfFinding(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name

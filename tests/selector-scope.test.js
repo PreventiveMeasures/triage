@@ -125,4 +125,13 @@ describe('selector scope', () => {
     assert.equal(isAppStackedGroup(mixed), false, 'App-stack counts only App findings when one is present')
     assert.equal(isCrossContextGroup(mixed), false, 'underlying findings do not leave App mode')
   })
+
+  it('counts the package a pnpm path installs, not the store it is in', () => {
+    state.showRevalidation = false
+    configureRevalidation(false)
+    const at = (...files) => isCrossContextGroup(files.map((file, i) => finding(`f${i}`, { file })))
+    assert.equal(at('node_modules/.pnpm/lodash@4.17.21/node_modules/lodash/a.js', 'node_modules/.pnpm/ms@2.1.3/node_modules/ms/a.js'), true)
+    assert.equal(at('node_modules/.pnpm/lodash@4.17.21/node_modules/lodash/a.js', 'node_modules/lodash/a.js'), false)
+    assert.equal(at('node_modules/.pnpm/@babel+core@7.0.0/node_modules/@babel/core/a.js', 'node_modules/@babel/core/a.js'), false)
+  })
 })
