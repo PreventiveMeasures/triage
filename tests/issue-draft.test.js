@@ -190,3 +190,26 @@ test('toggling an appended section preserves trailing blank lines in an edited s
   draft = toggleIssueDraftSection(draft, 'impact', true)
   assert.equal(draft.body, before)
 })
+
+test('typing where two sections meet leaves each toggle its own section alone', () => {
+  const whole = toggleIssueDraftSection(createIssueDraft({ description: 'Summary.', impact: 'Impact text', reproduction: 'Steps' }), 'reproduction', true)
+  const type = (draft, ...texts) => texts.reduce((d, text) => {
+    const at = d.sections.find(s => s.id === 'reproduction').start
+    return editIssueDraft(d, text === '\b' ? d.body.slice(0, at - 1) + d.body.slice(at) : d.body.slice(0, at) + text + d.body.slice(at))
+  }, draft)
+  const off = (draft, id) => toggleIssueDraftSection(draft, id, false)
+  const impact = '> [!IMPORTANT]\n> **Impact:**\n> Impact text', steps = '> [!NOTE]\n> **Reproduction:**\n> Steps'
+  // The blank line between them deleted, then typed back, at once or a key at a time.
+  for (const back of [['\n\n'], ['\n', '\n']]) {
+    const draft = type(whole, '\b', '\b', ...back)
+    assert.equal(draft.body, `Summary.\n\n${impact}\n\n${steps}`)
+    assert.equal(off(draft, 'impact').body, `Summary.\n\n${steps}`)
+    assert.equal(off(draft, 'reproduction').body.trimEnd(), `Summary.\n\n${impact}`)
+    const none = off(off(draft, 'impact'), 'reproduction')
+    assert.equal(none.body.trimEnd(), 'Summary.')
+    assert.equal(toggleIssueDraftSection(none, 'reproduction', true).body.replace(/\n{3,}/u, '\n\n'), `Summary.\n\n${steps}`)
+  }
+  const joined = type(whole, '\b', '\b', 'N', 'B')
+  assert.equal(off(joined, 'reproduction').body, `Summary.\n\n${impact}NB`)
+  assert.equal(off(off(joined, 'reproduction'), 'impact').body, 'Summary.')
+})
