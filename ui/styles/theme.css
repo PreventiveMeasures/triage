@@ -188,6 +188,8 @@ body.theme-paper {
     box-shadow: none;
   }
 
+  & .npm-review-primary { border-color: #000; }
+
   & .toolbar,
   & .bundles-slide-body,
   & .drop-import-icon {
