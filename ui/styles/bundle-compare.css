@@ -769,7 +769,8 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-family: system-ui;
   font-size: .68rem;
   color: var(--muted);
-  background: var(--surface);
+  /* Code scrolls under it, so the translucent surface is over an opaque color. */
+  background: linear-gradient(var(--surface), var(--surface)) var(--bg);
   border-bottom: 1px solid var(--border);
 
   & .diff-half { gap: .35rem; padding: .3rem .6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
