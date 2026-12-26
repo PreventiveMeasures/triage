@@ -1,5 +1,6 @@
 // How views keep what they ask the server: the last few answers kept, and a
 // failure that may pass asked again a while after.
+import { trimKept } from './kept-entries.js'
 
 export const retryable = status => !(status >= 400 && status < 500 && status !== 429)
 
@@ -21,21 +22,14 @@ export function droppedAborted(err, map, key, entry) {
   return true
 }
 
-// `map`'s entries past `kept`, the least recent `done` ones dropped.
-export function evict(map, kept, done) {
-  for (const [key, value] of map) {
-    if (map.size <= kept) break
-    if (done(value)) map.delete(key)
-  }
-}
-
-// `map`'s entry for `key` moved to most recent, made anew where `stale(was)`.
+// `map`'s entry for `key` moved to most recent, made anew where `stale(was)`;
+// past `kept`, the least recent `done` ones dropped.
 export function touch(map, key, kept, done, make, stale = was => !was) {
   let entry = map.get(key)
   map.delete(key)
   if (stale(entry)) entry = make(entry)
   map.set(key, entry)
-  evict(map, kept, done)
+  trimKept(map, kept, value => !done(value))
   return entry
 }
 

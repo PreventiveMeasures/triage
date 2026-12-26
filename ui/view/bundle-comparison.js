@@ -2,8 +2,8 @@
 // sides, else worked out here in a chunk loaded only for that. The last few are kept;
 // a failure that may pass is asked again a while after.
 import { fetchBundleComparison, fetchNpmComparison } from './client-managed.js'
-import { keep } from './kept-entries.js'
-import { droppedAborted, evict, later, retryWait, retryable, touch } from './server-asks.js'
+import { keep, trimKept } from './kept-entries.js'
+import { droppedAborted, later, retryWait, retryable, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 // Each comparison holds every file each side differs in.
@@ -62,7 +62,7 @@ async function load(key, comparison, base, other, scope) {
   if (state.status === 'ready') comparison.failures = 0
   comparison.state = state
   tell(comparison)
-  evict(comparisons, KEPT_COMPARISONS, settled)
+  trimKept(comparisons, KEPT_COMPARISONS, held => !settled(held))
 }
 
 // A number for each details read, to key the comparisons worked out here.

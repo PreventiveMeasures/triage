@@ -4,7 +4,8 @@
 import { computeFileHash } from '@preventive/report'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleRenameDiff, fetchBundleRenameDiffs, fetchNpmRenameDiff, fetchNpmRenameDiffs } from './client-managed.js'
-import { droppedAborted, evict, failureOf, later, limiter, retryWait, retryable, teller, touch } from './server-asks.js'
+import { trimKept } from './kept-entries.js'
+import { droppedAborted, failureOf, later, limiter, retryWait, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 const KEPT_COMPARISONS = 2
@@ -78,7 +79,7 @@ async function loadComparison(key, comparison, base, other, scope) {
   Object.assign(comparison, { ended: true, rest })
   if (rest?.retry) due(comparison, rest, comparison.tries)
   tell(comparison.notify)
-  evict(comparisons, KEPT_COMPARISONS, ended => ended.ended)
+  trimKept(comparisons, KEPT_COMPARISONS, held => !held.ended)
 }
 
 async function load(comparison, pair, asked, base, basePath, before, other, path, after) {

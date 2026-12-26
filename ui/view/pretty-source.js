@@ -10,9 +10,9 @@ import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize, runRangeList } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
-import { keep, remembered } from './kept-entries.js'
+import { keep, remembered, trimKept } from './kept-entries.js'
 import { fileHash, renameDiffable } from './rename-diff.js'
-import { aborted, droppedAborted, evict, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
+import { aborted, droppedAborted, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 // The pretty-print toggles' icon, for the Code tab's bar and Compare's.
@@ -146,12 +146,10 @@ function keepCopy(key, copy) {
 
 // Past KEPT_COPIES, drops the least recent no view waits for.
 function evictCopies() {
-  for (const [old, kept] of copies) {
-    if (copies.size <= KEPT_COPIES) break
-    if (wanted.has(old) || wantedBefore.has(old) || kept.status === 'loading') continue
+  trimKept(copies, KEPT_COPIES, (kept, old) => wanted.has(old) || wantedBefore.has(old) || kept.status === 'loading', old => {
     copies.delete(old)
     notifiers.delete(old)
-  }
+  })
 }
 
 async function load(key, copy, entry, path, content, known) {
@@ -209,7 +207,7 @@ async function loadVersion(key, version, details, { npm }) {
   version.rest = rest
   settled++
   for (const path of [...version.notifiers.keys()]) notifyOf(version, path)
-  evict(versions, KEPT_VERSIONS, ended => ended.rest)
+  trimKept(versions, KEPT_VERSIONS, held => !held.rest)
 }
 
 // An npm version's file's copy. A text other than the version's file, as Compare shows one
@@ -276,7 +274,7 @@ async function loadComparison(key, comparison, base, other) {
   settled++
   retried(`comparison ${key}`, rest?.retry, () => comparisons.get(key) === comparison && comparisons.delete(key), () => comparison.notify)
   tell(comparison.notify)
-  evict(comparisons, KEPT_COMPARISONS, ended => ended.ended)
+  trimKept(comparisons, KEPT_COMPARISONS, held => !held.ended)
 }
 
 // JSON and source maps in any comparison; other code where the server can diff the two sides.
