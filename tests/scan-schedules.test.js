@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 import { parseScheduleInput } from '../common/managed/scan-schedule.ts'
 import { cadenceLabel, lastRunSummary, localTime, nextRun, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, scheduleScan }
   from '../ui/scan/schedule-format.js'
@@ -128,6 +128,19 @@ describe('Schedule lockfiles', () => {
     picker._query = 'a/'
     picker.value = []
     assert.doesNotMatch(templateText(picker.render()), /"stasis\.lock\.json"|>stasis\.lock\.json</u, 'filtered')
+  })
+
+  test('a lockfile chosen stays ticked, its repository too, as one no longer listed before it is cleared, and gone', () => {
+    const picker = new ScheduleLockfiles()
+    picker.repositories = [{ id: 1, label: 'org/one' }, { id: 2, label: 'org/two' }]
+    const target = (repoId, path) => ({ repoId, path, fullName: `org/${repoId}` })
+    const boxes = () => templates(picker.render()).map(template => liveAt(template, '.checked')).filter(checked => checked !== undefined)
+    picker.value = [target(1, 'gone/stasis.lock.json'), target(1, 'old/stasis.lock.json'), target(2, 'stasis.lock.json')]
+    assert.deepEqual(boxes(), [true, true, true, true, true])
+    picker._toggle(picker.repositories[0], ['gone/stasis.lock.json'], false)
+    assert.deepEqual(boxes(), [true, true, true, true], 'put back in the box just cleared')
+    picker._toggle(picker.repositories[0], ['old/stasis.lock.json'], false)
+    assert.deepEqual(boxes(), [true, true])
   })
 })
 
