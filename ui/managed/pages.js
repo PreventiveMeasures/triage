@@ -16,7 +16,7 @@ import { formatBytes } from '../scan/metrics.js'
 import { adminIcon, openAdminPage } from './navigation.js'
 import { ManagedLocalImport } from './local-import.js'
 import { fetchBundleOrigin } from './bundle-data.js'
-import { addPublicRepository, connectRepositoryApp, createBundle, deleteBundle, deleteReport, deleteScanSchedule, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchScanSchedules, fetchScheduleLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, saveScanSchedule, selectRepository, setBundleRepo, setBundleVisible, setReportOpening, setReportRepo, setReportVisible, setRepositoryDependencyReview, setRole, setScanScheduleEnabled, uploadBundle, uploadReport } from './admin-api.js'
+import { addPublicRepository, connectRepositoryApp, createBundle, deleteItem, deleteScanSchedule, fetchBundleUsage, fetchBundles, fetchHistory, fetchReportLocation, fetchReports, fetchRepositories, fetchRepositoryImpact, fetchRepositoryLockfiles, fetchScanSchedules, fetchScheduleLockfiles, fetchTeamIcons, fetchTeams, fetchUsers, postTeam, removeRepository, saveScanSchedule, selectRepository, setRepo, setReportOpening, setRepositoryDependencyReview, setRole, setScanScheduleEnabled, setVisible, uploadBundle, uploadReport } from './admin-api.js'
 import { uploadFiles, uploadLocalFile } from './file-uploads.js'
 import { viewAs } from '../../client/managed/session.js'
 import localImportStyles from './styles/local-import.css'
@@ -945,9 +945,9 @@ class ManagedUploadsPage extends ManagedPage {
   }
 
   _setVisible(item, visible) {
-    const { kind, setVisible, visibleFamilies } = this.constructor
+    const { kind, visibleFamilies } = this.constructor
     return this._attempt(`Couldn't change ${kind} visibility`, async () => {
-      await this.appState.mutate(() => setVisible(item.id, visible, this._csrf), visibleFamilies)
+      await this.appState.mutate(() => setVisible(kind, item.id, visible, this._csrf), visibleFamilies)
       item.visible = visible
       this.requestUpdate()
       await this._load()
@@ -1018,10 +1018,10 @@ class ManagedUploadsPage extends ManagedPage {
   async _saveLocation(item) {
     if (this._locationBusy) return
     this._locationBusy = true
-    const { kind, setRepo, locationFamilies } = this.constructor
+    const { kind, uploadFamilies, locationFamilies = uploadFamilies } = this.constructor
     try {
       await this._attempt(`Couldn't set ${kind} location`, async () => {
-        await this.appState.mutate(() => setRepo(item.id, this._locationRepo, this._locationDirectory.trim(), this._csrf), locationFamilies)
+        await this.appState.mutate(() => setRepo(kind, item.id, this._locationRepo, this._locationDirectory.trim(), this._csrf), locationFamilies)
         this._closeLocation()
         await this._load({ preserveError: true })
       })
@@ -1037,10 +1037,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
   static collection = ['reports', 'reports', fetchReports]
   static upload = uploadReport
   static uploadFamilies = ['reports', 'repo-impact', 'history', 'scan-sources']
-  static setVisible = setReportVisible
   static visibleFamilies = ['reports', 'history', 'scan-sources']
-  static setRepo = setReportRepo
-  static locationFamilies = ['reports', 'repo-impact', 'history', 'scan-sources']
   static hintSource = 'report'
   static uploadCopy = 'Drop a report here or browse files above.'
   static properties = { _preview: { state: true }, _previewLoading: { state: true }, _openingBusy: { state: true } }
@@ -1158,7 +1155,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
 
   async _delete(report) {
     if (!globalThis.confirm?.(`Delete “${displayName(report.filename)}”? This can't be undone.`)) return
-    await this._attempt('Delete failed', () => this.appState.mutate(() => deleteReport(report.id, this._csrf), ['reports', `report-preview:${report.id}`, 'repo-impact', 'history', 'scan-sources']))
+    await this._attempt('Delete failed', () => this.appState.mutate(() => deleteItem('reports', report.id, this._csrf), ['reports', `report-preview:${report.id}`, 'repo-impact', 'history', 'scan-sources']))
     await this._load({ preserveError: true })
   }
 }
@@ -1193,9 +1190,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   static upload = uploadBundle
   static uploadFamilies = ['bundles', 'bundle-metadata', 'reports', 'repo-impact', 'history', 'scan-sources']
   static importFamilies = ['bundles', 'reports', 'repo-impact', 'history', 'scan-sources']
-  static setVisible = setBundleVisible
   static visibleFamilies = ['bundles', 'teams', 'history', 'scan-sources']
-  static setRepo = setBundleRepo
   static locationFamilies = ['bundles', 'teams', 'repo-impact', 'history', 'scan-sources']
   static hintSource = 'metadata'
   static uploadCopy = 'Drop source archives here or browse files above.'
@@ -1241,7 +1236,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
       return html`<div class="wrap">${this._nav()}
       ${breadcrumb('Bundles', 'Back to bundles', () => this._showCreate(false), 'Create a bundle')}
       <managed-create-bundle .initialRepoId=${this.createRepoId ?? null}
-        .createBundle=${this._csrf ? (input, signal) => this.appState.mutate(() => createBundle(input, this._csrf, signal), ['bundles', 'bundle-metadata', 'reports', 'repo-impact', 'history', 'scan-sources']) : undefined}
+        .createBundle=${this._csrf ? (input, signal) => this.appState.mutate(() => createBundle(input, this._csrf, signal), this.constructor.uploadFamilies) : undefined}
         @bundle-created=${event => this._emit('managed-bundle-open', event.detail)}></managed-create-bundle>
     </div>`
     }
@@ -1318,7 +1313,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
       // Not _attempt: the error was cleared before the usage read, and one
       // shown since (a visibility change, an upload) stays through the delete.
       try {
-        await this.appState.mutate(() => deleteBundle(b.id, this._csrf), ['bundles', 'bundle-metadata', 'reports', 'repo-impact', 'history', 'scan-sources'])
+        await this.appState.mutate(() => deleteItem('bundles', b.id, this._csrf), this.constructor.uploadFamilies)
       } catch (err) {
         this._error = `Delete failed: ${String(err?.message ?? err)}`
       }

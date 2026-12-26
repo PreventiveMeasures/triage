@@ -1144,14 +1144,14 @@ test('report location suggestions load per open editor, apply connected destinat
 })
 
 test('upload and location refusals name team access only when the server reports it', async t => {
-  const { setBundleRepo, setReportRepo, uploadBundle, uploadReport } = await import('../ui/managed/admin-api.js')
+  const { setRepo, uploadBundle, uploadReport } = await import('../ui/managed/admin-api.js')
   let refusal
   t.mock.method(globalThis, 'fetch', url => Promise.resolve(url === '/api/config' ? Response.json({ managed: {} }) : refusal()))
   const calls = [
     () => uploadReport(new File(['{}'], 'report.json'), 'csrf'),
     () => uploadBundle(new File(['x'], 'bundle.br'), 'csrf'),
-    () => setReportRepo('report', 7, '', 'csrf'),
-    () => setBundleRepo('bundle', 7, '', 'csrf'),
+    () => setRepo('report', 'report', 7, '', 'csrf'),
+    () => setRepo('bundle', 'bundle', 7, '', 'csrf'),
   ]
   for (const [response, message] of [
     [() => Response.json({ error: 'repo-forbidden' }, { status: 403 }), 'choose a repository and directory within your team access'],
