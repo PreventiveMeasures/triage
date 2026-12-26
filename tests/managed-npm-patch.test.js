@@ -575,3 +575,19 @@ test('a patch named at a commit without its path is found among the commit\'s pa
   await assert.rejects(foundPatch('org/repo', 'token', { ...where, repoId: 62 }, store, () => Promise.resolve(null)), failure('patch-not-found'), 'none where a repository isn\'t looked in')
   assert.equal((await foundPatch('org/repo', 'token', where, store, () => Promise.resolve(null))).source.path, 'web/patches/wanted.patch', 'but as kept')
 })
+
+test('a patch found among a commit\'s that can\'t be kept is told all the same, and the commit looked in again for the others', async t => {
+  const [wanted, beside] = [variant('unkept'), variant('unkept beside')]
+  const asked = githubFiles(t, { 'patches/wanted.patch@1': wanted, 'patches/beside.patch@1': beside })
+  const listed = () => Promise.resolve({ files: ['patches/beside.patch', 'patches/wanted.patch', 'pnpm-lock.yaml'], sizes: [10, 10, 10] })
+  const kept = patchesKept(), store = { ...kept, write: () => Promise.resolve() }
+  const where = { repoId: 71, commit: '1'.repeat(40) }
+  const find = hash => foundPatch('org/repo', 'token', { ...where, hash }, store, listed)
+  await assert.rejects(find('d'.repeat(64)), failure('patch-not-found'))
+  assert.deepEqual((await find(sha256(wanted))).source, { ...where, path: 'patches/wanted.patch' })
+  store.write = kept.write
+  assert.equal((await find(sha256(beside))).source.path, 'patches/beside.patch')
+  assert.equal(asked.length, 6)
+  await assert.rejects(find('d'.repeat(64)), failure('patch-not-found'))
+  assert.equal(asked.length, 6, 'once all are kept, looked in no more')
+})
