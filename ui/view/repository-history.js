@@ -43,7 +43,7 @@ const ALL_STARTS = 25
 let preferred = 'all'
 const allRefused = new Set()
 const sessionHistories = sessionKept(new Map(), allRefused)
-const { Shown, shown: shownHistories, repaint, showing } = shownElements(LitElement)
+const { Shown, shown: shownHistories, leaves, repaint, showing } = shownElements(LitElement)
 
 // A history's first page as read, `sought` the commits shown it was read
 // again, afresh, for (refreshHistory). `partial`: the default branch's commits
@@ -90,7 +90,8 @@ function addPulls(entry, pulls) {
 // while for them, then again as long as it says so, PULLS_TRIES times at most.
 // A page's asked for already (the first, read again meanwhile) go on so, their
 // tries counted anew. `pullsTries` counts them by page, till told; Infinity
-// where given up on.
+// where given up on. `looked`: an ask was answered. While the history doesn't
+// show, none is asked for: `pullsLeft` ask on as it does (historyRead).
 function askPulls(key, entry, ask, page, held, pending) {
   const tries = entry.pullsTries ??= new Map()
   const asking = tries.get(page) <= PULLS_TRIES
@@ -99,14 +100,19 @@ function askPulls(key, entry, ask, page, held, pending) {
   if (!pending || asking) return
   const next = () => {
     if (sessionHistories().get(key) !== entry) return
+    if (showing.key !== key) { (entry.pullsLeft ??= []).push(next); return }
     const began = Date.now()
     tries.set(page, tries.get(page) + 1)
-    ask(page, held, { again: true, only: 'pulls' }).then(answer => {
+    ask(page, held, { again: true, only: 'pulls', signal: showing.signal }).then(answer => {
       if (sessionHistories().get(key) === entry) addPulls(entry, answer.pulls)
+      entry.looked = true
       return answer.pullsPending === true
-    }, () => null).then(looking => {
+    }, err => {
+      if (err?.name === 'AbortError') tries.set(page, 0)
+      return null
+    }).then(looking => {
       const tried = tries.get(page)
-      // None: said so again while this was asked.
+      // None: said so again while this was asked, or let go of as its reader left.
       if (tried === 0 || (looking && tried < PULLS_TRIES)) setTimeout(next, Math.max(0, began + PULLS_MS - Date.now()))
       else if (looking === false) tries.delete(page)
       else tries.set(page, Number.POSITIVE_INFINITY)
@@ -125,6 +131,7 @@ const awaiting = entry => entry.updating || entry.partial || entry.refreshing ||
 // stays as it is, so none but `every` branch's is asked for as its reader comes back.
 function historyRead(key, ask, settle, every) {
   showing.shows(key)
+  for (const next of sessionHistories().get(key)?.pullsLeft?.splice(0) ?? []) next()
   return keptRead(sessionHistories(), key, asked => ask(1, null, asked).catch(err => {
     const held = sessionHistories().get(key)
     if (held?.partial && err?.name !== 'AbortError') held.failed = err?.message || 'GitHub failed to answer.'
@@ -407,7 +414,7 @@ function readHistory(repository, mode) {
 // `element` drawn again as it is read while it watches.
 export const revisionHistory = repository => readHistory(repository, repository.path ? 'path' : 'revision')
 export const watchHistories = element => { shownHistories.add(element) }
-export const unwatchHistories = element => { shownHistories.delete(element) }
+export const unwatchHistories = leaves
 export function rereadHistory(key) {
   sessionHistories().delete(key)
   repaint()
@@ -538,9 +545,9 @@ class RepositoryHistory extends Shown {
     const { mode, key, entry, more } = this.history(this.mode())
     this._mode = mode
     // What Unmerged lists goes by every branch, and by the squashed pull requests: said not to be told yet, or,
-    // till first asked for, waited for.
+    // till an ask for them is answered, waited for.
     const looking = mode === 'unmerged' && entry.pullsTries?.size > 0
-    const ready = entry.status === 'ready' && !(mode === 'unmerged' && (entry.partial || (entry.pullsTries?.get(1) <= 1 && this._drawn?.mode !== mode)))
+    const ready = entry.status === 'ready' && !(mode === 'unmerged' && (entry.partial || (asksPulls(entry) && !entry.looked && this._drawn?.mode !== mode)))
     const defaultBranch = mode === 'all' || mode === 'unmerged' ? entry.defaultBranch : this.refs?.status === 'ready' ? this.refs.value.defaultBranch ?? null : null
     const layout = ready ? this.layout(mode, entry, defaultBranch) : null
     // The commits listed (those not merged, the branches not merged's), and the branches naming them.

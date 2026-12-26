@@ -441,6 +441,59 @@ test('the squashed pull requests GitHub is still looking up are asked for one as
   assert.deepEqual(how(), [alone, alone])
 })
 
+// Commits open, the pull requests squashed into its first two pages still looked up: `asksIn` tells how they
+// are asked for each three seconds, `times` over; none is answered while `server.holds`.
+async function lookingUp(t) {
+  clocked(t)
+  const server = { holds: false }
+  answer = (view, ref, { only }, signal) => {
+    if (only && server.holds) return new Promise((resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason)) })
+    return Promise.resolve(history(ref ? { commit: SHA } : { pullsPending: true }))
+  }
+  const element = await opened(t, 'commits')
+  element.history(element.mode()).more()
+  await setImmediate()
+  const asksIn = async times => {
+    requests.length = 0
+    for (let time = 0; time < times; time++) {
+      t.mock.timers.tick(3000)
+      await setImmediate()
+    }
+    return how()
+  }
+  return { element, server, asksIn }
+}
+const alone = { again: true, only: 'pulls' }
+
+test('squashed pull requests asked for are let go of as their reader leaves, each page\'s asked for again, ten times more, as they come back', async t => {
+  const { element, server, asksIn } = await lookingUp(t)
+  assert.deepEqual(await asksIn(2), [alone, alone, alone, alone])
+  server.holds = true
+  assert.deepEqual(await asksIn(1), [alone, alone])
+  element.disconnectedCallback()
+  assert.deepEqual(await asksIn(3), [])
+  server.holds = false
+  requests.length = 0
+  await opened(t, 'commits')
+  assert.deepEqual(how(), [alone, alone])
+  assert.deepEqual(await asksIn(20), Array.from({ length: 18 }, () => alone))
+})
+
+test('squashed pull requests are not asked for between two asks once another history shows in the place of theirs, till that is back', async t => {
+  const { element, asksIn } = await lookingUp(t)
+  const { repository } = element
+  const shows = async path => {
+    element.repository = { ...repository, path }
+    element.render()
+    await setImmediate()
+  }
+  await shows('src')
+  assert.deepEqual(await asksIn(3), [])
+  await shows('')
+  assert.deepEqual(how(), [alone, alone])
+  assert.deepEqual(await asksIn(1), [alone, alone])
+})
+
 test('the commits read past the first page of every branch\'s stay as it is asked for again; a directory\'s own at a revision, which stay as they are, are not asked for', async t => {
   clocked(t)
   answer = (view, ref, { page: number }) => Promise.resolve(history(number > 1 ? { commits: [commit(OLDER, ['c'.repeat(40)])], branches: [] } : { commit: SHA }))

@@ -185,7 +185,8 @@ export const plainClick = event => event.button === 0 && !event.metaKey && !even
 // `repaint`. `showing` holds a `signal` aborted as the last of them goes, and
 // `since`, when their reader last came to what they show, which they name as
 // they are drawn (`shows(key)`): as it opened, or its page was looked at again,
-// all then drawn again. `repo` is the repository's full name, once known.
+// all then drawn again. One added to `shown` by hand goes by `leaves`. `repo`
+// is the repository's full name, once known.
 export function shownElements(Base) {
   const shown = new Set()
   const repaint = () => { for (const element of shown) element.requestUpdate() }
@@ -197,6 +198,13 @@ export function shownElements(Base) {
     showing.since = Date.now()
     repaint()
   })
+  const leaves = element => {
+    shown.delete(element)
+    if (shown.size > 0) return
+    leaving.abort()
+    leaving = new AbortController()
+    Object.assign(showing, { signal: leaving.signal, key: null })
+  }
   class Shown extends Base {
     static properties = { repository: { attribute: false }, repo: { attribute: false } }
 
@@ -215,12 +223,7 @@ export function shownElements(Base) {
 
     disconnectedCallback() {
       super.disconnectedCallback()
-      shown.delete(this)
-      if (shown.size === 0) {
-        leaving.abort()
-        leaving = new AbortController()
-        Object.assign(showing, { signal: leaving.signal, key: null })
-      }
+      leaves(this)
       if (this._end) unwatchNearViewport(this._end)
       this._end = null
     }
@@ -247,7 +250,7 @@ export function shownElements(Base) {
       return true
     }
   }
-  return { Shown, shown, repaint, showing }
+  return { Shown, shown, leaves, repaint, showing }
 }
 
 // Kept while it reads, however long it was held already; one to be asked for

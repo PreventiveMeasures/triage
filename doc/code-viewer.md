@@ -163,7 +163,7 @@ Clicking a line opens that commit.
 - **Older commits** loads more, and loads on its own as the scroll nears the end.
   Lines are drawn two hundred at a time as the scroll nears them, so the browser's find reaches only those drawn; the End key and printing draw all that are loaded.
 - A pull request squashed into a listed commit is drawn as the merge it was, with its own commits on a lane.
-  The commits are sent without waiting for GitHub to look these up; the lookup goes on behind, and the tab asks for these alone, every 3 seconds at most and ten times in all, to draw those found.
+  The commits are sent without waiting for GitHub to look these up; the lookup goes on behind, five hundred commits at a time, and the tab, while it shows, asks for these alone, every 3 seconds at most and up to ten times, to draw those found.
   **Unmerged** waits for the first of these asks, then lists its commits without counting them until all are looked up.
 - A directory below the root lists only the commits that touch it, without a graph.
 - Repositories with more than 5,000 branches leave the rest out, and the tab says so.

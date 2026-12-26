@@ -30,7 +30,7 @@ mock.module('../ui/view/repository-code.js', { exports: {
   navigateToRepositoryCode(route) { navigations.push(route) },
   shownRevision: ({ revision, commit }) => revision?.name ? revision : { kind: 'commit', name: commit },
 } })
-const { compactTime, historyRefs, plantedCommits, unmergedCommits } = await import('../ui/view/repository-history.js')
+const { compactTime, historyRefs, plantedCommits, revisionHistory, unmergedCommits, unwatchHistories, watchHistories } = await import('../ui/view/repository-history.js')
 const History = customElements.get('repository-history')
 
 const [a, b, c, d, e, x] = ['a', 'b', 'c', 'd', 'e', 'f'].map(char => char.repeat(40))
@@ -217,6 +217,23 @@ test('the pull requests squashed into a page that GitHub was still looking up ar
     await setImmediate()
     assert.equal(requests.length, 6, 'none asked for again once found')
   } finally { mock.timers.reset() }
+})
+
+test('the squashed pull requests of what Replay plays are asked for no more once it is left', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  answer = () => Promise.resolve({ ...allAnswer, commit: a, pullsPending: true })
+  const replay = { requestUpdate() {} }
+  watchHistories(replay)
+  revisionHistory({ repoId: 7, commit: a, path: '' })
+  const asked = async () => {
+    t.mock.timers.tick(3000)
+    await setImmediate()
+    return requests.length
+  }
+  await setImmediate()
+  assert.equal(await asked(), 3)
+  unwatchHistories(replay)
+  assert.deepEqual([signals.at(-1).aborted, await asked()], [true, 3])
 })
 
 const allAnswer = { all: true, commits: [commit(a, [b], 20, 'Merge work'), commit(b, [], 10, 'First')], branches: [{ name: 'main', sha: a }], tags: [{ name: 'v1', sha: b }],
@@ -499,6 +516,8 @@ test('Unmerged waits for every branch and a first look for their squashed pull r
   assert.match(await reads(), /Reading the history…/u)
   looks[0].resolve({ pullsPending: true })
   await setImmediate()
+  assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
+  assert.equal(looks.length, 1)
   t.mock.timers.tick(3000)
   assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
   looks[1].reject(new Error('GitHub is down.'))
