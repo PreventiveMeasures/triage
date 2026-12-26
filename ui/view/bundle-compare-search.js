@@ -2,19 +2,7 @@
 // A changed file is searched in its new text and in the old lines it dropped. Lines
 // are numbered from zero, each hit naming its side: `b` the new text, `a` the old.
 import { alignLines, textLines } from './bundle-compare-code-model.js'
-
-// As the Code tab's rail caps its code search: the files listed, and the lines each lists.
-export const SEARCH_MAX_FILES = 100
-export const SEARCH_MAX_FILE_HITS = 20
-
-function matching(lines, matcher, limit = SEARCH_MAX_FILE_HITS, from = 0, to = lines.length) {
-  const hits = []
-  for (let i = from; i < Math.min(to, lines.length) && hits.length < limit; i++) {
-    const ranges = matcher.ranges(lines[i])
-    if (ranges.length > 0) hits.push({ line: i, text: lines[i], ranges })
-  }
-  return hits
-}
+import { RAIL_MAX_FILES, RAIL_MAX_FILE_HITS, matchingLines } from './bundle-search-scan.js'
 
 const alignFresh = (a, b, blocks, block) => alignLines(a, b, block)
 
@@ -22,14 +10,14 @@ const alignFresh = (a, b, blocks, block) => alignLines(a, b, block)
 // is null where its diff isn't known yet (`blocks` null): the new text alone is searched.
 // `align(a, b, blocks, block)` gives a block's split rows (a caller may keep them).
 export function fileHits(before, after, matcher, blocks, { split = false, align = alignFresh } = {}) {
-  if (before === after) return matching(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: ' ' }))
-  if (before === '') return matching(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: '+' }))
-  if (after === '') return matching(textLines(before), matcher).map(hit => ({ ...hit, side: 'a', sign: '−' }))
+  if (before === after) return matchingLines(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: ' ' }))
+  if (before === '') return matchingLines(textLines(after), matcher).map(hit => ({ ...hit, side: 'b', sign: '+' }))
+  if (after === '') return matchingLines(textLines(before), matcher).map(hit => ({ ...hit, side: 'a', sign: '−' }))
   return changedHits(textLines(before), textLines(after), matcher, blocks, split, align)
 }
 
 function changedHits(a, b, matcher, blocks, split, align) {
-  const newer = matching(b, matcher)
+  const newer = matchingLines(b, matcher)
   if (!blocks) return newer.map(hit => ({ ...hit, side: 'b', sign: null }))
   // A line's change block on its side, found by binary search; null where unchanged.
   const blockAt = (side, line) => {
@@ -45,8 +33,8 @@ function changedHits(a, b, matcher, blocks, split, align) {
   // The old lines dropped, read block by block up to those listed.
   const older = []
   for (const { a0, a1 } of blocks) {
-    if (older.length === SEARCH_MAX_FILE_HITS) break
-    older.push(...matching(a, matcher, SEARCH_MAX_FILE_HITS - older.length, a0, a1))
+    if (older.length === RAIL_MAX_FILE_HITS) break
+    older.push(...matchingLines(a, matcher, RAIL_MAX_FILE_HITS - older.length, a0, a1))
   }
   // Split, each changed line's row in its block, for the blocks a hit is in.
   const rows = new Map()
@@ -75,7 +63,7 @@ function changedHits(a, b, matcher, blocks, split, align) {
   ].toSorted((x, y) => {
     const kx = at(x), ky = at(y)
     return kx[0] - ky[0] || kx[1] - ky[1] || kx[2] - ky[2] || kx[3] - ky[3]
-  }).slice(0, SEARCH_MAX_FILE_HITS)
+  }).slice(0, RAIL_MAX_FILE_HITS)
 }
 
 // `files` are `{ path, before, after }` (a missing side '', one not text skipped).
@@ -95,7 +83,7 @@ export function searchCompareFiles(files, matcher, blocksOf, { split = false, al
     if (blocks?.length === 0) continue
     const lines = fileHits(before, after, matcher, blocks, { split, align })
     if (lines.length === 0) continue
-    if (found.length === SEARCH_MAX_FILES) return { files: found, hits, truncated: true }
+    if (found.length === RAIL_MAX_FILES) return { files: found, hits, truncated: true }
     found.push({ path, hits: lines })
     hits += lines.length
   }

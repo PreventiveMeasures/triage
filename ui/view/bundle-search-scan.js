@@ -6,6 +6,9 @@
 export const SEARCH_MAX_TOTAL_HITS = 5000
 export const SEARCH_MAX_FILES = 500
 export const SEARCH_MAX_MARKS_PER_LINE = 50
+// What a rail's code search lists, the Code tab's and Compare's: the files, and the lines of each.
+export const RAIL_MAX_FILES = 100
+export const RAIL_MAX_FILE_HITS = 20
 
 // Enough for a typing burst and a few backspaces.
 const SEARCH_HISTORY_MAX = 8
@@ -64,6 +67,16 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
       return out
     },
   }
+}
+
+// The first `limit` of `lines` that match, numbered from zero, of those from `from` up to `to`.
+export function matchingLines(lines, matcher, limit = RAIL_MAX_FILE_HITS, from = 0, to = lines.length) {
+  const hits = []
+  for (let i = from; i < Math.min(to, lines.length) && hits.length < limit; i++) {
+    const ranges = matcher.ranges(lines[i])
+    if (ranges.length > 0) hits.push({ line: i, text: lines[i], ranges })
+  }
+  return hits
 }
 
 function fullSearch(sources, matcher, allPaths) {
