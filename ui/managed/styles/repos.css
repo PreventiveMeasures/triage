@@ -1,7 +1,4 @@
 .toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .65rem;
   margin: 1.5rem 0 1.65rem;
 }
@@ -17,9 +14,6 @@
   padding: .2rem .55rem;
 }
 .repository-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .65rem;
   margin-left: auto;
   /* Let button padding and borders use the space around the intro text. */

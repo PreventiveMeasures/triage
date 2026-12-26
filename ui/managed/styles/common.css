@@ -131,10 +131,15 @@ code,
 .manage-nav button:focus-visible {
   outline-offset: -3px;
 }
-.head {
+/* Rows of controls or facts, wrapping. */
+:is(.head, .breadcrumb, .collection-toolbar, .page-intro, .toolbar, .pagination, .repository-actions, .summary, .create-team,
+  .npm-scope-list, .risk-progress, .risk-dependabot, .risk-stasis, .risk-reports, .risk-scope-bar),
+.npm-scopes .sub-head {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
+}
+.head {
   gap: .7rem;
   margin: 0 0 .5rem;
 }
@@ -363,9 +368,6 @@ input[type=checkbox] {
   object-fit: cover;
 }
 .breadcrumb {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   flex-basis: 100%;
   gap: .4rem;
   margin-bottom: .8rem;
@@ -519,17 +521,11 @@ input[type=checkbox] {
   line-height: 1.65;
 }
 .collection-toolbar {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: .75rem;
   margin-bottom: .85rem;
 }
 .page-intro {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
   gap: .5rem 1rem;
   margin-bottom: 1.25rem;
 }

@@ -1,9 +1,6 @@
 .dropzone { font-size: 1rem; }
 .summary {
   min-height: 1.5em;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .75rem;
 }
 .unassigned {
