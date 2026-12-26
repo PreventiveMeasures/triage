@@ -31,7 +31,8 @@ test('a report or bundle downloaded from the re-check is no longer offered, one 
   checked = ['a.json', 'b.json'].map(identifier => ({ kind: 'report', identifier, label: identifier, resourceTag: identifier, status: 'good' }))
   checked.push({ kind: 'bundle', identifier: 'sha512-c', label: 'c.br', resourceTag: 'c', status: 'good' })
   refused = new Set(['b.json'])
-  void openObjstoreRecoveryDialog({ workspaceId: 'ws', cloudCount: 3 })
+  const localBundles = [], localFileNames = []
+  void openObjstoreRecoveryDialog({ workspaceId: 'ws', cloudCount: 3, localFileNames, localBundles })
   const [recheck] = opened
   await recheck._onRecheck()
   const offered = () => /Download (\d+) not stored locally/u.exec(templateText(recheck.render()))?.[1]
@@ -53,4 +54,5 @@ test('a report or bundle downloaded from the re-check is no longer offered, one 
   assert.equal(offered(), undefined)
   await recheck._onRecheck()
   assert.equal(offered(), undefined)
+  assert.deepEqual([localFileNames, localBundles], [[], []], 'the workspace\'s own lists are left as they are')
 })

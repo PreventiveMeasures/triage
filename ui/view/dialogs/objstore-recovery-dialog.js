@@ -120,8 +120,11 @@ class ObjstoreRecoveryDialog extends AppDialog {
     const items = this._downloadableItems()
     if (items.length === 0) return
     const { downloaded } = await openSyncDownloadDialog({ workspaceId: this.workspaceId, items })
-    // Held here now, so not offered again.
-    for (const { kind, identifier } of downloaded) (kind === 'bundle' ? this.localBundles : this.localFileNames).push(identifier)
+    // Held here now, so not offered again; in lists of its own, as those given are the caller's.
+    for (const { kind, identifier } of downloaded) {
+      const held = kind === 'bundle' ? 'localBundles' : 'localFileNames'
+      this[held] = [...this[held], identifier]
+    }
     this.requestUpdate()
   }
 
