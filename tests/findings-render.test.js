@@ -40,6 +40,7 @@ globalThis.window = Object.assign(new EventTarget(), { location: new URL('https:
 const { state } = await import('../client/state.ts')
 await import('../ui/view/ingest.js')
 const { render } = await import('../ui/view/render.js')
+const { canTriageFinding } = await import('../ui/view/group.js')
 
 const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
   findings: findings.map(f => ({ severity: 'high', line: 1, title: f.id, description: `About ${f.id}.`, ...f })) }))
@@ -68,4 +69,14 @@ test('a report without a tree opened from the graph draws the whole board', asyn
   assert.match(report.children[1].className, /\bwith-kanban\b/u)
   render()
   assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
+})
+
+// A workspace loads report by report, and the layer can come with a later one.
+test('App view keeps dependency findings from triage once a later report brings the App layer', async () => {
+  const triageable = () => Object.fromEntries(state.reports.flatMap(r => r.groups.flat()).map(f => [f.id, canTriageFinding(f)]))
+  await load('plain.json', [{ id: 'd1', file: 'node_modules/pkg/a.js', isApp: false }])
+  assert.deepEqual(triageable(), { d1: true })
+  await load('judged.json', [{ id: 'p1', file: 'src/p.js', isApp: true, revalidate: 'confirmed' },
+    { id: 'd2', file: 'node_modules/pkg/c.js', isApp: false, revalidate: 'confirmed' }])
+  assert.deepEqual(triageable(), { d1: false, p1: true, d2: false })
 })

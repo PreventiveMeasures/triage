@@ -29,15 +29,17 @@ export function underlyingFindingsShown() {
 }
 
 // A report without an App layer has no App-specific triage restriction.
-// Cached by the reports array: canTriageFinding runs for every tab and
-// control on every render.
+// Cached by the reports array and how many it holds, as a workspace's load
+// into one: canTriageFinding runs for every tab and control on every render.
 let appLayerReports = null
+let appLayerCount = 0
 let appLayerOn = true
 function appLayerAvailable() {
   const reports = state.reports
   if (!Array.isArray(reports) || reports.length === 0) return true
-  if (reports !== appLayerReports) {
+  if (reports !== appLayerReports || reports.length !== appLayerCount) {
     appLayerReports = reports
+    appLayerCount = reports.length
     appLayerOn = canDropRevalidation(reports)
   }
   return appLayerOn
