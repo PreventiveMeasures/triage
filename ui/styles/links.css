@@ -125,7 +125,6 @@ button.links-finding-id {
   background: transparent;
   font-size: inherit;
   line-height: inherit;
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 
 .links-finding-missing {

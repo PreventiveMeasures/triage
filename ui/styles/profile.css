@@ -2,7 +2,6 @@
   max-width: 56rem; width: 100%; margin-inline: auto; padding: 2rem;
   font-size: .78rem;
   & a:not(.npm-review-button) { color: inherit; }
-  & a:focus-visible, & input:focus-visible, & button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .managed-profile-card {
   display: flex; align-items: center; gap: 1rem;
