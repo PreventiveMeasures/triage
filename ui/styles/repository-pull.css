@@ -2,14 +2,10 @@
    chrome, its bar naming the repository and the pull request, its body who
    asks to merge what over the comparison, narrow as a review's
    (bundle-compare.css `comparison`). Its state in GitHub's colors, as the
-   Pull requests tab marks it (report.css repository-issues). */
+   Pull requests tab marks it (repository-marks.css). */
 repository-pull { display: contents; }
 .repository-pull-body { container: comparison / inline-size; }
 .repository-pull-state, .repository-pull-badge {
-  --state: var(--issue-open);
-  &.is-merged { --state: var(--issue-merged); }
-  &.is-closed { --state: var(--issue-closed); }
-  &.is-draft { --state: var(--issue-quiet); }
   & svg { flex: none; fill: none; stroke: currentcolor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
   & .dotted { stroke-dasharray: 1 2.2; }
 }

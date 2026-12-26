@@ -1,0 +1,38 @@
+/* How issues, pull requests, reviews and agents are marked, in the document
+   and the repository item dialog's shadow root. */
+
+/* An item's state in GitHub's colors, each view naming its --issue-*. */
+:is(.issue-tile, .pulse-item, .repo-item-badge, .repo-item-state, .repository-pull-state, .repository-pull-badge) {
+  --state: var(--issue-open);
+  &.is-merged, &.is-completed { --state: var(--issue-merged); }
+  &.is-closed { --state: var(--issue-closed); }
+  &.is-draft, &.is-not-planned { --state: var(--issue-quiet); }
+}
+
+/* A box even while empty: its viewport observer sees nothing of one without.
+   A margin, not a space, as the minifier drops edge spaces (build-lit-minify.js). */
+npm-delta { display: inline-block; flex: none; min-width: 1px; min-height: 1em; }
+.npm-delta { flex: none; color: var(--muted); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.npm-delta-published { margin-left: .35em; opacity: .8; }
+.is-added { color: var(--green); }
+.is-deleted { color: var(--critical); }
+
+/* Claude's, OpenAI's and Copilot's marks filled, not stroked as the icons
+   beside them; Claude's in its orange. */
+.agent-mark, .agent-logo { display: inline-flex; }
+.agent-logo svg { flex: none; }
+.agent-avatar { border-radius: 3px; }
+:is(.agent-pick, .agent-mark):is(.is-claude, .is-codex, .is-copilot) svg { fill: currentcolor; stroke: none; }
+:is(.agent-pick, .agent-mark).is-claude svg { color: var(--claude); }
+
+:is(.review-mark, .review-state) {
+  &.is-approved .review-glyph, &.is-approved > svg { color: var(--green); }
+  &:is(.is-changes, .is-failed) .review-glyph, &:is(.is-changes, .is-failed) > svg { color: var(--critical); }
+  &.is-running .review-glyph, &.is-running > svg { color: var(--medium); }
+}
+.review-severity {
+  border-radius: 999px; background: var(--low); color: #fff; font-weight: 600;
+  &.is-p0 { background: var(--critical); }
+  &.is-p1 { background: var(--high); }
+  &.is-p2 { background: var(--medium); color: #000; }
+}
