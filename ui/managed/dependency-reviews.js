@@ -1,6 +1,4 @@
-import { managedFetch } from '../../client/managed/request.js'
-import { PATCH_ERRORS, sessionLines } from './bundle-data.js'
-import { managedAppState } from './state.js'
+import { PATCH_ERRORS, request, sessionLines } from './bundle-data.js'
 import { MAX_PUBLISHED_REVIEWS } from '../../common/dependency-reviews.js'
 
 const ERRORS = {
@@ -20,26 +18,17 @@ const ERRORS = {
   'no-team': 'This team’s reviews aren’t available to you.',
 }
 
-// The server's answer, else why not. An NDJSON answer (http.ts openLines) gives its first line,
-// the rest to come (`rest`), kept to the session it was asked in (sessionLines).
-async function requestReview(path, signal, operation, change, csrfToken) {
-  const generation = managedAppState.generation
-  const response = await managedFetch(`/api/npm/reviews${path}`, {
-    credentials: 'same-origin', signal: AbortSignal.any([signal, managedAppState.sessionController.signal]),
-    ...(change ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(change) } : {}),
-  })
-  const current = () => { if (generation !== managedAppState.generation || signal.aborted) throw new DOMException('Session changed', 'AbortError') }
-  if (response.ok && response.headers.get('content-type')?.startsWith('application/x-ndjson')) {
-    const lines = sessionLines(response)
-    const { value } = await lines.next()
-    current()
-    return { ...value, rest: lines }
-  }
-  const body = await response.json()
-  current()
-  if (!response.ok) throw new Error(ERRORS[body.error] ?? `Could not ${operation} (${response.status}).`)
-  return body
+// An NDJSON answer (http.ts openLines) gives its first line, the rest to come
+// (`rest`), kept to the session it was asked in (sessionLines).
+async function readReview(response) {
+  if (!response.headers.get('content-type')?.startsWith('application/x-ndjson')) return response.json()
+  const lines = sessionLines(response)
+  const { value } = await lines.next()
+  return { ...value, rest: lines }
 }
+const requestReview = (path, signal, operation, change, csrfToken) =>
+  request(`/api/npm/reviews${path}`, { ...ERRORS, failed: status => `Could not ${operation} (${status}).` }, readReview, signal, change
+    ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken }, body: JSON.stringify(change) } : {})
 // A page of reviews, the latest first, on from `cursor`.
 const before = cursor => cursor ? { beforeTime: cursor.time, beforeId: cursor.id } : {}
 export function myDependencyReviews(cursor, signal) {
