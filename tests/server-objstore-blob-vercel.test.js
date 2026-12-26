@@ -9,11 +9,14 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { Buffer } from 'node:buffer'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { Readable, Writable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { createHash } from 'node:crypto'
 
@@ -21,7 +24,7 @@ import { openVercelBlobBackend } from '../server-e2e/objstore/blob-vercel.ts'
 import { abortPut, beginPut, commitPut, deleteObject, getLive, openObjstore } from '../server-e2e/objstore/store.ts'
 import { reapOrphans } from '../server-e2e/objstore/reaper.ts'
 import { handleRest } from '../server-e2e/objstore/rest.ts'
-import { mintGetToken, newTokenSecret } from '../server-e2e/objstore/tokens.ts'
+import { mintGetToken, mintPutToken, newTokenSecret } from '../server-e2e/objstore/tokens.ts'
 
 // 64-byte b64url, 86 chars no padding (SIG_RE)
 function b64u64() { return 'a'.repeat(86) }
@@ -404,6 +407,38 @@ describe('vercel blob backend — error & race surfaces', () => {
       assert.deepEqual(JSON.parse(goneRes.body), { error: 'unavailable' })
     } finally { cleanup() }
   })
+
+  for (const [what, size] of [['fits the stream buffers', 5_000], ['is still being sent', 2_000_000]]) {
+    it(`REST PUT → 400 aborted when the store refuses an upload whose body ${what}`, async (t) => {
+      const f = await freshVercelHandle()
+      const secret = newTokenSecret()
+      const server = createServer((req, res) => {
+        void handleRest({ handle: f.handle, secret, broadcast: () => {}, publishObjPut: () => {}, publishObjDeleted: () => {}, restPutGate: () => Promise.resolve(false), debug: false }, req, res)
+      })
+      try {
+        // The SDK reads the body only once its first call has been answered.
+        f.sdk.put = async () => {
+          await delay(20)
+          throw new Error('Vercel Blob: This store has been suspended')
+        }
+        t.mock.method(console, 'warn', () => {})
+        const begin = await beginPut(f.handle, fakeBegin({ workspaceTag: 'w-refused', expectedLength: size }))
+        assert.equal(begin.ok, true)
+        const { token } = mintPutToken(secret, 'w-refused', 'res-1', begin.stagingId, size)
+        server.listen(0, '127.0.0.1')
+        await once(server, 'listening')
+        const res = await fetch(`http://127.0.0.1:${server.address().port}/api/objstore/w-refused/res-1`, {
+          method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: Buffer.alloc(size), signal: AbortSignal.timeout(5_000),
+        })
+        assert.equal(res.status, 400)
+        assert.deepEqual(await res.json(), { error: 'aborted' })
+      } finally {
+        server.closeAllConnections()
+        server.close()
+        f.cleanup()
+      }
+    })
+  }
 
   it('unlinkStaging / unlinkLive tolerate not-found (idempotent)', async () => {
     const { handle, cleanup } = await freshVercelHandle()

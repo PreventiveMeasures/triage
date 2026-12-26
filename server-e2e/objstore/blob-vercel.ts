@@ -83,9 +83,11 @@ function buildOpenStagingWriter(sdk: VercelBlobSdk, token: string): BlobBackend[
       multipart: true,
       abortSignal: ac.signal,
     })
-    // Handle an early rejection (abort before finalize); finalize() still
-    // awaits `putPromise` itself and sees the original rejection.
-    putPromise.catch(() => {})
+    // The SDK may reject before it reads `pt`: fail the pipeline at once then,
+    // as nothing drains it. finalize() still awaits `putPromise` itself.
+    putPromise.catch((err: unknown) => { pt.destroy(err as Error) })
+    // Nobody else listens once the body was piped in whole.
+    pt.on('error', () => {})
     return {
       writable: pt,
       finalize: async () => { await putPromise },
