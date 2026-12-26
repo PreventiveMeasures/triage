@@ -144,7 +144,8 @@
   margin: 0;
   padding: .55rem .85rem;
   color: var(--muted);
-  background: var(--panel);
+  /* Rows scroll under it, so the translucent panel is over an opaque color. */
+  background: linear-gradient(var(--panel), var(--panel)) var(--bg);
   font-size: .8rem;
   font-weight: 500;
 }
