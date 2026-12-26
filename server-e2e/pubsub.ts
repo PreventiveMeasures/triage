@@ -9,6 +9,9 @@ import { errStack } from './util.ts'
 // Postgres identifier.
 export const CHANNEL = 'triage_bus'
 
+// How long `stop()` waits for the session to close.
+const END_GRACE_MS = 1_000
+
 // NOTIFY caps payloads at ~8 KB, so rev / objput are lookup hints (the receiver
 // re-fetches the row); objdel inlines its data since the row is gone.
 // `incarnation` is optional only for messages from older relay instances.
@@ -69,13 +72,14 @@ type NeonState = {
   // Per-process id stamped on every publish: Postgres delivers NOTIFY back
   // to the publisher, whose local broadcast already happened.
   senderId: string
-  // Assigned BEFORE `connect()` is awaited, so `stop()` can end a client
-  // stuck in its handshake (else SIGTERM hangs on a blackholed connect) and
-  // the error listener's `state.client === c` gate covers the LISTEN window.
+  // Set once connected but before LISTEN, so the error listener's
+  // `state.client === c` gate covers the LISTEN window. Not earlier: ending a
+  // client mid-handshake makes the driver throw from a timer.
   client: NeonClient | null
   handler: BusHandler | null
   stopped: boolean
-  // The in-flight (re)connect, awaited by `stop()` so it can't leak a socket.
+  // The in-flight (re)connect: only one runs at a time. `stop()` doesn't await it,
+  // as a blackholed handshake never settles; it ends its own client instead.
   connectAttempt: Promise<void> | null
   attempt: number
   // Wakes a backoff sleep so `stop()` needn't wait up to `capMs`.
@@ -103,12 +107,19 @@ function dispatchNotification(state: NeonState, n: { channel: string; payload?: 
   state.pendingHandlers.add(promise)
 }
 
+// Never awaited without a limit: the driver's `end()` resolves on the connection's
+// 'end' event, which a connection already gone doesn't emit again.
+async function endClient(c: NeonClient): Promise<void> {
+  try { await c.end() } catch {}
+}
+
 // One connect attempt; resolves once LISTEN is registered.
 async function tryConnect(state: NeonState): Promise<void> {
   const c = state.newClient()
-  state.client = c
   try {
     await c.connect()
+    if (state.stopped) throw new Error('stopped while connecting')
+    state.client = c
     c.on('notification', (n) => dispatchNotification(state, n))
     // Reconnect from a microtask so a notification in progress finishes
     // first; the gate skips errors from clients already replaced. The driver
@@ -119,10 +130,9 @@ async function tryConnect(state: NeonState): Promise<void> {
     })
     await c.query(`LISTEN ${CHANNEL}`)
   } catch (err) {
-    // A racing `stop()` may already have cleared and ended this client;
-    // `end()` is idempotent.
+    // A racing `stop()` may already have cleared and ended this client.
     if (state.client === c) state.client = null
-    try { await c.end() } catch {}
+    void endClient(c)
     throw err
   }
 }
@@ -166,8 +176,11 @@ async function reconnect(state: NeonState): Promise<void> {
   if (state.stopped) return
   const old = state.client
   state.client = null
-  if (old) { try { await old.end() } catch {} }
-  if (state.connectAttempt) return  // a connect is already running
+  if (old) void endClient(old)
+  // A drop during LISTEN is retried by the attempt itself; one right after it
+  // finds the attempt still settling.
+  while (state.connectAttempt) await state.connectAttempt
+  if (state.stopped || state.client) return
   state.connectAttempt = connectAndListen(state).finally(() => { state.connectAttempt = null })
   await state.connectAttempt
 }
@@ -197,11 +210,15 @@ export function createNeonPubSub(deps: NeonPubSubDeps): PubSub {
       // Before the awaits, so a notification arriving during teardown drops.
       state.handler = null
       state.cancelSleep?.()
-      // Aborts an in-flight handshake or closes the established session.
+      // Closes the established session, which first sends what was just published.
       const c = state.client
       state.client = null
-      if (c) { try { await c.end() } catch {} }
-      if (state.connectAttempt) { try { await state.connectAttempt } catch {} }
+      if (c) {
+        const { promise: graceOver, resolve } = Promise.withResolvers<void>()
+        const timer = setTimeout(resolve, END_GRACE_MS)
+        await Promise.race([endClient(c), graceOver])
+        clearTimeout(timer)
+      }
       if (state.pendingHandlers.size > 0) {
         await Promise.allSettled([...state.pendingHandlers])
       }
