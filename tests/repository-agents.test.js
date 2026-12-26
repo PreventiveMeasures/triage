@@ -32,8 +32,12 @@ const Agents = customElements.get('repository-agents')
 let session = 0
 beforeEach(() => {
   requests.length = 0
-  // A session of its own each, so nothing kept from another test answers.
+  // A session of its own each, so nothing kept from another test answers, and
+  // a view come to anew, whatever that one's clock said.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
+  const left = Object.assign(new Agents(), { performUpdate() {} })
+  left.connectedCallback()
+  left.disconnectedCallback()
 })
 
 const none = { sessions: [], tasks: [], claude: false, codex: false, agents: [] }

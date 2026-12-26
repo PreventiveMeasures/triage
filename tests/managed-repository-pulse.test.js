@@ -1111,6 +1111,51 @@ test('a pulse asked for again waits for its year and period to be read as they a
   assert.deepEqual(await ask({ again: '1' }), [121, 4, null, false])
 })
 
+test('a pulse counted from the branches the Commits tab read is told as counted from those again, not from a head read before them', async t => {
+  mockWaits(t, Date.now())
+  const request = await fixture(t)
+  const read = Date.now()
+  const all = chain(120, read, 12 * HOUR), commits = all.slice(2)
+  const main = () => ({ name: 'main', target: { oid: commits[0].oid, committedDate: commits[0].committedDate } })
+  github(t, { commits, graphql: ({ query }) => query.includes('branches: refs') ? { data: { repository: { defaultBranchRef: main(), tags: { nodes: [] },
+    branches: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [main()] } } } } : { data: {} } })
+  const ask = async more => {
+    const { body } = await request({ repoId: '1', weeks: '52', ...more })
+    return [body.stats && yearTotal(body), body.stale !== undefined]
+  }
+  assert.deepEqual(await ask(), [118, false])
+  await request.settled()
+  t.mock.timers.setTime(read + 3 * 60_000)
+  commits.unshift(...all.slice(0, 2))
+  await request({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' })
+  await request.settled()
+  assert.deepEqual(await ask({ again: '1' }), [120, false])
+  await request.settled()
+  t.mock.timers.setTime(read + 6 * 60_000)
+  assert.deepEqual(await ask({ renew: '1' }), [120, true])
+})
+
+test('a pulse its reader comes back to is told as kept, then, asked for again, with a commit pushed since, its branches read half a minute before', async t => {
+  mockWaits(t, Date.now())
+  const request = await fixture(t)
+  const read = Date.now()
+  const all = chain(120, read, 12 * HOUR), commits = all.slice(2)
+  let merged = 3
+  github(t, { commits, graphql: body => mergedCount(merged)(body) })
+  const ask = async more => {
+    const { body } = await request({ repoId: '1', weeks: '52', ...more })
+    return [body.stats && yearTotal(body), body.merged.count, body.stale !== undefined]
+  }
+  await ask()
+  await request.settled()
+  t.mock.timers.setTime(read + 40_000)
+  commits.unshift(...all.slice(0, 2))
+  merged = 4
+  assert.deepEqual(await ask(), [118, 3, false])
+  await request.settled()
+  assert.deepEqual([await ask({ renew: '1' }), await ask({ again: '1' })], [[118, 3, true], [120, 4, false]])
+})
+
 test('a week\'s pulse reads the releases of what it counts, not the year\'s', async t => {
   const request = await fixture(t)
   const now = Date.now()

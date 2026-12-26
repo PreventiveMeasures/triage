@@ -688,6 +688,45 @@ test('a part asked for again is told once read again: a pull request updated sin
   assert.equal(await pullListStore(request.db).read(PULLS_KEPT), null)
 })
 
+test('the parts a reader comes back to are told as kept, then, asked for again, as they are: what they are made of read again too, however lately another tab read it', async t => {
+  let now = Date.parse('2026-10-16T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t)
+  const nodes = [pullNode(4, { headRefName: 'codex/four' })], pushed = []
+  const commits = [b, a].map(oid => ({ oid, message: `By ${oid[0]}\n\nClaude-Session: ${session}`, committedDate: '2026-10-15T00:00:00Z', additions: 1, deletions: 0,
+    author: { name: 'Ada', email: 'ada@example.com', date: '2026-10-15T00:00:00Z', user: null }, authors: { nodes: [] }, parents: { nodes: oid === b ? [{ oid: a }] : [] } }))
+  let main = a
+  mockGraphql(t, body => {
+    if (body.query.includes('branches: refs')) {
+      return { data: { repository: { defaultBranchRef: { name: 'main', target: { oid: main, committedDate: null } }, tags: { nodes: [] }, branches: { pageInfo: { hasNextPage: false, endCursor: null },
+        nodes: [['main', main], ...pushed.map((name, at) => [name, tipSha(at + 1)])].map(([name, oid]) => ({ name, target: { oid, committedDate: '2026-10-15T00:00:00Z' } })) } } } }
+    }
+    if (body.query.includes(AUTHORED)) return { data: { repository: { object: { history: { nodes: [] } } } } }
+    if (body.query.includes(HISTORY)) {
+      return { data: { repository: answerEach(body.variables, 'b', top => ({ history: { pageInfo: { hasNextPage: false }, nodes: commits.slice(commits.findIndex(({ oid }) => oid === top)) } })) } }
+    }
+    return body.query.includes('defaultBranchRef { target { oid } }') ? { data: { repository: { defaultBranchRef: { target: { oid: main } } } } } : pullPages(nodes, graphql)(body)
+  })
+  const each = more => Promise.all(['pulls', 'branches', 'commits'].map(async part => {
+    const { body } = await request({ repoId: '1', part, ...more })
+    return [body[part].map(item => item.number ?? item.name ?? item.title), 'stale' in body]
+  }))
+  await each()
+  await request.settled()
+  // The Commits tab reads the branches again, and the parts with it.
+  t.mock.timers.setTime(now += 3 * 60_000)
+  await request({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' })
+  await each({ again: '1' })
+  await request.settled()
+  t.mock.timers.setTime(now += 40_000)
+  nodes.unshift(pullNode(5, { headRefName: 'claude/five', updatedAt: '2026-10-16T00:03:10Z' }))
+  pushed.push('codex/six')
+  main = b
+  assert.deepEqual(await each(), [[[4], false], [[], false], [['By a'], false]])
+  assert.deepEqual(await each({ renew: '1' }), [[[4], true], [[], true], [['By a'], true]])
+  assert.deepEqual(await each({ again: '1' }), [[[5, 4], false], [['codex/six'], false], [['By b', 'By a'], false]])
+})
+
 test('the default branch\'s head and agents\' branches kept are read again where a pull request was updated, not where an issue was', async t => {
   let now = Date.parse('2026-10-16T00:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })

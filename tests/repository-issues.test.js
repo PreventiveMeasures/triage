@@ -406,7 +406,7 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   view.render()
   await setImmediate()
   const text = templateText(view.render())
-  assert.equal(requests.length, 4)
+  assert.deepEqual(requests.slice(3).map(([, , { after, renew = false }]) => [after, renew]), [[null, false], ['p_new', true]], 'the one past it asked for again too')
   assert.deepEqual(view.list('open').entry.items.map(item => item.number), [10, 9, 7, 3])
   assert.match(text, /Renamed/u)
   assert.doesNotMatch(text, /Updating…|Issue 8/u)

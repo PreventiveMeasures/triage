@@ -536,6 +536,42 @@ test('a list asked for again is answered once it is read, every one waiting by t
   assert.equal(reads().length, 3)
 })
 
+for (const kind of ['issues', 'pulls']) {
+  test(`${kind} their reader comes back to are told at once, read again behind where kept over ten seconds, for one asking again to wait for; a later page then read first`, async t => {
+    let held = null, title = 'Kept'
+    const asked = mockGraphql(t, async ({ query }) => {
+      if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: title }] } })
+      await held?.promise
+      return listing(title)
+    })
+    const request = await fixture(t)
+    const list = { repoId: '1', kind }
+    const later = { ...list, after: cursor }
+    const readAt = Date.now()
+    mockWaits(t, readAt)
+    for (const query of [list, later]) assert.deepEqual(titleOf(await request(query)), ['Kept', undefined])
+    await request.settled()
+    title = 'Changed'
+    const before = asked.length
+    t.mock.timers.setTime(readAt + 9000)
+    for (const query of [list, later]) assert.deepEqual(titleOf(await request({ ...query, renew: '1' })), ['Kept', undefined])
+    assert.equal(asked.length, before, 'read lately')
+    t.mock.timers.setTime(readAt + 15_000)
+    held = Promise.withResolvers()
+    assert.deepEqual([titleOf(await request(list)), asked.length], [['Kept', undefined], before], 'as ever for one who opens them')
+    assert.deepEqual(titleOf(await request({ ...list, renew: '1' })), ['Kept', readAt])
+    let answered = false
+    const waiting = request({ ...list, again: '1' }).then(answer => { answered = true; return answer })
+    await turns()
+    assert.equal(answered, false)
+    held.resolve()
+    assert.deepEqual(titleOf(await waiting), ['Changed', undefined])
+    assert.deepEqual(titleOf(await request({ ...later, renew: '1' })), ['Changed', undefined])
+    await request.settled()
+    assert.equal(asked.filter(({ query }) => !query.includes('pushedAt')).length, 4)
+  })
+}
+
 test('one waiting for a list who may no longer read it is told so, as is what GitHub refuses meanwhile, then kept no longer', async t => {
   let refused = null
   const { request, other, list, again, gate } = await keptIssues(t, () => refused)

@@ -43,7 +43,7 @@ const ALL_STARTS = 25
 let preferred = 'all'
 const allRefused = new Set()
 const sessionHistories = sessionKept(new Map(), allRefused)
-const { Shown, shown: shownHistories, repaint, whileShown } = shownElements(LitElement)
+const { Shown, shown: shownHistories, repaint, showing } = shownElements(LitElement)
 
 // A history's first page as read, `sought` the commits shown it was read
 // again, afresh, for (refreshHistory).
@@ -96,8 +96,10 @@ function askPulls(key, entry, ask, page, held, tries = 1) {
 }
 
 // The history `key` names, as held, else read (keptRead): 'loading', then
-// 'ready' (readEntry), or 'error' with its `error` and `code`.
-function historyRead(key, ask, settle) {
+// 'ready' (readEntry), or 'error' with its `error` and `code`. A revision's
+// stays as it is, so none but `every` branch's is asked for as its reader comes back.
+function historyRead(key, ask, settle, every) {
+  showing.shows(key)
   return keptRead(sessionHistories(), key, asked => ask(1, null, asked), {
     ready: answer => readEntry(answer, settle),
     renew: (held, answer) => renewed(held, answer, settle),
@@ -106,7 +108,7 @@ function historyRead(key, ask, settle) {
       const failed = failedRead(err, 'The history could not be read.')
       return failed && { ...failed, code: err?.code ?? null }
     },
-    repaint, whileShown,
+    repaint, showing, ...every ? {} : { renewMs: Number.POSITIVE_INFINITY },
   })
 }
 
@@ -120,7 +122,7 @@ function refreshHistory(key, held, ask, settle, commit) {
   ask(1, null, { fresh: true }).then(answer => {
     if (sessionHistories().get(key) !== held) return null
     const retryIn = held.retried === commit ? 0 : Math.min(Number(answer.retryIn) || 0, RETRY_FRESH_MS)
-    const entry = readEntry(answer, settle, retryIn > 0 ? sought : held.sought)
+    const entry = Object.assign(readEntry(answer, settle, retryIn > 0 ? sought : held.sought), { landed: Date.now() })
     if (retryIn > 0) {
       Object.assign(entry, { retried: commit, retryAt: Date.now() + retryIn })
       setTimeout(repaint, retryIn)
@@ -349,7 +351,7 @@ function readHistory(repository, mode) {
     return checked(answer)
   })
   const settle = mode === 'path' ? null : settleFrontier
-  const entry = historyRead(key, ask, settle)
+  const entry = historyRead(key, ask, settle, every)
   // Every branch's, as the server kept them, missing the commit shown (the
   // squashed pull requests' planted too): read again, afresh, once no answer
   // waited for may tell it.

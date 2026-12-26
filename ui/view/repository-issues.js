@@ -20,8 +20,12 @@ const MAX_LABELS = 8
 // The new package versions a tile's tooltip names, those past them counted.
 const TOLD_PACKAGES = 20
 
+// How long before its reader comes to it a list was read to be asked for again;
+// a page of pull requests is read whole, their checks with it (http.ts).
+const RENEW_MS = { issues: 30_000, pulls: 60_000 }
+
 const sessionLists = sessionKept(new Map())
-const { Shown, shown: shownLists, repaint, whileShown } = shownElements(StateElement)
+const { Shown, shown: shownLists, repaint, showing } = shownElements(StateElement)
 watchActivitySubtabs(tab => { if (tab === 'issues' || tab === 'pulls') repaint() })
 // Each list drawn again as its repository's pull requests have their
 // dependencies read, or all may have changed.
@@ -49,6 +53,16 @@ function renewed(held, answer) {
   Object.assign(held, { items: withNew(answer.items, past, item => item.number), readAt: answer.readAt, moreError: null },
     paged ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
   return held
+}
+
+// Its second page read again, on from the `first` as read again: those it no
+// longer holds, in the span it does, go too. It goes on from there where it
+// holds, or is reading, none past it.
+function renewedNext(held, first, answer) {
+  const oldest = answer.more ? answer.items.at(-1)?.updatedAt ?? 0 : Number.NEGATIVE_INFINITY
+  const read = withNew(first.items, answer.items, item => item.number)
+  const items = withNew(read, held.items.filter(item => (item.updatedAt ?? 0) <= oldest), item => item.number)
+  Object.assign(held, { items }, items.length > read.length || held.loadingMore ? {} : { more: answer.more, after: answer.after })
 }
 
 // A list as now known: each item as read latest, those read since that are
@@ -184,15 +198,19 @@ class RepositoryIssues extends Shown {
       knowItems(repoId, answer.items, answer.readAt, kind)
       return answer
     })
-    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: asked => ask(null, asked), next: ask, message: 'The list could not be read.', repaint, whileShown,
+    const counted = (entry, answer) => {
+      if (answer.readAt >= entry.countsAt) rebase(repoId, kind, Object.assign(entry, { counts: answer.counts, countsAt: answer.readAt }))
+    }
+    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: asked => ask(null, asked), next: ask, message: 'The list could not be read.',
+      repaint, showing, renewMs: RENEW_MS[kind],
       ready: entry => rebase(repoId, kind, { ...entry, countsAt: entry.readAt }), renew: (held, answer) => rebase(repoId, kind, renewed(held, answer)),
+      renewNext: (held, first, answer) => {
+        renewedNext(held, first, answer)
+        counted(held, answer)
+      },
       merge: (entry, answer) => {
         entry.items = withNew(entry.items, answer.items, item => item.number)
-        if (answer.readAt >= entry.countsAt) {
-          entry.counts = answer.counts
-          entry.countsAt = answer.readAt
-          rebase(repoId, kind, entry)
-        }
+        counted(entry, answer)
       } })
   }
 

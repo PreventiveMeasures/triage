@@ -38,7 +38,7 @@ const narrowedReads = new Map()
 const lastShown = new Map()
 const lastYear = new Map()
 const sessionReads = sessionKept(new Map(), narrowedReads, lastShown, lastYear)
-const { Shown, shown: shownPulses, repaint, whileShown } = shownElements(LitElement)
+const { Shown, shown: shownPulses, repaint, showing } = shownElements(LitElement)
 // The pull requests and issues the reader last picked; the period shown is
 // its route's sub-tab's (repository-activity.js pulseWeeks).
 const shownLists = { pulls: 'merged', issues: 'closed' }
@@ -132,12 +132,13 @@ const waitFor = (answer, stalls, again) => {
 // computing, is asked again till it is (askAgain).
 function pulseRead(repoId, weeks) {
   const key = `${repoId}\0${weeks}`
-  const read = keptRead(sessionReads(), key, () => fetchRepositoryPulse(repoId, weeks).then(checked), {
+  showing.shows(key)
+  const read = keptRead(sessionReads(), key, asked => fetchRepositoryPulse(repoId, weeks, asked).then(checked), {
     ready: answer => ({ answer, stalls: 0, again: false, asking: false, moved: Date.now() }),
     settled: entry => { keep(repoId, entry) },
-    message: 'The repository’s pulse could not be read.', repaint,
+    message: 'The repository’s pulse could not be read.', repaint, showing,
   })
-  const wait = read.status === 'ready' && !read.asking ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0, read.again) : null
+  const wait = read.status === 'ready' && !read.asking && !read.rereading ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0, read.again) : null
   if (wait !== null) askAgain(key, read, repoId, weeks, wait)
   return read
 }
@@ -154,11 +155,12 @@ function askAgain(key, entry, repoId, weeks, wait) {
     if (Date.now() - entry.moved >= STALLED_MS) { entry.asking = false; entry.moved = Date.now(); return }
     const first = !entry.again
     entry.again = true
-    fetchRepositoryPulse(repoId, weeks, { again: true, signal: whileShown() }).then(checked).then(answer => {
+    fetchRepositoryPulse(repoId, weeks, { again: true, signal: showing.signal }).then(checked).then(answer => {
       if (sessionReads().get(key) !== entry) return null
       const further = answer.behind || (progress(answer) !== null && progress(entry.answer) !== null && progress(answer) > progress(entry.answer))
       entry.answer = answer
       entry.until = Date.now() + KEEP_MS
+      entry.landed = Date.now()
       entry.stalls = further || first ? 0 : entry.stalls + 1
       if (further) entry.moved = Date.now()
       const next = waitFor(answer, entry.stalls, true)
@@ -184,7 +186,7 @@ function narrowedRead(repoId, weeks, narrowing) {
   return keptRead(narrowedReads, key, asked => fetchRepositoryPulseItems(repoId, weeks, narrowing, asked), {
     ready: answer => ({ answer: toldOf(answer) }),
     failed: err => ({ status: 'error', until: Date.now() + RETRY_MS, error: err?.message || 'These couldn’t be read.' }),
-    repaint, whileShown,
+    repaint, showing,
   })
 }
 

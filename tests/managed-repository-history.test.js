@@ -765,6 +765,11 @@ test('branches moved are told one asking again with their history, both read onc
   assert.deepEqual(await ask({ again: '1' }), [c, c, false])
   await request.settled()
   assert.deepEqual(read(), again)
+  // One who comes back to it is told those moved half a minute since likewise.
+  t.mock.timers.setTime(now += 40_000)
+  state.refs.main = b
+  state.moved.pushedAt = '2026-10-19T03:00:00Z'
+  assert.deepEqual([await ask(), await ask({ renew: '1' }), await ask({ again: '1' })], [[c, c, false], [c, c, true], [b, b, false]])
 })
 
 test('a history that names no page, all branches of a directory, or reads on from what is no commit, is a bad request', async t => {

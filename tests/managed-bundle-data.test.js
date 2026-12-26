@@ -275,6 +275,10 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
   await fetchRepositoryHistory(7, '', '', { all: true, again: true })
   assert.deepEqual(asked.slice(before), ['issues?repoId=7&kind=issues&state=open&again=1', 'agents?repoId=7&part=branches&again=1', 'pulse?repoId=7&weeks=4&again=1',
     'pulse/items?repoId=7&weeks=4&from=2026-09-20&again=1', 'history?repoId=7&ref=&path=&page=1&all=true&again=1'].map(url => `/api/admin/repositories/${url}`))
+  // Its reader come back to it.
+  await fetchRepositoryIssues(7, 'issues', { after: 'p_1', renew: true })
+  await fetchRepositoryPulse(7, 4, { renew: true })
+  assert.deepEqual(asked.slice(-2), ['issues?repoId=7&kind=issues&state=open&after=p_1&renew=1', 'pulse?repoId=7&weeks=4&renew=1'].map(url => `/api/admin/repositories/${url}`))
 })
 
 test('a package version read ahead is taken by the read of it, a patched one\'s not', async t => {

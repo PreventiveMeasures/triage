@@ -142,11 +142,13 @@ A view's pick other than its default is part of the route too, as in `pulse/year
 None of these views reads the directory's files, so they work where the directory is too large to open.
 
 The server keeps what each view opens with for 30 days, and shares it with everyone whose grants reach the whole repository.
-A view opened within two minutes of the last read shows what was read, asking GitHub nothing.
+A view first opened within two minutes of the last read shows what was read, asking GitHub nothing.
 Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again and shows what changed in place, keeping any older pages already loaded.
+A reader who comes back to a view, or to the browser tab showing it, sees what it showed, read again the same way where that was over half a minute ago (a minute for pull requests).
+Once the first page of issues or pull requests is read again, so is the second where it is loaded, so one closed since leaves the open ones.
 The server answers that ask once it has read GitHub, or after five seconds with what it has; where that is still old, the tab asks again after a second, then twice as long each time, seven times in all.
 A reader whose requests GitHub limits is shown what was kept until GitHub allows them again.
-A tab left stops asking.
+A view left stops asking.
 A list's later pages and an item's popup are read from GitHub again before they show where they were kept over two minutes ago, and show as kept where GitHub fails.
 Where what it shows is over an hour old, the bar says **Updating…** (in Agents, on its ring), or **As of** its time where GitHub could not be read again.
 

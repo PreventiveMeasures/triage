@@ -27,7 +27,7 @@ const QUIET_PAGES = 10
 const TILES = 60
 
 const agentReads = sessionKept(new Map())
-const { Shown, repaint, whileShown } = shownElements(LitElement)
+const { Shown, repaint, showing } = shownElements(LitElement)
 watchActivitySubtabs(tab => { if (tab === 'agents') repaint() })
 
 const appAgent = id => typeof id === 'string' && APP_AGENT.test(id) && !['claude', 'codex', 'all'].includes(id)
@@ -125,9 +125,8 @@ const MERGES = {
 
 // Asks for a part of `repoId`'s, what it tells shown as it lands. One failing
 // keeps what is shown, and says why where that is not all there was to show.
-function ask(repoId, entry, name, cursor = null, older = false) {
-  const part = entry.parts[name]
-  const asked = cursor === null ? askedWith(part, whileShown) : { after: cursor }
+function ask(repoId, entry, name, asked, older = false) {
+  const cursor = asked.after ?? null, part = entry.parts[name]
   Object.assign(part, { asked: true, error: null })
   const held = () => agentReads().get(repoId) === entry
   fetchRepositoryAgents(repoId, name, asked).then(told => {
@@ -140,6 +139,7 @@ function ask(repoId, entry, name, cursor = null, older = false) {
     const before = entry.sessions.length
     MERGES[name](entry, part, answer, cursor, older)
     part.status = 'ready'
+    if (cursor === null) part.landed = Date.now()
     if (yearLeft(part) && !part.updating) part.error = `Not all of the last year’s ${PARTS[name]} could be read.`
     reconstructed(entry)
     if (older) Object.assign(part, { paged: true, quiet: entry.sessions.length > before ? 0 : part.quiet + 1 })
@@ -165,7 +165,12 @@ function agentsRead(repoId) {
       parts: Object.fromEntries(Object.keys(PARTS).map(name => [name, newPart()])) })
   }
   const entry = kept.get(repoId)
-  for (const [name, part] of Object.entries(entry.parts)) if (!part.asked && Date.now() >= part.until) ask(repoId, entry, name, part.next)
+  showing.shows(repoId)
+  for (const [name, part] of Object.entries(entry.parts)) {
+    if (part.asked) continue
+    const asked = part.next === null ? askedWith(part, showing) : { after: part.next }
+    if (Date.now() >= part.until) ask(repoId, entry, name, asked)
+  }
   return entry
 }
 
@@ -179,7 +184,7 @@ function readOlder(repoId, entry, clicked = false) {
     const part = entry.parts[name]
     if (!olderLeft(part) || part.asked || (!clicked && (part.error || part.quiet >= QUIET_PAGES))) continue
     if (clicked) part.quiet = 0
-    ask(repoId, entry, name, part.after, true)
+    ask(repoId, entry, name, { after: part.after }, true)
     asked = true
   }
   if (asked) repaint()

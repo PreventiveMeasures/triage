@@ -841,7 +841,7 @@ test('a pulse waited for as its view is left is let go of, asked for no more til
   assert.equal(signal.aborted, true)
   waited.reject(signal.reason)
   await setImmediate()
-  t.mock.timers.tick(60_000)
+  t.mock.timers.tick(20_000)
   assert.equal(requests.length, 2)
   view.connectedCallback()
   view.render()

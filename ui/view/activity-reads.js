@@ -17,6 +17,9 @@ export const ANSWER_MS = 2 * 60_000
 // STALE_TRIES (a minute or so), then as any held.
 export const STALE_MS = 1000
 export const STALE_TRIES = 6
+// How long before its reader comes to a view what it shows was read for it to
+// be asked for again.
+const RENEW_MS = 30_000
 // How long since an answer was read is worth telling, while a later one is.
 const STALE_TOLD_MS = 60 * 60_000
 
@@ -91,18 +94,28 @@ export function askedAgain(entry, stale, held, repaint, further = false) {
   return Object.assign(entry, { stale, updating: again, tries: again ? tries + 1 : 0, until: Date.now() + wait })
 }
 
-// What `held` is asked for with: one asked for again, for the server to wait for
-// what is new (`again`), let go of as the last to show it goes (shownElements `whileShown`).
-export const askedWith = (held, whileShown) => held?.updating ? { again: true, signal: whileShown() } : {}
+// What `held` is asked for with, by the elements showing it (shownElements
+// `showing`): one asked for again, for the server to wait for what is new
+// (`again`), let go of as the last of them goes; one that landed `renewMs`
+// before its reader came to it (`renew`), due then, once each time, while its
+// page is looked at and no more of it is being read.
+export function askedWith(held, showing, renewMs = RENEW_MS) {
+  if (held?.updating) return { again: true, signal: showing.signal }
+  if (held?.status !== 'ready' || !(showing.since - held.landed >= renewMs) || held.renewedFor === showing.since || globalThis.document?.hidden
+    || held.loadingMore || held.refreshing || held.asking) return {}
+  Object.assign(held, { renewedFor: showing.since, until: 0 })
+  return { renew: true }
+}
 
-// Kept KEEP_MS, or till asked again (askedAgain); a failure is read again
-// RETRY_MS after, or as one still stale is. `ask` is given what to ask with
-// (askedWith). `renew(held, answer)` makes one shown already what it is now, so
-// pages read past its first stay.
-export function keptRead(data, key, ask, { ready, renew = null, message, failed = err => failedRead(err, message), settled, repaint, whileShown }) {
-  const asked = askedWith(data.get(key), whileShown)
+// Kept KEEP_MS, or till asked again (askedAgain, askedWith); a failure is read
+// again RETRY_MS after, or as one still stale is. `ask` is given what to ask
+// with. `renew(held, answer)` makes one shown already what it is now, so pages
+// read past its first stay.
+export function keptRead(data, key, ask, { ready, renew = null, message, failed = err => failedRead(err, message), settled, repaint, showing, renewMs }) {
+  const asked = askedWith(data.get(key), showing, renewMs)
   return heldRead(data, key, () => ask(asked), {
-    ready: (answer, held) => askedAgain(held && renew ? renew(held, answer) : { status: 'ready', ...ready(answer) }, staleOf(answer), held, repaint),
+    ready: (answer, held) => askedAgain(Object.assign(held && renew ? renew(held, answer) : { status: 'ready', ...ready(answer), renewedFor: held?.renewedFor }, { landed: Date.now() }),
+      staleOf(answer), held, repaint),
     failed, settled, retryMs: RETRY_MS, renews: renew !== null, repaint,
     ...asked.again ? { retry: shown => askedAgain(shown, shown.stale, shown, repaint) } : {},
   })
@@ -123,16 +136,28 @@ export function staleNote({ stale, updating }) {
 // A list read a page at a time: the first by `first`, the next (`more`) by
 // `next(entry.after)`, added by `merge` while it is still the one held, and
 // goes on from there. The first read again (`renew`) keeps the pages read past
-// it, where it reaches them.
-export function pagedRead(kept, key, { first, next, ready, renew, merge, message, repaint, whileShown }) {
-  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew, message, repaint, whileShown })
+// it, where it reaches them; the second, read `renewMs` before, is then asked
+// for again too, `renewNext(entry, first, answer)` making it what it is now.
+export function pagedRead(kept, key, { first, next, ready, renew, renewNext, merge, message, repaint, showing, renewMs = RENEW_MS }) {
+  const again = (held, answer) => {
+    const shown = Object.assign(renew(held, answer), { first: answer })
+    if (answer.stale === null && shown.paged && Date.now() - shown.nextLanded >= renewMs) {
+      next(answer.after, { renew: true }).then(told => {
+        if (kept().get(key) === shown && shown.first === answer) renewNext(shown, answer, told)
+        return null
+      }, () => null).finally(repaint)
+    }
+    return shown
+  }
+  showing.shows(key)
+  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew: again, message, repaint, showing, renewMs })
   const more = () => {
     const { after } = entry
     readMore(entry, { held: () => kept().get(key) === entry && entry.after === after, ask: () => next(after), error: 'More could not be read.', repaint,
       merge: answer => {
         entry.more = answer.more
         entry.after = answer.after
-        entry.paged = true
+        if (!entry.paged) Object.assign(entry, { paged: true, nextLanded: Date.now() })
         merge(entry, answer)
       } })
   }
@@ -157,13 +182,21 @@ export function filtered(items, filter, words) {
 export const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
 // A subclass of `Base` whose connected elements are `shown`, all drawn again by
-// `repaint`. `whileShown()` is a signal aborted as the last of them goes.
-// `repo` is the repository's full name, once known.
+// `repaint`. `showing` holds a `signal` aborted as the last of them goes, and
+// `since`, when their reader last came to what they show, which they name as
+// they are drawn (`shows(key)`): as it opened, or its page was looked at again,
+// all then drawn again. `repo` is the repository's full name, once known.
 export function shownElements(Base) {
   const shown = new Set()
-  let leaving = new AbortController()
-  const whileShown = () => leaving.signal
   const repaint = () => { for (const element of shown) element.requestUpdate() }
+  let leaving = new AbortController()
+  const showing = { signal: leaving.signal, key: null, since: 0,
+    shows(key) { if (key !== showing.key) Object.assign(showing, { key, since: Date.now() }) } }
+  globalThis.document?.addEventListener('visibilitychange', () => {
+    if (globalThis.document.hidden || showing.key === null) return
+    showing.since = Date.now()
+    repaint()
+  })
   class Shown extends Base {
     static properties = { repository: { attribute: false }, repo: { attribute: false } }
 
@@ -186,6 +219,7 @@ export function shownElements(Base) {
       if (shown.size === 0) {
         leaving.abort()
         leaving = new AbortController()
+        Object.assign(showing, { signal: leaving.signal, key: null })
       }
       if (this._end) unwatchNearViewport(this._end)
       this._end = null
@@ -213,7 +247,7 @@ export function shownElements(Base) {
       return true
     }
   }
-  return { Shown, shown, repaint, whileShown }
+  return { Shown, shown, repaint, showing }
 }
 
 // Kept while it reads, however long it was held already; one to be asked for
