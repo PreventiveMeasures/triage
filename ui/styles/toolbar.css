@@ -123,7 +123,7 @@
 
         &:hover { color: var(--text); }
         /* No border here for focus to color, as the other selects have. */
-        &:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
+        &:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
       }
 
       &::after { right: .25rem; }
@@ -136,9 +136,9 @@
 
         & .sort-select {
           position: absolute;
-          inset: 0 .55rem;
+          inset: 0;
           width: auto;
-          padding-left: 0;
+          padding: 0 1.5rem 0 .55rem;
           color: var(--text);
         }
 
