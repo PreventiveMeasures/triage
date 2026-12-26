@@ -70,7 +70,7 @@ export async function writeManagedComment(finding, body, original = null) {
   if (original && original.authorId !== state.managedSession.id) return { status: 403 }
   const result = await saveReportComment(reportId, {
     findingId: finding.id, body, commentId: original?.id, version: original?.version,
-  }, state.managedSession.csrfToken)
+  }, state.managedSession.csrfToken, state.currentManagedTeam)
   if (!current()) return { status: 0 }
   if (result.comment) {
     const comments = state.managedComments.get(finding.id) ?? []
@@ -86,7 +86,7 @@ export async function deleteManagedComment(finding, comment) {
   const reportId = finding?._managedReportId
   const current = managedCommentScope(reportId)
   if (!current() || !canDeleteManagedComment(comment)) return 403
-  const status = await deleteReportComment(reportId, comment.id, comment.version, state.managedSession.csrfToken)
+  const status = await deleteReportComment(reportId, comment.id, comment.version, state.managedSession.csrfToken, state.currentManagedTeam)
   if (!current()) return 0
   if (status === 204) {
     const comments = state.managedComments.get(finding.id) ?? []

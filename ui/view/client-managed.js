@@ -41,9 +41,10 @@ const proxied = via => new Proxy({}, { get: (_, name) => (...args) => via(name, 
 export const {
   probeSession, probeTeams, logout, stopViewing, fetchProfile, chooseProfileAccounts, unlinkGithubAccount,
   fetchTeamReports, fetchTeamTrees, fetchTeamAnnotations, fetchTeamProgress, watchTeamFeed,
+  fetchReportTriage, pushReportTriage, fetchReportComments, saveReportComment, deleteReportComment,
   fetchManagedBundleCatalog, fetchBundleMetadata, fetchBundleContents, fetchBundleDependencyReview, fetchBundleValidation, runBundleValidation,
   fetchBrowsableRepositories, fetchRepositoryCode, fetchRepositoryRefs, fetchRepositoryContents, fetchRepositoryTree,
-  fetchRepositoryCommitWeeks, fetchRepositoryStasisConfigs, fetchRepositoryChanges, fetchPullDependencies, fetchPullDependenciesOf,
+  fetchRepositoryCommitWeeks, fetchRepositoryStasisConfigs, fetchRepositoryChanges, fetchPullDependencies, fetchPullDependenciesOf, prefetchActivity,
   fetchNpmPackage, prefetchNpmPackage, fetchNpmVersions, fetchNpmStats, fetchNpmAdvisories, fetchNpmTags, fetchNpmRisk, fetchNpmSocket,
   fetchNpmProvenance, fetchNpmDeltas, fetchTeamDependencies, fetchTeamReviewChanges,
   fetchPrettyBundleFile, fetchPrettyNpmFile, fetchPrettyNpmFiles, fetchPrettyBundleChanges, fetchPrettyNpmChanges,
@@ -57,10 +58,6 @@ export const {
 } = proxied(callKnowing)
 // A hoisted declaration: managed-pull-requests.js, which this module imports, takes it as it is evaluated.
 export function fetchFixes(...args) { return call('fetchFixes', args) }
-
-export async function prefetchActivity(repoId, tab, options) {
-  (await loadManagedBundle()).prefetchActivity(repoId, tab, options)
-}
 
 // The session as it is once the module has loaded.
 export async function openManagedShareDialog(team) {
@@ -92,17 +89,6 @@ export async function openFindingHistoryDialog(finding) {
   if (!isCurrent()) return null
   return managed.openFindingHistoryDialog({ finding, teamId, isCurrent })
 }
-
-// Those of a team default to the one shown.
-export function fetchReportTriage(id, teamId = state.currentManagedTeam, options) { return call('fetchReportTriage', [id, teamId, options]) }
-export function fetchReportComments(id, teamId = state.currentManagedTeam, options) { return call('fetchReportComments', [id, teamId, options]) }
-export function saveReportComment(reportId, entry, csrfToken, teamId = state.currentManagedTeam) {
-  return call('saveReportComment', [reportId, entry, csrfToken, teamId])
-}
-export function deleteReportComment(reportId, commentId, version, csrfToken, teamId = state.currentManagedTeam) {
-  return call('deleteReportComment', [reportId, commentId, version, csrfToken, teamId])
-}
-export function pushReportTriage(id, entries, csrfToken, teamId = state.currentManagedTeam) { return call('pushReportTriage', [id, entries, csrfToken, teamId]) }
 
 export async function login(loginPath) {
   if (loginPath) managedHistory?.rememberFinding()
