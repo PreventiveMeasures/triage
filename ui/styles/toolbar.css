@@ -339,18 +339,6 @@ revalidation-switch { align-items: center; }
 }
 /* No buckets: the component renders nothing and tags itself `is-empty`. */
 triage-selector.is-empty { display: none; }
-.triage-state-btn {
-  background: transparent; border: none; color: var(--muted);
-  padding: 0 .55rem;
-  display: inline-flex; align-items: center; gap: .35rem;
-  transition: background .12s, color .12s;
-  font-family: inherit; font-size: .8rem;
-  cursor: default;
-
-  &:not(:last-child) { border-right: 1px solid var(--border); }
-  &:hover { color: var(--text); background: rgb(from var(--text) r g b / .06); }
-  &.active { background: var(--surface-active); }
-}
 .triage-state-btn.active.triage-state-deleted    { color: var(--critical); }
 .triage-state-btn.active.triage-state-fixed      { color: var(--green); }
 .triage-state-btn.active.triage-state-inprogress { color: var(--warning); }
@@ -361,6 +349,7 @@ triage-selector.is-empty { display: none; }
    direct flex child of the page toolbar. */
 entity-search { display: contents; }
 
+.triage-state-btn,
 view-mode-buttons .view-mode-btn,
 source-filter .source-chip,
 severity-mode-switch .severity-mode-chip,
@@ -372,6 +361,17 @@ severity-chips > .sev-chip {
 
   &:not(:last-child) { border-right: 1px solid var(--border); }
   &:hover { color: var(--text); background: rgb(from var(--text) r g b / .06); }
+}
+
+/* Its element is in the selector, so `.active` still beats the shared `:hover`,
+   as specific as that rule's longest selector. */
+button.triage-state-btn {
+  gap: .35rem;
+  padding: 0 .55rem;
+  font-family: inherit; font-size: .8rem;
+  cursor: default;
+
+  &.active { background: var(--surface-active); }
 }
 
 view-mode-buttons {
@@ -402,13 +402,13 @@ view-mode-buttons {
   pointer-events: none;
 }
 
-source-filter {
-  & .source-chip {
-    padding: 0 .55rem;
-    font-family: inherit; font-size: .75rem;
+source-filter .source-chip,
+severity-mode-switch .severity-mode-chip {
+  padding: 0 .55rem;
+  font-family: inherit; font-size: .75rem;
+  cursor: default;
 
-    &.active { color: var(--accent); background: var(--surface-active); }
-  }
+  &.active { color: var(--accent); background: var(--surface-active); }
 }
 
 severity-mode-switch {
@@ -417,12 +417,6 @@ severity-mode-switch {
 
   & .severity-mode-label {
     color: var(--muted); font-size: .7rem; font-weight: 500; letter-spacing: .04em;
-  }
-  & .severity-mode-chip {
-    padding: 0 .55rem;
-    font-family: inherit; font-size: .75rem; cursor: default;
-
-    &.active { color: var(--accent); background: var(--surface-active); }
   }
 }
 
