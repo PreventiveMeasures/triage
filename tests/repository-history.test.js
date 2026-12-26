@@ -478,7 +478,7 @@ test('the default branch\'s commits show alone, said to, while every branch\'s i
 })
 
 test('every branch\'s failing to be read, the default branch\'s commits stay, said to be alone, and it is asked for again a second later', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   let error = new DOMException('Left', 'AbortError')
   answer = (repoId, ref, path, { again }) => again ? Promise.reject(error) : Promise.resolve(partial())
   const view = shownAt(a)
@@ -511,7 +511,7 @@ test('every branch\'s failing to be read, the default branch\'s commits stay, sa
 })
 
 test('a commit shown that the default branch\'s commits alone miss is not read afresh for, nor said to be missed, however long every branch\'s can\'t be read', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   answer = (repoId, ref, path, { again }) => again ? Promise.reject(new Error('GitHub is down.')) : Promise.resolve(partial())
   const view = shownAt(sideWork)
   view.pick('all')
@@ -525,7 +525,7 @@ test('a commit shown that the default branch\'s commits alone miss is not read a
 })
 
 test('Unmerged waits for every branch and a first look for their squashed pull requests, then says others are still looked up, or were not found, and counts none till they are', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const pulls = [{ merge: a, number: 2, head: side, commits: [commit(side, [b], 30, 'Side work')] }], whole = Promise.withResolvers()
   const looks = []
   const look = () => { looks.push(Promise.withResolvers()); return looks.at(-1).promise }
@@ -641,7 +641,7 @@ test('every page of older commits goes on along the default branch, however many
 })
 
 test('every branch\'s history kept a while ago is asked for again at once, then a second later, its branches as they are now, those older read past it kept', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const old = Date.now() - 2 * 24 * 3_600_000
   let first = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: old }
   answer = (repoId, ref, path, { page }) => Promise.resolve(page === 1 ? first : { all: true, page, commits: [commit(c, [d], 30), commit(d, [x], 20)], more: true })
@@ -677,7 +677,7 @@ test('every branch\'s history kept a while ago is asked for again at once, then 
 })
 
 test('every branch\'s history read again while its older commits are read keeps the commits pushed off its first page, and where both go on from', async t => {
-  const at = 1_800_000_000_000
+  const at = Date.now()
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: at })
   const page = (commits, tip, more) => ({ all: true, commits, branches: [{ name: 'main', sha: tip }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
   const first = page([commit(b, [c], 40), commit(c, [d], 30)], b, { stale: at - 5 * 60_000 })
@@ -820,7 +820,7 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
 })
 
 test('the lines drawn stay drawn as commits come above them, for the scroll to keep its place by', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   let first = linesOf(0, 450, { stale: Date.now() - 5 * 60_000 })
   answer = () => Promise.resolve(first)
   const view = shownAt(lineSha(0))

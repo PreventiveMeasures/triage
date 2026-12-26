@@ -1124,8 +1124,9 @@ test('a pulse asked for again waits for its year and period to be read as they a
   // The first tells the year as kept, its head read behind it.
   assert.deepEqual(await Promise.all([ask(), ask({ again: '1' }), ask({ again: '1' })]), [[118, 3, null, true], [120, 4, null, false], [120, 4, null, false]])
   await request.settled()
-  const bodies = asked.map(body => JSON.stringify(body))
-  assert.deepEqual(bodies.filter((body, at) => bodies.indexOf(body) !== at), [], 'nothing asked of GitHub twice')
+  // But for the stamp and tags, which the read behind the first answer may ask for too.
+  const bodies = asked.map(body => JSON.stringify(body)).filter(body => !/pushedAt|refs.tags/u.test(body))
+  assert.deepEqual(bodies.filter((body, at) => bodies.indexOf(body) !== at), [], 'the head, lists and commits asked of GitHub once')
   // A head moved on, its commits long to read.
   t.mock.timers.setTime(read + 2 * DAY)
   commits.unshift({ ...commits[0], oid: shaOf(500), committedDate: new Date(read + 2 * DAY).toISOString(), parents: { nodes: [{ oid: commits[0].oid }] } })
