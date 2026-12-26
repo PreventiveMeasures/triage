@@ -59,6 +59,7 @@ import { createViewRenderer } from './render-transition.js'
 import { loadManagedTrees } from './managed-trees.js'
 import { managedDetailsFolded, managedDetailsLens, managedDetailsReplacing, managedDetailsWaiting } from './managed-details.js'
 import { withCompare } from './compare-load.js'
+import { memoized } from './kept-entries.js'
 import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon } from './lit-icons.js'
 
 // The graph's raw inputs, or null with no tree (ui/graph.js builds it lazily,
@@ -985,21 +986,6 @@ const analyzerRank = (a) => {
   if (a == null) return Infinity
   const i = SOURCE_ORDER.indexOf(a)
   return i === -1 ? SOURCE_ORDER.length : i
-}
-
-// `compute`'s last answer, kept while it is called with the same keys (by
-// identity): render asks these of every finding on every draw, and what
-// they read never changes for the same keys.
-function memoized(compute) {
-  let keys = null
-  let value
-  return (...next) => {
-    if (keys?.length !== next.length || next.some((k, i) => k !== keys[i])) {
-      value = compute(...next)
-      keys = next
-    }
-    return value
-  }
 }
 
 // What the toolbar offers off the merged rows alone (none of it triage,

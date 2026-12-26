@@ -40,7 +40,7 @@ import { fileMetaTags, metaSentences } from './bundle-compare-meta.js'
 import { bundleFileGithub, githubFileLink } from './bundle-file-github.js'
 import './bundle-code-splitter.js'
 import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, FILES_MODE_ICON, NEXT_ICON, PREV_ICON } from './lit-icons.js'
-import { keep, readKept, trimKept } from './kept-entries.js'
+import { keep, readKept, remembered, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
 import { emit } from './emit.js'
@@ -109,17 +109,6 @@ const MIXED_KEPT = 'Whitespace changes are shown: hiding them would hide blanks 
 const renamable = path => /\.[cm]?js$/iu.test(path)
 // Minified text's short names are a minifier's, not its author's.
 const minified = (details, path, text) => npmFileReadabilityRead(details, path, text).category === 'minified'
-// `make()`'s value, kept in `cache` by `key` while `inputs` are the same
-// (compared by identity); with `cap`, the least recently used dropped past it.
-function remembered(cache, key, inputs, make, cap = 0) {
-  let held = cache.get(key)
-  if (cap) cache.delete(key)
-  if (!(held && held.inputs.length === inputs.length && held.inputs.every((input, i) => input === inputs[i]))) held = { inputs, value: make() }
-  cache.set(key, held)
-  if (cap && cache.size > cap) cache.delete(cache.keys().next().value)
-  return held.value
-}
-
 // The files a bundle or version starts from (entries, an npm version's main, module,
 // types and bins) and its license files, by path, each with what names it.
 const LICENSE_NOTE = 'A license file'

@@ -25,3 +25,28 @@ export function trimKept(map, max, held = () => false, drop = key => { map.delet
     if (!held(value, key)) drop(key, value)
   }
 }
+
+// `compute`'s last answer, kept while it is called with the same keys (by
+// identity), for what is asked on every draw and never changes for the same keys.
+export function memoized(compute) {
+  let keys = null
+  let value
+  return (...next) => {
+    if (keys?.length !== next.length || next.some((k, i) => k !== keys[i])) {
+      value = compute(...next)
+      keys = next
+    }
+    return value
+  }
+}
+
+// `make()`'s value, kept in `cache` by `key` while `inputs` are the same
+// (compared by identity); with `cap`, the least recently used dropped past it.
+export function remembered(cache, key, inputs, make, cap = 0) {
+  let held = cache.get(key)
+  if (cap) cache.delete(key)
+  if (!(held && held.inputs.length === inputs.length && held.inputs.every((input, i) => input === inputs[i]))) held = { inputs, value: make() }
+  cache.set(key, held)
+  if (cap && cache.size > cap) cache.delete(cache.keys().next().value)
+  return held.value
+}
