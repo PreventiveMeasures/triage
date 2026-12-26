@@ -44,7 +44,9 @@ const GIT = /\.git$/iu
 // repository is.
 const LONGEST_PATH = 4096
 const GITHUB_PATH = new RegExp(String.raw`[^\s'"\x60]{0,${LONGEST_PATH}}`, 'uy')
-const decoded = part => { try { return decodeURIComponent(part) } catch { return part } }
+// Escapes of ASCII alone, as the names a path is told by are: at a malformed one
+// decodeURIComponent throws, reading none beside it, and slow by the thousand.
+const decoded = part => part.includes('%') ? part.replaceAll(/%[2-7][\da-f]/giu, escape => String.fromCodePoint(Number.parseInt(escape.slice(1), 16))) : part
 // `url` to its host, whose user may still end the host a request goes to
 // (`https://evil.example\\.@github.com`), and the `path` after it.
 function githubNamed(url, path) {
