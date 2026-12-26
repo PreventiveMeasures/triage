@@ -1162,7 +1162,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   _visible(bundle) { return bundle.visible !== false }
   _suggests(bundle) { return bundle.kind === 'stasis' }
   _fetchOrigin(id, signal) { return fetchBundleOrigin(id, { signal }) }
-  _suggestion(repo) { return { github: repo.github, directory: typeof repo.directory === 'string' ? repo.directory : repo.root === true ? '/' : null } }
+  _suggestion(repo) { return { github: repo.github, directory: typeof repo.directory === 'string' ? repo.directory || '/' : repo.root === true ? '/' : null } }
 
   _originRepo(origin, repos) {
     const github = reportRepoGithub({ repo: origin })?.toLowerCase()

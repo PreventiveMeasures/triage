@@ -694,6 +694,9 @@ test('bundle metadata suggestions use current aliases without replacing the save
   shortcut.values.find(value => typeof value === 'function')()
   assert.equal(page._locationRepo, 8)
   assert.equal(page._locationDirectory, 'moved/a')
+  target = { ...target, directory: '' }
+  await page._loadLocationOrigin({ id: 'origin' })
+  assert.equal(page._locationOrigin.directory, '/', 'one now at a repository\'s root says so')
 })
 
 for (const abandon of ['close', 'switch', 'disconnect']) {
