@@ -857,9 +857,10 @@ function renderSyncStatus(status) {
 }
 triageSync.onStatusChange(renderSyncStatus)
 
-// One dialog per episode of a sync latch, re-armed when it clears; one that
-// can't show (another modal up, the dialogs' bundle unloaded) retries meanwhile.
-function episodeDialog(active, open, retryAfter, onShown = () => {}) {
+// One dialog per episode of a sync latch (`subscribe` tells it set or clear),
+// re-armed when it clears; one that can't show (another modal up, the dialogs'
+// bundle unloaded) retries meanwhile.
+function episodeDialog(subscribe, active, open, retryAfter, onShown = () => {}) {
   let inFlight = false
   let shown = false
   const show = async () => {
@@ -874,25 +875,19 @@ function episodeDialog(active, open, retryAfter, onShown = () => {}) {
     }
     if (active()) setTimeout(show, retryAfter(result))
   }
-  return { show, reset: () => { shown = false } }
+  subscribe((on) => {
+    renderSyncStatus()
+    if (on) show()
+    else shown = false
+  })
 }
-const degradedDialog = episodeDialog(() => triageSync.persistenceDegraded,
+episodeDialog((cb) => triageSync.onPersistenceDegraded(cb), () => triageSync.persistenceDegraded,
   () => openPersistenceDegradedDialog().catch(() => ({ shown: false, unloaded: true })),
   ({ unloaded }) => unloaded ? 30_000 : 1500)
-triageSync.onPersistenceDegraded((degraded) => {
-  renderSyncStatus()
-  if (degraded) degradedDialog.show()
-  else degradedDialog.reset()
-})
 // Reconnects redirected to a login proxy: a reload re-runs its login, and
 // triage is persisted locally, so nothing is lost.
-const proxyAuthDialog = episodeDialog(() => triageSync.proxyAuthRequired, openProxyAuthDialog, () => 1500,
+episodeDialog((cb) => triageSync.onProxyAuthRequired(cb), () => triageSync.proxyAuthRequired, openProxyAuthDialog, () => 1500,
   ({ reload }) => { if (reload) location.reload() })
-triageSync.onProxyAuthRequired((required) => {
-  renderSyncStatus()
-  if (required) proxyAuthDialog.show()
-  else proxyAuthDialog.reset()
-})
 
 // Double-click a workspace row to rename it inline: Enter or blur commits, Escape reverts.
 function onSidebarDblclick(e) {
