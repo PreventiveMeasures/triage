@@ -59,14 +59,16 @@ class ManagedShareDialog extends AppDialog {
     try { await navigator.clipboard.writeText(this.urls.get(this.selectedId)); this.message = 'Link copied.' }
     catch { this.message = 'Select the link and copy it.' }
   }
+  // The picker's options are bound by property: their attribute is ignored once the
+  // user has picked, and the list changes under the choice.
   render() {
     const url = this.urls.get(this.selectedId)
     return this.frame(html`Share ${this.team?.name}`, html`
       <p class="nwd-intro ui-hint">Anyone with this link can read this workspace’s published reports, comments, triage, and available source files without signing in.<br>New published reports will also be included.</p>
       <label class="share-field">Public links
         <select class="nwd-input" ?disabled=${this.busy} @change=${event => this.select(event.target.value)}>
-          <option value="" ?selected=${!this.selectedId}>Create a new link</option>
-          ${this.links.map(link => html`<option value=${link.id} ?selected=${this.selectedId === link.id}>${new Date(link.createdAt).toLocaleString()} · ${link.createdBy} · ${link.id.slice(0, 8)}</option>`)}
+          <option value="" .selected=${!this.selectedId}>Create a new link</option>
+          ${this.links.map(link => html`<option value=${link.id} .selected=${this.selectedId === link.id}>${new Date(link.createdAt).toLocaleString()} · ${link.createdBy} · ${link.id.slice(0, 8)}</option>`)}
         </select>
       </label>
       <fieldset ?disabled=${this.busy}>
