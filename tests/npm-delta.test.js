@@ -127,10 +127,12 @@ test('those told patched, or against another package\'s version, held as their r
 })
 
 test('its element is a box wherever it is styled, as its viewport\'s observer sees nothing of one with none', () => {
-  for (const sheet of ['../ui/styles/report.css', '../ui/view/dialogs/dialog-repository-item.css']) {
-    const rule = /(?:^|\n)npm-delta \{([^}]*)\}/u.exec(readFileSync(new URL(sheet, import.meta.url), 'utf8'))?.[1] ?? ''
-    assert.match(rule, /display: inline-block/u, sheet)
-    assert.match(rule, /min-width: 1px/u, sheet)
+  const sheet = '../ui/styles/repository-marks.css'
+  const rule = /(?:^|\n)npm-delta \{([^}]*)\}/u.exec(readFileSync(new URL(sheet, import.meta.url), 'utf8'))?.[1] ?? ''
+  assert.match(rule, /display: inline-block/u, sheet)
+  assert.match(rule, /min-width: 1px/u, sheet)
+  for (const root of ['../ui/view.css', '../ui/view/dialogs/repository-item-dialog.js']) {
+    assert.match(readFileSync(new URL(root, import.meta.url), 'utf8'), /styles\/repository-marks\.css'/u, root)
   }
 })
 
