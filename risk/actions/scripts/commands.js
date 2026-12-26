@@ -36,38 +36,61 @@ function savedTo(program, argv) {
 }
 
 // A path from the current directory, its `./` (PowerShell's `.\`, its `\`
-// read as an escape) taken off.
-const local = path => path.replace(/^\.\/?/u, '')
+// read as an escape) taken off, and the `)` PowerShell's `(…)` ends in.
+const local = path => path.replaceAll(/^\.\/?|\)$/gu, '')
+
+// node's options that take the next word (`--title x`), listed as nothing in
+// their names tells them from the rest.
+const NODE_VALUED = new RegExp([String.raw`^(?:-C|--(?:allow-fs-(?:read|write)|build-snapshot-config|conditions|(?:cpu|heap)-prof-(?:dir|interval|name)|debug-port|diagnostic-dir`,
+  String.raw`disable-(?:proto|warning)|dns-result-order|env-file(?:-if-exists)?|experimental-(?:config-file|default-type|sea-config|test-isolation)|heapsnapshot-(?:near-heap-limit|signal)`,
+  String.raw`icu-data-dir|input-type|inspect-(?:port|publish-uid)|localstorage-file|max-(?:http-header-size|old-space-size-percentage)|network-family-autoselection-attempt-timeout`,
+  String.raw`openssl-config|redirect-warnings|report-(?:dir|directory|filename|signal)|secure-heap(?:-min)?|test-(?:concurrency|coverage-[a-z]+|isolation|name-pattern|random-seed)`,
+  String.raw`test-(?:reporter-destination|rerun-failures|shard|skip-pattern|timeout)|title|tls-(?:cipher-list|keylog)|trace-(?:event-(?:categories|file-pattern)|require-module)`,
+  String.raw`unhandled-rejections|use-largepages|v8-pool-size|watch-(?:kill-signal|path)))$`].join('|'), 'u')
 
 // Each interpreter's options naming the code or the module it runs (`code`),
-// and those taking a value; a shell's by default.
+// those loading a file besides, joined to it or not (`loads`), others taking a
+// value, and one by which every word is a script (`all`); a shell's by default.
 const INTERPRETERS = [
-  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm]/u, valued: /^-[WX]$/u },
-  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print)(?:=.*)?)$/u, valued: /^(?:-[rC]|--(?:require|import|conditions|loader|experimental-loader|input-type|env-file|env-file-if-exists))$/u },
-  { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE]/u, valued: /^-I$/u },
-  { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, valued: /^-[CIr]$/u },
-  { program: /^php$/u, code: /^-[rBR]/u, valued: /^-[cdz]$/u, fed: /^--$/u },
-  { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|v|version|w|windowstyle|wd|workingdirectory)$/iu },
-  // Its options are those of any cmdlet, which name no code: what it is fed runs.
-  { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu },
-  { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, valued: /^(?:[-+][a-zA-Z]*[oO]|--(?:rcfile|init-file))$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
+  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm]/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u },
+  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print|run)(?:=.*)?)$/u, loads: /^(?:-r|--(?:require|import|loader|experimental-loader|test-reporter|test-global-setup|snapshot-blob)(?:=(.+))?)$/u, valued: NODE_VALUED, all: /^--test$/u },
+  { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE]/u, valued: /^-[acnpswW]*I$/u },
+  // A name joined to `-r` (`-rjson`) is a library's, a file's a path.
+  { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, loads: /^-[aclnpsSvwW0-7]*r([./].*)?$/u, valued: /^(?:-[aclnpsSvwW0-7]*[CEIX]|--(?:(?:(?:ex|in)ternal-)?encoding|enable|disable|dump|parser|backtrace-limit|crash-report))$/u },
+  { program: /^php$/u, code: /^(?:-[rR]|--(?:run|process-code)(?:=|$))/u, loads: /^(?:-[dz]|--(?:define|zend-extension)(?:=|$))(.+)?$/u, valued: /^(?:-[BEcSt]|--(?:php-ini|process-begin|process-end|server|docroot))$/u, fed: /^--$/u },
+  { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|inp|if|of?|v|version|w|windowstyle|wd|workingdirectory|config\w*|settings\w*|custompipename|psconsolefile)$/iu },
+  // Its options are those of any cmdlet, which name no code: what it is fed
+  // runs, else its words, a file they read (`(Get-Content x)`) too.
+  { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu, all: /(?:)/u },
+  { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, loads: /^--(?:rcfile|init-file)$/u, valued: /^[-+][a-zA-Z]*[oO][euvx]*$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
 ]
 
-// The script a shell or an interpreter runs: its file, `-` for what it is
-// fed, or null for code or a module its options name.
-function scriptOf([program, ...words]) {
-  const { code, valued, fed } = INTERPRETERS.find(each => each.program.test(programOf(program)))
+// What a shell or an interpreter runs: the files its options load and its
+// script (`files`), or what it is fed (`fed`) where it has no script, nor code
+// or a module its options name.
+function runBy([program, ...words]) {
+  const { code, loads, valued, fed, all } = INTERPRETERS.find(each => each.program.test(programOf(program)))
+  const files = []
+  let coded = false
   for (let at = 0; at < words.length; at++) {
-    if (code.test(words[at])) return words[at + 1] === '-' ? '-' : null
-    if (fed?.test(words[at]) || /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u.test(words[at])) return '-'
-    if (valued.test(words[at])) at++
-    else if (!/^[-+]/u.test(words[at])) return words[at]
+    const word = words[at]
+    const load = loads?.exec(word)
+    if (load) files.push(load[1] ?? words[++at])
+    else if (coded) { if (!/^[-+]/u.test(word)) break }
+    else if (code.test(word)) {
+      if (words[++at] === '-') return { files, fed: true }
+      coded = true
+    } else if (fed?.test(word) || /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u.test(word)) return { files, fed: true }
+    else if (valued.test(word)) at++
+    else if (!/^[-+]/u.test(word)) return { files: [...files, ...words.slice(0, at + 1).some(each => all?.test(each)) ? words.slice(at) : [word]], fed: false }
   }
-  return '-'
+  return { files, fed: !coded }
 }
 
-// The files a command runs: its program, and a shell's or an interpreter's script.
-const filesRun = ({ argv }) => [argv[0], SHELLS.test(programOf(argv[0])) ? scriptOf(argv) : argv[0] === 'source' || argv[0] === '.' ? argv[1] : null].filter(file => file && file !== '-').map(local)
+// The files a command runs: its program, and those of a shell or an
+// interpreter, php's by a setting too (`-d auto_prepend_file=x`).
+const filesRun = ({ argv }) => [argv[0], ...SHELLS.test(programOf(argv[0])) ? runBy(argv).files : argv[0] === 'source' || argv[0] === '.' ? [argv[1]] : []]
+  .filter(Boolean).map(file => local(file.replace(/^(?:auto_(?:ap|pre)pend_file|(?:zend_)?extension)=/u, '')))
 
 // What pip, pipx and uv read as a path, not a package: the project's own
 // (`.`, `.[dev]`), or a file or a directory.
@@ -206,7 +229,7 @@ export function scriptFinds(script) {
   }
   const commands = scriptCommands(script)
   // The line each file was saved on, and the last shell each pipeline feeds.
-  const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0])) && scriptOf(argv) === '-').map(({ pipeline, order }) => [pipeline, order]))
+  const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0])) && runBy(argv).fed).map(({ pipeline, order }) => [pipeline, order]))
   for (const command of commands) {
     const program = programOf(command.argv[0])
     const fetches = FETCHERS.test(program)

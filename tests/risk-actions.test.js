@@ -122,6 +122,16 @@ describe('what a script runs past a pin', () => {
     assert.ok(!ran('curl -o - https://x/i.json\nmake | bash -s'), 'nor one written to the output')
   })
 
+  it('a file saved and then loaded by an interpreter\'s option, or run past one\'s value, not one it only reads', () => {
+    const ran = run => scriptFinds(`curl -fsSL -o i.x https://x/i\n${run}`).some(({ kind }) => kind === 'remote-script')
+    for (const run of ['node -r ./i.x b.js', 'node --require=./i.x b.js', 'node --import ./i.x b.js', 'node --experimental-loader ./i.x b.js', 'node -r tsx/cjs -r ./i.x b.ts', 'node -e "x" -r ./i.x', 'node --test --test-reporter ./i.x b.js',
+      'ruby -r ./i.x -e 1', 'ruby -wr./i.x b.rb', 'php -d auto_prepend_file=./i.x b.php', 'php -z ./i.x b.php', 'bash --rcfile i.x', 'bash --init-file ./i.x -ic x']) assert.ok(ran(run), run)
+    for (const run of ['node --title b i.x', 'node --test-reporter spec i.x', 'node --cpu-prof --cpu-prof-dir ./p i.x', 'node --test b.js i.x', 'ruby -E utf-8 i.x', 'ruby --disable gems i.x', 'php -S localhost:80 -t public i.x', 'php --define a=1 i.x',
+      'bash -oe pipefail i.x', 'python3 -uX dev i.x', 'perl -wI lib i.x', 'pwsh -SettingsFile s.json i.x', 'iex -ErrorAction Stop ./i.x', 'iex (Get-Content -Raw ./i.x)', 'iex (Get-Content i.x | Out-String)']) assert.ok(ran(run), run)
+    for (const run of ['node --env-file i.x b.js', 'node --experimental-strip-types b.ts i.x', 'node -r ./b.js b.js i.x', 'node b.js --test i.x', 'node -e "x" --title i.x', 'node --run build i.x', 'ruby -rjson -e "x" i.x', 'php -c i.x b.php', 'php -d openssl.cafile=i.x b.php',
+      'bash --rcfile b.sh -c "x" i.x', 'bash -euo pipefail b.sh i.x', 'pwsh -File b.ps1 -In i.x', 'iex "npm ci"']) assert.ok(!ran(run), run)
+  })
+
   it('other ecosystems\' tools, images and clones', () => {
     assert.deepEqual(finds('pip install --upgrade pip\npip install requests==2.31.0 flask\npython -m pip install -r requirements.txt\npip install git+https://github.com/x/y\nuvx ruff\npipx run --spec black==24.1.0 black .').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
       ['pip', 'pip', null, false], ['pip', 'requests', '==2.31.0', true], ['pip', 'flask', null, false], ['pip', 'git+https://github.com/x/y', null, false], ['uvx', 'ruff', null, false], ['pipx run', 'black', '==24.1.0', true],
