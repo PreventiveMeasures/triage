@@ -122,6 +122,8 @@
         cursor: default;
 
         &:hover { color: var(--text); }
+        /* No border here for focus to color, as the other selects have. */
+        &:focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
       }
 
       &::after { right: .25rem; }
