@@ -45,7 +45,7 @@ import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
 import { updateManagedLanding } from './landing-managed.js'
 import { refreshScanNavigation } from './scan-navigation.js'
 import { startIndexWalks } from './index-walks.js'
-import { beginViewNavigation, closeView, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
+import { BUNDLE_TABS, beginViewNavigation, closeView, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
 import { reportWorkspaceFor } from './finding-link.js'
 import { maybePromptFirstUse } from './first-import-prompt.js'
 import { openDeleteBundleDialog, openDeleteReportDialog, openDetachBundleDialog, openDetachReportDialog, openLeaveWorkspaceDialog, openNewWorkspaceDialog, openPersistenceDegradedDialog, openWorkspaceExportDialog, openWorkspaceShareLinkDialog } from './lazy-dialogs.js'
@@ -242,6 +242,10 @@ function teamIsCurrent(team) {
 function teamReportIsCurrent(team, r) {
   return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && ['findings', 'links'].includes(state.currentView)
 }
+
+// The tab a bundle opens on: the one shown, where a bundle has it. An npm version's
+// page and a repository's are bundle views too, with tabs of their own.
+const keptBundleTab = () => state.currentView === 'bundles' && BUNDLE_TABS.has(state.bundleDetailsTab) ? state.bundleDetailsTab : 'overview'
 
 function teamBundleIsCurrent(team, bundle) {
   return state.currentManagedTeam === team.id && shownManagedBundleId(state) === bundle.id
@@ -587,7 +591,7 @@ const SIDEBAR_CLICKS = [
   ['[data-managed-bundle]', (el) => {
     void managedHistory.navigate(managedRouteForIds({ view: 'bundles', teamId: el.dataset.managedTeam,
       bundleId: el.dataset.managedBundle,
-      bundleTab: state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview' }, state.managedTeams))
+      bundleTab: keptBundleTab() }, state.managedTeams))
   }],
   // A missing row is inert: it would select a bundle openBundle can't find.
   ['.file-item[data-bundle-integrity]:not(.bundle-missing)', (el) => {
@@ -1484,8 +1488,7 @@ document.addEventListener('managed-bundle-open', event => {
     const teams = state.managedTeams
     const team = teams.find(candidate => candidate.id === state.currentManagedTeam && candidate.bundles?.some(bundle => bundle.id === entry.managedId))
       ?? teams.find(candidate => candidate.bundles?.some(bundle => bundle.id === entry.managedId))
-    void managedHistory.navigate(managedBundleRoute(teams, entry, team?.id,
-      state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview'))
+    void managedHistory.navigate(managedBundleRoute(teams, entry, team?.id, keptBundleTab()))
   }
 })
 
