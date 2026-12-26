@@ -5,6 +5,7 @@ import { setReportWorkspace } from './workspaces.js'
 import { loadFindings } from '@preventive/report'
 import { gzipText } from '../common/gzip.js'
 import { encryptBundle } from './workspace-bundle-crypto.js'
+import { MAX_BUNDLES_PER_EXPORT, MAX_BUNDLE_BLOBS_PER_EXPORT, MAX_BUNDLE_BLOB_BYTES, MAX_REPORTS_PER_EXPORT } from './workspace-format.js'
 
 // Workspace export payloads: a self-contained slice holding only the triage
 // of findings in the workspace's own reports.
@@ -19,6 +20,11 @@ async function reportFindingIds(content) {
   return ids
 }
 
+// The importer refuses a whole file past one of its caps, so none is written.
+function checkCap(count, cap, what) {
+  if (count > cap) throw new Error(`An export file holds at most ${cap} ${what}, and this workspace has ${count}.`)
+}
+
 function safeFilename(name) {
   const cleaned = (name ?? '').replaceAll(/[^a-zA-Z0-9._-]+/gu, '_').replaceAll(/^_+|_+$/gu, '')
   return cleaned || 'workspace'
@@ -31,16 +37,20 @@ async function readBundleBlobs(integrities) {
   if (!Array.isArray(integrities) || integrities.length === 0) return []
   const meta = await listBundles()
   const nameByIntegrity = new Map(meta.map((b) => [b.integrity, b.name]))
+  const held = integrities.filter((integrity) => nameByIntegrity.get(integrity))
+  checkCap(held.length, MAX_BUNDLE_BLOBS_PER_EXPORT, 'bundles with their bytes')
   const blobs = []
-  for (const integrity of integrities) {
+  for (const integrity of held) {
     const name = nameByIntegrity.get(integrity)
-    if (!name) continue
     let bytes
     try {
       bytes = await readBundle(integrity)
     } catch (err) {
       console.warn(`Workspace export: failed to read bundle ${integrity}: ${err?.message ?? err}`)
       continue
+    }
+    if (bytes.length > MAX_BUNDLE_BLOB_BYTES) {
+      throw new Error(`${name} is over the ${MAX_BUNDLE_BLOB_BYTES / 1024 / 1024} MiB of a bundle an export file holds. Export without bundle bytes.`)
     }
     blobs.push({ integrity, name, data: bytes.toBase64() })
   }
@@ -74,6 +84,7 @@ async function readWorkspaceReports(workspace) {
     const repo = manualRepo(name)
     reports.push(repo ? { name, content, repo } : { name, content })
   }
+  checkCap(reports.length, MAX_REPORTS_PER_EXPORT, 'reports')
   return reports
 }
 
@@ -106,6 +117,7 @@ export async function buildWorkspaceExportPayload(workspace, { includeBundleByte
   // Integrity pointers only by default: bundles can be tens of MB, and a
   // recipient that already has one claims it by its content address.
   const bundles = (workspace.bundles ?? []).filter((b) => typeof b === 'string' && b.length > 0)
+  checkCap(bundles.length, MAX_BUNDLES_PER_EXPORT, 'bundles')
 
   const payload = {
     version: EXPORT_VERSION,
