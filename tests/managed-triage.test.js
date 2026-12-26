@@ -422,6 +422,33 @@ test('an edit whose push failed transiently stays shown when its report is opene
   assert.equal(pushes().length, 2, 'the server\'s old value is not sent back over it')
 })
 
+test('edits still being sent when the account changes are not sent as the next one', async () => {
+  state.managedSession = { id: 'alice', role: 'triage', csrfToken: 'alice' }
+  state.managedReports = [{ id: 'A' }, { id: 'B' }]
+  state.reports = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: `of-${id}` }]] }))
+  await hydrateManagedReportTriage('A')
+  await hydrateManagedReportTriage('B')
+  const answer = Promise.withResolvers()
+  pushStatus = () => answer.promise
+  await edit('of-A', { color: 'red' })
+  await edit('of-B', { color: 'red' })
+  await drain()
+  state.managedSession = { id: 'bob', role: 'triage', csrfToken: 'bob' }
+  resetManagedTriage()
+  state.triage.clear()
+  pushStatus = 200
+  answer.resolve(403)
+  await settle()
+  state.managedReports = []
+  await open('C', ['c'])
+  await edit('c', { color: 'blue' })
+  await drain()
+  assert.deepEqual(pushes(), [
+    { ...push('A', { 'of-A': { color: 'red' } }), csrfToken: 'alice' },
+    { ...push('C', { c: { color: 'blue' } }), csrfToken: 'bob' },
+  ])
+})
+
 test('a batch the server refuses as sent does not wedge later pushes; an over-cap entry stays local', async () => {
   await open('B', ['y', 'w', 'v'])
   pushStatus = 400

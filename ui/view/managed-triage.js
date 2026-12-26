@@ -134,7 +134,10 @@ function release(id, wire) {
   if (captured.get(id) === wireKey(wire)) captured.delete(id)
 }
 
-async function flush(p, changedFixTeams, viewRefused) {
+// Nothing is sent, kept or recorded once another account is signed in: the
+// edits are not that account's, and the reset has dropped the rest.
+async function flush(p, changedFixTeams, viewRefused, userId) {
+  if (state.managedSession?.id !== userId) return
   if (!canPushTriage()) {
     for (const [id, wire] of p.changes) release(id, wire)
     return
@@ -158,6 +161,7 @@ async function flush(p, changedFixTeams, viewRefused) {
       i++
     }
     const status = await pushReportTriage(p.report.id, batch, state.managedSession?.csrfToken, p.teamId)
+    if (state.managedSession?.id !== userId) return
     const landed = status >= 200 && status < 300
     if (!landed && !refusedAsSent(status)) {
       // Transient: stop here, this batch and the rest go again next time.
@@ -190,8 +194,9 @@ function flushPending() {
   pending.clear()
   if (batches.length === 0) return
   const changedFixTeams = new Set(), viewRefused = new Set()
+  const userId = state.managedSession?.id
   for (const p of batches) {
-    flushChain = flushChain.then(() => flush(p, changedFixTeams, viewRefused)).catch((err) => { console.warn('managed: triage push failed', err) })
+    flushChain = flushChain.then(() => flush(p, changedFixTeams, viewRefused, userId)).catch((err) => { console.warn('managed: triage push failed', err) })
   }
   // One Fix refresh per affected workspace once every batch settles. An admin
   // viewing as another user saved nothing: show the server's entries again.
