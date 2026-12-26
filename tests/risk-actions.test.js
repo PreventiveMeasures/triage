@@ -353,6 +353,7 @@ describe('a script\'s findings, graded', () => {
       'while npx left-pad; do make; done', 'case "$x" in a) npx left-pad;; esac', 'for ((i = 0; i < 3; i++)); do npx left-pad; done', 'f() { npx left-pad; }', 'if ($x) { npx left-pad }']) {
       assert.deepEqual(graded(script), ['fetched-package/high@11'], script)
     }
+    assert.deepEqual(graded('if (!(Test-Path a)) { npm install }\nif ($x) { if ($y) { yarn } }'), ['unlocked-install/moderate@11', 'unlocked-install/low@12'], 'a PowerShell block\'s `}` no word of it')
     const locked = name => name === 'eslint'
     for (const script of ['(npm ci)\nnpx eslint .', 'if true; then npm ci; fi\nnpx eslint .', '(cd web && make)\nnpm ci\nnpx eslint .', '(\n  cd web\n  make\n)\nnpm ci && (cd web && npx eslint .)']) assert.deepEqual(graded(script, { locked }), [], script)
     assert.deepEqual(graded('(cd web && npm ci); npx eslint .\n(cd web; npx eslint .)', { locked }), ['fetched-package/high@11'], 'a directory a subshell moves to left as it ends')

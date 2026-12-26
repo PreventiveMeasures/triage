@@ -75,6 +75,8 @@ function argvOf(words) {
   const env = {}
   let at = 0
   while (KEYWORD.test(words[at] ?? '')) at++
+  // PowerShell's block ends with no `;` before its `}`.
+  while (words.at(-1) === '}' && words.length > at) words.pop()
   for (;;) {
     for (; at < words.length && /^[A-Za-z_]\w*=/u.test(words[at]); at++) env[words[at].slice(0, words[at].indexOf('='))] = words[at].slice(words[at].indexOf('=') + 1)
     const wrapper = words[at]?.replace(/^.*\//u, '')
