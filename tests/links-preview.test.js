@@ -7,7 +7,10 @@ import './_polyfills.js'
 const { saveFile, deleteFile } = await import('../client/storage.js')
 const { state, saveRepoUrlFor } = await import('../client/state.ts')
 const { knownLinkHint } = await import('../client/finding-link.js')
-const { activeTabFor, findGroupById, sortTabs } = await import('../ui/view/group.js')
+const { isReportIgnored, setReportIgnored } = await import('../client/triage-entry.ts')
+const { setFindingTriage } = await import('../client/ignored-triage.js')
+const { configureDepsDir, depsDirName } = await import('../ui/view/format.js')
+const { activeTabFor, findGroupById, sortTabs, tabTriage } = await import('../ui/view/group.js')
 const { closeLinksPreview, getLinksPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
 
 let sequence = 0
@@ -113,6 +116,25 @@ describe('Links finding preview', () => {
     assert.equal(finding._repoDirectory, '', 'no directory declared, no prefix')
     assert.equal(finding._repoCommit, '', 'no repo declared, no commit: links stay on HEAD')
     assert.equal(finding.revalidate, 'revalidation')
+  })
+
+  // No report is loaded under a links file, so the dependency directory is
+  // told by the finding's own report alone.
+  it('reads and writes a dependency finding\'s ignore for its own report', async () => {
+    configureDepsDir([])
+    for (const file of ['node_modules/lodash/index.js', 'vendor/acme/lib/a.php']) {
+      const name = await fixture({ findings: [{ id: 'A', file: 'src/a.js' }, { id: 'D', file }] })
+      state.triage.clear()
+      setReportIgnored(state.triage, 'D', name, true, true)
+      await openLinksPreview('D', name)
+      const [finding] = getLinksPreview().group
+      assert.equal(tabTriage(finding), 'ignored', file)
+      setFindingTriage(state.triage, finding, 'untriaged', depsDirName())
+      assert.equal(tabTriage(finding), undefined, file)
+      setFindingTriage(state.triage, finding, 'ignored', depsDirName())
+      assert.equal(state.triage.get('D').triage, undefined, 'no ignore shared with other reports')
+      assert.equal(isReportIgnored(state.triage, 'D', name), true)
+    }
   })
 
   it('does not reopen a preview dismissed while its report loads', async () => {
