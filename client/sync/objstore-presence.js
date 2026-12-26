@@ -601,10 +601,10 @@ function localChangedSince(baseline, localHash) {
   return !!baseline && baseline.synced && !!baseline.hash && !!localHash && baseline.hash !== localHash
 }
 
-// Would taking the cloud copy discard the user's work? A later cloud
-// Replace doesn't settle an unsynced baseline: the user resolves it.
+// Would taking the cloud copy discard the user's work? It may with no synced
+// baseline, which a later cloud Replace doesn't settle: the user resolves it.
 function keepsLocalCopy(baseline, localHash) {
-  return (!!baseline && !baseline.synced) || localChangedSince(baseline, localHash)
+  return !baseline?.synced || localChangedSince(baseline, localHash)
 }
 
 function needsRecheck(entry, tag) {

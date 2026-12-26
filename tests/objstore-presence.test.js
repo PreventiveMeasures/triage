@@ -2438,6 +2438,39 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  it('a cloud Replace does not overwrite a local copy that was never compared with the cloud', async (t) => {
+    // The discovery fetch that would compare them fails, so there's no
+    // baseline when the peer's Replace arrives.
+    const fileName = 'never-compared.json'
+    const localText = reportJson('mine, never uploaded')
+    const ws = await createWorkspaceWithReports('presence-never-compared', [fileName])
+    await saveFileBytes(fileName, await gzipBytes(encodeUtf8(localText)))
+    const peer = await openPeerSession(ws)
+    try {
+      const v1 = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson('cloud'))), prev: null })
+      assert.equal(v1.ok, true)
+      const { promise: failed, resolve: fail } = Promise.withResolvers()
+      t.mock.method(globalThis, 'fetch', () => { fail(); return Promise.reject(new TypeError('Failed to fetch')) }, { times: 1 })
+      openWorkspace(ws.id)
+      await failed
+      const e = __test__.getEntry(ws.id)
+      await Promise.all(e.inFlight.values())
+      assert.equal(e.baselines.size, 0)
+      const v2 = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson('cloud-newer'))), prev: v1.meta })
+      assert.equal(v2.ok, true)
+      for (const until = Date.now() + 5_000; e.baselines.size === 0 && Date.now() < until;) {
+        await new Promise((resolve) => { setTimeout(resolve, 20) })
+      }
+      assert.equal(await localReportText(fileName), localText, 'local copy kept')
+      assert.deepEqual(differingReports(ws.id), [fileName], 'left to the user')
+    } finally {
+      peer.close()
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      await deleteFile(fileName).catch(() => {})
+    }
+  })
+
   it('a peer Replace landing while our upload is in flight is not clobbered by the upload\'s baseline (review r4098898714)', async () => {
     // Our put commits v2; before putFile records it, a peer commits v3.
     // The v3 broadcast's replace-refetch must not run ahead of putFile's
