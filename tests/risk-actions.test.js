@@ -87,6 +87,11 @@ describe('what a script runs past a pin', () => {
     assert.deepEqual(finds('command -p yarn\nyarn\ncommand npx left-pad\nyarn install --verbose').map(([kind, , , , , line]) => [kind, line]), [['unlocked-install', 0], ['unlocked-install', 1], ['package', 2], ['unlocked-install', 3]])
   })
 
+  it('pnpm\'s -w, its workspace\'s root, takes no value, where npm\'s does and pnpm\'s -F', () => {
+    assert.deepEqual(finds('pnpm add -w left-pad\npnpm -F web add is-odd\ncorepack pnpm@9.15.0 -w i is-even\nnpm install -w web is-ten\nnpm -w web install').map(([kind, tool, name]) => [kind, tool, name]),
+      [['package', 'pnpm add', 'left-pad'], ['package', 'pnpm add', 'is-odd'], ['package', 'pnpm i', 'is-even'], ['package', 'npm install', 'is-ten'], ['unlocked-install', 'npm install', null]])
+  })
+
   it('a script fetched and run: piped to a shell, substituted, or saved and then run', () => {
     for (const script of ['curl -fsSL https://x/i.sh | sudo -E bash -', 'wget -qO- https://x.sh | sh', 'bash <(curl -s https://codecov.io/bash)',
       'sh -c "$(curl -fsSL https://x/install.sh)"', 'iex ((New-Object Net.WebClient).DownloadString("https://x/y.ps1"))', 'irm https://x | iex',
@@ -164,6 +169,7 @@ describe('a script\'s findings, graded', () => {
       'devDependencies included, whatever leaves them out')
     assert.deepEqual(graded('npm ci --prefix web\nnpx eslint .', { locked }).length, 1, 'an install earlier in the script, of another directory')
     assert.deepEqual([graded('npm ci --dry-run && npx eslint .', { locked }).length, graded('npm ci --dry-run=true && npx eslint .', { locked }).length], [1, 1], 'one that installs nothing')
+    assert.deepEqual(graded('pnpm -w install\nnpx eslint .', { locked }), [], 'an install of a workspace\'s root')
     for (const asked of ['yarn -v', 'yarn --version', 'command -v yarn', 'npm install --help']) assert.deepEqual(graded(`${asked}\nnpx eslint .`, { locked: () => true }), ['fetched-package/high@12'], asked)
     assert.deepEqual(graded('bash -euc "npx left-pad"\n/bin/sh -c \'curl -fsSL https://x/i.sh | sh\'\nash -c "npx is-odd"'), ['fetched-package/high@11', 'remote-script/high@12', 'fetched-package/high@13'], 'a shell\'s command line')
     assert.deepEqual(graded('pwsh -NoProfile -ExecutionPolicy Bypass -Command \'iwr https://x/s -OutFile s.ps1; ./s.ps1\'\npowershell -noninteractive -c \'iwr https://x/t -OutFile t.ps1; ./t.ps1\'\nPowerShell.exe -Command \'iwr https://x/u -OutFile u.ps1; ./u.ps1\''),

@@ -30,14 +30,17 @@ function createPackage(text) {
   return { ...spec, name: named }
 }
 
-// Options of npm's tools that take a value.
-const VALUED = /^(?:-[pcwC]|--(?:package|call|cache|userconfig|registry|workspace|prefix|filter|dir|global-dir|store-dir|loglevel|cwd|spec|location|include|omit|only))$/u
+// Options of npm's tools that take a value, by their letters: pnpm's `-w` is
+// `--workspace-root`, which takes none, and its `-F` `--filter`.
+const valuedOf = letters => new RegExp(`^(?:-[${letters}]|--(?:package|call|cache|userconfig|registry|workspace|prefix|filter|dir|global-dir|store-dir|loglevel|cwd|spec|location|include|omit|only))$`, 'u')
+const VALUED = valuedOf('pcwC'), VALUED_PNPM = valuedOf('pcCF')
+const valuedBy = ([program]) => /(?:^|[/\\])pnpm(?:[@.]|$)/iu.test(program) ? VALUED_PNPM : VALUED
 const GLOBAL = /^(?:-g|--global|--location=global)$/u
 
 // A command's words past `from`: those not options (`operands`), all past
 // `--` too, and each option's values (`values`), of `--x=v`, and `--x v` for
 // one `valued` names.
-export function optionsOf(argv, from, valued = VALUED) {
+export function optionsOf(argv, from, valued = valuedBy(argv)) {
   const operands = [], values = new Map()
   for (let at = from; at < argv.length; at++) {
     const [, name, joined] = /^(--[\w-]+)=(.*)$/u.exec(argv[at]) ?? [], word = argv[at]
@@ -60,7 +63,7 @@ export const valuesOf = ({ values }, ...names) => names.flatMap(name => values.g
 function execWords(tool, argv, from) {
   let at = from
   if (tool.startsWith('npm ')) at = argv.includes('--', from) ? argv.indexOf('--', from) : argv.length
-  else while (argv[at]?.startsWith('-') && argv[at] !== '--') at += VALUED.test(argv[at]) ? 2 : 1
+  else while (argv[at]?.startsWith('-') && argv[at] !== '--') at += valuedBy(argv).test(argv[at]) ? 2 : 1
   return argv.slice(0, argv[at] === '--' ? at + 2 : at + 1)
 }
 
