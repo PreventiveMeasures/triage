@@ -154,7 +154,7 @@ export async function hydrate() {
   }
   hydratedOnce = true
   for (const k of [...cache.keys()]) {
-    if (!pendingValues.has(k)) cache.delete(k)
+    if (!pendingValues.has(k) && !SECURE_KEYS.includes(k)) cache.delete(k)
   }
   await hydrateKeys(SECURE_KEYS, true)
 }
@@ -169,27 +169,38 @@ export async function hydrateKey(key) {
   return values.get(key) ?? null
 }
 
+// A cached value stays readable until its key is read again: a reader in
+// between would see no data, and could write that back over what is stored.
 async function hydrateKeys(keys, notify) {
   const sessionKey = getSessionKey()
   const needsSelfHeal = []
   const values = new Map()
-  for (const key of keys) {
+  const queue = [...keys]
+  for (const key of queue) {
     if (pendingValues.has(key)) { values.set(key, getItem(key)); continue } // optimistic write protected
     const raw = localStorage.getItem(key)
-    if (raw === null) continue
+    if (raw === null) { cache.delete(key); continue }
     const envelopeBytes = tryDecodeEnvelope(raw)
     if (envelopeBytes) {
-      if (!sessionKey) continue  // locked vault — leave un-cached
+      if (!sessionKey) {
+        // Locked: no data. With the vault off, a disable is still rewriting
+        // these values as plaintext, and what was read of them holds.
+        if (isEncryptionEnabled()) cache.delete(key)
+        continue
+      }
       try {
         const plain = await openEnvelope(sessionKey, envelopeBytes, aadFor(key))
         // A write may have been pinned during the await.
         if (pendingValues.has(key)) { values.set(key, getItem(key)); continue }
+        // Rewritten during the await: read what is stored now instead.
+        if (localStorage.getItem(key) !== raw) { queue.push(key); continue }
         const value = decodeUtf8(plain)
         cache.set(key, value)
         values.set(key, value)
       } catch (err) {
-        // Left uncached, so consumers see no data.
+        // Uncached, so consumers see no data.
         console.warn(`secure-storage: decrypt failed for "${key}":`, err)
+        if (!pendingValues.has(key) && localStorage.getItem(key) === raw) cache.delete(key)
       }
     } else {
       cache.set(key, raw)
