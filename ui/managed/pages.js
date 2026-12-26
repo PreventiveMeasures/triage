@@ -47,6 +47,7 @@ import { avatarImage, letterAvatar } from '../view/user-avatar.js'
 import './repository-aliases.js'
 import { CHEVRON_DOWN, REMOVE_ICON } from '../view/lit-icons.js'
 import { plainPlural } from '../view/count.js'
+import { whileConnected } from '../view/while-connected.js'
 
 // A legacy login in the history, no user's (`id`), shows by its letter alone.
 const userAvatar = (id, shown) => letterAvatar('avatar', shown, !id || getPreviewRole() ? nothing : avatarImage(id))
@@ -144,16 +145,11 @@ class ManagedAdminHistory extends ManagedPage {
       this._actor = exact ? actor : ''
       void this._load()
     }
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    document.addEventListener('managed-history-filter', this._onActorFilter)
+    whileConnected(this, signal => { document.addEventListener('managed-history-filter', this._onActorFilter, { signal }) })
   }
 
   disconnectedCallback() {
     clearTimeout(this._searchTimer)
-    document.removeEventListener('managed-history-filter', this._onActorFilter)
     super.disconnectedCallback()
   }
 

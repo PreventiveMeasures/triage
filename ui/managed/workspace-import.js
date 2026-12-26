@@ -1,6 +1,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { FileDrop, ManagedPage, initially } from './page.js'
 import { pickFiles } from './file-uploads.js'
+import { whileConnected } from '../view/while-connected.js'
 import commonStyles from './styles/common.css'
 import importStyles from './styles/workspace-import.css'
 import { managedFetch } from '../../client/managed/request.js'
@@ -32,18 +33,15 @@ class WorkspaceImport extends ManagedPage {
       }
     }
     this._blur = () => { if (this._readingLocal) this._localChanged() }
-  }
-  connectedCallback() {
-    super.connectedCallback()
-    globalThis.addEventListener('blur', this._blur)
-    globalThis.addEventListener('storage', this._localChanged)
-    this._offVault = this.localDeps?.onVaultStateChange(this._localChanged)
-  }
-  disconnectedCallback() {
-    this._operation?.abort(); this._offVault?.()
-    this._plan = null; this._files = []
-    globalThis.removeEventListener('blur', this._blur); globalThis.removeEventListener('storage', this._localChanged)
-    super.disconnectedCallback()
+    whileConnected(this, signal => {
+      globalThis.addEventListener('blur', this._blur, { signal })
+      globalThis.addEventListener('storage', this._localChanged, { signal })
+      const offVault = this.localDeps?.onVaultStateChange(this._localChanged)
+      return () => {
+        this._operation?.abort(); offVault?.()
+        this._plan = null; this._files = []
+      }
+    })
   }
   updated(changed) {
     if (changed.has('session') && (this._role !== 'admin' || changed.get('session')?.id !== this.session?.id)) { this._operation?.abort(); this._plan = null; this._files = [] }
