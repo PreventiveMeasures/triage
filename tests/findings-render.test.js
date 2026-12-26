@@ -1,0 +1,71 @@
+// `render()` (ui/view/render.js) over real reports: what the findings page
+// draws, read off the templates each slot is handed. Lit's own `render` needs
+// a browser, so it only keeps the template here.
+import assert from 'node:assert/strict'
+import { beforeEach, mock, test } from 'node:test'
+import * as lit from 'lit'
+import './_polyfills.js'
+import { templateText } from './_lit.js'
+
+mock.module('lit', { namedExports: { ...lit, render: (value, slot) => { slot.value = value } } })
+
+// The little of an element the page's slots are asked for.
+class Slot extends EventTarget {
+  id = ''
+  className = ''
+  children = []
+  classList = { add() {}, remove() {}, toggle() {}, contains: () => false }
+  style = {}
+  dataset = {}
+  get firstElementChild() { return this.children[0] ?? null }
+  append(...nodes) { this.children.push(...nodes) }
+  replaceChildren(...nodes) { this.children = nodes }
+  setAttribute() {}
+  removeAttribute() {}
+  contains(node) { return this === node || this.children.some(child => child.contains(node)) }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
+  querySelectorAll(selector) {
+    const name = selector.replace(':scope > ', '')
+    return this.children.flatMap(child => [
+      ...(name === `#${child.id}` || name === `.${child.className.split(' ')[0]}` ? [child] : []), ...child.querySelectorAll(selector)])
+  }
+}
+const page = new Slot()
+const landing = Object.assign(new Slot(), { id: 'drop-zone' })
+const report = Object.assign(new Slot(), { id: 'report' })
+page.append(landing, report)
+globalThis.document = Object.assign(page, { createElement: () => new Slot(), body: new Slot(), documentElement: new Slot() })
+globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/'), matchMedia: () => new EventTarget() })
+
+const { state } = await import('../client/state.ts')
+await import('../ui/view/ingest.js')
+const { render } = await import('../ui/view/render.js')
+
+const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
+  findings: findings.map(f => ({ severity: 'high', line: 1, title: f.id, description: `About ${f.id}.`, ...f })) }))
+const drawn = id => templateText(document.querySelector(`#${id}`)?.value)
+// Each Kanban column's count, where it holds any.
+const columns = () => Object.fromEntries([...drawn('findings-body-slot').matchAll(/data-kanban-target=(\w+)[\s\S]*?<span class="count">(\d+)<\/span>/gu)]
+  .map(([, key, count]) => [key, Number(count)]).filter(([, count]) => count > 0))
+
+beforeEach(() => {
+  report.replaceChildren()
+  state.reports = []
+  state.triage.clear()
+  state.currentView = 'findings'
+  state.viewMode = 'kanban'
+  state.shownTriage = null
+})
+
+test('a report without a tree opened from the graph draws the whole board', async () => {
+  state.viewMode = 'graph'
+  state.triage.set('b2', { triage: 'fixed' })
+  await load('b.json', [{ id: 'b1', file: 'src/x.js' }, { id: 'b2', file: 'src/y.js' }])
+  assert.equal(state.viewMode, 'kanban')
+  assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
+  assert.match(drawn('toolbar-slot'), /2 of 2/u)
+  assert.doesNotMatch(drawn('toolbar-slot'), /<triage-selector/u)
+  assert.match(report.children[1].className, /\bwith-kanban\b/u)
+  render()
+  assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
+})

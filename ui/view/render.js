@@ -1212,6 +1212,16 @@ function renderImpl() {
     if (state.reports.length === 0 && state.currentWorkspace && document.querySelector('#empty-workspace-slot')) renderEmptyWorkspace()
     return
   }
+  // The Files view and the graph view mode need a tree of more than one
+  // file. A team's reports tell how many files their trees hold, the trees
+  // loaded once its graph or Files shows. Before anything below reads the
+  // view mode, which leaving the graph changes.
+  const treeData = mergeReportsTree(state.reports)
+  const treeFileCount = treeData ? Object.keys(treeData).length : state.reports.reduce((sum, r) => sum + (r.treeFiles ?? 0), 0)
+  const treeAvailable = treeFileCount > 1
+  const treesLoading = treeAvailable && !treeData && (state.currentView === 'files' || state.viewMode === 'graph')
+    && loadManagedTrees(loaded => { if (!loaded) leaveTrees(); render() })
+  if (!treeAvailable || !treeData && !treesLoading) leaveTrees()
   // The triage bucket splits here, not in applyFilters, so the "X of Y"
   // counter and the stats are the bucket's. One groupState pass (the
   // priciest per-group helper) tallies the triage selector's counts too.
@@ -1328,14 +1338,6 @@ function renderImpl() {
 
   const filtered = applySorting(applyFilters(allGroups))
 
-  // The Files view and the graph view mode need a tree of more than one
-  // file. A team's reports tell how many files their trees hold, the trees
-  // loaded once its graph or Files shows.
-  const treeData = mergeReportsTree(state.reports)
-  const treeFileCount = treeData ? Object.keys(treeData).length : state.reports.reduce((sum, r) => sum + (r.treeFiles ?? 0), 0)
-  const treeAvailable = treeFileCount > 1
-  const treesLoading = treeAvailable && !treeData && (state.currentView === 'files' || state.viewMode === 'graph')
-    && loadManagedTrees(loaded => { if (!loaded) leaveTrees(); render() })
   // A team's board is drawn before its findings have their detail; other
   // views wait for it, as does a lens the board's copy can't serve
   // (managed-details.js).
@@ -1343,7 +1345,6 @@ function renderImpl() {
   const folded = managedDetailsFolded()
   const drawnFromCopy = !folded || appLens && (folded === 'rows' || Boolean(state.currentWorkspace) && state.filterRevalidate === 'confirmed')
   const detailsWaiting = state.viewMode === 'kanban' && drawnFromCopy ? null : managedDetailsWaiting()
-  if (!treeAvailable || !treeData && !treesLoading) leaveTrees()
 
   const headerTpl = headerTemplate(mergedGroups, fileNames, repoInputUseful, knownRepo, treeFileCount)
 
