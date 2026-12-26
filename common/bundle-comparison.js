@@ -28,8 +28,8 @@ export function prepareComparison(base, other, scope = null) {
   for (const row of diff.files.onlyOther) row.lines = otherLines.get(row.path) ?? 0
   for (const row of diff.files.changed) Object.assign(row, { baseLines: baseLines.get(row.basePath ?? row.path) ?? 0, otherLines: otherLines.get(row.path) ?? 0 })
   // An import resolution one side records alone is told only of files both
-  // sides hold with the same contents.
-  const differs = new Set([...diff.files.onlyOther, ...diff.files.changed.filter(row => row.modified !== false)].map(row => row.path))
+  // sides hold with the same contents, which a copy, however exact, isn't.
+  const differs = new Set([...diff.files.onlyOther, ...diff.files.changed.filter(row => row.modified !== false || row.copiedFrom != null)].map(row => row.path))
   diff.resolutions = computeResolutionDiff(
     bundleCompareResolutions(base, baseScope),
     bundleCompareResolutions(other, otherScope),
