@@ -53,10 +53,11 @@ export function npmFilesDiff(base, other) {
   const pairs = compareTrees(entries([...onlyBase, ...edited], before, 'a'), entries([...onlyOther.filter(path => !moved.has(path)), ...edited], after, 'b'),
     { paths: 'keys', renameLimit: RENAME_LIMIT, renamesFromRewrites: true, copies: true, lines: false })
   const rewritten = new Set()
-  for (const { status, old, new: fresh, similarity } of pairs) {
+  for (const { status, old, new: fresh } of pairs) {
     const key = PAIRED[status]
     if (!key) continue
-    changed.push({ path: fresh.path, [key]: old.path, modified: similarity !== 100 })
+    // Not by git's similarity, which lines in another order leave whole.
+    changed.push({ path: fresh.path, [key]: old.path, modified: !same(before.get(old.path), after.get(fresh.path)) })
     moved.add(fresh.path)
     if (status === 'renamed' && after.has(old.path)) rewritten.add(old.path)
   }

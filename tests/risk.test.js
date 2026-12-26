@@ -1849,6 +1849,18 @@ test('code a file copies from one that held it is not new to it', async t => {
   ], 'kept, orange, as the file it was in had it')
 })
 
+test('a file moved with its lines only in another order is one changed: code it held in a comment, now run, new to it', async t => {
+  const meta = { dependencies: {}, scripts: {} }
+  const lines = ['/*', "require('child_process').execSync(process.argv[2])", '*/', exportsFrom(0)]
+  const before = version('moved', '1.0.0', { 'package.json': '{}', 'util.js': lines.join('\n') }, meta, ago(60))
+  const after = version('moved', '1.0.1', { 'package.json': '{}', 'helpers.js': [lines[0], lines[2], lines[1], lines[3]].join('\n') }, meta, ago(40))
+  npm(t, [{ name: 'moved', versions: [before, after] }])
+  const { findings } = await assessNpm('moved', '1.0.1', { oldVersion: '1.0.0', now: NOW, downloads: false })
+  assert.deepEqual(findings.filter(({ id }) => id.endsWith('runs-code')), [
+    { id: 'held-runs-code', severity: 'critical', files: [{ path: 'helpers.js', found: { 'child-process': [3] }, added: { 'child-process': [3] } }] },
+  ])
+})
+
 test('a build\'s content-hashed file paired with the one it replaces by its name, its content changed past pairing', () => {
   const side = files => ({ kind: 'sourcemap', json: { version: 3, sources: Object.keys(files), sourcesContent: Object.values(files) } })
   const module = 'export function mod() { return 42 }\n'.repeat(20)
