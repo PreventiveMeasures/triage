@@ -612,7 +612,13 @@ test('the files a command only names, where it prints or copies them, told from 
   assert.deepEqual(['. ./env', 'if [ -f env ]; then . ./env; fi', 'true && source ./env'].map(run), [['sh ./env'], ['sh ./env'], ['sh ./env']], 'as a command it runs one')
   assert.deepEqual([run('echo cd lib && node x'), run('echo hi && node x'), run('echo hi; sh setup')], [['node x'], ['node x'], ['sh setup']], 'the next command its own')
   assert.deepEqual(['echo node x | sh', 'echo node x > run.sh && sh run.sh', 'echo node x >> run', 'sh -c "echo node x" | sh', 'echo node x > /dev/tcp/1.2.3.4/80'].map(command => run(command)[0]), Array.from({ length: 5 }, () => 'node x'), 'printed for a shell')
+  assert.deepEqual(run('echo . ./env | sh'), ['sh ./env'])
   assert.deepEqual(['cross-env CI=1 node x', 'xvfb-run -a node x', 'sudo -E node x', 'timeout 5 node x', 'npx node x', 'node wrap.js node x', './echo node x'].map(command => run(command).at(-1)), Array.from({ length: 7 }, () => 'node x'), 'a wrapper\'s')
+  assert.deepEqual(['( . ./env )', '(. ./env)', 'true || (source ./env)', 'f() { . ./env; }; f', 'if exist env (sh ./env) else (true)', 'echo $(. ./env)'].map(run), Array.from({ length: 6 }, () => ['sh ./env']), 'one in brackets by its name too')
+  assert.deepEqual([run('( cd lib && node x )'), run('(cd lib && node x) && node y'), run('sh -c \'(cd lib; node x)\'')], [['node lib/x'], ['node lib/x', 'node y'], ['node lib/x']], 'the directory left with them')
+  assert.deepEqual(['echo $( node x )', 'echo $(node x)', 'echo `node x`', 'echo "built $(node x)"', 'echo "$(node x $(date))"', 'echo "it\'s `node x`"', 'echo "it\'s $(sh -c \'node x\')"', 'eval $(echo node x)', 'eval "$(echo node x)"', 'sh <(echo node x)'].map(run), Array.from({ length: 10 }, () => ['node x']),
+    'one that stands for a word, which runs, as what it prints may')
+  assert.deepEqual(['echo $(date) node x', 'echo "built $(date); node x (node y)"', '(echo node x)', 'bash <(curl -s https://x.example) x'].flatMap(run), [], 'not the words beside it')
 })
 
 test('a file an install script runs read as the script it is, whatever its name: node\'s, one its `-e` requires, a bundled package\'s, and a shell\'s', async t => {
