@@ -147,6 +147,18 @@ test('in highlighted markup the boxes go in the text, never in a tag, and a CR b
   assert.equal(controlMarkup(plain), plain, 'markup with none is returned as it is')
 })
 
+test('a no-break space shows as its box in highlighted source too, linked or not, nested in a token or in a language within another', async () => {
+  const { highlight } = await import('../ui/prism.js')
+  const box = '<span class="code-control" data-tooltip="U+00A0 NO-BREAK SPACE">NBSP</span>'
+  for (const [code, lang] of [['if (x\u00A0== `a\u00A0b${c}`) {}', 'javascript'], ['a\u00A0b\n\n```js\nlet a = "\u00A0"\n```\n', 'markdown'], ['<p title="a\u00A0b">\u00A0&amp;</p>', 'markup']]) {
+    for (const resolve of [null, () => null]) {
+      const markup = highlight(code, lang, resolve)
+      assert.equal(markup.split('\u00A0').length, 3, `${lang}: ${markup}`)
+      assert.equal(controlMarkup(markup).split(box).length, 3)
+    }
+  }
+})
+
 test('source text keeps to text nodes Chromium paints, with the boxes between them', () => {
   assert.equal(sourceText('const a = 1\n'), 'const a = 1\n')
   const long = 'x'.repeat(2 ** 20 + 1)
