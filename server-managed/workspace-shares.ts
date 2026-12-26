@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { linkRevision } from './link-reports.ts'
 import type { ManagedSql } from './sql.ts'
 import type { BundleBuildConditions, ManagedBundle, TeamReportAccessSnapshot, UserTeam } from './db.ts'
@@ -155,7 +156,8 @@ export function workspaceShareMethods(db: ManagedSql): WorkspaceShareStore {
         reports: rows.map(row => ({ id: row.id, filename: row.filename, byteSize: row.byteSize, sha256: row.sha256,
           repo: { github: row.github, directory: row.directory }, permissions, ...row.confirmedDefault === 1 ? { confirmedDefault: true as const } : {} })),
         catalogKeys: Object.fromEntries(rows.map(row => [row.id, keyOf(row)])),
-        team: { ...team, permissions, cacheKey: links,
+        // Its repositories too, as a member's (db-methods.ts userTeams): they tell the team's own findings.
+        team: { ...team, permissions, cacheKey: createHash('sha256').update(JSON.stringify([links, repositories])).digest('base64url'),
           repos: repositories.map(repo => ({ repoId: repo.repoId, fullName: repo.github, path: repo.path || null }))
             .toSorted((a, b) => a.fullName.localeCompare(b.fullName) || (a.path ?? '').localeCompare(b.path ?? '')),
           reports: rows.map(row => ({ id: row.id, slug: row.slug, filename: row.filename, visible: true, analyzer: row.analyzer, repoFullName: row.github, repoDirectory: row.directory,

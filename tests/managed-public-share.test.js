@@ -375,6 +375,32 @@ test('link permissions are independent opt-ins and edits filter cached findings,
   assert.deepEqual((await h.db.getWorkspaceShare(hashToken(notOptedIn))).permissions, { dependencies: false, security: false })
 })
 
+test('a link\'s catalog follows its team\'s repositories, as they tell which findings are the team\'s own', async t => {
+  const h = await fixture(t)
+  // A dependency of another repository's own: hidden from the link, unless that repository is the team's.
+  await h.seed('dep', { findings: [{ id: 'dep-finding', file: 'node_modules/foo/index.js', package: { npm: { name: 'foo', version: '1.0.0' } },
+    advisory: { ghsa: 'GHSA-aaaa-bbbb-cccc', package: 'foo' }, repo: { github: 'org/repo2' } }] })
+  // Another team of the same reports.
+  await h.db.createTeam('twin', 'Twin', Date.now())
+  await h.db.setTeamRepo('twin', 1, 'app')
+  await h.db.setTeamRepo('twin', 2, 'docs')
+  await h.db.setTeamMember('twin', h.sessions.manage.userId, { dependencies: true, security: true })
+  const tokens = { team: await h.mint(), twin: await h.mint('twin') }
+  // Whether the catalog lists the report, and its body's findings.
+  const dep = async team => {
+    const as = { token: tokens[team] }
+    const listed = (await h.request(`/api/teams/${team}/shared`, as)).body.team.reports.some(report => report.id === 'dep')
+    const { data } = (await h.request(`/api/teams/${team}/reports`, as)).body.reports.find(report => report.id === 'dep')
+    return [listed, data.findings.map(finding => finding.id)]
+  }
+  assert.deepEqual(await dep('team'), [false, []])
+  assert.deepEqual(await dep('twin'), [true, ['dep-finding']])
+  await h.db.setTeamRepo('team', 2, 'docs')
+  assert.deepEqual(await dep('team'), [true, ['dep-finding']])
+  await h.db.removeTeamRepo('team', 2, 'docs')
+  assert.deepEqual(await dep('team'), [false, []])
+})
+
 test('link listings include creators, scope managers to their teams, and let admins manage all links', async t => {
   const h = await fixture(t), other = await h.mint('other'), own = await h.mint()
   await h.db.removeTeamMember('other', h.sessions.manage.userId)
