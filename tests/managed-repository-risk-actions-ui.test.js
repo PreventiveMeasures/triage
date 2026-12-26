@@ -98,6 +98,14 @@ test('what a reference is pinned to and linked by', () => {
     `https://github.com/n/r/blob/${SHA('a')}/.github/workflows/x.yml`, 'where it is now, at the commit resolved')
 })
 
+test('a reference is used once through another, however many of its jobs or steps name it', () => {
+  const actions = new ActionsState()
+  const shared = 'org/shared/.github/workflows/ci.yml@v1'
+  actions.apply({ type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', uses: [{ key: shared, line: 3 }, { key: 'actions/checkout@v4', line: 9 }], findings: [] })
+  actions.apply({ type: 'action', key: shared, kind: 'workflow', findings: [], uses: ['actions/checkout@v4', 'actions/setup-node@v4', 'actions/checkout@v4', 'actions/checkout@v4'] })
+  assert.deepEqual(actions.rows('actions').find(row => row.key === 'actions/checkout@v4').usedIn, [{ repo: 1, path: '.github/workflows/ci.yml', line: 9 }, { via: shared }])
+})
+
 test('a reference named by workflows of more than one owner takes its finding at its most severe', () => {
   const state = new ActionsState()
   state.apply(workflowLine('a.yml', usesWorkflow('org/act@v1'), { owner: 'org' }))
