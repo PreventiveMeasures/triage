@@ -42,6 +42,14 @@ const triage = {
   // Resolves to whether anything changed, after persisting.
   async set(id, { color, triage: triageVal, comment, fix, flagged } = {}) {
     if (triageReadOnly()) throw new Error('DeepView.triage.set: triage is read-only on this page')
+    // Checked before any field is applied: a rejected call changes nothing.
+    const clearsTriage = triageVal === null || triageVal === '' || triageVal === false
+    if (triageVal !== undefined && !clearsTriage && !TRIAGE_BUCKETS.has(triageVal)) {
+      throw new TypeError(
+        `DeepView.triage.set: unknown triage value ${JSON.stringify(triageVal)} ` +
+        "(expected 'inprogress' | 'fixed' | 'invalid' | 'deleted' | 'ignored' | null)",
+      )
+    }
     let changed = false
     // Without a value, the field is cleared.
     const put = (field, value) => {
@@ -50,16 +58,8 @@ const triage = {
       changed = true
     }
     if (color !== undefined) put('color', color === null || color === '' ? undefined : color)
-    if (triageVal !== undefined) {
-      if (triageVal === null || triageVal === '' || triageVal === false) put('triage')
-      else if (TRIAGE_BUCKETS.has(triageVal)) put('triage', triageVal)
-      else {
-        throw new TypeError(
-          `DeepView.triage.set: unknown triage value ${JSON.stringify(triageVal)} ` +
-          "(expected 'inprogress' | 'fixed' | 'invalid' | 'deleted' | 'ignored' | null)",
-        )
-      }
-    }
+    if (clearsTriage) put('triage')
+    else if (triageVal !== undefined) put('triage', triageVal)
     for (const [field, value] of [['comment', comment], ['fix', fix]]) {
       if (value !== undefined) put(field, (value && String(value)) || undefined)
     }

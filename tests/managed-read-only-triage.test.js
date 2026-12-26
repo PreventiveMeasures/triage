@@ -111,3 +111,12 @@ test('outside the managed surface a Viewer session does not lock local triage', 
   use(t, SESSIONS['the Viewer role'], { localMode: true })
   assert.equal(canEditTriage(finding()), true)
 })
+
+test('the console façade changes nothing where it rejects the triage value', async t => {
+  use(t, null, { serverMode: null, currentManagedTeam: null })
+  const f = finding({ comment: 'keep' })
+  await assert.rejects(window.DeepView.triage.set(f.id, { color: 'red', triage: 'fixd', comment: 'new' }), { name: 'TypeError', message: /unknown triage value "fixd"/u })
+  assert.deepEqual(state.triage.get(f.id), { comment: 'keep' })
+  assert.equal(await window.DeepView.triage.set(f.id, { color: 'red', triage: 'fixed' }), true)
+  assert.deepEqual(window.DeepView.triage.get(f.id), { color: 'red', triage: 'fixed', comment: 'keep' })
+})
