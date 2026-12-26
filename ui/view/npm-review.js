@@ -11,6 +11,7 @@ import { reviewLayout } from './review-layout.js'
 import { reviewTitle, sameReviewContext, selectReviewOnOpen, takeReviewSelection } from './npm-review-presentation.js'
 import { renderReview } from './npm-review-view.js'
 import { reviewView } from './bundle-compare-prefs.js'
+import { memoized } from './kept-entries.js'
 import './bundle-selector.js'
 import './mode-switch.js'
 
@@ -83,13 +84,8 @@ export const ReviewTab = Base => class extends Base {
     || this._continuation && this._publishRevision != null && !this._unchangedContinuation) }
   // Worked out once for the review shown and the files compared, as a page of many versions
   // asks for each one's often.
-  get _summary() {
-    const entries = this._shownReview?.entries ?? NO_ENTRIES, held = this._summaryHeld
-    if (held?.entries === entries && held.files === this._files && held.nonText === this._nonTextFiles) return held.summary
-    const summary = summarizeReview(entries, this._files, this._nonTextFiles)
-    this._summaryHeld = { entries, files: this._files, nonText: this._nonTextFiles, summary }
-    return summary
-  }
+  _summarized = memoized(summarizeReview)
+  get _summary() { return this._summarized(this._shownReview?.entries ?? NO_ENTRIES, this._files, this._nonTextFiles) }
   get _securityLimit() { return this.source?.reviewVerdictLimit?.(this.entry, this._base) ?? 'accept' }
   get _allowedVerdicts() {
     const entries = new Map((this._shownReview?.entries ?? []).map(entry => [entry.file, entry]))

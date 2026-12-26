@@ -4,7 +4,7 @@ import { html, nothing } from 'lit'
 import { formatBytes } from '../scan/metrics.js'
 import { bundleFileLink, bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fileRiskOf } from './file-risk.js'
-import { keep } from './kept-entries.js'
+import { keep, remembered } from './kept-entries.js'
 import { scriptName, scriptOf } from '../../risk/files/characters.js'
 import { NPM_LONG_LINE, OBFUSCATED_COUNTED, OBFUSCATED_NAMES, READABILITY, charactersOf, npmFileReadability, npmLabelMark, npmReadabilityLabels, npmTaggedCategory } from '../../risk/files/readability.js'
 
@@ -25,14 +25,8 @@ export function npmFileReadabilityOf(details, path, text) {
 // Read here and kept per version and path: for what the viewer does with a
 // file (pretty-printing it), not for tags, which npmFileReadabilityOf shows.
 const readByVersion = new WeakMap()
-export function npmFileReadabilityRead(details, path, text) {
-  const files = keep(readByVersion, details, () => new Map())
-  const kept = files.get(path)
-  if (kept?.text === text) return kept.read
-  const read = npmFileReadability(path, text)
-  files.set(path, { text, read })
-  return read
-}
+export const npmFileReadabilityRead = (details, path, text) =>
+  remembered(keep(readByVersion, details, () => new Map()), path, [text], () => npmFileReadability(path, text))
 
 // `Controls: U+0007 ×3, …`, a mixed-script letter with its script.
 function charactersNote(controls, label) {
