@@ -47,7 +47,7 @@ const notFound = () => new DOMException('A requested file or directory could not
 // In-memory OPFS directory: name → Uint8Array. `failNextWrite`
 // injects a mid-flight write failure (quota / closed handle) into the
 // next writable's write() call, and `beforeNextWrite` is a promise it
-// waits for. Other methods return synchronously (the
+// waits for (`beforeNextRead` one the next read does). Other methods return synchronously (the
 // client `await`s every call, which handles plain values, and its
 // try/catch blocks catch a sync throw at the same await); `entries()`
 // is a sync generator — `for await` falls back to Symbol.iterator.
@@ -56,6 +56,7 @@ function createOpfsDir() {
   const dir = {
     files,
     failNextWrite: false,
+    beforeNextRead: null,
     beforeNextWrite: null,
     getFileHandle(name, { create = false } = {}) {
       if (!files.has(name)) {
@@ -70,7 +71,12 @@ function createOpfsDir() {
           if (bytes === undefined) throw notFound()
           return {
             size: bytes.length,
-            arrayBuffer: () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength),
+            async arrayBuffer() {
+              const { beforeNextRead } = dir
+              dir.beforeNextRead = null
+              await beforeNextRead
+              return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)
+            },
           }
         },
         createWritable() {
@@ -150,7 +156,7 @@ Object.defineProperty(globalThis, 'navigator', {
   },
 })
 
-const { deleteFile, listFiles, readFile, readFileBytes, saveFile, saveFileBytes } = await import('../client/storage.js')
+const { __test__: storageTest, deleteFile, listFiles, readFile, readFileBytes, saveFile, saveFileBytes } = await import('../client/storage.js')
 
 const OPFS_DIR = 'deepview-reports'
 const LS_REPORT_PREFIX = 'deepview.report:'
@@ -288,6 +294,36 @@ describe('storage OPFS branch — corruption artifacts read as missing', () => {
     assert.equal(await readFile(name), REPORT)
     await deleteFile(name)
   })
+})
+
+describe('storage OPFS branch — a read under way when a write commits', () => {
+  for (const [what, save] of [
+    ['saveFileBytes', async (name, text) => saveFileBytes(name, await gzipBytes(encodeUtf8(text)))],
+    ['saveFile', saveFile],
+  ]) {
+    it(`a read begun after ${what} gets the new text, however long the earlier one takes`, async () => {
+      const name = uniqueName('read-under-way')
+      const dir = await reportsDir()
+      await saveFile(name, REPORT)
+      storageTest.forgetAll()
+      // Too large to keep, as only a read then answers the next one.
+      storageTest.setMaxKeptChars(10)
+      try {
+        const { promise: held, resolve: letRead } = Promise.withResolvers()
+        dir.beforeNextRead = held
+        const earlier = readFile(name)
+        while (dir.beforeNextRead) await sleep(1)
+        await save(name, REPORT + ' ')
+        const later = readFile(name)
+        letRead()
+        assert.equal(await later, REPORT + ' ')
+        assert.equal(await earlier, REPORT)
+      } finally {
+        storageTest.setMaxKeptChars(64 * 1024 * 1024)
+        await deleteFile(name)
+      }
+    })
+  }
 })
 
 describe('storage localStorage fallback — same artifact detection', () => {

@@ -201,10 +201,12 @@ function forgetText(name) {
 }
 // Bumped before and after every write's I/O. A read keeps its text only if
 // the gen is unchanged, so neither a read that began before a write nor one
-// that saw its pre-commit snapshot caches stale text. Never pruned.
+// that saw its pre-commit snapshot caches stale text; nor is one shared with
+// readers that come after. Never pruned.
 const writeGen = new Map()
 function bumpWriteGen(name) {
   writeGen.set(name, (writeGen.get(name) ?? 0) + 1)
+  inFlight.delete(name)
 }
 function currentWriteGen(name) {
   return writeGen.get(name) ?? 0
@@ -368,7 +370,7 @@ export async function readFile(name, { keep = true } = {}) {
     if (read.keep && currentWriteGen(name) === startedAtGen) keepText(name, content)
     return content
   } finally {
-    inFlight.delete(name)
+    if (inFlight.get(name) === read) inFlight.delete(name)
   }
 }
 
@@ -462,7 +464,6 @@ export async function saveFileBytes(name, bytes) {
 export async function deleteFile(name) {
   bumpWriteGen(name)
   forgetText(name)
-  inFlight.delete(name)
   // Without the vault lock, a migration's write-back could resurrect the
   // deleted file (as plaintext, on disable).
   return mutateStoredItem('report', name, async () => {
@@ -743,7 +744,6 @@ async function rawReadAndWrite(name, transform) {
       const next = await transform(bytes)
       if (next === null) return
       forgetText(name)
-      inFlight.delete(name)
       bumpWriteGen(name)
       const writeFh = await dir.getFileHandle(name, { create: true })
       try {
@@ -762,7 +762,6 @@ async function rawReadAndWrite(name, transform) {
   const next = await transform(bytes)
   if (next === null) return
   forgetText(name)
-  inFlight.delete(name)
   bumpWriteGen(name)
   localStorage.setItem(LS_REPORT_PREFIX + name, next.toBase64())
   bumpWriteGen(name)
