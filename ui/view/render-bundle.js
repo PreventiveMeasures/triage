@@ -61,7 +61,7 @@ import { bundleCodeStats } from '../../common/bundle-stats.js'
 import { bundleCommitTooltip, bundleOriginLinks } from './bundle-origin-links.js'
 import { bundleLineCounts, bundleNeedsSources } from '../../common/bundle-metadata.js'
 import { bundleHasSbomComponents } from './sbom.js'
-import { SEARCH_MAX_TOTAL_HITS, buildSearchMatcher, runBundleSearch } from './bundle-search-scan.js'
+import { RAIL_MAX_FILES, RAIL_MAX_FILE_HITS, SEARCH_MAX_TOTAL_HITS, buildSearchMatcher, matchingLines, runBundleSearch } from './bundle-search-scan.js'
 import { railEmpty, railHitText, railResults, renderSearchMarks, sliceSearchLine } from './search-marks.js'
 import { bundlePkgOf, ownSourceFirst, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { bundleWhyQuery } from './bundle-why.js'
@@ -859,39 +859,31 @@ function renderBundleCodeLargestResults(details, sources, query, currentPath, pr
     </ul>`)
 }
 
-const MAX_RAIL_HITS_PER_FILE = 20
-const MAX_RAIL_FILES = 100
-
-// The rail's hits: the first MAX_RAIL_FILES matching files in scan order, MAX_RAIL_HITS_PER_FILE
-// each. Read from the Search tab's scan where that has every hit the rail shows, else scanned
-// here to the rail's caps, kept for the query.
-let _railHits = { sources: null, query: '', hits: null }
-function bundleCodeRailHits(details, sources, query) {
-  const found = runBundleSearch(details.integrity ?? '', sources, query, false, false, bundleSearchOrder(details, sources))
-  const complete = found.fileResults.length > MAX_RAIL_FILES || !found.truncated || found.totalHits < SEARCH_MAX_TOTAL_HITS
-    || (found.fileResults.length === MAX_RAIL_FILES && found.fileResults.at(-1).hits.length >= MAX_RAIL_HITS_PER_FILE)
-  const counted = results => ({ results, totalHits: results.reduce((sum, { hits }) => sum + hits.length, 0) })
-  if (complete) {
-    return counted(found.fileResults.slice(0, MAX_RAIL_FILES).map(({ path, lines, hits }) => ({ path,
-      hits: hits.slice(0, MAX_RAIL_HITS_PER_FILE).map(({ ln, ranges }) => ({ ln, text: lines[ln - 1], ranges })) })))
-  }
-  if (_railHits.sources === sources && _railHits.query === query) return _railHits.hits
+// The rail's hits scanned for to its caps alone, kept for the query.
+const scanRailHits = memoized((sources, query, order) => {
   const matcher = buildSearchMatcher(query, false, false)
   const results = []
-  for (const path of bundleSearchOrder(details, sources)) {
+  for (const path of order) {
     const content = sources.get(path)
     if (typeof content !== 'string') continue
-    const hits = []
-    const lines = content.split('\n')
-    for (let i = 0; i < lines.length && hits.length < MAX_RAIL_HITS_PER_FILE; i++) {
-      const ranges = matcher.ranges(lines[i])
-      if (ranges.length > 0) hits.push({ ln: i + 1, text: lines[i], ranges })
-    }
+    const hits = matchingLines(content.split('\n'), matcher).map(({ line, ...hit }) => ({ ln: line + 1, ...hit }))
     if (hits.length > 0) results.push({ path, hits })
-    if (results.length >= MAX_RAIL_FILES) break
+    if (results.length >= RAIL_MAX_FILES) break
   }
-  _railHits = { sources, query, hits: counted(results) }
-  return _railHits.hits
+  return results
+})
+
+// The rail's hits: the first RAIL_MAX_FILES matching files in scan order, RAIL_MAX_FILE_HITS
+// each, read from the Search tab's scan where that has every hit the rail shows.
+function bundleCodeRailHits(details, sources, query) {
+  const order = bundleSearchOrder(details, sources)
+  const found = runBundleSearch(details.integrity ?? '', sources, query, false, false, order)
+  const complete = found.fileResults.length > RAIL_MAX_FILES || !found.truncated || found.totalHits < SEARCH_MAX_TOTAL_HITS
+    || (found.fileResults.length === RAIL_MAX_FILES && found.fileResults.at(-1).hits.length >= RAIL_MAX_FILE_HITS)
+  const results = complete ? found.fileResults.slice(0, RAIL_MAX_FILES).map(({ path, lines, hits }) => ({ path,
+    hits: hits.slice(0, RAIL_MAX_FILE_HITS).map(({ ln, ranges }) => ({ ln, text: lines[ln - 1], ranges })) }))
+    : scanRailHits(sources, query, order)
+  return { results, totalHits: results.reduce((sum, { hits }) => sum + hits.length, 0) }
 }
 
 // The rail's Code mode: files matching the query as a case-insensitive substring, each with its

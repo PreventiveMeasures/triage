@@ -20,8 +20,8 @@ import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
 import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
-import { buildSearchMatcher } from './bundle-search-scan.js'
-import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
+import { RAIL_MAX_FILES, buildSearchMatcher } from './bundle-search-scan.js'
+import { searchCompareFiles } from './bundle-compare-search.js'
 import { railEmpty, railHitText, railModes, railResults } from './search-marks.js'
 import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
 import { comparisonFolds, jsonPrinted, offersFold } from '../../common/pretty-json.js'
@@ -573,7 +573,7 @@ export class BundleCompareCode extends LitElement {
     if (!this._query) return html`<div class="bundle-code-search-hint">Type to search the code of the changed files.</div>`
     const { files, hits, truncated, unsigned } = this._searchResults(order)
     if (files.length === 0) return railEmpty('No matches.')
-    return railResults(`${hits.toLocaleString()} ${hits === 1 ? 'hit' : 'hits'} in ${files.length.toLocaleString()} ${files.length === 1 ? 'file' : 'files'}${truncated ? `, the first ${SEARCH_MAX_FILES}` : ''}`,
+    return railResults(`${hits.toLocaleString()} ${hits === 1 ? 'hit' : 'hits'} in ${files.length.toLocaleString()} ${files.length === 1 ? 'file' : 'files'}${truncated ? `, the first ${RAIL_MAX_FILES}` : ''}`,
       repeat(files, file => file.path, ({ path, hits: lines }) => html`<div class=${classMap({ 'bundle-code-search-file': true, current: path === current })}>
         <button type="button" class=${`bundle-code-search-file-name bundle-compare-code-name ${this._entries.get(path).kind}`}
           data-tooltip-truncated data-tooltip=${path} @click=${() => this._select(path)}>${withoutPrefix(path, prefix)}</button>

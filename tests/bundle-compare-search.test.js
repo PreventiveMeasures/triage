@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { changeBlocks } from '../common/line-diff.js'
-import { buildSearchMatcher } from '../ui/view/bundle-search-scan.js'
-import { SEARCH_MAX_FILES, SEARCH_MAX_FILE_HITS, fileHits, searchCompareFiles } from '../ui/view/bundle-compare-search.js'
+import { RAIL_MAX_FILES, RAIL_MAX_FILE_HITS, buildSearchMatcher } from '../ui/view/bundle-search-scan.js'
+import { fileHits, searchCompareFiles } from '../ui/view/bundle-compare-search.js'
 
 const matcher = query => buildSearchMatcher(query, false, false)
 const lines = hits => hits.map(({ side, line, sign }) => `${sign ?? '?'}${side}${line}`)
@@ -56,12 +56,12 @@ test('a file matching on neither side is read whole, each text once, and neither
 })
 
 test('the search lists up to its caps of lines a file and of files', () => {
-  const many = Array.from({ length: SEARCH_MAX_FILE_HITS + 5 }, () => 'fetch').join('\n')
-  const files = Array.from({ length: SEARCH_MAX_FILES + 1 }, (_, i) => ({ path: `f${i}.js`, before: '', after: many }))
+  const many = Array.from({ length: RAIL_MAX_FILE_HITS + 5 }, () => 'fetch').join('\n')
+  const files = Array.from({ length: RAIL_MAX_FILES + 1 }, (_, i) => ({ path: `f${i}.js`, before: '', after: many }))
   const found = searchCompareFiles(files, matcher('fetch'), () => null)
-  assert.equal(found.files.length, SEARCH_MAX_FILES)
-  assert.equal(found.files[0].hits.length, SEARCH_MAX_FILE_HITS)
-  assert.equal(found.hits, SEARCH_MAX_FILES * SEARCH_MAX_FILE_HITS)
+  assert.equal(found.files.length, RAIL_MAX_FILES)
+  assert.equal(found.files[0].hits.length, RAIL_MAX_FILE_HITS)
+  assert.equal(found.hits, RAIL_MAX_FILES * RAIL_MAX_FILE_HITS)
   assert.equal(found.truncated, true)
 })
 
@@ -69,13 +69,13 @@ test('a file\'s hits are collected no further than listed: the first lines in it
   const calls = []
   const counting = { ranges(line) { calls.push(line); return line.includes('x') ? [[0, 1]] : [] } }
   const many = Array.from({ length: 10_000 }, () => 'x').join('\n')
-  assert.equal(fileHits('', many, counting, null).length, SEARCH_MAX_FILE_HITS)
-  assert.equal(calls.length, SEARCH_MAX_FILE_HITS, 'no line read past the last listed')
+  assert.equal(fileHits('', many, counting, null).length, RAIL_MAX_FILE_HITS)
+  assert.equal(calls.length, RAIL_MAX_FILE_HITS, 'no line read past the last listed')
   // Removed lines past many unchanged matches are still found, in order.
   const before = `${Array.from({ length: 30 }, (_, i) => `x keep ${i}`).join('\n')}\nx gone\n`
   const after = `${Array.from({ length: 30 }, (_, i) => `x keep ${i}`).join('\n')}\n`
   const hits = fileHits(before, after, matcher('x'), changeBlocks(before, after))
-  assert.equal(hits.length, SEARCH_MAX_FILE_HITS)
+  assert.equal(hits.length, RAIL_MAX_FILE_HITS)
   assert.deepEqual(lines(hits).slice(0, 2), [' b0', ' b1'])
   assert.deepEqual(lines(fileHits(before, after, matcher('gone'), changeBlocks(before, after))), ['−a30'])
 })
@@ -103,7 +103,7 @@ test('a changed block\'s hits list as its diff\'s layout draws them: unified, th
   const after = `keep\n${Array.from({ length: 25 }, (_, i) => `x new ${i}`).join('\n')}\n`
   const blocks = changeBlocks(before, after)
   const unified = lines(fileHits(before, after, matcher('x'), blocks))
-  assert.equal(unified.length, SEARCH_MAX_FILE_HITS)
+  assert.equal(unified.length, RAIL_MAX_FILE_HITS)
   assert.ok(unified.every(hit => hit.startsWith('−')), 'the first 20 rows unified are removed lines')
   assert.deepEqual(lines(fileHits(before, after, matcher('x'), blocks, { split: true })).slice(0, 4), ['−a1', '+b1', '−a2', '+b2'])
 })
