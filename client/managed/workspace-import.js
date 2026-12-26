@@ -204,9 +204,11 @@ export async function runWorkspaceImport(plan, { api, session, defaultRepo, incl
   for (const bundle of plan.bundles) {
     check(); progress(`Importing ${bundle.name}…`)
     if (!bundle.uploaded) {
-      bundle.uploaded = await api.send('/api/admin/bundles', new File([bundle.bytes], bundle.name), {
+      const uploaded = await api.send('/api/admin/bundles', new File([bundle.bytes], bundle.name), {
         'x-bundle-filename': encodeURIComponent(bundle.name),
       })
+      if (uploaded.conflict) throw new Error(`Could not reuse the stored bundle ${bundle.name}. Retry the import.`)
+      bundle.uploaded = uploaded
     }
   }
   await grantWorkspaceBundles(plan, defaultRepo, api, step, knownBundles, activeRepos)
