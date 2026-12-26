@@ -8,6 +8,9 @@ import './_polyfills.js'
 import { templateText } from './_lit.js'
 
 mock.module('lit', { namedExports: { ...lit, render: (value, slot) => { slot.value = value } } })
+let whileDeleting = () => {}
+const deleteRemotely = (id) => { whileDeleting(id); return Promise.resolve({ ok: true }) }
+mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), deleteFromRemote: deleteRemotely, deleteBundleFromRemote: deleteRemotely } })
 
 // The little of an element the page's slots are asked for.
 class Slot extends EventTarget {
@@ -43,14 +46,14 @@ globalThis.requestAnimationFrame = callback => setImmediate(callback)
 globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/'), matchMedia: () => new EventTarget() })
 
 const { state } = await import('../client/state.ts')
-const { deleteCurrentBundle } = await import('../ui/view/ingest.js')
+const { deleteCurrent, deleteCurrentBundle, switchToFile, switchToWorkspace } = await import('../ui/view/ingest.js')
 const { render } = await import('../ui/view/render.js')
 const { canTriageFinding, findingRepoTarget } = await import('../ui/view/group.js')
 const { findingUrl } = await import('../ui/view/format.js')
 const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
-const { saveFile } = await import('../client/storage.js')
+const { listFiles, saveFile } = await import('../client/storage.js')
 const { saveRepoUrlFor } = await import('../client/state.ts')
-const { addReportToWorkspace, createWorkspace } = await import('../client/workspaces.js')
+const { addBundleToWorkspace, addReportToWorkspace, createWorkspace, workspaceById } = await import('../client/workspaces.js')
 const { ensureBundleFindingsIndexed } = await import('../client/bundle-finding-index.js')
 
 const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
@@ -121,6 +124,56 @@ test('deleting the last bundle leaves its page where no report is open', async (
   state.reports = []
   await load('a.json', [{ id: 'a1', file: 'src/a.js' }])
   assert.equal((await shown())[0], 'header-slot', 'the report open under it')
+})
+
+test('a delete goes through in every workspace when another view is opened meanwhile, which stays', async () => {
+  const [one, two] = [await createWorkspace('One'), await createWorkspace('Two')]
+  const asked = []
+  const holders = [one.id, two.id]
+  const deleteWhile = async (remove, navigate) => {
+    let navigated
+    whileDeleting = (id) => {
+      asked.push(id)
+      navigated ??= navigate()
+    }
+    await remove({ deleteFromRemoteWorkspaceIds: holders })
+    whileDeleting = () => {}
+    await navigated
+    assert.deepEqual(asked.splice(0), holders)
+  }
+  const gone = async () => {
+    await saveFile('gone.json', JSON.stringify({ findings: [{ id: 'g1', file: 'src/g.js', line: 1, severity: 'high' }] }))
+    for (const id of holders) await addReportToWorkspace('gone.json', id)
+    await switchToFile('gone.json')
+  }
+  await saveFile('kept.json', JSON.stringify({ findings: [{ id: 'k1', file: 'src/k.js', line: 1, severity: 'high' }] }))
+  await addReportToWorkspace('kept.json', one.id)
+
+  await gone()
+  await deleteWhile(deleteCurrent, () => switchToFile('kept.json'))
+  assert.equal(state.currentFile, 'kept.json')
+  assert.deepEqual(columns(), { untriaged: 1 })
+  assert.equal((await listFiles()).includes('gone.json'), false)
+  assert.deepEqual(holders.map(id => workspaceById(id).reports), [['kept.json'], []])
+
+  await gone()
+  await deleteWhile(deleteCurrent, () => switchToWorkspace(one.id))
+  assert.equal(state.currentWorkspace, one.id)
+  assert.deepEqual(state.reports.map(r => r.fileName), ['kept.json'], 'without its findings')
+
+  // Opened again, it may be another report imported under its name.
+  await gone()
+  await deleteWhile(deleteCurrent, () => switchToFile('gone.json'))
+  assert.equal(state.currentFile, 'gone.json')
+  assert.equal((await listFiles()).includes('gone.json'), true)
+
+  for (const id of holders) await addBundleToWorkspace('sha512-gone', id)
+  state.currentView = 'bundles'
+  state.selectedBundle = 'sha512-gone'
+  await deleteWhile(deleteCurrentBundle, () => switchToFile('kept.json'))
+  assert.equal(state.currentFile, 'kept.json')
+  assert.equal(state.selectedBundle, null)
+  assert.deepEqual(holders.map(id => workspaceById(id).bundles), [[], []])
 })
 
 test('the file sort orders by file, then line, in every view', async () => {
