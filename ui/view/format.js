@@ -479,13 +479,16 @@ function fencedLines(src) {
   const offsets = []
   let at = 0
   for (const line of lines) { offsets.push(at); at += line.length + 1 }
-  return { lines, inCode: (i) => inFence(ranges, offsets[i]) }
+  const opens = new Set(ranges.map(([from]) => from))
+  return { lines, inCode: (i) => inFence(ranges, offsets[i]), opensFence: (i) => opens.has(offsets[i]) }
 }
 
 export function listSegments(text) {
   const src = typeof text === 'string' ? text : ''
   if (!src) return [text]
-  const { lines, inCode } = fencedLines(src)
+  const { lines, inCode: fenced, opensFence } = fencedLines(src)
+  // A fence may open on an item's own line (`1. ```sh`), which is still its marker's.
+  const inCode = (i) => fenced(i) && !(opensFence(i) && LIST_ITEM_RE.test(lines[i]))
   const startsItem = (i) => !inCode(i)
     && !HRULE_RE.test(lines[i])
     && LIST_ITEM_RE.test(lines[i])

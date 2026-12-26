@@ -446,6 +446,20 @@ describe('listSegments', () => {
     ])
   })
 
+  it('starts an item whose text opens on a fence', () => {
+    assert.deepEqual(listSegments('1. Install\n2. ```sh\n   npm test\n   ```\n3. Done'), [
+      { ordered: true, start: 1, items: ['Install', '```sh\nnpm test\n```', 'Done'] },
+    ])
+    assert.deepEqual(listSegments('- ```sh\n  - not an item\n  ```\n- ```\n  b\n  ```'), [
+      { ordered: false, start: null, items: ['```sh\n- not an item\n```', '```\nb\n```'] },
+    ])
+    assert.deepEqual(listSegments('1. ```sh\n   never closed\n2. ```sh\n   nor this'), [
+      { ordered: true, start: 1, items: ['```sh\nnever closed', '```sh\nnor this'] },
+    ])
+    const steps = 'Steps:\n1. ```sh\n   npm i\n   ```\n2. Done'
+    assert.deepEqual(listSegments(flowText(steps)), ['Steps:', { ordered: true, start: 1, items: ['```sh\nnpm i\n```', 'Done'] }])
+  })
+
   it('starts a new list when the marker switches kind', () => {
     assert.deepEqual(listSegments('- a\n- b\n1. c\n2. d'), [
       { ordered: false, start: null, items: ['a', 'b'] },
