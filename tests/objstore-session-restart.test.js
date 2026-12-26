@@ -85,12 +85,12 @@ async function waitFor(pred, label, timeoutMs = 2_000) {
   }
 }
 
-async function openSession(transport) {
+async function openSession(transport, deps = {}) {
   const keys = await deriveObjstoreKeys(
     crypto.getRandomValues(new Uint8Array(32)).toBase64(),
     crypto.randomUUID(),
   )
-  const client = createObjstoreClient({ serverUrl: '', httpOrigin: HTTP_ORIGIN, transport })
+  const client = createObjstoreClient({ serverUrl: '', httpOrigin: HTTP_ORIGIN, transport, ...deps })
   // `getNonce()` is already truthy, so openWorkspace resolves the connect
   // gate immediately; the subscription's `resources` seeds an empty
   // inventory.
@@ -104,7 +104,7 @@ async function openSession(transport) {
 
 // Reply to a captured put-begin with a valid put-token addressed to the
 // same workspaceTag + resourceTag the predicate in `_rawPutOnce` pins on.
-function deliverPutToken(transport, begin) {
+function deliverPutToken(transport, begin, extra = {}) {
   transport.deliver({
     type: 'objstore-put-token',
     workspaceTag: begin.workspaceTag,
@@ -113,6 +113,7 @@ function deliverPutToken(transport, begin) {
     token: 'rest-token',
     expiresAt: Date.now() + 60_000,
     stagingId: 'staging1',
+    ...extra,
   })
 }
 
@@ -235,6 +236,71 @@ describe('objstore _rawPut session-restart retry', () => {
       transport.deliver({ type: 'objstore-fetch-not-found', workspaceTag: f.workspaceTag, resourceTag: f.resourceTag })
       assert.equal(await fetchP, null)
       assert.equal(transport.count('objstore-fetch'), 1, 'no restart → no replay')
+    } finally { client.close() }
+  })
+})
+
+// A reply can outlive its request's timeout while the socket stays up. It must
+// not answer the next request on the same name.
+describe('objstore replies arriving after their request timed out', () => {
+  let putTokens, realFetch
+  beforeEach(() => {
+    realFetch = globalThis.fetch
+    putTokens = []
+    globalThis.fetch = async (_url, opts) => {
+      putTokens.push(opts.headers.authorization)
+      const ack = { version: 1, incarnation: 'incarnation-test', contentHash: await computeContentHash(opts.body), contentLength: opts.body.byteLength }
+      return { ok: true, status: 200, json() { return ack }, text() { return '' } }
+    }
+  })
+  afterEach(() => { globalThis.fetch = realFetch })
+
+  const content = Buffer.from('{"findings":[]}')
+
+  it('a retried put uploads under its own token, not the late one', async () => {
+    const transport = makeFakeTransport()
+    const { client, session } = await openSession(transport, { requestTimeoutMs: 50 })
+    try {
+      await assert.rejects(session.put({ fileName: 'late.json', content, prev: null }), /response timeout/u)
+      deliverPutToken(transport, transport.lastBegin(), { token: 'late' })
+      const retry = session.put({ fileName: 'late.json', content, prev: null })
+      await waitFor(() => transport.beginCount() === 2, 'retried put-begin')
+      await new Promise((resolve) => { setImmediate(resolve) })
+      deliverPutToken(transport, transport.lastBegin(), { token: 'own' })
+      assert.equal((await retry).ok, true)
+      assert.deepEqual(putTokens, ['Bearer own'])
+    } finally { client.close() }
+  })
+
+  it('a put-token naming other content is skipped while the retry waits', async () => {
+    const transport = makeFakeTransport()
+    const { client, session } = await openSession(transport, { requestTimeoutMs: 50 })
+    try {
+      await assert.rejects(session.put({ fileName: 'late.json', content, prev: null }), /response timeout/u)
+      const abandoned = transport.lastBegin()
+      const retry = session.put({ fileName: 'late.json', content, prev: null })
+      await waitFor(() => transport.beginCount() === 2, 'retried put-begin')
+      const begin = transport.lastBegin()
+      assert.notEqual(begin.contentHash, abandoned.contentHash, 'each attempt encrypts afresh')
+      deliverPutToken(transport, abandoned, { token: 'late', contentHash: abandoned.contentHash })
+      deliverPutToken(transport, begin, { token: 'own', contentHash: begin.contentHash })
+      assert.equal((await retry).ok, true)
+      assert.deepEqual(putTokens, ['Bearer own'])
+    } finally { client.close() }
+  })
+
+  it('a second delete waits for its own acknowledgment', async () => {
+    const transport = makeFakeTransport()
+    const { client, session } = await openSession(transport, { requestTimeoutMs: 50 })
+    try {
+      await assert.rejects(session.delete('late.json', null), /response timeout/u)
+      const { workspaceTag, resourceTag } = transport.last('objstore-delete')
+      transport.deliver({ type: 'objstore-deleted-ack', workspaceTag, resourceTag, deletedVersion: 1 })
+      const second = session.delete('late.json', null)
+      await waitFor(() => transport.count('objstore-delete') === 2, 'second delete')
+      await new Promise((resolve) => { setImmediate(resolve) })
+      transport.deliver({ type: 'objstore-conflict', action: 'delete', workspaceTag, resourceTag })
+      assert.deepEqual(await second, { ok: false, reason: 'conflict', current: null })
     } finally { client.close() }
   })
 })

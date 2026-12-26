@@ -3,6 +3,7 @@
 // snapshot is no longer live); POST mints tokens (./rest-mint.ts).
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { createHash } from 'node:crypto'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { Buffer } from 'node:buffer'
@@ -148,9 +149,8 @@ async function handleRestPutBody(
 ): Promise<void> {
   // Cheap precheck so a replayed / expired token can't upload 100 MiB first;
   // commitPut re-checks the row.
-  if (!await deps.handle.selectStaging.get(route.tag, route.resourceTag, payload.sid)) {
-    deny(res, 410, 'gone'); return
-  }
+  const staging = await deps.handle.selectStaging.get(route.tag, route.resourceTag, payload.sid)
+  if (!staging) { deny(res, 410, 'gone'); return }
   // `has` + `add` with no await in between are atomic on Node's single
   // thread. The 409 echoes the live version so the client rebases.
   if (inFlightSids.has(payload.sid)) {
@@ -160,7 +160,7 @@ async function handleRestPutBody(
   }
   inFlightSids.add(payload.sid)
   try {
-    const result = await runUploadAndCommit(deps, route, payload, declared, req, res)
+    const result = await runUploadAndCommit(deps, route, payload, declared, staging.content_hash, req, res)
     if (result.handled) return
     if (!result.commit.ok) { denyCommitFailure(res, result.commit); return }
     const row = result.commit.row
@@ -184,13 +184,14 @@ async function handleRestPutBody(
   }
 }
 
-// Stream the body into staging, verify size, refresh begun_at, commit.
+// Stream the body into staging, verify size and hash, refresh begun_at, commit.
 // `{ handled: true }` means the (error) response was already written.
 async function runUploadAndCommit(
   deps: ObjstoreRestDeps,
   route: RouteMatch,
   payload: { sid: string; len: number },
   declared: number,
+  contentHash: string,
   req: IncomingMessage,
   res: ServerResponse,
 ): Promise<{ handled: true } | { handled: false; commit: CommitPutResult }> {
@@ -204,9 +205,11 @@ async function runUploadAndCommit(
   // guarantees we count exactly what gets written. Node truncates at
   // Content-Length, but a buggy proxy / hostile client could still overrun.
   let received = 0
+  const hash = createHash('sha256')
   const counter = new Transform({
     transform(chunk: Buffer, _encoding, cb): void {
       received += chunk.byteLength
+      hash.update(chunk)
       if (received > declared) cb(new Error('overrun'))
       else cb(null, chunk)
     },
@@ -227,6 +230,9 @@ async function runUploadAndCommit(
     return { handled: true }
   }
   if (received !== declared) return fail(400, 'length-mismatch')
+  // Bytes under another upload's token would be stored under a hash and
+  // signature that aren't theirs, and every reader would reject them.
+  if (hash.digest('base64url') !== contentHash) return fail(400, 'hash-mismatch')
   // Confirm the storage-side size too (a writer can silently absorb less).
   // A missing slot (racing reaper / abort) is a server-side fault.
   let onDisk: number | null

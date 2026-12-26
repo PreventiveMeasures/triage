@@ -135,9 +135,6 @@ export type ObjstoreClient = {
 
 type WireMessage = { type?: unknown; workspaceTag?: unknown; resourceTag?: unknown; [k: string]: unknown }
 
-// Unmatched frames beyond this are dropped (oldest first).
-const MAX_QUEUE_SIZE = 64
-
 // Enough for a bulk recovery to ride out a few SSE replica hops, few enough
 // that a flapping socket surfaces its error.
 const MAX_SESSION_RESTART_RETRIES = 5
@@ -206,8 +203,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
   const sessionsByTag = new Map<string, SessionState>()
   const acquiresByTag = new Map<string, AcquireHandle>()
 
-  // Shared across sessions; waiter predicates match on `workspaceTag`.
-  const queue: WireMessage[] = []
+  // Shared across sessions; predicates match on `workspaceTag`.
   const waiters: Array<{ predicate: (m: WireMessage) => boolean; resolve: (m: WireMessage) => void; reject: (err: Error) => void }> = []
 
   function noteVersion(state: SessionState, tag: string, incarnation: string, version: number): void {
@@ -302,10 +298,9 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     }).finally(() => clearTimeout(t))
   }
 
-  function recv(predicate: (m: WireMessage) => boolean): Promise<WireMessage> {
-    for (let i = 0; i < queue.length; i++) {
-      if (predicate(queue[i]!)) return Promise.resolve(queue.splice(i, 1)[0]!)
-    }
+  // Sends `msg` and waits for the reply. Earlier frames aren't kept: one that
+  // matches answered a request that already timed out.
+  function request(msg: object, predicate: (m: WireMessage) => boolean): Promise<WireMessage> {
     return new Promise((resolve, reject) => {
       const w: typeof waiters[number] = {
         predicate,
@@ -320,11 +315,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       const t = setTimeout(() => w.reject(new Error(`objstore: response timeout after ${timeoutMs}ms`)), timeoutMs)
       w.resolve = (m) => { clearTimeout(t); resolve(m) }
       waiters.push(w)
+      if (!transport.send(msg)) w.reject(new Error('objstore: socket not open'))
     })
-  }
-
-  function send(msg: object): void {
-    if (!transport.send(msg)) throw new Error('objstore: socket not open')
   }
 
   // So in-flight requests fail fast instead of waiting out the timeout.
@@ -382,10 +374,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       return
     }
 
-    // triage-sync's frames share the socket; don't let them pile up in `queue`.
-    if (msg.type === 'workspace-state' || msg.type === 'workspace-save-ack' || msg.type === 'workspace-save-error' || msg.type === 'workspace-subscribed' || msg.type === 'authenticated' || msg.type === 'server-info') return
-
-    // First matching waiter wins, else queue for a later `recv`.
+    // First matching waiter wins; the rest are triage-sync's frames or late replies.
     for (let i = 0; i < waiters.length; i++) {
       if (waiters[i]!.predicate(msg)) {
         const w = waiters[i]!
@@ -393,12 +382,6 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
         w.resolve(msg)
         return
       }
-    }
-    queue.push(msg)
-    if (queue.length > MAX_QUEUE_SIZE) {
-      const dropped = queue.splice(0, queue.length - MAX_QUEUE_SIZE)
-      const types = [...new Set(dropped.map((m) => m.type ?? '<no-type>'))].slice(0, 4)
-      console.warn(`objstore: dropping ${dropped.length} unmatched frame(s) over MAX_QUEUE_SIZE=${MAX_QUEUE_SIZE} (types: ${types.join(', ')})`)
     }
   }
 
@@ -465,12 +448,13 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     let reply: WireMessage
     let attemptedAuth = false
     while (true) {
-      send({ type: 'objstore-put-begin', ...fields, signature })
       // Pin on `kind: 'gated'` so the `auth-failed` reply from our own
       // in-flight `authenticate` can't satisfy this predicate.
-      reply = await recv((m) =>
+      reply = await request({ type: 'objstore-put-begin', ...fields, signature }, (m) =>
         m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
-          m.type === 'objstore-put-token' ||
+          // Older relays don't echo `contentHash`. Another one's token is for
+          // a timed-out attempt, whose ciphertext differs.
+          (m.type === 'objstore-put-token' && (m['contentHash'] === undefined || m['contentHash'] === fields.contentHash)) ||
           m.type === 'objstore-put-error' ||
           m.type === 'objstore-conflict' ||
           (m.type === 'unauthorized' && m['kind'] === 'gated')
@@ -606,8 +590,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
 
   async function wsFetchToken(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
     const signature = await signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, requireNonce())
-    send({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature })
-    const reply = await recv((m) =>
+    const reply = await request({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
         m.type === 'objstore-fetch-token' ||
         m.type === 'objstore-fetch-not-found'
@@ -692,8 +675,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
 
   async function wsDelete(state: SessionState, fields: ObjstoreDeleteFields): Promise<DeleteOutcome> {
     const signature = await signObjstoreDelete(state.signingKey, fields, requireNonce())
-    send({ type: 'objstore-delete', ...fields, signature })
-    const reply = await recv((m) =>
+    const reply = await request({ type: 'objstore-delete', ...fields, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === fields.resourceTag && (
         m.type === 'objstore-deleted-ack' ||
         m.type === 'objstore-delete-error' ||
