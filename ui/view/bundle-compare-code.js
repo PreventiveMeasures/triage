@@ -597,7 +597,9 @@ export class BundleCompareCode extends LitElement {
   // render's budget, the rest unsigned till a later render.
   _searchResults(order) {
     const drawn = rowlessSettings()
-    const key = `${this._query}\0${this._forced.size}\0${drawn}\0${prefs.layout}\0${state.bundleSourcePretty}\0${prettySettled()}\0${this._rowlessCount}\0${order.join('\0')}`
+    // Hiding type-only changes draws a file as the proofs come so far have it.
+    const types = prefs.ignoreTypes ? this._arrived : ''
+    const key = `${this._query}\0${this._forced.size}\0${drawn}\0${types}\0${prefs.layout}\0${state.bundleSourcePretty}\0${prettySettled()}\0${this._rowlessCount}\0${order.join('\0')}`
     if (this._found?.key === key && this._found.entries === this._entries) return this._found.result
     // Counted from the first diff, not the scan, so each render finds one.
     let until = null

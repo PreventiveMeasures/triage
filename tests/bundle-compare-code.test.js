@@ -3345,6 +3345,31 @@ test('a declaration file folded by its printed lines that run is colored as its 
   assert.doesNotMatch(colored, /<b> {2}a: [AB]<\/b>/u, 'no line of the file as published')
 })
 
+test('a search is made again as type-only changes are hidden, signed where that has a file drawn as published', async t => {
+  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false })
+  const element = view('types/s.d.ts', [{ 'types/s.d.ts': 'declare const s: A\nexport default s\n' }, { 'types/s.d.ts': 'declare const s: B\nexport default s;\n' }])
+  element.base.managedId = 'b109'
+  element.other.managedId = 'b110'
+  // Its copies kept no lines that run, so it is drawn as published once its types are hidden.
+  pretty.set('b109:types/s.d.ts', 'declare const s: A;\nexport default s;\n')
+  pretty.set('b110:types/s.d.ts', 'declare const s:\n  B;\nexport default s;\n')
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/s.d.ts'), 'ready')
+  state.bundleSourcePretty = 'indented'
+  element._mode = 'code'
+  element._query = 'export default'
+  const found = () => {
+    renderText(element.render())
+    const { files, unsigned } = element._searchResults(element._railState().order)
+    return [files.flatMap(file => file.hits.map(hit => `${hit.sign ?? '?'}${hit.side}${hit.line}`)), [...unsigned.values()]]
+  }
+  assert.deepEqual(found(), [['?b1'], ['printed']], 'drawn pretty-printed')
+  element._setTypes(true)
+  assert.deepEqual(found(), [['−a1', '+b1'], []], 'as its diff now shows them')
+  element._setTypes(false)
+  assert.deepEqual(found(), [['?b1'], ['printed']])
+})
+
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {
   t.after(() => { element._setPref('ignoreTypes', false) })
   // As Review's base where it has none (npm-review.js EMPTY_REVIEW_BASE).
