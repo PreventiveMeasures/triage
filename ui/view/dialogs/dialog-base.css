@@ -163,12 +163,13 @@ header h3 {
 
     &:hover:not(:disabled) { border-color: transparent; color: #000; }
     &:active:not(:disabled) { box-shadow: var(--w95-pressed); }
-    &:disabled { color: var(--w95-shadow); text-shadow: 1px 1px #fff; opacity: 1; }
     &:focus-visible { outline: 1px dotted #000; outline-offset: -4px; }
     &.primary, &.primary:hover:not(:disabled) { box-shadow: var(--w95-default); color: #000; filter: none; }
     &.primary:active:not(:disabled) { box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px var(--w95-shadow); }
     &.quiet { box-shadow: none; }
     &.danger, &.danger:hover:not(:disabled) { color: var(--critical); }
+    /* Last, over the primary's and danger's colors. */
+    &:disabled { color: var(--w95-shadow); text-shadow: 1px 1px #fff; opacity: 1; }
   }
   & .nwd-input {
     border-color: transparent;
