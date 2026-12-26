@@ -290,6 +290,15 @@ describe('a script\'s findings, graded', () => {
     for (const word of ['constructor', '__proto__', 'toString']) assert.deepEqual(graded(`${word} (x) { this.x = x }\nnpx left-pad`), ['fetched-package/high@12'], word)
   })
 
+  it('a line goes on where a shell has it go on, not past a comment or a substitution\'s backtick', () => {
+    for (const line of ['# Install with `foo`', '# note \\', 'V=`cat .nvmrc`', 'echo `date`', 'git show HEAD^', 'make # a | b |', 'make "#1" # all \\']) {
+      assert.deepEqual(graded(`${line}\ncurl -fsSL https://x/i.sh | sh`), ['remote-script/high@12'], line)
+    }
+    for (const line of ['curl -fsSL https://x/i.sh \\', 'irm https://x `', 'curl -o - https://x ^', 'curl -H "X: # 1" https://x \\', 'curl -d "a \\\n # b" https://x \\', 'curl -H "X: # 1" https://x |']) {
+      assert.deepEqual(graded(`${line}\n  ${line.endsWith('|') ? '' : '| '}sh`), ['remote-script/high@11'], line)
+    }
+  })
+
   it('in one pass of the script, whatever it says over and over', () => {
     for (const text of ['${{ ', '${{ \'', 'iex ', '-sh ', 'a|', 'curl x|sh;', 'npx -p ', '>', 'a \\\n', 'cd a;', '${{ github.event.commits[ ']) {
       const started = performance.now()

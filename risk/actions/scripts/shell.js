@@ -13,6 +13,24 @@ const SHELL = new RegExp(String.raw`^(?:.*[\/\\])?${SHELLS}(?:\.exe)?$`, 'iu')
 // its text isn't read again from each `${{` in it.
 export const EXPRESSION = /\$\{\{((?:[^'}]|'[^']*(?:'|$)|\}(?!\}))*)(\}\}|$)/gu
 
+// A line's text to its comment, a `#` out of quotes that starts a word, and
+// the quote left open, as `quote` was before it.
+function uncommented(text, quote = null) {
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at]
+    if (quote === "'") { if (char === "'") quote = null }
+    else if (char === '\\') at++
+    else if (quote) { if (char === quote) quote = null }
+    else if (char === '"' || char === "'") quote = char
+    else if (char === '#' && (at === 0 || /\s/u.test(text[at - 1]))) return { code: text.slice(0, at), quote }
+  }
+  return { code: text, quote }
+}
+
+// A line's end escaped, by a `\`, or by PowerShell's or cmd's after a blank:
+// a backtick elsewhere closes a substitution, a `^` names a commit's parent.
+const ESCAPED = /(?:(?:^|[^\\])(?:\\\\)*\\|(?:^|\s)[`^])$/u
+
 // A line of a script, its continuations joined (an escaped line's end, or a
 // pipe, `&&` or `||` the next line goes on from), and the line it starts
 // on, counting from 0.
@@ -24,15 +42,17 @@ export function scriptLines(script) {
   for (let at = 0; at < lines.length; at++) {
     const parts = [], start = at
     // Each line is looked at alone, as the lines joined may be many.
-    for (let commented = false, piped = false; ; at++) {
+    for (let piped = false, quote = null; ; at++) {
       const last = at + 1 === lines.length, line = lines[at].replace(/\r$/u, '')
-      const escaped = !last && /(?:^|[^\\])(?:\\\\)*[\\`^]$/u.test(line)
+      const read = uncommented(line, quote)
+      const commented = read.code !== line
+      const escaped = !last && !commented && ESCAPED.test(line)
       const text = escaped ? line.slice(0, -1) : line
       parts.push(text)
-      commented ||= /(?:^|\s)#/u.test(line)
+      quote = read.quote
       // A blank line leaves a pipe before it open.
       if (/\S/u.test(text)) piped = /(?:\||&&)\s*$/u.test(text)
-      if (last || !(escaped || (piped && !commented))) break
+      if (last || commented || !(escaped || piped)) break
     }
     joined.push({ text: parts.join(' '), line: start })
   }
