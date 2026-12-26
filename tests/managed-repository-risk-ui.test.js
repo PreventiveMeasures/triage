@@ -829,6 +829,25 @@ test('a lockfile of an open and a dismissed alert of one advisory, each of its o
   }
 })
 
+test('a search that finds no advisory or action says so, scanning or not, never that there are none', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  Object.assign(page, { _tab: 'advisories', _actionFilter: 'all', _query: 'lodahs' })
+  for (const line of [
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] },
+    ...lockfileOf(1, 'package-lock.json', [locked('lodash', '4.17.20')]), advised('package-lock.json', [lodashAdvisory]),
+    { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
+    { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', uses: [{ key: 'actions/checkout@v4', line: 3 }], findings: [] },
+  ]) page._apply(line)
+  const said = tab => { page._tab = tab; return templateText(page.render()).match(/<p class="msg">([^<]*)<\/p>/u)?.[1] }
+  for (const state of ['running', 'done']) {
+    page._state = state
+    assert.deepEqual(['advisories', 'actions'].map(said), ['Nothing found.', 'Nothing found.'], state)
+  }
+  // Of a kind that has none, searched or not.
+  page._kind = 'development'
+  assert.equal(said('advisories'), 'npm has no advisories of the versions only devDependencies need.')
+})
+
 // Risk's choices: two teams by slug, one repository.
 const riskChoices = () => ({ teams: [{ id: 't1', slug: 'a1', name: 'One' }, { id: 't2', slug: 'b2', name: 'Two' }], repos: [{ repoId: 7, fullName: 'org/seven' }] })
 // The page told of what changed, as Lit tells it.

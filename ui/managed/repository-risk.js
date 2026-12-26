@@ -1774,7 +1774,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : configsFailed === 0 ? `${formatCount.format(failed.length)} lockfiles`
         : configsFailed === failed.length ? `${formatCount.format(failed.length)} Stasis configs` : `${formatCount.format(failed.length)} lockfiles and Stasis configs`}</span>.</p>` : nothing}
-      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : this._state === 'running' ? 'None yet.' : none,
+      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : kinds[kind].length > 0 ? 'Nothing found.' : this._state === 'running' ? 'None yet.' : none,
         html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
         row => `${row.kind ?? 'npm'}\0${advisoryKey(row)}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach,
           { muted: crossed.has(row), open: !this._showCrossed, dos: dosRows.get(row) ?? null }))}
@@ -1787,7 +1787,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const filters = Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [, shown]]) => [filter, kindRows.filter(shown).length]))
     const rows = this._actions.rows(this._actionKind, this._query).filter(ACTION_FILTERS[this._actionFilter][1])
     const owner = ownerOf(this._repos.values())
-    const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
+    const empty = this._state === 'running' && this._actionFilter === 'all' && kindRows.length === 0 ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
       : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
       ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => this._pickView({ _actionKind: kind }))}
