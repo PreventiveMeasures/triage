@@ -31,7 +31,8 @@ function compileSearchRegex(pattern, caseSensitive) {
 }
 
 // `.ranges(line)` gives the [start, end) spans matching. Zero-width regex matches
-// are skipped, so `^`, `$` or `a*` can't spin.
+// are skipped, so `^`, `$` or `a*` can't spin: past a whole code point, as in
+// unicode mode a search from within a surrogate pair starts over at its front.
 export function buildSearchMatcher(query, useRegex, caseSensitive) {
   if (useRegex) {
     const compiled = compileSearchRegex(query, caseSensitive)
@@ -43,7 +44,7 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
         const out = []
         let m
         while ((m = re.exec(line)) !== null) {
-          if (m[0].length === 0) { re.lastIndex++; continue }
+          if (m[0].length === 0) { re.lastIndex += re.unicode && line.codePointAt(re.lastIndex) > 0xFFFF ? 2 : 1; continue }
           out.push([m.index, m.index + m[0].length])
           if (out.length >= SEARCH_MAX_MARKS_PER_LINE) break
         }

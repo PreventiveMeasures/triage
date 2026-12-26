@@ -14,6 +14,7 @@
 // same poison and MUST surface it.
 
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { describe, it } from 'node:test'
 
 const {
@@ -47,6 +48,17 @@ describe('buildSearchMatcher', () => {
     const m = buildSearchMatcher('a*', true, false)
     assert.deepEqual(m.ranges('bbb'), [])
     assert.deepEqual(m.ranges('baab'), [[1, 3]])
+  })
+
+  it('regex mode passes a zero-width match at a surrogate pair', () => {
+    // In a child process, as a spinning scan blocks this one past any test timeout.
+    const scan = new URL('../ui/view/bundle-search-scan.js', import.meta.url).href
+    const cases = [['foo|', "foo = '\u{1F389}' foo"], ['^', '\u{1F389} done'], [String.raw`\s*`, "'\u{1F389}' x"], ['x?', '\u{1F389}\u{1F389}x'], ['{|', '\u{1F389}{']]
+    const script = `import { buildSearchMatcher } from ${JSON.stringify(scan)}
+      console.log(JSON.stringify(${JSON.stringify(cases)}.map(([query, line]) => buildSearchMatcher(query, true, false).ranges(line))))`
+    const { stdout, error } = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8', timeout: 20_000 })
+    assert.equal(error, undefined)
+    assert.deepEqual(JSON.parse(stdout), [[[0, 3], [11, 14]], [], [[4, 5]], [[4, 5]], [[2, 3]]])
   })
 
   it('regex mode falls back to legacy compilation for `u`-rejected literals', () => {
