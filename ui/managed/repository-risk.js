@@ -31,38 +31,6 @@ import commonStyles from './styles/common.css'
 import linksStyles from './styles/links.css'
 import riskStyles from './styles/repository-risk.css'
 
-// What risk finds of a version (risk/npm/held.js, combined.js, compare.js).
-const FINDING_LABELS = {
-  malware: 'Malware',
-  deprecated: 'Deprecated',
-  publisher: 'Publisher changed',
-  'provenance-lost': 'Provenance lost',
-  'trusted-publisher-lost': 'Trusted publisher lost',
-  'too-new': 'Too new',
-  popularity: 'Unpopular',
-  'held-install-scripts': 'Install scripts',
-  'held-unlisted-scripts': 'Unlisted scripts',
-  'held-runs-code': 'Runs code',
-  'held-credentials': 'Credentials',
-  'held-whole-env': 'Whole environment',
-  'held-publish': 'Publishes to npm',
-  'held-shell': 'Shell commands',
-  'held-persistence': 'Persistence',
-  'held-exfiltration': 'Exfiltration host',
-  'held-remote': 'Remote host',
-  'held-ip-lookup': 'IP lookup',
-  'held-obfuscated': 'Obfuscated',
-  'held-invisible': 'Invisible characters',
-  'held-symlinks': 'Symlinks',
-  'held-non-registry-deps': 'Non-registry dependencies',
-  'held-unused-deps': 'Unused deps',
-  'new-deps': 'New deps',
-  'large-code': 'Large new code',
-  'now-unreadable': 'Now unreadable',
-  'binary-code': 'Binary code',
-  'new-hosts': 'New hosts',
-}
-
 const ERRORS = {
   'no-repository': 'No GitHub access',
   'github-not-found': 'Not found on GitHub',
@@ -1767,8 +1735,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const findings = findingsOf(row)
     if (findings.length > 0) {
       return html`<ul class="risk-findings">${findings.map(finding => {
-        const label = FINDING_LABELS[finding.id] ?? finding.id
-        const { text, tip } = packageFindingTip(finding, row, label)
+        const { label, text, tip } = packageFindingTip(finding, row)
         return html`<li class=${`risk-${finding.severity}`} data-tooltip=${text} .tooltipContent=${tip}>${label}</li>`
       })}</ul>`
     }

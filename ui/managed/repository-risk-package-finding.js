@@ -8,36 +8,36 @@ import { formatBytes } from '../scan/metrics.js'
 import { html } from 'lit'
 import { code, findingTip, lines, styled } from './repository-risk-finding.js'
 
-// What each finding is, code in backticks.
-const ABOUT = {
-  'malware': 'An advisory names this version malware.',
-  'deprecated': 'npm marks this version deprecated.',
-  'publisher': 'Published by a different npm account than the version before.',
-  'provenance-lost': 'Published without the npm provenance the version before has.',
-  'trusted-publisher-lost': 'Published by an account, where a CI npm trusts published the version before.',
-  'too-new': 'Published too recently to trust yet.',
-  'popularity': 'Few downloads: outside npm’s top 20,000 packages. It raises the score of what else is found, and nothing alone.',
-  'held-install-scripts': 'Runs scripts as it installs: its own, a bundled package’s, or its native build’s commands.',
-  'held-unlisted-scripts': 'Its `package.json` runs install scripts npm’s registry doesn’t list for it.',
-  'held-runs-code': 'Code that runs other code or programs.',
-  'held-credentials': 'Code that reaches for credentials.',
-  'held-whole-env': 'Code that reads out the whole environment.',
-  'held-publish': 'Code that publishes to npm.',
-  'held-shell': 'Shell commands that fetch code or hand it off.',
-  'held-persistence': 'Names a place code runs from again later.',
-  'held-exfiltration': 'Names a host that catches whatever is sent to it.',
-  'held-remote': 'Names a service malicious code sends what it takes to, or fetches payloads from.',
-  'held-ip-lookup': 'Looks up the machine’s public IP address.',
-  'held-obfuscated': 'Code with an obfuscator’s fingerprint.',
-  'held-invisible': 'Characters no one sees, enough of them to hide code or text.',
-  'held-symlinks': 'Symlinks, which Yarn installs.',
-  'held-non-registry-deps': 'Dependencies from outside npm’s registry.',
-  'held-unused-deps': 'Dependencies nothing imports, installed all the same.',
-  'new-deps': 'Dependencies new since the version before whose packages call for a look.',
-  'large-code': 'Large new code since the version before.',
-  'now-unreadable': 'Files that became unreadable since the version before: minified or packed.',
-  'binary-code': 'Code files that aren’t text.',
-  'new-hosts': 'Hosts its code names that the version before didn’t.',
+// Each finding's label (risk/npm/held.js, combined.js, compare.js) and what it is, code in backticks.
+const FINDINGS = {
+  'malware': ['Malware', 'An advisory names this version malware.'],
+  'deprecated': ['Deprecated', 'npm marks this version deprecated.'],
+  'publisher': ['Publisher changed', 'Published by a different npm account than the version before.'],
+  'provenance-lost': ['Provenance lost', 'Published without the npm provenance the version before has.'],
+  'trusted-publisher-lost': ['Trusted publisher lost', 'Published by an account, where a CI npm trusts published the version before.'],
+  'too-new': ['Too new', 'Published too recently to trust yet.'],
+  'popularity': ['Unpopular', 'Few downloads: outside npm’s top 20,000 packages. It raises the score of what else is found, and nothing alone.'],
+  'held-install-scripts': ['Install scripts', 'Runs scripts as it installs: its own, a bundled package’s, or its native build’s commands.'],
+  'held-unlisted-scripts': ['Unlisted scripts', 'Its `package.json` runs install scripts npm’s registry doesn’t list for it.'],
+  'held-runs-code': ['Runs code', 'Code that runs other code or programs.'],
+  'held-credentials': ['Credentials', 'Code that reaches for credentials.'],
+  'held-whole-env': ['Whole environment', 'Code that reads out the whole environment.'],
+  'held-publish': ['Publishes to npm', 'Code that publishes to npm.'],
+  'held-shell': ['Shell commands', 'Shell commands that fetch code or hand it off.'],
+  'held-persistence': ['Persistence', 'Names a place code runs from again later.'],
+  'held-exfiltration': ['Exfiltration host', 'Names a host that catches whatever is sent to it.'],
+  'held-remote': ['Remote host', 'Names a service malicious code sends what it takes to, or fetches payloads from.'],
+  'held-ip-lookup': ['IP lookup', 'Looks up the machine’s public IP address.'],
+  'held-obfuscated': ['Obfuscated', 'Code with an obfuscator’s fingerprint.'],
+  'held-invisible': ['Invisible characters', 'Characters no one sees, enough of them to hide code or text.'],
+  'held-symlinks': ['Symlinks', 'Symlinks, which Yarn installs.'],
+  'held-non-registry-deps': ['Non-registry dependencies', 'Dependencies from outside npm’s registry.'],
+  'held-unused-deps': ['Unused deps', 'Dependencies nothing imports, installed all the same.'],
+  'new-deps': ['New deps', 'Dependencies new since the version before whose packages call for a look.'],
+  'large-code': ['Large new code', 'Large new code since the version before.'],
+  'now-unreadable': ['Now unreadable', 'Files that became unreadable since the version before: minified or packed.'],
+  'binary-code': ['Binary code', 'Code files that aren’t text.'],
+  'new-hosts': ['New hosts', 'Hosts its code names that the version before didn’t.'],
 }
 
 const STANDING = { known: 'publishes a top package', maintainer: 'a maintainer', new: 'new to the package', unknown: 'unknown' }
@@ -100,9 +100,10 @@ function noteOf(finding, row, shown) {
   return more > 0 ? `And ${more.toLocaleString('en')} more` : null
 }
 
-// A package's finding's tooltip (findingTip): `label` it, of the package
+// A package's finding's label, and its tooltip (findingTip), of the package
 // `row` (its advisories of malware, its published date).
-export function packageFindingTip(finding, row, label) {
+export function packageFindingTip(finding, row) {
+  const [label = finding.id, about] = FINDINGS[finding.id] ?? []
   const rows = rowsOf(finding, row)
-  return findingTip({ label, severity: finding.severity, about: ABOUT[finding.id] ?? null, rows, note: noteOf(finding, row, rows.length) })
+  return { label, ...findingTip({ label, severity: finding.severity, about, rows, note: noteOf(finding, row, rows.length) }) }
 }
