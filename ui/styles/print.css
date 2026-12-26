@@ -82,4 +82,8 @@
   .focus-pane,
   .focus-pane-code,
   .focus-code-body { overflow: visible !important; }
+  /* Its code as the card's (finding-card.css): the dark themes' pastels are
+     too pale for paper. */
+  .focus-code-source .token { color: #333 !important; }
+  .focus-code-source .token:is(.comment, .prolog, .cdata) { color: #666 !important; }
 }
