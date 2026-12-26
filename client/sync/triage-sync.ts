@@ -755,7 +755,7 @@ async function applyOverlayAndPersist(
   try {
     applyToReactiveState(session.localState, session.ids)
     if (decisions && conflicts.length > 0) {
-      applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions)
+      applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, session.baseState)
       session.localState = effectiveLocalState(session.baseState, session.ids)
     }
     // Before saveTriage's await, narrowing the crash window in which state.*
@@ -1522,7 +1522,7 @@ function refreshAndPropagate(session: Session): void {
     }
     // Not `generation`: the choice outlives a reconnect while the dialog is open.
     if (!sessionIsLive(session) || serverUrl !== url) return
-    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions)
+    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, session.baseState)
     await saveTriage()
   })().catch((err) => { console.warn('Triage sync: refreshAndPropagate failed:', err) })
 }

@@ -622,6 +622,40 @@ it('a choice in the report-attach conflict dialog applies after a reconnect', as
   await waitFor(() => state.triage.get('C')?.color === 'blue', 'the chosen value applied')
 })
 
+it('choosing the chain in the report-attach conflict dialog takes its report ignores along with its triage', async () => {
+  const f = await fixture()
+  const peer = { triage: 'ignored', ignoredReports: ['x.md'], scopedIgnoredReports: ['x.md'] }
+  const remote = await f.revision(null, { C: peer })
+  f.send({ type: 'workspace-state', revisions: [remote] })
+  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
+  patchEntry(state.triage, 'C', { triage: 'fixed' })
+  state.reports[0].groups[0].push({ id: 'C' })
+  setHydrationConflictResolver(() => Promise.resolve({ 'C:triage': 'imported' }))
+  triageSync.refreshSession(f.workspaceId)
+  await waitFor(() => state.triage.get('C')?.triage === 'ignored', 'the chosen value applied')
+  assert.deepEqual({ ...state.triage.get('C') }, peer)
+})
+
+it('choosing the chain in a chain conflict dialog keeps a peer\'s report ignores, and local ones they can join', async () => {
+  const f = await fixture()
+  const root = await f.revision(null, { A: { triage: 'invalid' }, B: { triage: 'inprogress' } })
+  f.send({ type: 'workspace-state', revisions: [root] })
+  await waitFor(() => state.triage.get('A')?.triage === 'invalid', 'root applied')
+  patchEntry(state.triage, 'A', { triage: 'fixed' })
+  patchEntry(state.triage, 'B', { triage: 'ignored', ignoredReports: ['mine.md'] })
+  let asked
+  setHydrationConflictResolver((conflicts) => {
+    asked = conflicts.map(({ id, property }) => `${id}:${property}`)
+    return Promise.resolve(Object.fromEntries(asked.map((key) => [key, 'imported'])))
+  })
+  const next = await f.revision(root.id, { A: { ignoredReports: ['x.md'], scopedIgnoredReports: ['x.md'] }, B: { ignoredReports: ['theirs.md'] } })
+  f.send({ type: 'workspace-state', revisions: [next] })
+  await waitFor(() => asked && f.info().baseRevision === next.id && state.triage.get('B')?.triage === undefined, 'choices applied')
+  assert.deepEqual(new Set(asked), new Set(['A:triage', 'B:triage']))
+  assert.deepEqual({ ...state.triage.get('A') }, { ignoredReports: ['x.md'], scopedIgnoredReports: ['x.md'] })
+  assert.deepEqual(new Set(state.triage.get('B').ignoredReports), new Set(['mine.md', 'theirs.md']))
+})
+
 it('a server switch invalidates a report-attach conflict dialog', async () => {
   const f = await fixture()
   const remote = await f.revision(null, { C: { color: 'blue' } })

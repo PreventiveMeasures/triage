@@ -74,10 +74,11 @@ export function hydrateStateFromBaseState(baseState: TriageStateMap, ids: Iterab
 
 // `decisions` is keyed `${id}:${property}`. The resolver dialog is async, so
 // an 'imported' choice is skipped when the local value changed meanwhile
-// (that fresh edit wins).
+// (that fresh edit wins). `baseState` is the chain's.
 export function applyHydrationDecisions(
   conflicts: Conflict[],
   decisions: { [key: string]: 'local' | 'imported' },
+  baseState: TriageStateMap,
 ): void {
   const state = syncHost().state
   for (const c of conflicts) {
@@ -91,6 +92,11 @@ export function applyHydrationDecisions(
     } else if (c.property === 'fix') {
       patchEntry(state.triage, c.id, { fix: c.imported })
     } else if (c.property === 'triage') {
+      // Report ignores lost to the local bucket return with the chain's.
+      const base = normalizeEntry(baseState[c.id])
+      if (!allowsReportIgnores(state.triage.get(c.id)) && allowsReportIgnores(base)) {
+        patchEntry(state.triage, c.id, { ignoredReports: base?.ignoredReports, scopedIgnoredReports: base?.scopedIgnoredReports })
+      }
       if (c.imported === 'inprogress' || c.imported === 'fixed' || c.imported === 'invalid' || c.imported === 'deleted' || c.imported === 'ignored') {
         // Mutex — clear the id's per-report ignore alongside the bucket.
         patchEntry(state.triage, c.id, { triage: c.imported, ...(c.imported === 'ignored' ? {} : { ignoredReports: undefined }) })
