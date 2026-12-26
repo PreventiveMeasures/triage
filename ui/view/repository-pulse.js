@@ -12,7 +12,8 @@ import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, readin
 import { grouped, plural } from './count.js'
 
 // How long apart a year still being read, or counted by GitHub, is asked
-// again; each answer reading no more doubles the wait, up to MAX_WAIT_MS.
+// again, once it has been at once; each answer reading no more doubles the
+// wait, up to MAX_WAIT_MS.
 // None read further for STALLED_MS waits till the pulse is next drawn.
 const READING_MS = 1_000
 const PENDING_MS = 5_000
@@ -37,7 +38,7 @@ const narrowedReads = new Map()
 const lastShown = new Map()
 const lastYear = new Map()
 const sessionReads = sessionKept(new Map(), narrowedReads, lastShown, lastYear)
-const { Shown, shown: shownPulses, repaint } = shownElements(LitElement)
+const { Shown, shown: shownPulses, repaint, whileShown } = shownElements(LitElement)
 // The pull requests and issues the reader last picked; the period shown is
 // its route's sub-tab's (repository-activity.js pulseWeeks).
 const shownLists = { pulls: 'merged', issues: 'closed' }
@@ -119,10 +120,12 @@ const progress = answer => answer.reading ?? answer.pulls
 const staleAlone = answer => progress(answer) === null && !answer.pending && answer.readAt !== null
 // How long after an answer to ask again: while the year is read, while
 // GitHub computes its statistics, while the server reads it again; null, not
-// again. Longer after each of `stalls` answers in a row reading no more.
-const waitFor = (answer, stalls = 0) => {
+// again. At once the first time (`again` false), the server then waiting for
+// more, but for GitHub; longer after each of `stalls` answers in a row reading no more.
+const waitFor = (answer, stalls, again) => {
   const wait = progress(answer) === null ? answer.pending ? PENDING_MS : answer.readAt !== null && stalls < STALE_TRIES ? STALE_MS : null : READING_MS
-  return wait === null ? null : Math.min(MAX_WAIT_MS, wait * 2 ** stalls)
+  if (wait === null) return null
+  return again || wait === PENDING_MS ? Math.min(MAX_WAIT_MS, wait * 2 ** stalls) : 0
 }
 
 // One whose year is not read whole yet, or whose statistics GitHub is still
@@ -130,38 +133,43 @@ const waitFor = (answer, stalls = 0) => {
 function pulseRead(repoId, weeks) {
   const key = `${repoId}\0${weeks}`
   const read = keptRead(sessionReads(), key, () => fetchRepositoryPulse(repoId, weeks).then(checked), {
-    ready: answer => ({ answer, stalls: 0, asking: false, moved: Date.now() }),
+    ready: answer => ({ answer, stalls: 0, again: false, asking: false, moved: Date.now() }),
     settled: entry => { keep(repoId, entry) },
     message: 'The repository’s pulse could not be read.', repaint,
   })
-  const wait = read.status === 'ready' && !read.asking ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0) : null
+  const wait = read.status === 'ready' && !read.asking ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0, read.again) : null
   if (wait !== null) askAgain(key, read, repoId, weeks, wait)
   return read
 }
 
 // Asked again `wait` later, as long as waitFor says: more slowly after each
 // answer reading no more, or failing, afresh as soon as one reads more or the
-// server still reads behind its answer (`behind`).
+// server still reads behind its answer (`behind`). One no pulse shows any more
+// is let go of, for the next drawn to ask.
 function askAgain(key, entry, repoId, weeks, wait) {
   entry.asking = true
   setTimeout(() => {
     if (sessionReads().get(key) !== entry) return
+    if (shownPulses.size === 0) { entry.asking = false; return }
     if (Date.now() - entry.moved >= STALLED_MS) { entry.asking = false; entry.moved = Date.now(); return }
-    fetchRepositoryPulse(repoId, weeks).then(checked).then(answer => {
+    const first = !entry.again
+    entry.again = true
+    fetchRepositoryPulse(repoId, weeks, { again: true, signal: whileShown() }).then(checked).then(answer => {
       if (sessionReads().get(key) !== entry) return null
       const further = answer.behind || (progress(answer) !== null && progress(entry.answer) !== null && progress(answer) > progress(entry.answer))
       entry.answer = answer
       entry.until = Date.now() + KEEP_MS
-      entry.stalls = further ? 0 : entry.stalls + 1
+      entry.stalls = further || first ? 0 : entry.stalls + 1
       if (further) entry.moved = Date.now()
-      const next = waitFor(answer, entry.stalls)
+      const next = waitFor(answer, entry.stalls, true)
       if (next === null) entry.asking = false
       else askAgain(key, entry, repoId, weeks, next)
       return null
-    }, () => {
+    }, err => {
       if (sessionReads().get(key) !== entry) return null
-      entry.stalls++
-      askAgain(key, entry, repoId, weeks, waitFor(entry.answer, entry.stalls) ?? Math.min(MAX_WAIT_MS, READING_MS * 2 ** entry.stalls))
+      if (err?.name === 'AbortError') { entry.asking = false; return null }
+      if (!first) entry.stalls++
+      askAgain(key, entry, repoId, weeks, waitFor(entry.answer, entry.stalls, true) ?? Math.min(MAX_WAIT_MS, READING_MS * 2 ** entry.stalls))
       return null
     }).finally(repaint)
   }, wait)
@@ -173,10 +181,10 @@ function askAgain(key, entry, repoId, weeks, wait) {
 function narrowedRead(repoId, weeks, narrowing) {
   sessionReads()
   const key = [repoId, weeks, narrowing.from, narrowing.to ?? '', narrowing.authors.join(',')].join('\0')
-  return keptRead(narrowedReads, key, () => fetchRepositoryPulseItems(repoId, weeks, narrowing), {
+  return keptRead(narrowedReads, key, asked => fetchRepositoryPulseItems(repoId, weeks, narrowing, asked), {
     ready: answer => ({ answer: toldOf(answer) }),
     failed: err => ({ status: 'error', until: Date.now() + RETRY_MS, error: err?.message || 'These couldn’t be read.' }),
-    repaint,
+    repaint, whileShown,
   })
 }
 

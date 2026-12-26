@@ -5,7 +5,7 @@ import './_polyfills.js'
 import { templateText } from './_lit.js'
 
 const state = {}
-const requests = []
+const requests = [], signals = []
 let answer = null
 const dependencyRequests = []
 const dependencyOptions = []
@@ -14,7 +14,11 @@ mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   // The lines a version changes, asked by rows not drawn here.
   fetchNpmDeltas: () => new Promise(() => {}),
-  fetchRepositoryIssues(repoId, kind, options) { requests.push([repoId, kind, options]); return answer(repoId, kind, options) },
+  fetchRepositoryIssues(repoId, kind, { signal, ...options }) {
+    requests.push([repoId, kind, options])
+    signals.push(signal)
+    return answer(repoId, kind, options)
+  },
   fetchRepositoryHistory: () => new Promise(() => {}),
   fetchPullDependencies(repoId, number, options) { dependencyRequests.push([repoId, number]); dependencyOptions.push(options); return dependencies(repoId, number) },
   // Those waiting for a turn, read together: each told its own.
@@ -382,7 +386,7 @@ test('more read on from the cursor a page ended at, each once, as their button n
   assert.doesNotMatch(text, />More</u)
 })
 
-test('a list the server kept a while ago is said to be updating and asked for again a second later: what it is now shows in its place, those read past it kept', async t => {
+test('a list the server kept a while ago is said to be updating and asked for again at once: what it is now shows in its place, those read past it kept', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const at = Date.now()
   const old = at - 2 * 24 * 3_600_000
@@ -392,6 +396,7 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
+  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null, again: true }], 'the server to wait for what is new')
   view.list('open').more()
   await setImmediate()
   // Issue 8 closed since, 10 opened, 9 renamed.
@@ -401,7 +406,7 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   view.render()
   await setImmediate()
   const text = templateText(view.render())
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
   assert.deepEqual(view.list('open').entry.items.map(item => item.number), [10, 9, 7, 3])
   assert.match(text, /Renamed/u)
   assert.doesNotMatch(text, /Updating…|Issue 8/u)
@@ -421,18 +426,24 @@ test('a list kept a while ago, its next page read at once, is still asked for ag
   answer = (repoId, kind, { after }) => after ? next.promise : Promise.resolve(first)
   const view = shown()
   const numbers = () => view.list('open').entry.items.map(item => item.number)
-  view.render()
-  await setImmediate()
+  // Asked again at once, still as it was.
+  const kept = async () => {
+    for (let asked = 0; asked < 2; asked++) {
+      view.render()
+      await setImmediate()
+    }
+  }
+  await kept()
   view.list('open').more()
   first = { ...page([5], { after: 'p_9', readAt: at }), items: [issue(6, { updatedAt: at }), issue(5, { updatedAt: old })] }
   // Due while the page is read, which is waited for.
   t.mock.timers.tick(1100)
   view.render()
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
   next.resolve(page([3], { after: 'p_2' }, old - 9))
   await setImmediate()
   view.render()
-  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null }])
+  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null, again: true }])
   await setImmediate()
   assert.deepEqual(numbers(), [6, 5, 4, 3])
   // Another session's, its page landing before it is due.
@@ -440,23 +451,22 @@ test('a list kept a while ago, its next page read at once, is still asked for ag
   requests.length = 0
   first = page([5, 4], { after: 'p_1', stale: old })
   next = Promise.withResolvers()
-  view.render()
-  await setImmediate()
+  await kept()
   view.list('open').more()
   next.resolve(page([3], { after: 'p_2' }, old - 9))
   await setImmediate()
   view.render()
-  assert.equal(requests.length, 2, 'not before its second is up')
+  assert.equal(requests.length, 3, 'not before its second is up')
   t.mock.timers.tick(1100)
   view.render()
-  assert.equal(requests.length, 3)
+  assert.equal(requests.length, 4)
 })
 
 test('a list read again while its next page is read, still kept from a while ago or failing, is asked for once its new wait is up, not as the page lands', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const old = Date.now() - 5 * 60_000
   const list = (number, more) => ({ items: [issue(number, { updatedAt: old - 9 + number })], counts: { open: 9, closed: 0 }, more: true, readAt: old, ...more })
-  for (const [stale, held, lands, wait] of [[old, 1100, 'resolve', 2000], [old, 1100, 'reject', 30_000], [null, 6 * 60_000, 'reject', 30_000]]) {
+  for (const [stale, held, lands, wait] of [[old, 0, 'resolve', 1000], [old, 0, 'reject', 1000], [null, 6 * 60_000, 'reject', 30_000]]) {
     state.managedSession = { id: `s-${++session}`, role: 'admin' }
     requests.length = 0
     const next = Promise.withResolvers(), refresh = Promise.withResolvers()
@@ -537,7 +547,7 @@ test('a list changed by more than a page since starts over from what it is now, 
   }
 })
 
-test('a list still kept from a while ago is asked for again a second after, twice as long each, six times, then said as of when it was', async t => {
+test('a list still kept from a while ago is asked for again at once, then a second after, twice as long each, six times, then said as of when it was', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const old = Date.now() - 2 * 24 * 3_600_000
   answer = () => Promise.resolve({ items: [issue(1)], counts: { open: 1, closed: 0 }, more: false, stale: old, readAt: old })
@@ -550,8 +560,40 @@ test('a list still kept from a while ago is asked for again a second after, twic
     if (requests.length > before) asked.push(second)
     t.mock.timers.tick(1000)
   }
-  assert.deepEqual(asked, [0, 1, 3, 7, 15, 31, 63])
+  assert.deepEqual(asked, [0, 1, 2, 4, 8, 16, 32, 64])
+  assert.deepEqual(requests.map(([, , { again = false }]) => again), asked.map(second => second > 0))
   assert.match(templateText(view.render()), /role="status">As of [^<]*\d[^<]*</u)
+})
+
+test('a list waited for as its view is left is let go of, and asked for again as it is next drawn; one another view still shows is not', async () => {
+  const old = Date.now() - 5 * 60_000
+  const waits = []
+  answer = (repoId, kind, { again }) => {
+    if (!again) return Promise.resolve({ items: [issue(1)], counts: { open: 1, closed: 0 }, more: false, stale: old, readAt: old })
+    waits.push(Promise.withResolvers())
+    signals.at(-1).addEventListener('abort', () => { waits.at(-1).reject(signals.at(-1).reason) })
+    return waits.at(-1).promise
+  }
+  const beside = Object.assign(shown(), { performUpdate() {} }), view = Object.assign(shown(), { performUpdate() {} })
+  view.connectedCallback()
+  beside.connectedCallback()
+  view.render()
+  await setImmediate()
+  view.render()
+  beside.disconnectedCallback()
+  assert.deepEqual([waits.length, signals.at(-1).aborted], [1, false])
+  view.disconnectedCallback()
+  assert.equal(signals.at(-1).aborted, true)
+  await setImmediate()
+  view.connectedCallback()
+  view.render()
+  assert.deepEqual([waits.length, signals.at(-1).aborted], [2, false])
+  waits.at(-1).resolve({ items: [issue(2)], counts: { open: 1, closed: 1 }, more: false, readAt: Date.now() })
+  await setImmediate()
+  const text = templateText(view.render())
+  assert.match(text, /Issue 2/u)
+  assert.doesNotMatch(text, /role="alert"|Updating/u)
+  view.disconnectedCallback()
 })
 
 test('a list that fails says why, and reads again on Retry', async () => {

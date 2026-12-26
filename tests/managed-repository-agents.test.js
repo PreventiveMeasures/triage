@@ -650,6 +650,44 @@ test('what was kept days ago is told at once, as of when it was read, and read a
   for (const part of parts) assert.equal('stale' in (await request({ repoId: '1', part })).body, false, part)
 })
 
+test('a part asked for again is told once read again: a pull request updated since, a branch pushed; not where GitHub has its reader wait, nor what it refuses', async t => {
+  let now = Date.parse('2026-10-16T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t)
+  let failing = null
+  const nodes = [pullNode(4, { headRefName: 'codex/four' })], pushed = []
+  const asked = mockGraphql(t, body => {
+    if (failing) return failing()
+    if (!body.query.includes('branches: refs')) return pullPages(nodes, graphql)(body)
+    return { data: { repository: { defaultBranchRef: { name: 'main', target: { oid: a, committedDate: null } }, tags: { nodes: [] },
+      branches: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: pushed.map((name, at) => ({ name, target: { oid: tipSha(at + 1), committedDate: '2026-10-15T00:00:00Z' } })) } } } }
+  })
+  const told = async (part, again = true) => {
+    const { status, body } = await request({ repoId: '1', part, ...again ? { again: '1' } : {} })
+    return [status === 200 ? body[part].map(item => item.number ?? item.name) : body.error, 'stale' in body]
+  }
+  const each = again => Promise.all(['pulls', 'branches'].map(part => told(part, again)))
+  await each(false)
+  await request.settled()
+  t.mock.timers.setTime(now += 3 * 60_000)
+  nodes.unshift(pullNode(5, { headRefName: 'claude/five', updatedAt: '2026-10-15T12:00:00Z' }))
+  pushed.push('codex/six')
+  assert.deepEqual(await each(), [[[5, 4], false], [['codex/six'], false]])
+  await request.settled()
+  t.mock.timers.setTime(now += 3 * 60_000)
+  t.mock.method(console, 'warn', () => {})
+  failing = () => Response.json({ message: 'You have exceeded a secondary rate limit' }, { status: 403, headers: { 'retry-after': '60' } })
+  assert.deepEqual(await told('pulls'), [[5, 4], true])
+  await request.settled()
+  asked.length = 0
+  assert.deepEqual(await each(), [[[5, 4], true], [['codex/six'], true]])
+  assert.equal(asked.length, 0)
+  t.mock.timers.setTime(now += 61_000)
+  failing = () => ({ errors: [{ type: 'FORBIDDEN' }] })
+  assert.deepEqual(await told('pulls'), ['github-status-403', false])
+  assert.equal(await pullListStore(request.db).read(PULLS_KEPT), null)
+})
+
 test('the default branch\'s head and agents\' branches kept are read again where a pull request was updated, not where an issue was', async t => {
   let now = Date.parse('2026-10-16T00:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })

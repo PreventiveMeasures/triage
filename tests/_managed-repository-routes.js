@@ -1,5 +1,6 @@
 // A connected repository as its readers ask of it, by the routes under
 // /api/admin/repositories/.
+import { syncBuiltinESMExports } from 'node:module'
 import { createSession } from '../server-managed/session.ts'
 import { config as sessionConfig } from './_managed-repository.js'
 import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
@@ -23,6 +24,17 @@ export async function repositoryRoute(t, route, { role = 'admin', tokens = null,
     db, instance,
     repos: async (as = session) => (await ask(handler, '/api/teams', { session: as })).body.teams[0].repos,
     settled: async () => { while (tracked.length > 0) await Promise.all(tracked.splice(0)) },
+  })
+}
+
+// The date, `now` as `t` starts, and how long the server waits moved on by
+// `t.mock.timers` alone: it imports its waits from node:timers/promises by name.
+export function mockWaits(t, now) {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.timers.reset()
+    syncBuiltinESMExports()
   })
 }
 

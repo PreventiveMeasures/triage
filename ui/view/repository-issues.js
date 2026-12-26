@@ -21,7 +21,7 @@ const MAX_LABELS = 8
 const TOLD_PACKAGES = 20
 
 const sessionLists = sessionKept(new Map())
-const { Shown, shown: shownLists, repaint } = shownElements(StateElement)
+const { Shown, shown: shownLists, repaint, whileShown } = shownElements(StateElement)
 watchActivitySubtabs(tab => { if (tab === 'issues' || tab === 'pulls') repaint() })
 // Each list drawn again as its repository's pull requests have their
 // dependencies read, or all may have changed.
@@ -180,11 +180,11 @@ class RepositoryIssues extends Shown {
   list(listState) {
     const { repoId } = this.repository
     const kind = this.kind
-    const ask = after => fetchRepositoryIssues(repoId, kind, { state: listState, after }).then(checked).then(answer => {
+    const ask = (after, asked) => fetchRepositoryIssues(repoId, kind, { state: listState, after, ...asked }).then(checked).then(answer => {
       knowItems(repoId, answer.items, answer.readAt, kind)
       return answer
     })
-    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: () => ask(null), next: ask, message: 'The list could not be read.', repaint,
+    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: asked => ask(null, asked), next: ask, message: 'The list could not be read.', repaint, whileShown,
       ready: entry => rebase(repoId, kind, { ...entry, countsAt: entry.readAt }), renew: (held, answer) => rebase(repoId, kind, renewed(held, answer)),
       merge: (entry, answer) => {
         entry.items = withNew(entry.items, answer.items, item => item.number)

@@ -734,6 +734,39 @@ test('branches moved are told by the next answer with their history, both read b
   assert.deepEqual([read(), reads()], [{ stamp: 1, heads: 2, openPulls: 1 }, answering])
 })
 
+test('branches moved are told one asking again with their history, both read once, behind the answer before it or by its own', async t => {
+  let now = Date.parse('2026-10-19T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t, { tokens: userTokens })
+  const { state, read } = branchesGithub(t)
+  const ask = async more => {
+    const { body } = await request({ repoId: '1', all: 'true', ...more })
+    return [body.branches[0].sha, body.commits[0].sha, 'stale' in body]
+  }
+  await ask()
+  await request.settled()
+  const again = { stamp: 1, heads: 1, openPulls: 1, history: 1 }
+  read()
+  // A history longer to read than what is kept of its branches is to write.
+  const answer = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
+    if (options.body?.includes('history(first')) for (let turn = 0; turn < 1000; turn++) await setImmediate()
+    return answer(input, options)
+  })
+  t.mock.timers.setTime(now += 3 * 60_000)
+  state.refs.main = b
+  state.moved.pushedAt = '2026-10-19T01:00:00Z'
+  assert.deepEqual([await ask(), await ask({ again: '1' })], [[a, a, true], [b, b, false]])
+  await request.settled()
+  assert.deepEqual(read(), again)
+  t.mock.timers.setTime(now += 3 * 60_000)
+  state.refs.main = c
+  state.moved.pushedAt = '2026-10-19T02:00:00Z'
+  assert.deepEqual(await ask({ again: '1' }), [c, c, false])
+  await request.settled()
+  assert.deepEqual(read(), again)
+})
+
 test('a history that names no page, all branches of a directory, or reads on from what is no commit, is a bad request', async t => {
   const request = await fixture(t)
   github(t)

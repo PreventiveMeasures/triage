@@ -43,7 +43,7 @@ const ALL_STARTS = 25
 let preferred = 'all'
 const allRefused = new Set()
 const sessionHistories = sessionKept(new Map(), allRefused)
-const { Shown, shown: shownHistories, repaint } = shownElements(LitElement)
+const { Shown, shown: shownHistories, repaint, whileShown } = shownElements(LitElement)
 
 // A history's first page as read, `sought` the commits shown it was read
 // again, afresh, for (refreshHistory).
@@ -98,7 +98,7 @@ function askPulls(key, entry, ask, page, held, tries = 1) {
 // The history `key` names, as held, else read (keptRead): 'loading', then
 // 'ready' (readEntry), or 'error' with its `error` and `code`.
 function historyRead(key, ask, settle) {
-  return keptRead(sessionHistories(), key, () => ask(1), {
+  return keptRead(sessionHistories(), key, asked => ask(1, null, asked), {
     ready: answer => readEntry(answer, settle),
     renew: (held, answer) => renewed(held, answer, settle),
     settled: entry => { if (entry.pullsPending) askPulls(key, entry, ask, 1, null) },
@@ -106,7 +106,7 @@ function historyRead(key, ask, settle) {
       const failed = failedRead(err, 'The history could not be read.')
       return failed && { ...failed, code: err?.code ?? null }
     },
-    repaint,
+    repaint, whileShown,
   })
 }
 
@@ -117,7 +117,7 @@ function refreshHistory(key, held, ask, settle, commit) {
   const sought = held.sought
   held.sought = new Set(sought).add(commit)
   held.refreshing = true
-  ask(1, null, true).then(answer => {
+  ask(1, null, { fresh: true }).then(answer => {
     if (sessionHistories().get(key) !== held) return null
     const retryIn = held.retried === commit ? 0 : Math.min(Number(answer.retryIn) || 0, RETRY_FRESH_MS)
     const entry = readEntry(answer, settle, retryIn > 0 ? sought : held.sought)
@@ -343,16 +343,17 @@ function readHistory(repository, mode) {
   const { repoId, commit, path } = repository
   const every = mode === 'all' || mode === 'unmerged'
   const key = every ? `all\0${repoId}` : `${repoId}\0${commit}\0${path}`
-  const ask = (page, held, fresh = false) => fetchRepositoryHistory(repoId, every ? '' : commit, path,
-    { page, all: every, ...fresh ? { fresh: true } : {}, ...mode !== 'path' && page > 1 ? { from: held.next } : {} }).then(answer => {
+  const ask = (page, held, asked) => fetchRepositoryHistory(repoId, every ? '' : commit, path,
+    { page, all: every, ...asked, ...mode !== 'path' && page > 1 ? { from: held.next } : {} }).then(answer => {
     if (!every && answer?.commit !== commit) throw new Error('The server answered with another revision\'s history.')
     return checked(answer)
   })
   const settle = mode === 'path' ? null : settleFrontier
   const entry = historyRead(key, ask, settle)
   // Every branch's, as the server kept them, missing the commit shown (the
-  // squashed pull requests' planted too): read again, afresh.
-  if (every && entry.status === 'ready' && !entry.refreshing && !entry.sought.has(commit) && !(entry.retryAt > Date.now())
+  // squashed pull requests' planted too): read again, afresh, once no answer
+  // waited for may tell it.
+  if (every && entry.status === 'ready' && !entry.updating && !entry.refreshing && !entry.sought.has(commit) && !(entry.retryAt > Date.now())
     && !plantedCommits(entry.commits, entry.pulls ?? []).some(item => item.sha === commit)) {
     refreshHistory(key, entry, ask, settle, commit)
   }
@@ -529,7 +530,7 @@ class RepositoryHistory extends Shown {
     const focused = Math.max(0, lines.findIndex(line => line.commit.sha === shown))
     const github = githubOf(this.repo ?? this.repository.repo)
     return html`<div class="history-scroll">
-      ${mode === 'all' && !entry.refreshing && !(entry.retryAt > Date.now()) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">
+      ${mode === 'all' && !entry.updating && !entry.refreshing && !(entry.retryAt > Date.now()) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">
         <code>${shown.slice(0, 7)}</code> isn’t among these commits.</p>` : nothing}
       <div class="history-lines" style=${styleMap({ '--history-graph': `${graphWidth(layout)}px` })}>
         ${historyGraph(layout, shown, lines.length)}

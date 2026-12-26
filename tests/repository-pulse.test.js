@@ -5,7 +5,8 @@ import './_polyfills.js'
 import { templateText } from './_lit.js'
 
 const state = {}
-const requests = []
+// Each pulse asked for, and with what.
+const pulseOptions = [], requests = []
 let answer = null
 // What narrowed pull requests and issues were asked for, and answer them.
 const narrowedRequests = []
@@ -14,7 +15,7 @@ let narrowedAnswer = () => new Promise(() => {})
 let knowing = read => read()
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryPulse(repoId, weeks) { requests.push([repoId, weeks]); return knowing(() => answer(repoId, weeks)) },
+  fetchRepositoryPulse(repoId, weeks, options = {}) { requests.push([repoId, weeks]); pulseOptions.push(options); return knowing(() => answer(repoId, weeks)) },
   fetchRepositoryHistory: () => new Promise(() => {}),
   fetchRepositoryPulseItems(repoId, weeks, narrowing) { narrowedRequests.push([repoId, weeks, narrowing]); return knowing(() => narrowedAnswer(repoId, weeks, narrowing)) },
 } })
@@ -38,6 +39,7 @@ const FIRST = SINCE - 48 * WEEK
 let session = 0
 beforeEach(() => {
   requests.length = 0
+  pulseOptions.length = 0
   opened.length = 0
   // A session of its own each, so nothing kept from another test answers.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
@@ -71,6 +73,13 @@ const pulse = (more = {}) => ({ weeks: 4, since: SINCE, previousSince: SINCE - 4
   closed: { count: 0, previous: 3, items: [] }, created: { count: 1, previous: 0, items: [item(3, { kind: 'issues', state: 'open', reason: null })] },
   stats: stats(), reading: null, pending: false, users: { 'claude[bot]': { agent: 'claude' } }, ...more })
 const shown = (repo = 'org/repo') => Object.assign(new Pulse(), { repository: { repoId: 7, repo, commit: 'a'.repeat(40), path: '' } })
+// One on the page till `t` ends, as one asking again is, drawn here by its test alone.
+const placed = t => {
+  const view = Object.assign(shown(), { performUpdate() {} })
+  view.connectedCallback()
+  t.after(() => view.disconnectedCallback())
+  return view
+}
 
 test('a period\'s figures: its commits, beside the same days of the week a period earlier where the year reaches back; its lines; who made commits', () => {
   const read = pulse()
@@ -656,11 +665,11 @@ test('another period is shown at once from the year read, its pull requests and 
   assert.equal(requests.length, 2, 'the month kept')
 })
 
-test('a year not read whole yet: the rest shown, how many commits are read, asked again a second apart while each answer reads more, more slowly while none does, none left to the reader', async t => {
+test('a year not read whole yet: the rest shown, how many commits are read, asked again at once, then a second apart while each answer reads more, more slowly while none does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let read = 500
   answer = () => Promise.resolve(pulse({ stats: null, reading: read }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -702,7 +711,7 @@ test('a year not read whole yet: the rest shown, how many commits are read, aske
 test('a year the server reads on behind its answers, however long a page of it takes: asked again a second apart', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500, behind: true }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   view.render()
@@ -725,7 +734,7 @@ test('a year the server reads on behind its answers, however long a page of it t
 test('a year read no further for ten minutes is asked again no more till the pulse is drawn again, then as before', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   view.render()
@@ -759,7 +768,7 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let read = 500
   answer = () => Promise.resolve(pulse({ reading: read }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -787,20 +796,20 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   assert.equal(requests.length, 3, 'read whole, not asked again')
 })
 
-test('a pulse the server kept days ago is shown whole, said to be updating, and asked for again a second later, twice as long each while it is as it was; then as of when', async t => {
+test('a pulse the server kept days ago is shown whole, said to be updating, and asked for again at once, then a second later, twice as long each while it is as it was; then as of when', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const old = NOW - 3 * 86_400_000
   answer = () => Promise.resolve(pulse({ stale: old }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   let text = templateText(view.render())
   assert.match(text.slice(0, text.indexOf('class=pulse-scroll')), /class="activity-updating" role="status">Updating…</u)
   assert.equal(text.split('class=pulse-column').length - 1, 56)
   answer = () => Promise.resolve(pulse())
-  t.mock.timers.tick(1000)
+  t.mock.timers.tick(1)
   await setImmediate()
-  assert.equal(requests.length, 2)
+  assert.deepEqual(pulseOptions.map(({ again = false }) => again), [false, true], 'the server to wait for what is new')
   assert.doesNotMatch(templateText(view.render()), /activity-updating/u)
   // One never read again: asked for a while, no more.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
@@ -812,15 +821,48 @@ test('a pulse the server kept days ago is shown whole, said to be updating, and 
     t.mock.timers.tick(1000)
   }
   text = templateText(view.render())
-  assert.equal(requests.length, 7)
+  assert.equal(requests.length, 8)
   assert.match(text, /role="status">As of [^<]*\d[^<]*</u)
+})
+
+test('a pulse waited for as its view is left is let go of, asked for no more till it is drawn again', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
+  answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
+  const view = placed(t)
+  view.render()
+  await setImmediate()
+  view.render()
+  const waited = Promise.withResolvers()
+  answer = () => waited.promise
+  t.mock.timers.tick(1)
+  const { signal } = pulseOptions.at(-1)
+  assert.deepEqual([requests.length, signal.aborted], [2, false])
+  view.disconnectedCallback()
+  assert.equal(signal.aborted, true)
+  waited.reject(signal.reason)
+  await setImmediate()
+  t.mock.timers.tick(60_000)
+  assert.equal(requests.length, 2)
+  view.connectedCallback()
+  view.render()
+  // Left again before it is asked for.
+  view.disconnectedCallback()
+  t.mock.timers.tick(1000)
+  assert.equal(requests.length, 2)
+  view.connectedCallback()
+  answer = () => Promise.resolve(pulse())
+  view.render()
+  t.mock.timers.tick(1000)
+  await setImmediate()
+  assert.equal(requests.length, 3)
+  assert.match(templateText(view.render()), /class=pulse-column/u)
 })
 
 test('the pull requests merged in the year read a few pages an answer: how many so far, asked again a second apart while each answer reads more', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let pulls = 500
   answer = () => Promise.resolve(pulse({ stats: null, pulls }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -846,7 +888,7 @@ test('the pull requests merged in the year read a few pages an answer: how many 
 test('a year GitHub\'s statistics count, while GitHub computes them, or its lines: asked again a while apart, more slowly while it still does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, pending: true }))
-  const view = shown()
+  const view = placed(t)
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /role="status">GitHub is still counting this repository’s commits…/u)

@@ -8,11 +8,15 @@ import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js
 import { firstParentLine, historyLayout, historyOrder } from '../ui/view/history-graph.js'
 
 const state = {}
-const navigations = [], requests = []
+const navigations = [], requests = [], signals = []
 let answer = null
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryHistory(repoId, ref, path, options) { requests.push([repoId, ref, path, options]); return answer(repoId, ref, path, options) },
+  fetchRepositoryHistory(repoId, ref, path, { signal, ...options }) {
+    requests.push([repoId, ref, path, options])
+    signals.push(signal)
+    return answer(repoId, ref, path, options)
+  },
 } })
 const watching = new Map()
 mock.module('../ui/view/lazy-render.js', { exports: {
@@ -350,6 +354,21 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   assert.match(text, /9999999<\/code> isn’t among these commits/u)
 })
 
+test('every branch\'s history kept a while ago, missing the commit shown, is not read afresh, nor said to miss it, while what is new is waited for', async () => {
+  const kept = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: Date.now() - 5 * 60_000 }
+  const waited = Promise.withResolvers()
+  answer = (repoId, ref, path, { again }) => again ? waited.promise : Promise.resolve(kept)
+  const view = shownAt(a)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
+  waited.resolve({ ...kept, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined })
+  await setImmediate()
+  assert.match(templateText(view.render()), /commit a/u)
+  assert.deepEqual(requests.map(([, , , options]) => options), [{ page: 1, all: true }, { page: 1, all: true, again: true }])
+})
+
 test('this revision\'s history reads a page at a time, from the commit shown; every branch, where it needs a sign-in, falls back to it', async () => {
   answer = (repoId, ref, path, { page, all }) => all
     ? Promise.reject(Object.assign(new Error('Reading every branch needs your GitHub sign-in.'), { code: 'github-token-required' }))
@@ -405,7 +424,7 @@ test('every branch\'s older commits read on from where those listed stop and fro
   assert.doesNotMatch(text, /first 5,000 branches/u)
 })
 
-test('every branch\'s history kept a while ago is asked for again a second later, its branches as they are now, those older read past it kept', async t => {
+test('every branch\'s history kept a while ago is asked for again at once, then a second later, its branches as they are now, those older read past it kept', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
   const old = Date.now() - 2 * 24 * 3_600_000
   let first = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: old }
@@ -415,12 +434,14 @@ test('every branch\'s history kept a while ago is asked for again a second later
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
+  assert.deepEqual(requests.at(-1)[3], { page: 1, all: true, again: true }, 'the server to wait for what is new')
+  await setImmediate()
   first = { ...first, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined }
   t.mock.timers.tick(1100)
   view.render()
   await setImmediate()
   let text = templateText(view.render())
-  assert.equal(requests.length, 2)
+  assert.equal(requests.length, 3)
   assert.match(text, /commit a/u)
   assert.doesNotMatch(text, /Updating…/u)
   // Read past, then read again once held its while: a push, the older kept.
@@ -601,6 +622,7 @@ test('the lines drawn stay drawn as commits come above them, for the scroll to k
   await setImmediate()
   assert.equal(drawnBy(view).lines, 200)
   assert.deepEqual(listKeys(view), ['all', lineOf(0, 200).map(item => item.sha)])
+  await setImmediate()
   first = linesOf(-30, 450)
   t.mock.timers.tick(1100)
   view.render()

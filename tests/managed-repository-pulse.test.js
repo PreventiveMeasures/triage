@@ -15,7 +15,7 @@ import { releaseChanges, releaseCommits } from '../server-managed/release-commit
 import { keptPages, keptRows } from './_managed-kept.js'
 import { config, mockGithub, userTokens } from './_managed-repository.js'
 import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, stampAnswer } from './_managed-repository-graphql.js'
-import { repositoryRoute } from './_managed-repository-routes.js'
+import { mockWaits, repositoryRoute } from './_managed-repository-routes.js'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -1067,6 +1067,48 @@ test('a pulse answers its period\'s pull requests and issues without waiting on 
   assert.ok(yearTotal(counted.body) > 0, 'the year read behind it, counted')
   assert.equal(histories, 1)
   assert.equal(graphQueries(asked), 1)
+})
+
+test('a pulse asked for again waits for its year and period to be read as they are now, the read behind the answer before it that told them as kept followed by one more; five seconds on, told how far it is', async t => {
+  mockWaits(t, Date.now())
+  const request = await fixture(t)
+  const read = Date.now()
+  const all = chain(120, read + DAY, 12 * HOUR), commits = all.slice(2)
+  let merged = 3
+  const asked = github(t, { commits, graphql: body => mergedCount(merged)(body) })
+  const ask = async more => {
+    const { body } = await request({ repoId: '1', weeks: '52', ...more })
+    return [body.stats && yearTotal(body), body.merged.count, body.reading, body.stale !== undefined]
+  }
+  await ask()
+  await request.settled()
+  t.mock.timers.setTime(read + DAY)
+  commits.unshift(...all.slice(0, 2))
+  merged = 4
+  asked.length = 0
+  // The first tells the year as kept, its head read behind it.
+  assert.deepEqual(await Promise.all([ask(), ask({ again: '1' }), ask({ again: '1' })]), [[118, 3, null, true], [120, 4, null, false], [120, 4, null, false]])
+  await request.settled()
+  const bodies = asked.map(body => JSON.stringify(body))
+  assert.deepEqual(bodies.filter((body, at) => bodies.indexOf(body) !== at), [], 'nothing asked of GitHub twice')
+  // A head moved on, its commits long to read.
+  t.mock.timers.setTime(read + 2 * DAY)
+  commits.unshift({ ...commits[0], oid: shaOf(500), committedDate: new Date(read + 2 * DAY).toISOString(), parents: { nodes: [{ oid: commits[0].oid }] } })
+  const asking = Promise.withResolvers(), held = Promise.withResolvers()
+  const answer = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', (input, options = {}) => {
+    if (!String(options.body ?? '').includes('history(first:')) return answer(input, options)
+    asking.resolve()
+    return held.promise.then(() => answer(input, options))
+  })
+  const waiting = ask({ again: '1' })
+  await asking.promise
+  for (let turn = 0; turn < 50; turn++) await setImmediate()
+  t.mock.timers.tick(5000)
+  assert.deepEqual(await waiting, [120, 4, null, true])
+  held.resolve()
+  await request.settled()
+  assert.deepEqual(await ask({ again: '1' }), [121, 4, null, false])
 })
 
 test('a week\'s pulse reads the releases of what it counts, not the year\'s', async t => {

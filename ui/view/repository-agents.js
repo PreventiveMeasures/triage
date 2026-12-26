@@ -9,7 +9,7 @@ import { timeAgo } from './repository-history.js'
 import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines, knowAgents, sessionLink } from './repository-tiles.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
-import { RETRY_MS, askedAgain, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
+import { RETRY_MS, askedAgain, askedWith, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
@@ -27,7 +27,7 @@ const QUIET_PAGES = 10
 const TILES = 60
 
 const agentReads = sessionKept(new Map())
-const { Shown, repaint } = shownElements(LitElement)
+const { Shown, repaint, whileShown } = shownElements(LitElement)
 watchActivitySubtabs(tab => { if (tab === 'agents') repaint() })
 
 const appAgent = id => typeof id === 'string' && APP_AGENT.test(id) && !['claude', 'codex', 'all'].includes(id)
@@ -127,9 +127,10 @@ const MERGES = {
 // keeps what is shown, and says why where that is not all there was to show.
 function ask(repoId, entry, name, cursor = null, older = false) {
   const part = entry.parts[name]
+  const asked = cursor === null ? askedWith(part, whileShown) : { after: cursor }
   Object.assign(part, { asked: true, error: null })
   const held = () => agentReads().get(repoId) === entry
-  fetchRepositoryAgents(repoId, name, cursor === null ? {} : { after: cursor }).then(told => {
+  fetchRepositoryAgents(repoId, name, asked).then(told => {
     if (!held()) return null
     const answer = checked(name, told)
     if (answer.agents.length > 0) {
@@ -144,8 +145,11 @@ function ask(repoId, entry, name, cursor = null, older = false) {
     if (older) Object.assign(part, { paged: true, quiet: entry.sessions.length > before ? 0 : part.quiet + 1 })
     return null
   }).catch(err => {
-    part.until = Math.max(part.until, Date.now() + (older ? 0 : RETRY_MS))
-    if (err?.name !== 'AbortError' && (yearLeft(part) || older)) part.error = err?.message || `The agents’ ${PARTS[name]} could not be read.`
+    // Let go of as the tab was left, it is asked for as it is drawn next.
+    if (asked.again && err?.name === 'AbortError') return
+    if (asked.again) askedAgain(part, part.stale, part, repaint)
+    else part.until = Math.max(part.until, Date.now() + (older ? 0 : RETRY_MS))
+    if (err?.name !== 'AbortError' && (yearLeft(part) || older) && !(asked.again && part.updating)) part.error = err?.message || `The agents’ ${PARTS[name]} could not be read.`
   }).finally(() => {
     part.asked = false
     if (held()) repaint()

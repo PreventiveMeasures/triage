@@ -4,13 +4,13 @@ import { test } from 'node:test'
 import { heldRead } from '../ui/view/held-read.js'
 
 // Reads by `heldRead` over `data`, each answered as the test settles it.
-function reads() {
+function reads(more = {}) {
   const asked = [], data = new Map()
   let repaints = 0
   const read = () => heldRead(data, 'key', () => { const answer = Promise.withResolvers(); asked.push(answer); return answer.promise }, {
     ready: value => ({ status: 'ready', until: Date.now() + 1000, value }),
     failed: err => err.name === 'AbortError' ? null : { status: 'error', until: Date.now() + 1000, error: err.message },
-    retryMs: 500, repaint: () => { repaints++ },
+    retryMs: 500, repaint: () => { repaints++ }, ...more,
   })
   return { data, asked, read, repaints: () => repaints }
 }
@@ -51,6 +51,23 @@ test('one gone old is shown while it is read again, replaced only by what that r
   await setImmediate()
   assert.equal(read(), next, 'what it holds kept, the answer dropped')
   assert.equal(next.rereading, false)
+})
+
+test('one whose read again fails is read again as told', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 0 })
+  const { asked, read } = reads({ retry: shown => { shown.until = Date.now() + 50 } })
+  read()
+  asked[0].resolve('first')
+  await setImmediate()
+  t.mock.timers.setTime(2000)
+  read()
+  asked[1].reject(new Error('GitHub is down.'))
+  await setImmediate()
+  read()
+  assert.equal(asked.length, 2)
+  t.mock.timers.setTime(2050)
+  read()
+  assert.equal(asked.length, 3)
 })
 
 test('one whose read again fails is kept, read again a while after; one whose read again is aborted, when next shown', async t => {

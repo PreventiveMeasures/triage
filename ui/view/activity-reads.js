@@ -12,8 +12,9 @@ export const RETRY_MS = 30_000
 // How long heldAnswers keeps an answer.
 export const ANSWER_MS = 2 * 60_000
 // How soon an answer the server says it is reading again behind it (`stale`)
-// is asked for again: STALE_MS after, twice as long after each still so, as
-// many times as STALE_TRIES (a minute or so), then as any held.
+// is asked for again: at once, the server waiting a while for what is new;
+// where still so, STALE_MS after, twice as long after each, as many times as
+// STALE_TRIES (a minute or so), then as any held.
 export const STALE_MS = 1000
 export const STALE_TRIES = 6
 // How long since an answer was read is worth telling, while a later one is.
@@ -79,24 +80,33 @@ export function heldAnswers() {
 export const staleOf = answer => Number.isSafeInteger(answer?.stale) ? answer.stale : null
 
 // Marks `entry` by its answer's `stale`, to be asked for again soon where it is
-// (as it is drawn next, `repaint` drawing it then), after as many tries as
-// `held`, what showed before it, had. `further`: it tells more than that did.
+// (as it is drawn next, `repaint` drawing it then): at once, or after as many
+// tries as `held`, what showed before it, had. `further`: it tells more than that did.
 export function askedAgain(entry, stale, held, repaint, further = false) {
-  const tries = stale === null || further ? 0 : held?.tries ?? 0
-  const again = stale !== null && tries < STALE_TRIES
-  const wait = again ? STALE_MS * 2 ** tries : KEEP_MS
+  const tries = stale === null || !held?.updating ? 0 : further ? 1 : held.tries
+  const again = stale !== null && tries <= STALE_TRIES
+  const wait = again ? tries === 0 ? 0 : STALE_MS * 2 ** (tries - 1) : KEEP_MS
   // A little past it, for a timer a moment early to find it due.
-  if (again) setTimeout(repaint, wait + 20)
+  if (again && wait > 0) setTimeout(repaint, wait + 20)
   return Object.assign(entry, { stale, updating: again, tries: again ? tries + 1 : 0, until: Date.now() + wait })
 }
 
+// What `held` is asked for with: one asked for again, for the server to wait for
+// what is new (`again`), let go of as the last to show it goes (shownElements `whileShown`).
+export const askedWith = (held, whileShown) => held?.updating ? { again: true, signal: whileShown() } : {}
+
 // Kept KEEP_MS, or till asked again (askedAgain); a failure is read again
-// RETRY_MS after. `renew(held, answer)` makes one shown already what it is now,
-// so pages read past its first stay.
-export const keptRead = (data, key, ask, { ready, renew = null, message, failed = err => failedRead(err, message), settled, repaint }) => heldRead(data, key, ask, {
-  ready: (answer, held) => askedAgain(held && renew ? renew(held, answer) : { status: 'ready', ...ready(answer) }, staleOf(answer), held, repaint),
-  failed, settled, retryMs: RETRY_MS, renews: renew !== null, repaint,
-})
+// RETRY_MS after, or as one still stale is. `ask` is given what to ask with
+// (askedWith). `renew(held, answer)` makes one shown already what it is now, so
+// pages read past its first stay.
+export function keptRead(data, key, ask, { ready, renew = null, message, failed = err => failedRead(err, message), settled, repaint, whileShown }) {
+  const asked = askedWith(data.get(key), whileShown)
+  return heldRead(data, key, () => ask(asked), {
+    ready: (answer, held) => askedAgain(held && renew ? renew(held, answer) : { status: 'ready', ...ready(answer) }, staleOf(answer), held, repaint),
+    failed, settled, retryMs: RETRY_MS, renews: renew !== null, repaint,
+    ...asked.again ? { retry: shown => askedAgain(shown, shown.stale, shown, repaint) } : {},
+  })
+}
 
 // What a view says of an answer read a while ago (`stale`): that it is being
 // read again (`updating`), or, once that is given up on, when it was; null for
@@ -114,8 +124,8 @@ export function staleNote({ stale, updating }) {
 // `next(entry.after)`, added by `merge` while it is still the one held, and
 // goes on from there. The first read again (`renew`) keeps the pages read past
 // it, where it reaches them.
-export function pagedRead(kept, key, { first, next, ready, renew, merge, message, repaint }) {
-  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew, message, repaint })
+export function pagedRead(kept, key, { first, next, ready, renew, merge, message, repaint, whileShown }) {
+  const entry = keptRead(kept(), key, first, { ready: answer => ready({ ...answer, loadingMore: false, moreError: null }), renew, message, repaint, whileShown })
   const more = () => {
     const { after } = entry
     readMore(entry, { held: () => kept().get(key) === entry && entry.after === after, ask: () => next(after), error: 'More could not be read.', repaint,
@@ -147,9 +157,12 @@ export function filtered(items, filter, words) {
 export const plainClick = event => event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey
 
 // A subclass of `Base` whose connected elements are `shown`, all drawn again by
-// `repaint`. `repo` is the repository's full name, once known.
+// `repaint`. `whileShown()` is a signal aborted as the last of them goes.
+// `repo` is the repository's full name, once known.
 export function shownElements(Base) {
   const shown = new Set()
+  let leaving = new AbortController()
+  const whileShown = () => leaving.signal
   const repaint = () => { for (const element of shown) element.requestUpdate() }
   class Shown extends Base {
     static properties = { repository: { attribute: false }, repo: { attribute: false } }
@@ -170,6 +183,10 @@ export function shownElements(Base) {
     disconnectedCallback() {
       super.disconnectedCallback()
       shown.delete(this)
+      if (shown.size === 0) {
+        leaving.abort()
+        leaving = new AbortController()
+      }
       if (this._end) unwatchNearViewport(this._end)
       this._end = null
     }
@@ -196,7 +213,7 @@ export function shownElements(Base) {
       return true
     }
   }
-  return { Shown, shown, repaint }
+  return { Shown, shown, repaint, whileShown }
 }
 
 // Kept while it reads, however long it was held already; one to be asked for

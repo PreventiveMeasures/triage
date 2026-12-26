@@ -5,11 +5,15 @@ import './_polyfills.js'
 import { templateText } from './_lit.js'
 
 const state = {}
-const requests = []
+const askSignals = [], requests = []
 let answer = null
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryAgents(repoId, part, options) { requests.push([repoId, part, options]); return answer(repoId, part, options) },
+  fetchRepositoryAgents(repoId, part, { signal, ...options }) {
+    requests.push([repoId, part, options])
+    askSignals.push(signal)
+    return answer(repoId, part, options)
+  },
   fetchRepositoryHistory: () => new Promise(() => {}),
 } })
 mock.module('../ui/view/repository-code.js', { exports: { navigateToRepositoryCode() {}, shownRevision: () => ({}) } })
@@ -198,7 +202,40 @@ test('what comes first shows first, no part waiting on another; one failing says
   assert.doesNotMatch(text, /role="alert"/u)
 })
 
-test('an answer the server reads again behind it is asked for again, a second later, then twice as long each, till one read now replaces it, those read past it kept', async t => {
+test('a part waited for that fails is asked for again as one still as it was, nothing said; let go of as the tab is left, as it is next drawn', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const page = firstPage()
+  answer = async (repoId, part, { again }) => {
+    if (again) throw new Error('Bad gateway')
+    return { ...await parts(page)(repoId, part), ...part === 'branches' ? { stale: Date.now() - 5 * 60_000 } : {} }
+  }
+  const view = Object.assign(shown('org/repo'), { performUpdate() {} })
+  view.connectedCallback()
+  await drawn(view)
+  await setImmediate()
+  assert.doesNotMatch(await drawn(view), /Bad gateway/u)
+  const before = asked('branches').length
+  t.mock.timers.tick(1100)
+  await drawn(view)
+  assert.deepEqual([before, asked('branches').length], [2, 3])
+  // Left as it waits.
+  const waited = Promise.withResolvers()
+  answer = () => waited.promise
+  t.mock.timers.tick(2100)
+  view.render()
+  const signal = askSignals.at(-1)
+  assert.deepEqual([asked('branches').length, signal.aborted], [4, false])
+  view.disconnectedCallback()
+  assert.equal(signal.aborted, true)
+  waited.reject(signal.reason)
+  await setImmediate()
+  view.connectedCallback()
+  view.render()
+  assert.equal(asked('branches').length, 5)
+  view.disconnectedCallback()
+})
+
+test('an answer the server reads again behind it is asked for again at once, then a second later and twice as long each, till one read now replaces it, those read past it kept', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
   const old = Date.now() - 3 * 24 * 3_600_000
   let stale = old
@@ -209,29 +246,30 @@ test('an answer the server reads again behind it is asked for again, a second la
   let text = await drawn(view)
   assert.match(text, /class=history-summary read-gauge is-reading [^>]*aria-label=1 pull request read\. Updating…/u, 'the ring says so, the bar not moved for it')
   assert.match(text, /Pull 5/u)
-  assert.equal(requests.length, 4)
+  assert.deepEqual(requests.slice(4), [[7, 'pulls', { again: true }], [7, 'branches', { again: true }]], 'the server to wait for what is new')
+  await drawn(view)
   view.nearEnd()
   await drawn(view)
-  assert.deepEqual(asked('pulls'), [null, `${old}.5`])
+  assert.deepEqual(asked('pulls'), [null, null, `${old}.5`])
   assert.match(await drawn(view), /Pull 1</u)
   t.mock.timers.tick(1100)
   await drawn(view)
-  assert.deepEqual([asked('pulls').length, asked('branches').length, asked('issues').length], [3, 2, 1], 'only those not as they are now')
+  assert.deepEqual([asked('pulls').length, asked('branches').length, asked('issues').length], [4, 3, 1], 'only those not as they are now')
   t.mock.timers.tick(1100)
   await drawn(view)
-  assert.equal(asked('pulls').length, 3, 'twice as long after')
+  assert.equal(asked('pulls').length, 4, 'twice as long after')
   stale = null
   page = { ...page, pulls: [pull(6, 'codex/new', none), pull(5, 'codex/two', none, { title: 'Renamed' })], branches: [] }
   t.mock.timers.tick(1100)
   text = await drawn(view)
-  assert.equal(asked('pulls').length, 4)
+  assert.equal(asked('pulls').length, 5)
   assert.match(text, /Pull 6[^]*Renamed[^]*Pull 1</u)
   assert.doesNotMatch(text, /Updating…|Pull 5|codex\/gone/u)
   assert.match(text, /aria-valuenow=100 /u, 'those past the year not read again')
   assert.doesNotMatch(text, /is-reading/u)
   t.mock.timers.tick(60_000)
   await drawn(view)
-  assert.equal(asked('pulls').length, 4)
+  assert.equal(asked('pulls').length, 5)
   // One never read again: as of when it was, in words.
   stale = old
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
