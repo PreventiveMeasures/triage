@@ -81,7 +81,7 @@ export type SyncHandlers = {
   // `POST /api/sync/save`: the same pipeline as `handleSave`, as JSON.
   handleSaveRest: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   handleSubscribe: (socket: WebSocket, msg: SubscribeMsg) => Promise<void>
-  // Also used by the dispatcher's inflight-cap `busy` NACK.
+  // Also used by the dispatcher's `busy` NACK.
   sendSaveError: (socket: WebSocket, workspaceTag: string, base: string | null, reason: SaveErrorReason) => void
 }
 

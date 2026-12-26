@@ -210,7 +210,7 @@ export function createNeonPubSub(deps: NeonPubSubDeps): PubSub {
       // Before the awaits, so a notification arriving during teardown drops.
       state.handler = null
       state.cancelSleep?.()
-      // Closes the established session, which first sends what was just published.
+      // Closes the established session cleanly, if the driver confirms it in time.
       const c = state.client
       state.client = null
       if (c) {
