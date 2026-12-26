@@ -128,7 +128,6 @@
   &:hover { text-decoration: underline solid; }
 }
 button.links-finding-id {
-  padding: 0;
   border: 0;
   background: transparent;
   font-size: inherit;

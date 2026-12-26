@@ -35,7 +35,6 @@ repository-pull { display: contents; }
 .repository-pull-state { display: inline-flex; flex: none; color: var(--state); }
 .repository-pull-name {
   flex: 0 1000 auto; min-width: 4rem;
-  margin: 0;
   font-size: .9rem; font-weight: 600; letter-spacing: -.01em; color: var(--text);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }

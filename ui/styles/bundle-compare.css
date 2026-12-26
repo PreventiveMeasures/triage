@@ -48,7 +48,6 @@
   place-items: center;
   width: 1.65rem;
   height: 1.65rem;
-  padding: 0;
   border: 0;
   border-radius: var(--ui-radius, 5px);
   background: transparent;
@@ -212,8 +211,6 @@
   width: fit-content;
   max-width: 100%;
   list-style: none;
-  cursor: default;
-  user-select: none;
 
   &::-webkit-details-marker { display: none; }
   &::before {
@@ -288,8 +285,6 @@
 }
 
 .bundle-compare-rows {
-  margin: 0;
-  padding: 0;
   list-style: none;
 }
 .bundle-compare-row {
@@ -514,7 +509,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   &.del { color: var(--critical); }
 }
 .bundle-compare-search-note {
-  margin: 0;
   padding: .1rem .35rem .2rem .6rem;
   color: var(--muted);
   font-size: .66rem;
@@ -839,7 +833,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     place-items: center;
     width: 1.4rem;
     height: 1.4rem;
-    padding: 0;
     border: 0;
     border-radius: var(--ui-radius, 4px);
     background: transparent;
@@ -878,7 +871,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 }
 /* A note on hidden renamed names, its action a link in its text. */
 .bundle-compare-code-note {
-  margin: 0;
   padding: .5rem .75rem;
   color: var(--muted);
   font-size: .72rem;
@@ -886,7 +878,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   left: 0;
 
   & button {
-    padding: 0;
     border: 0;
     background: none;
     color: var(--accent);
@@ -1035,7 +1026,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 .bundle-compare-resolution-parent {
   flex: 1;
   min-width: 0;
-  padding: 0;
   border: 0;
   background: none;
   color: inherit;
