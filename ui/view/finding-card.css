@@ -31,14 +31,6 @@
 /* The regular popup's frame already marks conflicts; fullscreen has none. */
 :host(.has-conflict[popup][context='kanban-detail']) .card { outline: none; }
 
-/* Deep-link arrival ring (`link-target`, stamped and cleared on a timer by
-   finding-link-nav.js; keyframes in finding-marks.css). An inset shadow so
-   it composes with the `.has-conflict` outline. */
-:host(.link-target) .card { animation: link-target-flash 1.6s ease-out; }
-@media (prefers-reduced-motion: reduce) {
-  :host(.link-target) .card { animation: none; box-shadow: inset 0 0 0 2px var(--accent); }
-}
-
 /* The flat-group wrapper already paints the location above the card. */
 :host([in-group]) .line-row { display: none; }
 
@@ -48,8 +40,6 @@
   :host([in-group]) .line-row + * { margin-top: 0; }
   :host([in-group]) .line-row + :is(.conf-reason, .revalidate-verdict, .severity-reason) { padding-top: 0; border-top: 0; }
 }
-
-.tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
 
 .marks-left {
   display: flex;
@@ -498,10 +488,7 @@ span.evidence-ref:not([role]) { color: var(--muted); }
 /* The "N of M" case subhead is print-only; on screen the tabs say it. */
 .print-case-label { display: none; }
 
-/* Display-only chrome: theme.css's chrome rule doesn't reach the shadow root. */
-.badge,
-.tabs,
-.tab,
+/* Display-only, as finding-marks.css's `.badge`. */
 .value-label,
 .run-meta,
 .conf-ring { cursor: default; user-select: none; }
@@ -719,7 +706,6 @@ span.evidence-ref:not([role]) { color: var(--muted); }
   .mark-claude,
   .tabs { display: none !important; }
   .npm-link { border: 0; padding: 0; }
-  :host(.link-target) .card { animation: none; box-shadow: none !important; }
   :host(.multi-case) .card::before {
     content: 'Multiple reports of one finding';
     display: block;

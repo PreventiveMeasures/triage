@@ -1,6 +1,8 @@
 /* Shared by finding cards and table rows in every view. Severity uses
    the badge palette; color labels mark the corner. DeepView confidence
    sits in the bottom-right; other analyzers get a branded right segment. */
+.tabs { display: flex; gap: .25rem; flex-wrap: wrap; }
+
 .tab-level-separator {
   align-self: center;
   padding-inline: .125rem;

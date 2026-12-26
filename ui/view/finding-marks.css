@@ -8,11 +8,20 @@
 :host(.triage-deleted),
 :host(.triage-ignored) { opacity: .75; }
 
-/* The deep-link arrival ring (see finding-card.css / finding-row.css). */
+/* Deep-link arrival ring (`link-target`, stamped and cleared on a timer by
+   finding-link-nav.js). An inset shadow, so it composes with the
+   `.has-conflict` and `.selected` outlines. */
 @keyframes link-target-flash {
   0%, 30% { box-shadow: inset 0 0 0 2px var(--accent); }
   100% { box-shadow: inset 0 0 0 2px rgb(from var(--accent) r g b / 0); }
 }
+:host(.link-target) :is(.card, .row) { animation: link-target-flash 1.6s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  :host(.link-target) :is(.card, .row) { animation: none; box-shadow: inset 0 0 0 2px var(--accent); }
+}
+
+/* Display-only chrome: theme.css's chrome rule doesn't reach the shadow root. */
+.badge, .tabs, .tab { cursor: default; user-select: none; }
 
 .badge {
   display: inline-block; font-size: .7rem; font-weight: 600; text-transform: uppercase;
@@ -184,6 +193,7 @@
   :host(.triage-invalid),
   :host(.triage-deleted),
   :host(.triage-ignored) { opacity: 1; }
+  :host(.link-target) :is(.card, .row) { animation: none; box-shadow: none !important; }
   .marks { display: none !important; }
   .badge {
     -webkit-print-color-adjust: exact;
