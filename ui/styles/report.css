@@ -3089,15 +3089,14 @@ repository-history { container: history / inline-size; }
   & circle.is-shown { fill: var(--bg); stroke: currentcolor; stroke-width: 2.5; }
 }
 .history-list { margin: 0; padding: 0; list-style: none; }
-/* Its button's ::before covers the whole line; the links sit above it. */
+/* Its button's ::before covers the whole line; the links sit above it. Contained,
+   so those off screen cost a scroll little; content-visibility would have Tab lay out each. */
 .history-row {
-  position: relative; display: flex; align-items: center; height: 24px;
+  position: relative; display: flex; align-items: center; height: 24px; contain: strict;
   &::before { content: ''; flex: none; width: calc(var(--history-graph) + .35rem); overflow-anchor: none; }
   &:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
   &.is-shown { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 }
-/* Off-screen lines skip layout and paint. Not in print. */
-@media not print { .history-row { content-visibility: auto; } }
 .history-commit {
   display: flex; flex: none; align-items: center; gap: .55rem; height: 100%; padding: 0 .75rem 0 .55rem;
   border: 0; background: none; color: var(--text); font: inherit; text-align: left; white-space: nowrap; cursor: default;

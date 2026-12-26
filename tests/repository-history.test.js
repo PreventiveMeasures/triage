@@ -834,10 +834,11 @@ test('every line held is drawn for paper, before the printer takes the page', as
 
 // Nothing under Node lays a page out: the graph, and the room of the lines not
 // drawn, go by a line's height, and the browser picks what the scroll keeps its place by.
-test('a line is as tall as its styles say, skipped off screen but in print, and the scroll keeps its place by none but lines', async () => {
+test('a line is as tall as its styles say, contained, and the scroll keeps its place by none but lines', async () => {
   const css = await readFile(new URL('../ui/styles/report.css', import.meta.url), 'utf8')
   assert.match(css, /\.history-row \{[^{}]*\bheight: 24px;/u)
-  assert.match(css, /@media not print \{ \.history-row \{ content-visibility: auto; \} \}/u)
+  assert.match(css, /\.history-row \{[^{}]*\bcontain: strict;/u)
+  assert.doesNotMatch(css, /\.history-row[^{}]*\{[^{}]*content-visibility/u)
   assert.match(css, /:is\(\.history-graph, \.history-end\) \{ overflow-anchor: none; \}/u)
   assert.match(css, /\.history-row \{[^{}]*&::before \{[^{}]*--history-graph[^{}]*overflow-anchor: none;/u)
   // A line, or what holds it, sized or padded as the graph widens would lose the place.
