@@ -65,19 +65,35 @@ export const radioOption = ({ name, value, current, change, title }, detail) => 
 
 export const optionHint = (text) => html`<span class="lwd-option-hint">${text}</span>`
 
-// What becomes of the triage a deletion leaves no report to reach: keep
-// (reapplied should a matching report be imported) or wipe.
-export function orphanedTriage({ name, orphaned, shared, current, change, subject, sharedSubject = subject }) {
-  if (orphaned === 0) {
-    return html`<p class="lwd-note">${shared === 0 ? `No local triage is attached to ${subject}.`
-      : `Local triage on ${sharedSubject} is also attached to ${shared === 1 ? 'a report' : 'reports'} you're keeping. Nothing will be orphaned.`}</p>`
+// A prompt that also asks what becomes of the triage a deletion leaves no report
+// to reach (`triageImpact`, client/triage-gc.js): keep, the default (reapplied
+// should a matching report be imported), or wipe.
+export class TriageFateDialog extends ConfirmationDialog {
+  static properties = { _triage: { state: true } }
+
+  constructor() {
+    super()
+    this._triage = 'keep'
   }
-  const one = orphaned === 1
-  return html`<fieldset class="lwd-choice">
-    <legend>
-      <strong>${orphaned}</strong> ${one ? 'triage entry won\'t' : 'triage entries won\'t'} be reachable from any remaining report. What should happen ${one ? 'to it' : 'to them'}?
-    </legend>
-    ${radioOption({ name, value: 'keep', current, change, title: 'Keep' }, optionHint('Reapplied automatically if a matching report is imported later.'))}
-    ${radioOption({ name, value: 'wipe', current, change, title: 'Wipe' }, optionHint('Drop the orphaned triage from this browser.'))}
-  </fieldset>`
+
+  // What was chosen, 'keep' where nothing was asked.
+  get triageFate() { return this.triageImpact?.orphanedCount > 0 ? this._triage : 'keep' }
+  _onTriageChange = (e) => { this._triage = e.target.value }
+
+  triageChoice(name, subject, sharedSubject = subject) {
+    const { orphanedCount: orphaned = 0, sharedCount: shared = 0 } = this.triageImpact ?? {}
+    if (orphaned === 0) {
+      return html`<p class="lwd-note">${shared === 0 ? `No local triage is attached to ${subject}.`
+        : `Local triage on ${sharedSubject} is also attached to ${shared === 1 ? 'a report' : 'reports'} you're keeping. Nothing will be orphaned.`}</p>`
+    }
+    const one = orphaned === 1
+    const option = { name, current: this._triage, change: this._onTriageChange }
+    return html`<fieldset class="lwd-choice">
+      <legend>
+        <strong>${orphaned}</strong> ${one ? 'triage entry won\'t' : 'triage entries won\'t'} be reachable from any remaining report. What should happen ${one ? 'to it' : 'to them'}?
+      </legend>
+      ${radioOption({ ...option, value: 'keep', title: 'Keep' }, optionHint('Reapplied automatically if a matching report is imported later.'))}
+      ${radioOption({ ...option, value: 'wipe', title: 'Wipe' }, optionHint('Drop the orphaned triage from this browser.'))}
+    </fieldset>`
+  }
 }

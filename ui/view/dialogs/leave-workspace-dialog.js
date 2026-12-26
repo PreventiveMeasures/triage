@@ -2,28 +2,25 @@
 // with it. Either way the server-side chain stays, so peers aren't disturbed.
 import { html, nothing } from 'lit'
 import { defineDialog } from './app-dialog.js'
-import { ConfirmationDialog, optionHint, orphanedTriage, radioOption } from './confirmation-dialog.js'
+import { TriageFateDialog, optionHint, radioOption } from './confirmation-dialog.js'
 
-class LeaveWorkspaceDialog extends ConfirmationDialog {
-  static properties = { _mode: { state: true }, _triage: { state: true } }
+class LeaveWorkspaceDialog extends TriageFateDialog {
+  static properties = { _mode: { state: true } }
 
   constructor() {
     super()
-    // The non-destructive defaults, so a wrong click shreds nothing.
+    // Non-destructive, as the triage default is, so a wrong click shreds nothing.
     this._mode = 'detach'
-    this._triage = 'keep'
   }
 
   // A choice never shown falls back to its no-op: 'detach' without reports,
   // 'keep' unless deleting strands triage.
   confirmationResult(confirmed) {
     const mode = this.reportCount > 0 ? this._mode : 'detach'
-    const triage = mode === 'delete' && this.triageImpact.orphanedCount > 0 ? this._triage : 'keep'
-    return { confirmed, mode, triage }
+    return { confirmed, mode, triage: mode === 'delete' ? this.triageFate : 'keep' }
   }
 
   _onModeChange = (e) => { this._mode = e.target.value }
-  _onTriageChange = (e) => { this._triage = e.target.value }
 
   _modeChoice() {
     const n = this.reportCount
@@ -53,10 +50,7 @@ class LeaveWorkspaceDialog extends ConfirmationDialog {
       notes: html`${n > 0 ? this._modeChoice()
         : html`<p class="lwd-empty">No reports are attached to this workspace${b > 0 ? ' (only bundles, see below)' : ''}.</p>`}
         ${bundles}
-        ${this._mode === 'delete' && n > 0 ? orphanedTriage({
-          name: 'lwd-triage', orphaned: this.triageImpact.orphanedCount, shared: this.triageImpact.sharedCount,
-          current: this._triage, change: this._onTriageChange, subject: n === 1 ? 'this report' : 'these reports',
-        }) : nothing}
+        ${this._mode === 'delete' && n > 0 ? this.triageChoice('lwd-triage', n === 1 ? 'this report' : 'these reports') : nothing}
         <ul class="lwd-list">
           <li>Workspace synchronization data stays on the sync server — peers (and your other devices) keep their copy.</li>
         </ul>`,
