@@ -14,6 +14,7 @@ import { after, before, describe, it } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { Duplex } from 'node:stream'
 import { setTimeout as delay, setImmediate } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
@@ -1260,6 +1261,29 @@ describe('triage-sync server', { concurrency: true }, () => {
     assert.match(text, /\r\nContent-Type: application\/json\r\n/u)
     assert.match(text, /\r\nConnection: close\r\n/u)
     assert.match(text, /\r\n\r\n\{"error":"not-found"\}$/u)
+  })
+})
+
+describe('triage-sync server: a failing database', () => {
+  it('answers a save it could not store with a retryable `busy`, and takes the retry', async () => {
+    const { serverUrl, serverDir, teardown } = await bootServer()
+    const db = new DatabaseSync(path.join(serverDir, 'data.db'))
+    try {
+      const { sk, tag } = await makeKp()
+      const c = await connect(serverUrl)
+      const { msg, id } = await buildSave(sk, tag, null, 'stored on the retry')
+      db.exec('BEGIN IMMEDIATE')
+      c.ws.send(JSON.stringify(msg))
+      assert.deepEqual(await c.recv((m) => m.type === 'workspace-save-error'),
+        { type: 'workspace-save-error', workspaceTag: tag, base: null, reason: 'busy' })
+      db.exec('ROLLBACK')
+      c.ws.send(JSON.stringify(msg))
+      assert.equal((await c.recv((m) => m.type === 'workspace-save-ack')).id, id)
+      c.ws.close()
+    } finally {
+      db.close()
+      await teardown()
+    }
   })
 })
 
