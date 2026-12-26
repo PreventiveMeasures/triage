@@ -69,10 +69,10 @@ const filesRun = ({ argv }) => [argv[0], SHELLS.test(programOf(argv[0])) ? scrip
 
 // What pip, pipx and uv read as a path, not a package: the project's own
 // (`.`, `.[dev]`), or a file or a directory.
-const isPythonPath = text => /^\.{1,2}(?:\[|$)/u.test(text) || (!/:\/\/|^\w+\+/u.test(text) && /\/|\.(?:whl|zip|tgz|tar\.\w+)(?:\[|$)/iu.test(text))
+const isPythonPath = text => /^\.{1,2}(?:\[|$)|(?:^|@\s*)file:/iu.test(text) || (!/:\/\/|^\w+\+/u.test(text) && /\/|\.(?:whl|zip|tgz|tar\.\w+)(?:\[|$)/iu.test(text))
 const pythonPackage = text => {
   if (isPythonPath(text)) return null
-  if (/^(?:git\+|https?:|file:)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
+  if (/^(?:git\+|https?:)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
   const m = /^([\w.-]+)(?:\[[^\]]*\])?\s*(.*)$/u.exec(text)
   return m && { name: m[1], spec: m[2] || null, exact: /^===?\s*[\w.!+-]+$/u.test(m[2]), registry: true }
 }

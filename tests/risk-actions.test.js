@@ -151,7 +151,7 @@ describe('what a script runs past a pin', () => {
   })
 
   it('Python\'s tools given a path, the project\'s own or a file\'s, fetch nothing by it', () => {
-    assert.deepEqual(finds('pip install .[dev]\npip install ".[test]" -e ..\npip install dist/foo-1.0-py3-none-any.whl foo-1.0.tar.gz /tmp/x.whl[a]\npipx install .\nuv tool install ./tool\nuvx --from . cmd\npip install file:dist/x.whl'), [])
+    assert.deepEqual(finds('pip install .[dev]\npip install ".[test]" -e ..\npip install dist/foo-1.0-py3-none-any.whl foo-1.0.tar.gz /tmp/x.whl[a]\npipx install .\nuv tool install ./tool\nuvx --from . cmd\npip install file:dist/x.whl file:///tmp/y.whl "z @ file:///tmp/z.whl"'), [])
     assert.deepEqual(finds('pip install .[dev] flask[async]\npip install "x @ git+https://github.com/x/y"\npip install https://x.dev/dist/x.whl git+ssh://git@github.com/x/y').map(([, tool, name]) => [tool, name]),
       [['pip', 'flask'], ['pip', 'x'], ['pip', 'https://x.dev/dist/x.whl'], ['pip', 'git+ssh://git@github.com/x/y']])
   })
