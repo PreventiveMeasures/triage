@@ -620,6 +620,10 @@ test('the files a command only names, where it prints or copies them, told from 
     'one that stands for a word, which runs, as what it prints may')
   assert.deepEqual(["echo '$(node x)'", 'echo "\\$(node x)"', "echo '`node x`'", 'echo "\\`node x\\`"', 'sh -c "echo \'\\$(node x)\'"', 'echo `true` | cat', 'cd "$(npm root)" && node x'].flatMap(run), [], 'as quoted, or escaped, one is text')
   assert.deepEqual(['echo "$(node "x")"', 'echo "`node \\"x\\"`"', 'sh -c "echo \\$(node x)"', "echo '$(node x)' | sh", 'node \\\n x'].map(run), Array.from({ length: 5 }, () => ['node x']))
+  assert.deepEqual(["echo 'node x | sh'", 'echo "node x > y"', 'echo node x \\| sh', "echo 'a|b' && echo node x"].flatMap(run), [], 'nor is a pipe one that is quoted, or escaped')
+  assert.deepEqual([run('function f { . ./env; }; f'), run('function f { cd lib; node x; }; f'), run('function node { sh env; }; node')], [['sh ./env'], ['node lib/x'], ['sh env']], 'a function\'s body its own command, whatever its name')
+  assert.deepEqual(['node x>/dev/null', 'node x>/dev/null 2>&1', 'node 2>/dev/null x', '2>&1 node x', 'node >log x', 'node x &>log', "sh <<< 'node x'", 'sh <<EOF\nnode x\nEOF'].map(run), Array.from({ length: 8 }, () => ['node x']), 'where its output goes no part of its name')
+  assert.deepEqual([run('>/dev/null . ./env'), run('cd lib>/dev/null && node x'), run('echo hi >&2 node x')], [['sh ./env'], ['node lib/x'], []])
   assert.deepEqual(['echo $(date) node x', 'echo "built $(date); node x (node y)"', '(echo node x)', 'bash <(curl -s https://x.example) x'].flatMap(run), [], 'not the words beside it')
 })
 
