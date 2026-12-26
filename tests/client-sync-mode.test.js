@@ -1,6 +1,7 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
+import { removeItem, setItem } from '../client/secure-storage.js'
 import { configureClientMode, state, toggleClientMode } from '../client/state.ts'
 import { SERVER_MODE_KEY, writeCachedServerInfo } from '../client/sync/server-mode.ts'
 
@@ -22,6 +23,8 @@ async function fixture(t, name) {
     closeWorkspace(id) { calls.push(['close', id]) },
     openWorkspaceIds: () => [...sessions],
     putFile(id, file) { calls.push(['put', id, file]) },
+    deleteFromRemote(id, file) { calls.push(['delete', id, file]) },
+    deleteBundleFromRemote(id, integrity) { calls.push(['delete', id, integrity]) },
     triageSync: {
       isEnabled: () => enabled,
       setEnabled(value) { enabled = value },
@@ -83,4 +86,35 @@ test('with sync switched off nothing opens or uploads, and switching it on opens
   assert.deepEqual(calls, [])
   await proxy.triageSync.setEnabled(true)
   assert.deepEqual(calls, [['open', 'second']])
+})
+
+test('a delete reaches the remote with sync switched off once it has loaded, and never in another mode', async (t) => {
+  const { proxy, calls } = await fixture(t, 'delete-switched-off')
+  const remove = async () => {
+    await proxy.deleteFromRemote('first', 'report.json')
+    await proxy.deleteBundleFromRemote('first', 'sha512-a')
+    return calls.splice(0)
+  }
+  const deletes = [['delete', 'first', 'report.json'], ['delete', 'first', 'sha512-a']]
+  await proxy.loadSync()
+  proxy.triageSync.setEnabled(false)
+  assert.equal(proxy.canDeleteFromRemote(), true)
+  assert.deepEqual(await remove(), deletes)
+  assert.equal(proxy.triageSync.isEnabled(), false)
+  toggleClientMode()
+  assert.equal(proxy.canDeleteFromRemote(), false)
+  assert.deepEqual(await remove(), [])
+})
+
+test('a delete loads sync where it is wanted, not for a user who opted out', async (t) => {
+  await setItem('deepview.sync.userEnabled', '0')
+  t.after(() => removeItem('deepview.sync.userEnabled'))
+  const { proxy, calls } = await fixture(t, 'delete-opted-out')
+  assert.equal(proxy.canDeleteFromRemote(), false)
+  await proxy.deleteFromRemote('first', 'report.json')
+  assert.deepEqual(calls, [])
+  await setItem('deepview.sync.userEnabled', '1')
+  assert.equal(proxy.canDeleteFromRemote(), true)
+  await proxy.deleteFromRemote('first', 'report.json')
+  assert.deepEqual(calls, [['delete', 'first', 'report.json']])
 })

@@ -113,13 +113,19 @@ export const setRedraw = deferredSetter('setRedraw')
 export const setAuthenticationResolver = deferredSetter('setAuthenticationResolver')
 export const setHydrationConflictResolver = deferredSetter('setHydrationConflictResolver')
 
-// Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
-async function callIfWanted(method, args) {
-  if (syncBlockedByMode() || !triageSync.isEnabled()) return undefined
+async function callIf(allowed, method, args) {
+  if (!allowed()) return undefined
   const mod = await loadSync()
-  if (!mod || syncBlockedByMode() || !triageSync.isEnabled()) return undefined
+  if (!mod || !allowed()) return undefined
   return mod[method](...args)
 }
+
+// Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
+const callIfWanted = (method, args) => callIf(() => !syncBlockedByMode() && triageSync.isEnabled(), method, args)
+
+// Deletes go through with sync switched off too, once it has loaded: skipped, the
+// file would come back when it is switched on. Prompts ask this for what they say.
+export const canDeleteFromRemote = () => !syncBlockedByMode() && (realModule !== null || userWantsSync())
 
 export function downloadFileFromRemote(...args) { return callIfWanted('downloadFileFromRemote', args) }
 export function fetchBundleFromRemote(...args) { return callIfWanted('fetchBundleFromRemote', args) }
@@ -127,8 +133,8 @@ export function putFile(...args) { return callIfWanted('putFile', args) }
 // Resolves to the release function (undefined while sync isn't wanted).
 export function holdLocalChangeChecks(...args) { return callIfWanted('holdLocalChangeChecks', args) }
 export function putBundleToRemote(...args) { return callIfWanted('putBundleToRemote', args) }
-export function deleteFromRemote(...args) { return callIfWanted('deleteFromRemote', args) }
-export function deleteBundleFromRemote(...args) { return callIfWanted('deleteBundleFromRemote', args) }
+export function deleteFromRemote(...args) { return callIf(canDeleteFromRemote, 'deleteFromRemote', args) }
+export function deleteBundleFromRemote(...args) { return callIf(canDeleteFromRemote, 'deleteBundleFromRemote', args) }
 export function openWorkspace(...args) { return callIfWanted('openWorkspace', args) }
 // Teardown must still run after a switch to managed; it never loads sync, and has
 // nothing to do where it didn't load.

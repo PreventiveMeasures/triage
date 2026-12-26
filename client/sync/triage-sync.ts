@@ -1109,7 +1109,12 @@ transport.addConsumer({
 // Holds the transport acquire exactly while `isActive()`.
 function applyActive(): void {
   if (isActive()) {
-    if (!transportAcquire) transportAcquire = transport.acquire()
+    if (transportAcquire) return
+    transportAcquire = transport.acquire()
+    // A socket objstore already holds open (a delete made while sync was off)
+    // doesn't connect again.
+    const nonce = transport.getNonce()
+    if (nonce != null) onTransportConnected(nonce)
   } else if (transportAcquire) {
     transportAcquire.release()
     transportAcquire = null

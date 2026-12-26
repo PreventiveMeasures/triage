@@ -192,6 +192,8 @@ function openEntry(workspaceId) {
     interrupted: false,
     // How many deletes it is open for alone (`openTemporarily`).
     temporary: 0,
+    // Resolved once `session` is there, before the inventory `ready` waits for.
+    connected: Promise.withResolvers(),
     err: null, disposed: false, ready: null,
   }
   sessions.set(workspaceId, entry)
@@ -239,6 +241,7 @@ function openEntry(workspaceId) {
         return
       }
       entry.session = session
+      entry.connected.resolve()
       // Register before list(): the client drops broadcasts nobody handles,
       // with no replay.
       registerBroadcastHandlers()
@@ -1046,8 +1049,11 @@ async function maybeAutoDownloadBundle(entry, tag, integrity, name, bytes) {
   emit(bundleAutoDownloadListeners, entry.workspaceId, integrity, fallbackName)
 }
 
+// With sync switched off no inventory comes, and a delete needs none.
 async function requireConnectedSession(entry) {
-  if (entry.ready && !entry.session) await entry.ready
+  if (entry.ready && !entry.session) {
+    await (triageSync.isEnabled() ? entry.ready : Promise.race([entry.connected.promise, entry.ready]))
+  }
   if (!entry.session) throw new Error(`Objstore session is not connected${formatEntryErr(entry.err)}`)
 }
 
@@ -1140,11 +1146,12 @@ async function recordOwnUpload(entry, fileName, tag, meta, content) {
   }
 }
 
-// The workspace's entry, opened until `closeTemporary` if it isn't open. An
+// The workspace's entry, opened until `closeTemporary` if it isn't open, with
+// sync switched off too: the user confirmed that the remote copy goes. An
 // `openWorkspace` meanwhile keeps it open.
 function openTemporarily(workspaceId) {
   const existing = sessions.get(workspaceId)
-  if (!existing || existing.err) openWorkspace(workspaceId)
+  if (!existing || existing.err) openEntry(workspaceId)
   const entry = sessions.get(workspaceId)
   if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
   if (!existing || existing.temporary > 0) entry.temporary += 1
