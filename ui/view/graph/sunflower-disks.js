@@ -6,14 +6,9 @@ export function diskSwapCheck(xs, ys, radii, nodeAtSlot) {
   for (const radius of radii) maxRadius = Math.max(maxRadius, radius)
   if (maxRadius === 0) return () => true
   const cellSize = 2 * maxRadius
-  const cells = new Map()
   const cellX = Int32Array.from(xs, x => Math.floor(x / cellSize))
   const cellY = Int32Array.from(ys, y => Math.floor(y / cellSize))
-  for (let slot = 0; slot < xs.length; slot++) {
-    const key = `${cellX[slot]}:${cellY[slot]}`
-    if (!cells.has(key)) cells.set(key, [])
-    cells.get(key).push(slot)
-  }
+  const cells = Map.groupBy(xs.keys(), slot => `${cellX[slot]}:${cellY[slot]}`)
   // Bound this work separately from the edge/slot search. Exhausting the
   // budget rejects further unequal-radius swaps; equal disks remain free.
   let checks = 0

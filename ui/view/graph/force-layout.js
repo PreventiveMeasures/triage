@@ -39,12 +39,7 @@ export function forceLayout(files, importsOf, layoutW, layoutH, { groupOf = pack
     }
   }
 
-  const byPkg = new Map()
-  for (let i = 0; i < N; i++) {
-    const p = groupOf(nodes[i].file) ?? '__own__'
-    if (!byPkg.has(p)) byPkg.set(p, [])
-    byPkg.get(p).push(i)
-  }
+  const byPkg = Map.groupBy(nodes.keys(), (i) => groupOf(nodes[i].file) ?? '__own__')
 
   const iterations = Math.min(500, Math.max(180, 100 + N * 3))
   const tempInit = Math.min(width, height) / 6
