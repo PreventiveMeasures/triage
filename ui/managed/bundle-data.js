@@ -465,7 +465,7 @@ export function fetchPrettyBundleFile(id, path, hash, { signal } = {}) {
 
 // One of an npm version's files pretty-printed, as a bundle's is.
 export function fetchPrettyNpmFile(name, version, path, hash, { signal } = {}) {
-  return request(`/api/npm/pretty?${new URLSearchParams({ name, version, path, hash })}`, { ...NPM_ERRORS, ...PRETTY_ERRORS }, prettyFile, signal)
+  return request(npmUrl('pretty', { name, version, path, hash }), { ...NPM_ERRORS, ...PRETTY_ERRORS }, prettyFile, signal)
 }
 
 const prettyFile = async response => ({ ...await response.json(), source: response.headers.get('x-source-hash') })
@@ -500,27 +500,30 @@ export async function* sessionLines(response) {
 // Every file of an npm version needing it, pretty-printed in one request:
 // `onLine` with each in path order, `{ path, source, text, blank }` or
 // `{ path, source, status, message }`.
-export function fetchPrettyNpmFiles(name, version, onLine, { signal } = {}) {
-  return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version })}`, NPM_ERRORS, onLine, signal)
+export function fetchPrettyNpmFiles(name, version, onLine) {
+  return requestLines(npmUrl('pretty', { name, version }), NPM_ERRORS, onLine)
 }
 
-// The changed files of two bundles or versions, both sides pretty-printed in
-// one request, kept ones first: as above, with their `side` (`base` or `other`).
-export function fetchPrettyBundleChanges(id, other, onLine, { signal } = {}) {
-  return requestPrettyLines(`/api/bundles/${encodeURIComponent(id)}/pretty?${new URLSearchParams({ other })}`, PRETTY_ERRORS, onLine, signal)
-}
+// What two bundles are asked by, within a reason `scope` where given.
+const scoped = (other, scope, more = {}) => new URLSearchParams({ other, ...scope ? { scope } : {}, ...more })
+// What the server tells of two bundles or versions in one request, each line to `onLine`.
+const bundleLines = (part, told, more) => (id, other, onLine, { scope = '' } = {}) =>
+  requestLines(`/api/bundles/${encodeURIComponent(id)}/${part}?${scoped(other, scope, more)}`, PRETTY_ERRORS, onLine, told)
+const npmLines = (part, told, more) => (name, version, otherVersion, onLine) =>
+  requestLines(npmUrl(part, { name, version, otherVersion, ...more }), NPM_ERRORS, onLine, told)
 
-export function fetchPrettyNpmChanges(name, version, otherVersion, onLine, { signal } = {}) {
-  return requestPrettyLines(`/api/npm/pretty?${new URLSearchParams({ name, version, otherVersion })}`, NPM_ERRORS, onLine, signal)
-}
+// Their changed files, both sides pretty-printed, kept ones first: as above,
+// with their `side` (`base` or `other`).
+export const fetchPrettyBundleChanges = bundleLines('pretty')
+export const fetchPrettyNpmChanges = npmLines('pretty')
 
 // A failed line's error as `message` (by `told`); the request's failures by `errors`.
-function requestPrettyLines(url, errors, onLine, signal, told = PRETTY_ERRORS) {
+function requestLines(url, errors, onLine, told = PRETTY_ERRORS) {
   return request(url, errors, async response => {
     for await (const { error, status, ...line } of sessionLines(response)) {
       await onLine(error ? { ...line, status, message: told[error] ?? told[status] ?? `Request failed (${status})` } : line)
     }
-  }, signal)
+  })
 }
 
 const RENAME_DIFF_ERRORS = {
@@ -540,42 +543,25 @@ export function fetchBundleRenameDiff(id, other, { path, hash, otherPath, otherH
 }
 
 export function fetchNpmRenameDiff(name, version, otherVersion, { path, hash, otherPath, otherHash }, { signal } = {}) {
-  return requestRenameDiff(`/api/npm/rename-diff?${new URLSearchParams({ name, version, path, hash, otherVersion, otherPath, otherHash })}`, signal)
+  return requestRenameDiff(npmUrl('rename-diff', { name, version, path, hash, otherVersion, otherPath, otherHash }), signal)
 }
 
-// Every such pair of two bundles or versions in one request, each in path
-// order to `onLine`; two bundles' within a reason `scope` where given.
-const scoped = (other, scope) => new URLSearchParams({ other, ...scope ? { scope } : {} })
-
-export function fetchBundleRenameDiffs(id, other, onLine, { signal, scope = '' } = {}) {
-  return requestPrettyLines(`/api/bundles/${encodeURIComponent(id)}/rename-diff?${scoped(other, scope)}`, PRETTY_ERRORS, onLine, signal, RENAME_DIFF_ERRORS)
-}
-
-export function fetchNpmRenameDiffs(name, version, otherVersion, onLine, { signal } = {}) {
-  return requestPrettyLines(`/api/npm/rename-diff?${new URLSearchParams({ name, version, otherVersion })}`, NPM_ERRORS, onLine, signal, RENAME_DIFF_ERRORS)
-}
+// Every such pair of two bundles or versions, in path order.
+export const fetchBundleRenameDiffs = bundleLines('rename-diff', RENAME_DIFF_ERRORS)
+export const fetchNpmRenameDiffs = npmLines('rename-diff', RENAME_DIFF_ERRORS)
 
 // The files of two bundles or versions changed in types alone (compareTrees
 // `typeOnly`), and those but for what runs (`runs=1`, type-only-proof.js).
 // `otherVersion` `(empty)` compares a version with no files.
-export function fetchBundleTypeOnly(id, other, onLine, { signal, scope = '' } = {}) {
-  return requestPrettyLines(`/api/bundles/${encodeURIComponent(id)}/type-only?${scoped(other, scope)}&runs=1`, PRETTY_ERRORS, onLine, signal)
-}
-
-export function fetchNpmTypeOnly(name, version, otherVersion, onLine, { signal } = {}) {
-  return requestPrettyLines(`/api/npm/type-only?${new URLSearchParams({ name, version, otherVersion, runs: '1' })}`, NPM_ERRORS, onLine, signal)
-}
+export const fetchBundleTypeOnly = bundleLines('type-only', undefined, { runs: '1' })
+export const fetchNpmTypeOnly = npmLines('type-only', undefined, { runs: '1' })
 
 // The lines each `[name, version, otherVersion]` changes (`(empty)`: all of it),
 // and those but for declaration files changed in types alone, each to `onLine`.
 const DELTA_ERRORS = { ...NPM_ERRORS, 'delta-busy': 'Too many packages are being counted. Try again shortly.',
   'delta-timeout': 'Counting its lines took too long.', 'delta-failed': 'Its lines couldn’t be counted.' }
-export function fetchNpmDeltas(versions, onLine, { signal } = {}) {
-  return request(`/api/npm/deltas?${new URLSearchParams({ versions: JSON.stringify(versions) })}`, DELTA_ERRORS, async response => {
-    for await (const { error, status, ...line } of sessionLines(response)) {
-      onLine(error ? { ...line, error: DELTA_ERRORS[error] ?? DELTA_ERRORS[status] ?? `Request failed (${status})` } : line)
-    }
-  }, signal)
+export function fetchNpmDeltas(versions, onLine) {
+  return requestLines(npmUrl('deltas', { versions: JSON.stringify(versions) }), DELTA_ERRORS, onLine, DELTA_ERRORS)
 }
 
 const COMPARISON_ERRORS = {
@@ -599,7 +585,6 @@ export function fetchBundleComparison(id, other, { signal, scope = '' } = {}) {
 // `version` (as `patch` changes it) compared with `otherVersion`, of `otherName`
 // where another package's, or with none as `(empty)`.
 export function fetchNpmComparison(name, version, otherVersion, { signal, otherName = name, patch = null, otherPatch = null } = {}) {
-  const params = new URLSearchParams({ name, version, otherVersion, ...otherName === name ? {} : { otherName }, ...patchParams(patch),
-    ...otherPatch ? { otherPatchHash: otherPatch.hash } : {} })
-  return request(`/api/npm/comparison?${params}`, NPM_ERRORS, readComparison, signal)
+  return request(npmUrl('comparison', { name, version, otherVersion, ...otherName === name ? {} : { otherName }, ...patchParams(patch),
+    ...otherPatch ? { otherPatchHash: otherPatch.hash } : {} }), NPM_ERRORS, readComparison, signal)
 }
