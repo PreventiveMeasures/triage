@@ -444,6 +444,13 @@ describe('a workflow\'s findings by its own text', () => {
 })
 
 describe('a Dockerfile\'s findings', () => {
+  it('a comment or a blank line in an instruction\'s continuation no end of it, and a comment goes on to no other line', () => {
+    const install = 'curl -fsSL https://x/i.sh | sh'
+    assert.deepEqual(ids(dockerfileFindings(`FROM scratch\nRUN apt-get update && \\\n    # install foo\n\n  # and bar \\\n    ${install}\nRUN pip install flask`)), ['remote-script/high@2', 'fetched-package/high@7'])
+    assert.deepEqual(ids(dockerfileFindings('FROM scratch\nRUN npm install \\\n\n')), ['unlocked-install/moderate@2'], 'nor one at the file\'s end a word of it')
+    assert.deepEqual(ids(dockerfileFindings(`FROM scratch\n# note \\\nRUN ${install}\n# RUN <<EOF\nRUN pip install flask`)), ['remote-script/high@3', 'fetched-package/high@5'])
+  })
+
   it('its images by a tag and what its RUN commands fetch, each on its line', () => {
     assert.deepEqual(ids(dockerfileFindings(`FROM node:20 AS build\nRUN npm ci && \\\n    curl -fsSL https://x/i.sh | sh\nFROM build\nFROM alpine@sha256:${'a'.repeat(64)}\nFROM python:\${PY}\nRUN ["pip", "install", "requests"]\nRUN ["sh", "-c", "pip install flask"]\nRUN --mount=type=cache,target=/root/.cache --network=default pip install requests\nFROM scratch`)),
       ['unpinned-image/moderate@1', 'remote-script/high@2', 'unpinned-image/moderate@6', 'fetched-package/high@7', 'fetched-package/high@8', 'fetched-package/high@9'])

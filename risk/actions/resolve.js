@@ -41,13 +41,18 @@ export function newestOfLines(tags) {
 }
 
 // An instruction's lines, its continuations (`\` at a line's end) joined,
-// and each heredoc's (`<<EOF`) through its delimiter, as BuildKit reads one.
+// a comment or a blank line among them as an empty one, and each heredoc's
+// (`<<EOF`) through its delimiter, as BuildKit reads one; a comment's its own.
 function instructions(text) {
   const lines = text.split('\n').map(line => line.replace(/\r$/u, ''))
   const found = []
   for (let at = 0; at < lines.length; at++) {
     const start = at
-    while (lines[at].endsWith('\\') && at + 1 < lines.length) at++
+    if (/^\s*#/u.test(lines[at])) { found.push({ start, lines: [lines[at]] }); continue }
+    while (lines[at].endsWith('\\') && at + 1 < lines.length) {
+      at++
+      if (/^\s*(?:#|$)/u.test(lines[at])) lines[at] = at + 1 < lines.length ? '\\' : ''
+    }
     for (const { 2: quoted, 3: bare } of lines.slice(start, at + 1).join('\n').matchAll(/(?<!<)<<-?\s*(?:(["'])(.+?)\1|([^\s"'<>|&;()]+))/gu)) {
       do at++
       while (at < lines.length - 1 && lines[at].trim() !== (quoted ?? bare))
