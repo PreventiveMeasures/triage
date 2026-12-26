@@ -1,7 +1,9 @@
 // Manage custom elements, registered by the lazy client-managed.js entry. The
 // host supplies session updates and renders composed navigation and notification events.
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
-import { html, nothing, svg, unsafeCSS } from 'lit'
+import { html, noChange, nothing, svg, unsafeCSS } from 'lit'
+import { live } from 'lit/directives/live.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { reportRepoGithub } from '@preventive/report'
 import { FileDrop, ManagedPage, emptyState, errorMessage, initially, loadingRows } from './page.js'
 import { appMarkup } from '../view/markup.js'
@@ -327,7 +329,7 @@ class ManagedAdminUsers extends ManagedPage {
         aria-label=${`Change ${u.login}’s role`}
         aria-description=${ROLE_TEXT[u.role]?.[1] ?? ''}
         @change=${(e) => this._changeRole(u, e.target.value, e.target)}>
-        ${ROLES.map((r) => html`<option value=${r} ?selected=${r === u.role}>${ROLE_TEXT[r][0]}</option>`)}
+        ${ROLES.map((r) => html`<option value=${r} .selected=${live(r === u.role)}>${ROLE_TEXT[r][0]}</option>`)}
       </select>
       </span>
       <span class="view-as">${isSelf ? nothing : html`<button type="button" class="icon-btn"

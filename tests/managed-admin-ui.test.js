@@ -6,8 +6,9 @@ import '../ui/client-managed.js'
 import './_scan-bundle.js'
 import { ManagedPage } from '../ui/managed/page.js'
 import { adminNavigation } from '../ui/managed/navigation.js'
+import { ROLES } from '../common/managed/roles.ts'
 import { ManagedAppState, managedAppState } from '../ui/managed/state.js'
-import { templateText, templates } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 
 function createPage(Page, appState = new ManagedAppState()) {
   const page = new Page()
@@ -1217,4 +1218,11 @@ test('history type filter offers each kind by the chip its rows show, Access to 
   page._filter = 'upload'
   assert.match(templateText(page._kindFilter()), /<option value=upload \?selected=true>/u)
   assert.match(templateText(page._kindFilter()), /<selectedcontent><\/selectedcontent>/u, 'the picked one shows its chip')
+})
+
+test('a user\'s role is put back in its list however it was picked before, as a search hands the row to another user', () => {
+  const page = createPage(customElements.get('managed-admin-users'))
+  page._teams = []
+  const options = templates(page._row({ id: 'a', login: 'anna', role: 'triage' })).filter(template => template.strings[0].startsWith('<option'))
+  assert.deepEqual(options.map(option => [option.values[0], liveAt(option, '.selected')]), ROLES.map(role => [role, role === 'triage']))
 })
