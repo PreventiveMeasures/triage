@@ -54,7 +54,7 @@ import { CONFIG_PATH, type ManagedSessionInfo, type ServerInfo } from '../common
 import { bundleCommitHash } from '../common/bundle-commit.js'
 import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, repositoryInstallation } from './github-app.ts'
 import { type TaggedRead, type TaggedStore, keepTaggedReadsIn, withTaggedReadsIn } from './github-requests.ts'
-import { SHA, isId, isSha, timeOf } from './github-values.ts'
+import { LOGIN, SHA, isId, isSha, timeOf } from './github-values.ts'
 import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
 import { GithubApiError, refusedRead, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.js'
@@ -3072,7 +3072,6 @@ async function lastPulseYear(deps: ManagedHttpDeps, repoId: number, first: numbe
 const PULSE_LAST_MS = 28 * 24 * 60 * 60_000
 // Pulse items are narrowed by UTC days (YYYY-MM-DD) and up to PULSE_AUTHORS logins.
 const PULSE_DAY = /^\d{4}-\d{2}-\d{2}$/u
-const GITHUB_LOGIN = /^[a-z\d](?:[a-z\d]|-(?=[a-z\d])){0,38}(?:\[bot\])?$/iu
 const PULSE_AUTHORS = 10
 const pulseDay = (value: string | null) => value !== null && PULSE_DAY.test(value) ? timeOf(`${value}T00:00:00Z`) : null
 
@@ -3098,7 +3097,7 @@ const handleRepositoryPulseItems = wholeRead((deps, repoId, query) => {
   // GitHub matches logins case-insensitively.
   const authors = [...new Set(logins.map(login => login.toLowerCase()))].toSorted()
   if (!PULSE_WEEKS.includes(weeks) || from === null || (query.has('to') && (to === null || to < from))
-    || authors.length > PULSE_AUTHORS || !logins.every(login => GITHUB_LOGIN.test(login))) return null
+    || authors.length > PULSE_AUTHORS || !logins.every(login => LOGIN.test(login))) return null
   return async (fullName, token) => {
     const narrowing = { from, to, authors }
     const items = await keptAnswer(deps, `${repoId}\0pulse-items\0${weeks}\0${from}\0${to ?? ''}\0${narrowing.authors.join(',')}`,
