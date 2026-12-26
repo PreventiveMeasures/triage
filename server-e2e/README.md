@@ -156,10 +156,11 @@ For a multi-instance deployment, use Neon mode below.
 
 Neon Postgres holds the metadata and Vercel Blob Private Storage holds the bytes.
 Both are serverless and HTTP-backed, so no shared filesystem is needed and the relay can run as several instances behind a load balancer.
-Install the two optional drivers and set the required env vars:
+Install the two optional drivers and set the required env vars.
+`-P` installs them as dependencies: already declared as optional peers, they are otherwise not installed.
 
 ```sh
-pnpm add @neondatabase/serverless @vercel/blob
+pnpm add -P @neondatabase/serverless @vercel/blob
 
 DATABASE_URL=postgres://user:pass@<project>.neon.tech/db \
 BLOB_READ_WRITE_TOKEN=vercel_blob_rw_xxx \
