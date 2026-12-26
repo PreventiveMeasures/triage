@@ -794,6 +794,32 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  for (const [what, remove] of [
+    ['report', (id) => deleteFromRemote(id, 'gone.json')],
+    ['bundle', (id) => deleteBundleFromRemote(id, `sha512-${'A'.repeat(86)}==`)],
+  ]) {
+    it(`a workspace opened while a ${what} is deleted from it stays open`, async () => {
+      const ws = await createWorkspace(`presence-kept-open-${what}`)
+      try {
+        const deletions = [remove(ws.id), remove(ws.id)]
+        const entry = __test__.getEntry(ws.id)
+        openWorkspace(ws.id)
+        await Promise.all(deletions)
+        assert.equal(__test__.getEntry(ws.id), entry)
+        assert.equal(entry.disposed, false)
+        closeWorkspace(ws.id)
+        // With nobody else wanting it, it is open for as long as the last one takes.
+        const [first, last] = [remove(ws.id), remove(ws.id)]
+        await first
+        await last
+        assert.equal(__test__.getEntry(ws.id), undefined)
+      } finally {
+        closeWorkspace(ws.id)
+        await deleteWorkspace(ws.id)
+      }
+    })
+  }
+
   it('deleteFromRemote race: a delete that lands while auto-download is in flight does NOT re-save the file', async () => {
     // Reproduces the user-reported race: a peer-uploaded report
     // is discovered (objstore-put broadcast → ensureRemoteNames

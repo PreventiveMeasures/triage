@@ -188,6 +188,8 @@ function openEntry(workspaceId) {
     // tag → tail of the per-tag write queue (`withTagLock`).
     tagLocks: new Map(),
     inFlight: new Map(),
+    // How many deletes it is open for alone (`openTemporarily`).
+    temporary: 0,
     err: null, disposed: false, ready: null,
   }
   sessions.set(workspaceId, entry)
@@ -1114,15 +1116,29 @@ async function recordOwnUpload(entry, fileName, tag, meta, content) {
   }
 }
 
+// The workspace's entry, opened until `closeTemporary` if it isn't open. An
+// `openWorkspace` meanwhile keeps it open.
+function openTemporarily(workspaceId) {
+  const existing = sessions.get(workspaceId)
+  if (!existing || existing.err) openWorkspace(workspaceId)
+  const entry = sessions.get(workspaceId)
+  if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
+  if (!existing || existing.temporary > 0) entry.temporary += 1
+  return entry
+}
+
+function closeTemporary(entry) {
+  if (entry.temporary === 0) return
+  entry.temporary -= 1
+  if (entry.temporary === 0 && sessions.get(entry.workspaceId) === entry) closeWorkspace(entry.workspaceId)
+}
+
 // Delete a report's remote copy, opening a temporary session if needed.
 // The local cache is dropped before the broadcast arrives, so a racing
 // discovery fetch can't restore the file.
 export async function deleteFromRemote(workspaceId, fileName) {
-  const openedHere = !sessions.has(workspaceId)
-  openWorkspace(workspaceId)
+  const entry = openTemporarily(workspaceId)
   try {
-    const entry = sessions.get(workspaceId)
-    if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
     await requireConnectedSession(entry)
     requireKeys(entry)
     if (!entry.fileTags.has(fileName)) {
@@ -1145,7 +1161,7 @@ export async function deleteFromRemote(workspaceId, fileName) {
       return result
     })
   } finally {
-    if (openedHere) closeWorkspace(workspaceId)
+    closeTemporary(entry)
   }
 }
 
@@ -1181,11 +1197,8 @@ export async function fetchBundleFromRemote(workspaceId, integrity) {
 // Bundle counterpart of `deleteFromRemote`. Tags are per workspace, so
 // other workspaces' uploads of the same integrity are untouched.
 export async function deleteBundleFromRemote(workspaceId, integrity) {
-  const openedHere = !sessions.has(workspaceId)
-  openWorkspace(workspaceId)
+  const entry = openTemporarily(workspaceId)
   try {
-    const entry = sessions.get(workspaceId)
-    if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
     await requireConnectedSession(entry)
     requireKeys(entry)
     if (!entry.bundleTags.has(integrity)) {
@@ -1200,7 +1213,7 @@ export async function deleteBundleFromRemote(workspaceId, integrity) {
     }
     return result
   } finally {
-    if (openedHere) closeWorkspace(workspaceId)
+    closeTemporary(entry)
   }
 }
 
