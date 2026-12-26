@@ -109,13 +109,15 @@ async function layoutsOf(file) {
 
 // Whether Compare's Diff view offers JSON folded, whitespace hidden (`ws`) or not: where any JSON file but a
 // package.json folds enough (comparisonFolds), counted as Compare's _folds counts; its folded setting then draws every
-// JSON file folded, a package.json too. Those smallest first, and none once past `prettyUntil`, as the count then ends.
+// JSON file folded, a package.json too. Those smallest first, and none once past `prettyUntil`, as the count then ends,
+// not `complete`: folded, a file might have counted fewer.
 const offered = new Map()
+let complete = true
 function foldsOffered(ws) {
   if (!offered.has(ws)) {
     offered.set(ws, (async () => {
       for (const file of ordered) {
-        if (Date.now() >= prettyUntil) return false
+        if (Date.now() >= prettyUntil) { complete = false; return false }
         if (!file.layouts || !offersFold(file.path) || !offersFold(file.basePath)) continue
         const mode = ws && file.insensitive && 'leading', sides = await layoutsOf(file)
         if (sides && comparisonFolds(sides, (before, after) => (isLargeDiff(before, after) ? null : diffSize(before, after, mode).lines))) return true
@@ -185,11 +187,10 @@ for (const { path, basePath = path, side } of [...files.changed, ...files.onlyBa
   const printable = [basePath, path].some(name => viewerKind(name) || (prints && prettyExtension(name) !== null))
   if (fewest !== NONE && (ts || printable)) later.push({ ...file, fewest, size: before.length + after.length })
 }
-const count = complete => ({ ...total, best, complete })
+const count = whole => ({ ...total, best, complete: whole })
 tell({ sofar: count(false) })
 
 const ordered = later.toSorted((a, b) => a.size - b.size)
-let complete = true
 for (const file of ordered) {
   if (Date.now() >= prettyUntil) { complete = false; break }
   let now = file.fewest
