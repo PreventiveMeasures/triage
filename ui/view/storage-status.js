@@ -1,7 +1,7 @@
 // The sidebar's storage-at-risk warning, only with local data in a bucket
 // confirmed best-effort. Persistence is asked once a session once there is data
 // (Firefox prompts); a click asks again under a gesture, which Chromium may grant.
-import { getStorageInfo, hasAnyBundles, isManagedUiMode, listFiles, onFileMutated, requestPersistentStorage } from '#client/index.js'
+import { getStorageInfo, hasAnyBundles, isManagedUiMode, listFiles, onBundleMutated, onFileMutated, requestPersistentStorage } from '#client/index.js'
 import { ensureClientMode } from './sidebar.js'
 import { openStoragePersistDialog } from './lazy-dialogs.js'
 
@@ -128,9 +128,11 @@ export function initStorageStatus(el) {
   if (!button) return
   button.addEventListener('click', () => { void onClick() })
   // A save may be the first data, so the moment for the auto-request.
-  onFileMutated((_name, kind) => {
+  const onMutated = (_id, kind) => {
     scheduleStorageStatusRefresh()
     if (kind === 'save') void maybeAutoRequest()
-  })
+  }
+  onFileMutated(onMutated)
+  onBundleMutated(onMutated)
   void maybeAutoRequest()
 }
