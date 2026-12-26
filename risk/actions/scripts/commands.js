@@ -152,7 +152,7 @@ function others(program, argv) {
 
 // An option of docker's or podman's that takes the next word: a letter's, others
 // before it or not (`-itv`), and any long one but those that take none.
-const DOCKER_VALUED = /^(?:-[ditqP]*[cehlmpuvw]|--(?!(?:detach|interactive|tty|init|rm|rmi|privileged|publish-all|read-only|no-healthcheck|oom-kill-disable|sig-proxy|disable-content-trust|quiet|all-tags|help|replace|tls-verify|http-proxy|env-host|no-hosts|no-hostname|read-only-tmpfs|passwd|unsetenv-all)$)[a-z\d-]+)$/u
+const DOCKER_VALUED = /^(?:-[ditqP]*[cehlmpuvw]|--(?!(?:detach|interactive|tty|init|rm|rmi|privileged|publish-all|read-only|no-healthcheck|oom-kill-disable|sig-proxy|disable-content-trust|quiet|use-api-socket|all-tags|help|replace|tls-verify|http-proxy|env-host|no-hosts|no-hostname|read-only-tmpfs|passwd|unsetenv-all)$)[a-z\d-]+)$/u
 
 // What a command fetches or runs unpinned, but a script fetched and run.
 function commandFinds(command) {

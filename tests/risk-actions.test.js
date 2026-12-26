@@ -144,7 +144,7 @@ describe('what a script runs past a pin', () => {
   it('the image docker runs, past every option and its value', () => {
     const image = script => scriptFinds(script).map(({ text }) => text)
     for (const run of ['docker run -dp 5432:5432', 'docker run --net host', 'docker run --cap-drop ALL --security-opt x', 'docker run -itv $PWD:/w -w /w', 'docker run -itp8080:80 -eA=1', 'docker run -d --health-cmd "x y" --init --rm --privileged --read-only -P',
-      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id',
+      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id', 'docker run --use-api-socket',
       'docker run -e SHA=$(git rev-parse HEAD) --name "x-$(date "+%s %N")" -v $(pwd):/w', 'docker run --']) {
       assert.deepEqual(image(`${run} node:20 npm test`), ['node:20'], run)
     }
