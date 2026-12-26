@@ -1,9 +1,10 @@
 import { isManagedUiMode, state } from '#client/index.js'
 import { FixCache } from '../../client/managed/pull-request-cache.js'
 import { fetchFixes } from './client-managed.js'
+import { subscribers } from './while-connected.js'
 
-const listeners = new Set()
-const notifyAll = () => { for (const notify of listeners) notify() }
+const { tell: notifyAll, subscribe } = subscribers()
+export { subscribe as subscribeFixes }
 
 export const managedFixes = new FixCache({
   context: () => {
@@ -19,11 +20,6 @@ export const managedFixes = new FixCache({
   fetchWorkspace: fetchFixes,
   changed: notifyAll,
 })
-
-export function subscribeFixes(notify) {
-  listeners.add(notify)
-  return () => listeners.delete(notify)
-}
 
 export function resetManagedFixes() {
   managedFixes.reset()

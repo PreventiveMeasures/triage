@@ -2,6 +2,7 @@
 // once: a team may link many repositories, and each read may ask GitHub.
 import { LitElement } from 'lit'
 import { sessionKept } from './activity-reads.js'
+import { subscribers, whileConnected } from './while-connected.js'
 
 const KEEP_MS = 2 * 60_000
 const RETRY_MS = 60_000
@@ -11,10 +12,9 @@ const READ_AT_ONCE = 4
 const held = new Map()
 // A `later` kind's reads wait for every other's: the sparkline matters less than the commit.
 const waiting = { soon: [], later: [] }
-const listeners = new Set()
 let inFlight = 0
 const sessionHeld = sessionKept(held)
-const changed = () => { for (const notify of listeners) notify() }
+const { tell: changed, subscribe } = subscribers()
 const next = () => { (waiting.soon.shift() ?? waiting.later.shift())?.() }
 
 function queued(ask, live, later) {
@@ -90,16 +90,6 @@ export class RowReadsElement extends LitElement {
     super()
     this.paths = []
     this.told = {}
-    this._changed = () => this.requestUpdate()
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    listeners.add(this._changed)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    listeners.delete(this._changed)
+    whileConnected(this, () => subscribe(() => this.requestUpdate()))
   }
 }
