@@ -2480,10 +2480,10 @@ async function pullDependencyAnswer(deps: ManagedHttpDeps, fullName: string, tok
   const state = now && setting?.enabled ? { ...now, lockfiles: setting.lockfiles } : now
   const told = review && !now && setting?.enabled && !(await deps.db.repoDependencyReview(repoId))?.enabled ? pulled : scoped
   const reviewed = deps.reviewedDependencies ?? null
-  const { baseline, unread, error } = state && !reviewed ? await baselineFor(fullName, token, repoId, state, baselineKept(deps), lockfileKept(deps, repoId))
+  const { baseline, unread, error } = state && !reviewed ? await baselineFor(fullName, token, repoId, state, baselineKept(deps), lockfileKept(deps, repoId), asked)
     : { baseline: null, unread: [], error: null }
   const parse = reviewed?.parseComments
-  const comments = state && parse ? commentReviews({ fullName, number, token, parse, reviewers: accounts => repoReviewers(deps, repoId, accounts) }) : null
+  const comments = state && parse ? commentReviews({ fullName, number, token, parse, reviewers: accounts => repoReviewers(deps, repoId, accounts), asked }) : null
   const commented: PublishedReview[] = []
   const noting: CommentReviews | null = comments && (async wanting => {
     const read = await comments(wanting)

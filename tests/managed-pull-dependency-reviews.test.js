@@ -827,6 +827,40 @@ test('where the host reads an open pull request\'s comments, the reviews they ma
   assert.equal(answer.body.open, undefined, 'whether it is open told to none')
 })
 
+test('a reader losing access while what their review reads of GitHub is asked for is refused it, all else of the answer kept', async t => {
+  const reads = {
+    'the baseline of a pull request': { path: 'pull-dependencies?repoId=1&number=5&review=1', since, asked: url => url.includes(since) },
+    'the baseline of the default branch': { path: 'branch-dependencies?repoId=1', since, asked: url => url.includes(since) },
+    'a pull request\'s comments': { path: 'pull-dependencies?repoId=1&number=5&review=1', since: null, asked: url => url.endsWith('/graphql'),
+      more: { reviewedDependencies: { lookup: () => Promise.resolve(false), parseComments: () => Promise.resolve([]) } } },
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (const [name, read] of Object.entries(reads)) {
+    coldInstance()
+    const db = openSqliteManagedDb(':memory:')
+    t.after(() => db.close())
+    const users = await people(db), send = api(db, users, read.more)
+    const none = { pageInfo: { hasNextPage: false }, nodes: [] }
+    github(t, { ...PULL, graphql: () => ({ repository: { defaultBranchRef: { name: 'main', target: { oid: head } }, pullRequest: { state: 'OPEN', comments: none, reviews: none } } }) })
+    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: null })
+    assert.equal((await send(`/api/admin/repositories/${read.path}`)).status, 200, name)
+    // The rest is kept from here, a pull request's comments a minute alone.
+    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: read.since })
+    t.mock.timers.setTime(Date.now() + 61_000)
+    const answered = globalThis.fetch
+    let lost = false
+    t.mock.method(globalThis, 'fetch', async (input, init) => {
+      if (read.asked(String(typeof input === 'string' ? input : input.url))) {
+        lost = true
+        await db.setUserRole(users.admin.userId, 'none')
+      }
+      return answered(input, init)
+    })
+    const { status } = await send(`/api/admin/repositories/${read.path}`)
+    assert.deepEqual([lost, status], [true, 403], name)
+  }
+})
+
 test('where the host formats dependency reviews, a pull request tells the reader\'s own reviews of its versions formatted, to copy; another\'s never', async t => {
   const given = []
   const formatting = input => { given.push(input); return formatDependencyReviews(input) }
