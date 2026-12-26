@@ -113,6 +113,10 @@ describe('selector scope', () => {
     configureRevalidation(false)
     assert.equal(isAppStackedGroup([appA, appB]), false, 'App-stack filter is unavailable outside App mode')
     assert.equal(isCrossContextGroup([sourceA, sourceB]), true, 'source mode counts distinct repositories')
+    const installed = (...files) => files.map((file, i) => finding(`installed-${i}`, { isApp: false, file }))
+    assert.equal(isCrossContextGroup(installed('node_modules/.pnpm/a@1.0.0/node_modules/a/i.js', 'node_modules/.pnpm/b@1.0.0/node_modules/b/i.js')), true, 'pnpm installs are told apart')
+    assert.equal(isCrossContextGroup(installed('node_modules/a/i.js', 'node_modules/a/node_modules/b/i.js')), true, 'a nested install is a package of its own')
+    assert.equal(isCrossContextGroup(installed('node_modules/b/i.js', 'node_modules/a/node_modules/b/i.js')), false, 'two installs of one package are one')
 
     state.showRevalidation = true
     state.revalidationDetailed = true

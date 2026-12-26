@@ -519,6 +519,24 @@ describe('bundle-finding-index — package-keyed view', () => {
     assert.equal(idx.get('.pnpm'), undefined, '.pnpm itself never surfaces as a package')
   })
 
+  it('files a nested install under its own package, with no version of the outer one', async () => {
+    const tag = `nested-${Date.now()}`
+    await seedReport({
+      findings: [
+        { id: `${tag}-f1`, severity: 'high', file: `node_modules/${tag}-outer/node_modules/${tag}/src/node.js`, description: 'npm', repo: { github: `acme/${tag}` } },
+        { id: `${tag}-f2`, severity: 'high', file: `node_modules/.pnpm/${tag}-outer@9.0.0/node_modules/${tag}-outer/node_modules/${tag}/a.js`, description: 'bundled in a pnpm install' },
+        { id: `${tag}-f3`, severity: 'high', file: `node_modules/${tag}-ships/lib/dependencies/Import.js`, description: 'own folder' },
+      ],
+    })
+    await ensureBundleFindingsIndexed()
+    const idx = getPackagesIndex()
+    assert.equal(idx.has(`${tag}-outer`), false)
+    assert.deepEqual([...idx.get(tag).repos], [`acme/${tag}`])
+    assert.deepEqual([...idx.get(tag).byVersion.keys()], [null])
+    assert.equal(idx.get(`${tag}-ships`).findings.length, 1, 'a dependencies/ folder a package ships is its own')
+    assert.equal(idx.has('Import.js'), false)
+  })
+
   it('captures @scope/name packages whole', async () => {
     const tag = `scoped${Date.now()}`
     await seedReport({

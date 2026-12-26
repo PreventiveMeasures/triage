@@ -14,7 +14,8 @@ export function isPlaceholderNpmPackage(npm) {
 }
 
 // The stamped `package.npm.version` (unless placeholder), else the version in
-// pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null.
+// pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null, as
+// for a package nested in that one, whose version the dir doesn't tell.
 // The version follows the first `@` past a scope's: the name may hold a `_`
 // itself, and a peer brings its own `@`.
 export function packageVersionOf(f) {
@@ -23,7 +24,7 @@ export function packageVersionOf(f) {
   if (typeof stamped === 'string' && stamped && !isPlaceholderNpmPackage(npm)) return stamped
   const file = f?.file
   if (!file) return null
-  const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\//u.exec(file)
+  const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\/(?!.*\/node_modules\/)/u.exec(file)
   if (!m) return null
   const atIdx = m[1].indexOf('@', 1)
   if (atIdx < 0) return null

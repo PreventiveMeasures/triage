@@ -7,6 +7,7 @@ import { dropReportRows, indexReportRow } from './bundle-finding-rows.js'
 export { findingTitleForId, reportRowsCitingFindingIds, reportRowsForFindingIds, reportsForFindingId } from './bundle-finding-rows.js'
 import { addFindingToBucket, dropKeyFromBucket, indexFindingByVersion, isPlaceholderNpmPackage, newBucket, packageVersionOf, pruneVersionSlot, recomputeBucketReports } from './bundle-finding-versions.js'
 import { listFiles, onFileMutated, readFile } from './storage.js'
+import { npmPackageAt } from '../common/bundle-pkg-of.js'
 import { dropForeignRepo } from '../common/finding-repo.js'
 import { findingTitle, isAppFinding, loadFindings, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
 
@@ -21,18 +22,13 @@ const byRepo = new Map()
 const contributionsByName = new Map()
 
 // The stamped `package.npm.name` (unless it's the placeholder), else the
-// package dir under node_modules/ or dependencies/, skipping pnpm's `.pnpm`
-// shim. Null for own source: the Packages view only aggregates deps.
+// package dir under node_modules/ or dependencies/. Null for own source: the
+// Packages view only aggregates deps.
 function packageOf(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
-  if (!f?.file) return null
-  const re = /(?:^|\/)(?:node_modules|dependencies)\/(@[^/]+\/[^/]+|[^/]+)/gu
-  let m
-  while ((m = re.exec(f.file)) !== null) {
-    if (m[1] !== '.pnpm') return m[1]
-  }
-  return null
+  if (typeof f?.file !== 'string') return null
+  return npmPackageAt(f.file) ?? /(?:^|\/)dependencies\/(@[^/]+\/[^/]+|[^/]+)/u.exec(f.file)?.[1] ?? null
 }
 
 // Path-only, unlike packageOf: analyzers often stamp the user's own project
