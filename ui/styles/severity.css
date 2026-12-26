@@ -13,3 +13,17 @@
   &.sev-moderate { --sev: var(--medium); --sev-text: #000; }
   &.sev-info { --sev: var(--info); --sev-text: #fff; }
 }
+/* An advisory's severity pill, in its tooltip and on a finding's card. */
+:is(.advisory-tip-chip, .advisory-chip) {
+  --sev: var(--muted);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sev) 16%, transparent);
+  color: var(--sev);
+  font-size: .68rem;
+  font-weight: 600;
+  white-space: nowrap;
+
+  &.is-critical { --sev: var(--critical); }
+  &.is-high { --sev: var(--high); }
+  &.is-moderate { --sev: var(--yellow); }
+}
