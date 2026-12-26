@@ -7,9 +7,11 @@ import { stretched } from './characters.js'
 import { npmCommandEvaluated } from './shell-commands.js'
 import { npmInstallCommands } from './install-commands.js'
 
-// Blanks and comments between a call's parts (`Function/* note */(…)`).
+// Blanks and comments between a call's parts (`Function/* note */(…)`), a
+// comment of 100 characters and 20 of them at most: many run together, each
+// naming a part (`//Function`), would each be read on to the last's end.
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
-const GAP = String.raw`(?:\s|${COMMENT})*`
+const GAP = String.raw`\s*(?:(?:${COMMENT})\s*){0,20}`
 // Called directly, optionally, or via call/apply.
 const FUNCTION_CALLED = String.raw`(?:${GAP}\??\.${GAP}(?:call|apply))?${GAP}(?:\?\.${GAP})?\(`
 // Not `Function('return this')`: how older code (lodash, core-js) finds the
