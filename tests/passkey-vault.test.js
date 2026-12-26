@@ -321,6 +321,18 @@ describe('passkey-vault — wipeAllVaultData refuseIfEnabled flag', () => {
     assert.equal(globalThis.localStorage.getItem('deepview.workspaces'), null, 'workspaces cleared')
   })
 
+  it('a wipe leaves no secure-storage key and no cached cloud report names', async () => {
+    resetVault()
+    globalThis.localStorage.clear()
+    const { SECURE_KEYS } = await import('../client/secure-storage.js')
+    for (const key of SECURE_KEYS) globalThis.localStorage.setItem(key, 'some-data')
+    globalThis.localStorage.setItem('deepview.objstore-presence.ws1', '{"names":{"tag":"report.md"}}')
+    globalThis.localStorage.setItem('deepview.objstore-presence.ws2', '{}')
+    globalThis.localStorage.setItem('deepview.report:local.md', 'some-data')
+    await vault.wipeAllVaultData()
+    assert.deepEqual(Array.from({ length: globalThis.localStorage.length }, (_, i) => globalThis.localStorage.key(i)), [])
+  })
+
   it('`wipeAllVaultData({ refuseIfEnabled: true })` throws when the vault is enabled (orphan-path sibling-race guard)', async () => {
     resetVault()
     globalThis.localStorage.setItem('deepview.passkey.v1', JSON.stringify({

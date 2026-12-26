@@ -6,7 +6,7 @@ import { assertPasskey, deriveContentKey, hasEnvelopeMagic, importContentKey, is
 import { encodeUtf8 } from '../common/utf8.js'
 // A circular import: secure-storage registers its vault listener in
 // `hydrate()`, not at module init, so it never touches this module in TDZ.
-import { drainWriteChain as drainSecureStorageWriteChain } from './secure-storage.js'
+import { SECURE_KEYS, drainWriteChain as drainSecureStorageWriteChain } from './secure-storage.js'
 
 const VAULT_KEY = 'deepview.passkey.v1'
 // Survives disable, so re-registering reuses the authenticator's slot for
@@ -440,14 +440,7 @@ export async function wipeAllVaultData({ refuseIfEnabled = false } = {}) {
       try { localStorage.removeItem(USER_ID_KEY) } catch {}
       try { localStorage.removeItem(CLEAN_DISABLE_KEY) } catch {}
       for (const k of [
-        'deepview.workspaces',
-        'deepview.sync.sessions',
-        'deepview.sync.userEnabled',
-        'deepview.repoUrls',
-        'deepview.fileCounts',
-        'deepview.workspaceApp',
-        'deepview.lastFile',
-        'deepview.scan.access',
+        ...SECURE_KEYS,
         'deepview.triage',
         'deepview.triage.pending',
         'deepview.passkey.firstImportPrompted',
@@ -455,12 +448,13 @@ export async function wipeAllVaultData({ refuseIfEnabled = false } = {}) {
       ]) {
         try { localStorage.removeItem(k) } catch {}
       }
-      // Reports stored in localStorage where OPFS is unavailable.
+      // Reports stored in localStorage where OPFS is unavailable, and the
+      // names of each workspace's cloud reports.
       try {
         const keys = []
         for (let i = 0; i < localStorage.length; i += 1) {
           const k = localStorage.key(i)
-          if (k && k.startsWith('deepview.report:')) keys.push(k)
+          if (k && (k.startsWith('deepview.report:') || k.startsWith('deepview.objstore-presence.'))) keys.push(k)
         }
         for (const k of keys) {
           try { localStorage.removeItem(k) } catch {}
