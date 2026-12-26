@@ -1,3 +1,7 @@
+// The nodes an edge links to `file`, itself among them unless it has no edge.
+export const neighborsOf = (graph, file) =>
+  new Set((graph.adj.get(file) ?? []).flatMap((i) => [graph.edges[i].a, graph.edges[i].b]))
+
 // The graph is immutable during a canvas attachment. Resolve edge endpoints
 // once, then reuse per-node drawing data across all edges, halos, and dots.
 export function createRenderCache(graph) {
@@ -28,12 +32,7 @@ export function updateRenderCache(cache, { viewport, selected, dimmed, radius, c
   }
   if (cache.selected !== selected) {
     cache.selected = selected
-    cache.neighbors.clear()
-    for (const i of cache.graph.adj.get(selected) ?? []) {
-      const edge = cache.graph.edges[i]
-      cache.neighbors.add(edge.a)
-      cache.neighbors.add(edge.b)
-    }
+    cache.neighbors = neighborsOf(cache.graph, selected)
   }
 }
 
