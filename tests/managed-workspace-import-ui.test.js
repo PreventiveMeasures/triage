@@ -353,6 +353,22 @@ test('cancelled content selections and local/session changes cannot start upload
   }
 })
 
+test('a failed import shows its error alone, no file as still importing', async t => {
+  const p = page(), { value } = contentSource(p, 'bundle')
+  p.confirmContentImport = () => ({ confirmed: true, selected: [value] })
+  const progress = []
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    if (path === '/api/admin/uploads/key') return new Response('', { status: 404 })
+    if (!options.body) return Response.json({ bundles: [] })
+    progress.push(p._message)
+    return Response.json({ error: 'too-large' }, { status: 413 })
+  })
+  await p._importLocalContent('bundle')
+  assert.deepEqual(progress, ['Importing source.bundle…'])
+  assert.match(p._error, /^Imported 0 of 1 bundles\./u)
+  assert.equal(p._message, '')
+})
+
 test('leaving the window stops a read of local data, not the dialogs and uploads after it', async t => {
   const p = page(), { value } = contentSource(p, 'bundle')
   p.dispatchEvent = () => {}

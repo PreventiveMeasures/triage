@@ -52,7 +52,11 @@ class WorkspaceImport extends ManagedPage {
     const signal = AbortSignal.any([operation.signal, this.appState.sessionController.signal])
     this._busy = true; this._error = ''
     try { await work(signal); signal.throwIfAborted() }
-    catch (err) { if (!signal.aborted) this._error = String(err?.message ?? err) }
+    catch (err) {
+      // What it was doing when it ended.
+      this._message = ''
+      if (!signal.aborted) this._error = String(err?.message ?? err)
+    }
     finally { if (this._operation === operation) this._busy = false }
   }
   _api(signal) { return workspaceImportApi(managedFetch, this.session, signal) }
