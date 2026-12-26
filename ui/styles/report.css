@@ -562,14 +562,16 @@ team-dependencies,
   background: var(--bg);
   overflow: hidden;
 }
-.bundles-overview-col-head {
-  padding: .4rem .55rem;
-  border-bottom: 1px solid var(--border);
+:is(.bundles-overview-col-head, .packages-details-label, .packages-detail-section, .links-group-index) {
   color: var(--muted);
   font-size: .68rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: .12em;
+}
+.bundles-overview-col-head {
+  padding: .4rem .55rem;
+  border-bottom: 1px solid var(--border);
   display: flex; align-items: center; justify-content: space-between;
   flex-shrink: 0;
   background: var(--surface);
@@ -2513,13 +2515,6 @@ body.report-fullscreen {
     border-bottom: 1px solid var(--border);
     flex-shrink: 0;
   }
-  & .packages-details-label {
-    color: var(--muted);
-    font-size: .68rem;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: .12em;
-  }
   & .packages-details-close {
     background: transparent; color: var(--muted);
     border: 0; border-radius: var(--ui-radius, 4px);
@@ -2692,14 +2687,7 @@ body.report-fullscreen {
   gap: .25rem;
   margin: 0 0 .75rem;
 }
-.packages-detail-section {
-  margin: .75rem 0 .35rem;
-  font-size: .68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  color: var(--muted);
-}
+.packages-detail-section { margin: .75rem 0 .35rem; }
 .packages-detail-files,
 .packages-detail-reports {
   list-style: none; margin: 0; padding: 0;
