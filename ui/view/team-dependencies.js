@@ -574,7 +574,7 @@ class TeamDependencies extends StateElement {
     const open = this._open.has(key)
     return html`<div class="team-deps-disclosed">
       ${disclosureButton(open, () => this.toggle(key), label)}
-      ${open ? html`${this.rows(key, items, row, SHOWN_LISTED)}${unlisted > 0
+      ${open ? html`${this.rows(`${key}:all`, items, row, SHOWN_LISTED)}${unlisted > 0
         ? html`<p class="team-deps-quiet">and ${grouped(unlisted)} more, not listed</p>` : nothing}` : nothing}
     </div>`
   }
