@@ -333,6 +333,15 @@ input[type=checkbox] {
 .rows > * + * {
   border-top: 1px solid var(--border);
 }
+/* The pages' names and details, each cut short to its line. */
+:is(.filename, .meta, .bundle-location, .activity-description, .detail, .location-metadata-value,
+  .report-name, .report-location, .report-meta, .organization-name, .repo-team-name, .repo-name, .repo-meta,
+  .name-text, .login),
+.team-access strong span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Its size is the page's. */
 .avatar {
   position: relative;

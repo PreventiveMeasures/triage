@@ -124,9 +124,6 @@
 .organization-name {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .organization-count {
   color: var(--muted);
@@ -247,9 +244,6 @@ button.repo-row:focus-visible {
 }
 .repo-team-name {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 .repo-team.compact {
@@ -567,9 +561,6 @@ button.repo-row:focus-visible {
 .repo-name {
   min-width: 0;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: .83rem;
   font-weight: 500;
 }
@@ -591,9 +582,6 @@ button.repo-row:focus-visible {
 }
 .repo-meta {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   color: var(--muted);
   font-size: .72rem;
   margin-left: auto;
