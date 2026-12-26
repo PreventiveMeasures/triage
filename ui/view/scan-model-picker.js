@@ -5,6 +5,7 @@ import { modelColumns, modelRows, modelSections } from './scan-model-layout.js'
 import { providerIcon } from './provider-icons.js'
 import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
+import { whileConnected } from './while-connected.js'
 
 // `load(signal, apply)`'s answers (a cached one, then the fresh) to `apply`,
 // `first` for the first, until the host's next load (`_controller`): a
@@ -149,16 +150,14 @@ class ScanModelPicker extends LitElement {
     this._error = null
     this._menuColumns = 1
     this._positionRequest = 0
-    this._onOutside = (event) => { if (!event.composedPath().includes(this)) this._close() }
-    this._onViewportChange = () => this._positionMenu()
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    document.addEventListener('pointerdown', this._onOutside)
-    window.addEventListener('resize', this._onViewportChange)
-    window.addEventListener('scroll', this._onViewportChange, true)
-    if (this.hasUpdated) void this._load()
+    whileConnected(this, signal => {
+      const place = () => this._positionMenu()
+      document.addEventListener('pointerdown', event => { if (!event.composedPath().includes(this)) this._close() }, { signal })
+      window.addEventListener('resize', place, { signal })
+      window.addEventListener('scroll', place, { capture: true, signal })
+      if (this.hasUpdated) void this._load()
+      return () => this._controller?.abort()
+    })
   }
 
   updated(changed) {
@@ -167,14 +166,6 @@ class ScanModelPicker extends LitElement {
       this._resetMenuPosition()
       void this._positionMenu()
     }
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._controller?.abort()
-    document.removeEventListener('pointerdown', this._onOutside)
-    window.removeEventListener('resize', this._onViewportChange)
-    window.removeEventListener('scroll', this._onViewportChange, true)
   }
 
   async _load() {
