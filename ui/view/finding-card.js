@@ -13,6 +13,7 @@ import marksCSS from './finding-marks.css'
 import tabsCSS from './finding-tabs.css'
 import fileIconsCSS from '../styles/file-icon.css'
 import reportButtonCSS from '../styles/report-button.css'
+import popoverMenuCSS from '../styles/popover-menu.css'
 import actionsCSS from './finding-actions.css'
 import codeTokensCSS from '../styles/code-tokens.css'
 import managedCommentCSS from './managed-comment.css'
@@ -27,7 +28,7 @@ class FindingCard extends NearViewport(StateElement) {
     lazy: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(proseCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(popoverMenuCSS), unsafeCSS(marksCSS), unsafeCSS(proseCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
 
   render() {
     if (!this.group) return html``

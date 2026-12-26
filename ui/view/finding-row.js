@@ -13,6 +13,7 @@ import marksCSS from './finding-marks.css'
 import tabsCSS from './finding-tabs.css'
 import fileIconsCSS from '../styles/file-icon.css'
 import reportButtonCSS from '../styles/report-button.css'
+import popoverMenuCSS from '../styles/popover-menu.css'
 import actionsCSS from './finding-actions.css'
 
 // Every class this component may set, so a toggle removes stale ones.
@@ -24,7 +25,7 @@ class FindingRow extends NearViewport(StateElement) {
     selected: { type: Boolean },
   }
 
-  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(popoverMenuCSS), unsafeCSS(marksCSS), unsafeCSS(rowCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS)]
 
   lazy = true
 

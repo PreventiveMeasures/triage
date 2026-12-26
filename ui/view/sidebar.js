@@ -34,6 +34,7 @@ import { announceManagedSession, heardManagedSessions, toldOtherThan, watchManag
 import sidebarCSS from './sidebar.css'
 import fileIconCSS from '../styles/file-icon.css'
 import teamAvatarCSS from '../styles/team-avatar.css'
+import popoverMenuCSS from '../styles/popover-menu.css'
 import { initEncryptionToggle, refreshEncryptionToggle } from './encryption-toggle.js'
 import { initStorageStatus, scheduleStorageStatusRefresh } from './storage-status.js'
 import { showView } from './open-view.js'
@@ -1702,7 +1703,7 @@ function mount(host) {
 // a re-render never wipes it) and the rail are filled by renderSidebar().
 class AppSidebar extends LitElement {
   // Global sheets inlined too, as no global rule reaches the shadow rows.
-  static styles = [unsafeCSS(fileIconCSS), unsafeCSS(teamAvatarCSS), unsafeCSS(sidebarCSS)]
+  static styles = [unsafeCSS(fileIconCSS), unsafeCSS(teamAvatarCSS), unsafeCSS(popoverMenuCSS), unsafeCSS(sidebarCSS)]
 
   render() {
     return html`

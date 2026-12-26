@@ -200,27 +200,16 @@
 }
 .packages-toolbar entity-sort::after { right: .55rem; }
 
-/* A native popover: `inset: auto; margin: 0` undo the UA's centering so the
-   component's fixed coordinates apply. */
+/* Its shell is popover-menu.css's. */
 .analyzer-menu[popover] {
-  position: fixed;
-  inset: auto;
-  margin: 0;
   align-items: stretch;
   gap: .35rem;
-  padding: .3rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  box-shadow: 0 4px 12px rgb(0 0 0 / .25);
   font-size: .825rem;
   max-width: calc(100vw - 8px);
   /* WCO: the panel's padding and gaps would inherit the body's drag and eat
      clicks between rows. */
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-.analyzer-menu[popover]:not(:popover-open) { display: none; }
-.analyzer-menu[popover]:popover-open { display: flex; }
 .analyzer-menu-sep { border-left: 1px solid var(--border); }
 @media (width <= 36rem) {
   .analyzer-menu-col { min-width: 0; flex: 1 1 0; }

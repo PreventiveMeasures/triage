@@ -144,24 +144,17 @@
 .mark-triage-menu.triage-state-invalid    { border-color: var(--muted); color: var(--text); }
 .mark-triage-menu.triage-state-ignored    { border-color: var(--accent); color: var(--accent); }
 
+/* Its shell is popover-menu.css's. */
 .triage-menu[popover] {
-  position: fixed;
-  inset: auto;
-  margin: 0;
   min-width: 7rem;
-  background: var(--bg);
-  border: 1px solid var(--border);
   border-radius: var(--ui-radius, 4px);
   padding: .25rem;
-  box-shadow: 0 4px 12px rgb(0 0 0 / .25);
   flex-direction: column;
   gap: 1px;
   /* WCO: the top-layer popover's own padding / gap would inherit the
      body's drag region and eat clicks between items. */
   -webkit-app-region: no-drag; app-region: no-drag;
 }
-.triage-menu[popover]:not(:popover-open) { display: none; }
-.triage-menu[popover]:popover-open { display: flex; }
 
 .triage-menu-item {
   cursor: default;
