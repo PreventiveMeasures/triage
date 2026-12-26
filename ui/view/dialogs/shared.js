@@ -12,18 +12,20 @@ export function severityBadge(sev) {
   return html`<span class=${`conflict-sev sev-${sev}`}>${sev.replaceAll('_', ' ')}</span>`
 }
 
-export const findingLocation = (f) => f?.file ? (f.line ? `${f.file}:${f.line}` : f.file) : ''
-
-// The finding an editor annotates, under its title: severity, location and
-// description, each truncated with the whole on hover.
-export function findingContext(f) {
-  const loc = findingLocation(f)
-  return html`<div class="finding">
-      ${severityBadge(displayedSeverity(f, state.severityMode))}
+// A finding's severity and location, then its description, each truncated with
+// the whole on hover. `extra` ends the first row.
+export function findingHead(f, severity, className, extra = nothing) {
+  const loc = f?.file ? (f.line ? `${f.file}:${f.line}` : f.file) : ''
+  return html`<div class=${className}>
+      ${severityBadge(severity)}
       ${loc ? html`<span class="loc" data-tooltip-truncated data-tooltip=${loc}>${loc}</span>` : nothing}
+      ${extra}
     </div>
-    ${f.description ? html`<div class="desc" data-tooltip-truncated data-tooltip=${f.description}>${f.description}</div>` : nothing}`
+    ${f?.description ? html`<div class="desc" data-tooltip-truncated data-tooltip=${f.description}>${f.description}</div>` : nothing}`
 }
+
+// The finding an editor annotates, under its title.
+export const findingContext = (f) => findingHead(f, displayedSeverity(f, state.severityMode), 'finding')
 
 // Enter runs `action`: single-line fields, no wrapping <form>.
 export const onEnter = (action) => (e) => {

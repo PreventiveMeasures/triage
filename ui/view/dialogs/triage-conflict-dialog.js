@@ -1,13 +1,13 @@
 // Per-property triage conflicts: a card per finding, a choice per conflicting
 // property. Unavoidable, with no default: the radios are `required`, Esc is
 // blocked and there's no Cancel, so no silent "keep all local" exit.
-import { html, nothing, unsafeCSS } from 'lit'
+import { html, unsafeCSS } from 'lit'
 import { isHttpUrl } from '../format.js'
 import { AppDialog, openAppDialog, rejectStacked } from './app-dialog.js'
 import severityCSS from './dialog-severity.css'
 import findingCSS from './dialog-finding.css'
 import conflictCSS from './dialog-conflict.css'
-import { findingLocation, severityBadge } from './shared.js'
+import { findingHead } from './shared.js'
 
 const none = html`<em>none</em>`
 const emptyText = html`<span class="comment-text"><em>empty</em></span>`
@@ -34,19 +34,9 @@ const rank = (property) => (property in PROPERTIES ? ORDER.indexOf(property) : 9
 
 const valueTemplate = (property, value) => PROPERTIES[property]?.[3](value) ?? html`${String(value)}`
 
-function findingHeaderTemplate(meta, id) {
-  const loc = findingLocation(meta)
-  return html`
-    <div class="card-head">
-      ${severityBadge(meta?.severity)}
-      ${loc ? html`<span class="loc" data-tooltip-truncated data-tooltip=${loc}>${loc}</span>` : nothing}
-      <code class="id" data-tooltip=${id}>${id.slice(0, 8)}…</code>
-    </div>
-    ${meta?.description
-      ? html`<div class="desc" data-tooltip-truncated data-tooltip=${meta.description}>${meta.description}</div>`
-      : nothing}
-  `
-}
+// `meta` as in `findingLookup`, which may not know the finding.
+const cardHead = (meta, id) => findingHead(meta, meta?.severity, 'card-head',
+  html`<code class="id" data-tooltip=${id}>${id.slice(0, 8)}…</code>`)
 
 const DEFAULT_LABELS = {
   title: 'Triage conflicts',
@@ -110,7 +100,7 @@ class TriageConflictDialog extends AppDialog {
         <ul class="list">
           ${[...byId.entries()].map(([id, items]) => html`
             <li class="card" data-id=${id}>
-              ${findingHeaderTemplate(this.findingLookup.get(id), id)}
+              ${cardHead(this.findingLookup.get(id), id)}
               <div class="rows">
                 ${items.map((c) => {
                   const key = `${c.id}:${c.property}`
