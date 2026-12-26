@@ -3,11 +3,9 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { publicMetadata, repo, userTokens } from './_managed-repository.js'
 
 const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 2 * 24 * 60 * 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
-const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
 const BASE = 'b'.repeat(40), HEAD = 'c'.repeat(40), MERGE_BASE = 'a'.repeat(40)
 
 // A pull request as GitHub's REST API answers it.

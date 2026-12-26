@@ -11,18 +11,7 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-
-function installLocalStorage(seed = {}) {
-  const store = new Map(Object.entries(seed))
-  globalThis.localStorage = {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)) },
-    removeItem: (k) => { store.delete(k) },
-    clear: () => { store.clear() },
-    get length() { return store.size },
-    key: (i) => Array.from(store.keys())[i] ?? null,
-  }
-}
+import { createLocalStorage } from './_local-storage.js'
 
 // Every import below is a fresh module instance (the `?boot=` cache
 // buster), so each one re-runs the boot-time read against whatever
@@ -30,7 +19,7 @@ function installLocalStorage(seed = {}) {
 // module-init read more than once in a single test file.
 let boot = 0
 async function bootWith(stored) {
-  installLocalStorage(stored === null ? {} : { 'deepview.focusSplit': stored })
+  globalThis.localStorage = createLocalStorage(stored === null ? {} : { 'deepview.focusSplit': stored })
   return await import(`../client/state.ts?boot=${boot++}`)
 }
 

@@ -20,6 +20,7 @@ import { npmVersionDeltaStore, patchStore } from '../server-managed/npm-kept.ts'
 import { keptVersionDeltas, versionDeltaKey } from '../server-managed/npm-delta.ts'
 import { isPatchHash } from '../common/managed/npm-packages.js'
 import { packageOf, registry } from './_managed-npm.js'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
 const files = entries => Object.entries(entries).map(([path, text]) => ({ path, bytes: typeof text === 'string' ? Buffer.from(text) : text }))
 const texts = list => Object.fromEntries(list.map(({ path, bytes }) => [path, Buffer.from(bytes).toString()]))
@@ -281,9 +282,6 @@ test('a patch is held to the hash a lockfile names it by, as pnpm 10 and later h
   }
 })
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const commit = 'c'.repeat(40)
 // A file as GitHub's contents API answers it: its bytes, hashed to its blob.
 function contents(path, text) {

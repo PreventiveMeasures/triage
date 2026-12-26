@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { repositoryRiskLines, riskCaches } from '../server-managed/repository-risk.ts'
@@ -7,8 +6,8 @@ import { lastingRead, lockedNames, readActions, resolvingActions } from '../serv
 import { githubActionsSource } from '../server-managed/github-actions.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 import { actionsSourceOf } from './_actions-source.js'
+import { sri } from './_managed-npm.js'
 
-const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const SHA = char => char.repeat(40)
 
 const lockfile = `${JSON.stringify({

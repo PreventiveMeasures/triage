@@ -4,12 +4,11 @@
 // still wanting a review, by the app's users who review for the repository,
 // each reviewer once, a reject holding a version as a team's does.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mock, test } from 'node:test'
 import { commentReviews } from '../server-managed/pull-comment-reviews.ts'
 import { reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
+import { sri } from './_managed-npm.js'
 
-const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const PATCH = 'ab'.repeat(32)
 const at = (name, version, more = {}) => ({ name, version, source: 'registry', integrity: sri(`${name}@${version}`), lockfile: 'npm', ...more })
 const review = (pkg, reviewer, more = {}) => ({ package: pkg.name, version: pkg.version, integrity: pkg.integrity, basePackage: null, baseVersion: null,

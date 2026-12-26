@@ -1,3 +1,4 @@
+import { createLocalStorage } from './_local-storage.js'
 // Test-only polyfills for browser globals the client modules
 // depend on. Importing this module from a test installs missing
 // shims; importing it twice is safe (idempotent guards).
@@ -43,18 +44,6 @@ if (typeof Uint8Array.prototype.toHex === 'function'
       return s
     },
   })
-}
-
-function createLocalStorage() {
-  const store = new Map()
-  return {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)) },
-    removeItem: (k) => { store.delete(k) },
-    clear: () => { store.clear() },
-    get length() { return store.size },
-    key: (i) => Array.from(store.keys())[i] ?? null,
-  }
 }
 
 if (globalThis.localStorage === undefined) {

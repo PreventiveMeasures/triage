@@ -17,9 +17,9 @@ import { shareTeamWorkspaces } from '../server-managed/team-workspace-cache.ts'
 import { TEAM_WORKSPACE_KEPT_MS, createTeamWorkspaceStorage } from '../server-managed/team-workspace-storage.ts'
 import { sdkFixture } from './_managed-vercel.js'
 import { readTeamResponse } from './_team-response.js'
+import { config } from './_managed-repository.js'
 
 const key = parseStorageKey(Buffer.alloc(32, 7).toString('base64'))
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const PARTS = ['lite', 'reports', 'trees']
 const STORED = '.managed/cache-encrypted-v1/team-workspaces/'
 

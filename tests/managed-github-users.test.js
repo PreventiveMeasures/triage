@@ -12,10 +12,8 @@ import { namedAccounts } from '../common/managed/github-logins.ts'
 import { createSession } from '../server-managed/session.ts'
 import { hashToken } from '../server-managed/crypto.ts'
 import { checkUsersByAccount } from './_managed-github-links.js'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const identity = (id, login, name = null) => ({ githubUserId: id, login, name, avatarUrl: null })
 
 test('the app\'s users by GitHub account: SQLite semantics', async t => {

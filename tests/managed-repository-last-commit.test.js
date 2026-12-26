@@ -3,10 +3,8 @@ import { test } from 'node:test'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const [a, b] = ['a', 'b'].map(char => char.repeat(40))
 
 const restCommit = (sha, message, login = 'octo') => ({

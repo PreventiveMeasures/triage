@@ -3,9 +3,9 @@
 // dialog, read at the commit scanned; its link on GitHub an arrow beside it.
 import './_polyfills.js'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { mock, test } from 'node:test'
 import { autorun } from '@rray/frontend/state-management'
+import { sri } from './_managed-npm.js'
 
 const dialogs = await import('../ui/view/lazy-dialogs.js')
 const opened = []
@@ -15,7 +15,6 @@ const { ManagedPage } = await import('../ui/managed/page.js')
 const { templateText } = await import('./_lit.js')
 
 const COMMIT = 'c'.repeat(40)
-const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const locked = (name, version, dependencies) => ({ version, resolved: `https://registry.npmjs.org/${name}/-/${name}-${version}.tgz`, integrity: sri(name),
   license: 'MIT', ...dependencies && { dependencies } })
 const LOCKFILE = `${JSON.stringify({ name: 'app', version: '1.0.0', lockfileVersion: 3, requires: true, packages: {

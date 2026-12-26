@@ -5,10 +5,8 @@ import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { pulseSince } from '../server-managed/repository-pulse.ts'
 import { createSession } from '../server-managed/session.ts'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const WEEK_MS = 7 * 24 * 60 * 60_000
 const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 1 }, tags: { totalCount: 0 },
   pullRequests: { totalCount: 0, nodes: [] }, issues: { totalCount: 0, nodes: [] } } }

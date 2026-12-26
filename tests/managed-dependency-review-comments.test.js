@@ -9,10 +9,10 @@ import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { formattedPull as copyOfPull, withFormatted } from '../server-managed/dependency-review-comments.ts'
 import { askedOf } from '../server-managed/pull-dependency-reviews.ts'
+import { sri } from './_managed-npm.js'
 
 // A pull request's comment to copy, its text alone (copyOfPull's versions told apart).
 const formattedPull = async (...args) => (await copyOfPull(...args))?.text ?? null
-const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const sha1 = text => createHash('sha1').update(text).digest('hex')
 const review = (id, more = {}) => ({ id, user: 'me', userLogin: 'grace', ecosystem: 'npm', package: 'ms', version: '2.1.3', integrity: sri('ms@2.1.3'),
   basePackage: 'ms', baseVersion: '2.1.2', baseIntegrity: sri('ms@2.1.2'), shasum: sha1('ms@2.1.3'), baseShasum: sha1('ms@2.1.2'), time: 1, revision: 1, publishedAt: 100, revokedAt: null, teams: [], files: ['index.js'],

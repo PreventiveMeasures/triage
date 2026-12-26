@@ -3,14 +3,13 @@
 // alike: its setting, whether it is in effect, who publishes reviews that
 // count, and which of the reviews published pass a version.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { hashToken } from '../server-managed/crypto.ts'
 import { createSession } from '../server-managed/session.ts'
+import { config } from './_managed-repository.js'
+import { sri } from './_managed-npm.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 export const reviewedRepo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const since = 'd'.repeat(40)
-export const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 
 // Users and teams for a repository's reviews: `alice` and `bob` review in
 // team `one`, which has the repository; `manager` manages team `two`, which
