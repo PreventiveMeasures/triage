@@ -48,6 +48,8 @@ const INTERPRETERS = [
   { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, valued: /^-[CIr]$/u },
   { program: /^php$/u, code: /^-[rBR]/u, valued: /^-[cdz]$/u, fed: /^--$/u },
   { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|v|version|w|windowstyle|wd|workingdirectory)$/iu },
+  // Its options are those of any cmdlet, which name no code: what it is fed runs.
+  { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu },
   { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, valued: /^(?:[-+][a-zA-Z]*[oO]|--(?:rcfile|init-file))$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
 ]
 
