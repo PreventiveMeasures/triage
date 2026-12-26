@@ -172,7 +172,9 @@ if (mode === 'build') {
 
   const proxy = createServer((req, res) => {
     // Apply the E2E static server's HTML transform to the source index.html.
-    const url = new URL(req.url ?? '/', 'http://dev.invalid')
+    const url = URL.parse(req.url ?? '/', 'http://dev.invalid')
+    // `//` names no host.
+    if (url === null) { res.writeHead(404); res.end(); return }
     const index = ['/', '/index.html'].includes(url.pathname)
     const managedPage = !index && parseManagedRoute(url) != null
     if (((scanServer && index) || managedPage) && ['GET', 'HEAD'].includes(req.method)) {

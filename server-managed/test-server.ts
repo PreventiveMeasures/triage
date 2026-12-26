@@ -1836,7 +1836,9 @@ const READS = new Map<string, () => unknown>([
 ])
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
-  const method = req.method ?? 'GET', url = new URL(req.url ?? '/', `http://${host}`)
+  const method = req.method ?? 'GET', url = URL.parse(req.url ?? '/', `http://${host}`)
+  // `//` names no host.
+  if (url === null) { sendJson(res, 404, { error: 'not-found' }); return }
 
   const read = READS.get(url.pathname)
   if (read) {

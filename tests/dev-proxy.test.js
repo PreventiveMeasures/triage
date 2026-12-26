@@ -48,3 +48,15 @@ test('the dev proxy passes on a stream either side closes', async t => {
     await closed
   })
 })
+
+test('the dev proxy answers 404 to a path that reads as no URL, and goes on', async t => {
+  const { port } = await devServer(t, (req, res) => { res.end('backend') })
+  const status = async path => {
+    const [answer] = await once(request({ host: '127.0.0.1', port, path }).end(), 'response')
+    answer.resume()
+    return answer.statusCode
+  }
+  assert.equal(await status('//'), 404)
+  assert.equal(await status('/'), 200)
+  assert.equal(await status('/api/config'), 200)
+})
