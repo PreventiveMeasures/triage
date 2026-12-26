@@ -72,6 +72,8 @@ describe('what a script runs past a pin', () => {
     const named = script => finds(script).map(([, tool, name]) => `${tool} ${name}`)
     assert.deepEqual(named('npx tsc -p tsconfig.json\nnpx tsc --noEmit -p .\nnpx left-pad -c config.js\nnpx left-pad --offline\nbunx left-pad --no\npnpm dlx left-pad --package x\nyarn dlx -q left-pad -c x\nnpm exec -- left-pad -c x'),
       ['npx tsc', 'npx tsc', 'npx left-pad', 'npx left-pad', 'bunx left-pad', 'pnpm dlx left-pad', 'yarn dlx left-pad', 'npm exec left-pad'])
+    assert.deepEqual(named('npm exec left-pad -- -c\nnpm x left-pad -- --offline\nnpm exec left-pad -- --package=x\nnpm exec --yes left-pad -- --no\nnpm exec left-pad --offline -- x\nnpm exec left-pad --no -- -c\nnpx -- left-pad --offline\nnpm exec --'),
+      ['npm exec left-pad', 'npm x left-pad', 'npm exec left-pad', 'npm exec left-pad', 'npx left-pad'])
     assert.deepEqual(named('npx --yes -p a -p b tsc -p x\nnpm exec --package=a -c "tsc -p x"\nnpm --offline exec left-pad\nnpx -y --offline left-pad\npnpm --package=a dlx b\nnpm exec --no -- left-pad'), ['npx a', 'npx b', 'npm exec a', 'pnpm dlx a'])
   })
 
