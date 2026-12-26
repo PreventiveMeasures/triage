@@ -251,12 +251,9 @@ class PasskeySetupDialog extends AttemptDialog {
   }
 
   render() {
-    return html`<dialog @close=${this._onClose} @cancel=${this._onCancel}>
-      <header>
-        <h3>${this._success ? 'Encryption enabled' : this._orphan ? 'Previous passkey setup detected' : 'Enable passkey encryption'}</h3>
-      </header>
-      ${this._orphan ? this._orphanBody() : this._success ? this._successBody() : this._enableBody()}
-    </dialog>`
+    const heading = this._success ? 'Encryption enabled' : this._orphan ? 'Previous passkey setup detected' : 'Enable passkey encryption'
+    const body = this._orphan ? this._orphanBody() : this._success ? this._successBody() : this._enableBody()
+    return this.frame(heading, body, { cancel: this._onCancel })
   }
 }
 

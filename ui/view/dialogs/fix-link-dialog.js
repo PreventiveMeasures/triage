@@ -37,11 +37,7 @@ class FixLinkDialog extends FieldDialog {
   render() {
     const hasInitial = this.initial.length > 0
     const trimmed = this._trimmed
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>${hasInitial ? 'Edit fix link' : 'Add fix link'}</h3>
-        ${findingContext(this.finding)}
-      </header>
+    return this.frame(hasInitial ? 'Edit fix link' : 'Add fix link', html`
       <div class="input-row">
         <input
           type="url"
@@ -63,7 +59,7 @@ class FixLinkDialog extends FieldDialog {
         ${button('Cancel', this._onCancel)}
         ${button('Save', this._onSave, { kind: 'primary' })}
       `, hasInitial ? button('Clear', () => this._finish({ value: '', scope: 'finding' }), { kind: 'danger' }) : nothing)}
-    </dialog>`
+    `, { extra: findingContext(this.finding) })
   }
 }
 

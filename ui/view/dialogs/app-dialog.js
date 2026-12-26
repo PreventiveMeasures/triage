@@ -1,7 +1,7 @@
 // Base class for the app's modal dialogs. Not a slot wrapper: the bodies style
 // deep elements, which `::slotted` can't reach. `showModal()` stacks over an open
 // modal; one opened `exclusive` refuses with `modal-conflict` instead.
-import { LitElement, unsafeCSS } from 'lit'
+import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { makeStackedModalError } from '../dom.js'
 import { hasOpenModal } from '../open-modal.js'
 import { installShadowTooltipListener } from '../tooltip.js'
@@ -56,6 +56,15 @@ export class AppDialog extends LitElement {
       ?? this.renderRoot.querySelector('button.primary')
       ?? this.renderRoot.querySelector('button')
     el?.focus()
+  }
+
+  // The whole dialog: `title` as its heading, `extra` after it in the header, then
+  // `body`. `titleId` names the dialog by its heading, `cancel` is told of Esc.
+  frame(title, body, { titleId = nothing, extra = nothing, cancel = nothing } = {}) {
+    return html`<dialog aria-labelledby=${titleId} @close=${this._onClose} @cancel=${cancel}>
+      <header><h3 id=${titleId}>${title}</h3>${extra}</header>
+      ${body}
+    </dialog>`
   }
 
   // Close and emit the one `resolve` the open helper awaits. Guarded, so

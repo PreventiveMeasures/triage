@@ -93,12 +93,8 @@ class TriageExportDialog extends AppDialog {
   }
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Triage backup</h3>
-        <p>Bundles every triage entry (markers, triage states, comments, fixes, per-report ignores) and all saved repo URLs into a single gzipped JSON file.</p>
-      </header>
-
+    const intro = html`<p>Bundles every triage entry (markers, triage states, comments, fixes, per-report ignores) and all saved repo URLs into a single gzipped JSON file.</p>`
+    return this.frame('Triage backup', html`
       <section class="section">
         <h4>Export</h4>
         <p>Download the current triage + repo-URL set as a portable backup.</p>
@@ -116,7 +112,7 @@ class TriageExportDialog extends AppDialog {
       <footer class="actions">
         <button type="button" @click=${this._onClose}>Close</button>
       </footer>
-    </dialog>`
+    `, { extra: intro })
   }
 
   // A read-only page (public link, Viewer) could only import into a copy

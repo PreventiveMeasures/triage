@@ -89,10 +89,7 @@ class StoragePersistDialog extends AppDialog {
   render() {
     const flavor = persistGrantFlavor()
     const body = flavor === 'webkit' ? this._webkitBody() : flavor === 'firefox' ? this._firefoxBody() : this._chromiumBody()
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Protect stored data</h3>
-      </header>
+    return this.frame('Protect stored data', html`
       <p class="nwd-intro">
         Reports, bundles and triage live in the browser's
         <strong>best-effort storage</strong> — the browser is allowed to
@@ -105,7 +102,7 @@ class StoragePersistDialog extends AppDialog {
         html`${flavor === 'webkit' ? nothing : button('Try again', this._onRetry)}${button('Got it', this._onClose, { kind: 'primary' })}`,
         this._retryDenied ? html`<span class="spd-denied" role="status">Still not granted.</span>` : nothing,
       )}
-    </dialog>`
+    `)
   }
 }
 

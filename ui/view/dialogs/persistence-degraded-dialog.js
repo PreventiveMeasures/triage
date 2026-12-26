@@ -9,10 +9,7 @@ class PersistenceDegradedDialog extends AppDialog {
   _onClose = () => this._finish({ shown: true })
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Changes might not be saved</h3>
-      </header>
+    return this.frame('Changes might not be saved', html`
       <p class="nwd-intro">
         Triage works in this tab, but this browser <strong>can't save its sync
         state right now</strong> — so changes that haven't reached the server
@@ -29,7 +26,7 @@ class PersistenceDegradedDialog extends AppDialog {
         saving works again.
       </p>
       ${actions(button('Got it', this._onClose, { kind: 'primary' }))}
-    </dialog>`
+    `)
   }
 }
 

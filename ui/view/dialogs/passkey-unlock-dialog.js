@@ -18,10 +18,7 @@ class PasskeyUnlockDialog extends AttemptDialog {
   }
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Unlock your data</h3>
-      </header>
+    return this.frame('Unlock your data', html`
       <p class="nwd-note ui-hint">
         Your triage data and report files are encrypted with a passkey
         on this device. Unlock to load them.
@@ -29,7 +26,7 @@ class PasskeyUnlockDialog extends AttemptDialog {
       ${this._error ? html`<p class="wsl-error">${this._error}</p>` : nothing}
       ${actions(html`${button(this._busy ? 'Cancel' : 'Later', this._onCancel)}
         ${button(this._busy ? 'Waiting…' : 'Unlock with passkey', this._onUnlock, { kind: 'primary', disabled: this._busy })}`)}
-    </dialog>`
+    `)
   }
 }
 

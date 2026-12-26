@@ -79,8 +79,7 @@ export class TransferDialog extends AppDialog {
     const action = this._running
       ? (single ? `${verb}ing…` : `${verb}ing ${count} ${kindLabel}…`)
       : (single ? verb : `${verb} ${count}`)
-    return html`<dialog @close=${this._onClose}>
-      <header><h3>${heading}</h3></header>
+    return this.frame(heading, html`
       <p class="lwd-body">${single ? one(itemLabel(this.items[0])) : many(count, kindLabel)}</p>
       ${single ? nothing : html`<ul class="lwd-list">
         ${this.items.map((item) => {
@@ -97,6 +96,6 @@ export class TransferDialog extends AppDialog {
         ${button(failedOut ? 'Close' : 'Cancel', this._onCancel, { role: 'cancel', disabled: this._running })}
         ${failedOut ? nothing : button(action, this._onRun, { role: verb.toLowerCase(), disabled: this._running || count === 0 })}
       `)}
-    </dialog>`
+    `)
   }
 }

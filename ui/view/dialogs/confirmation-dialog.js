@@ -39,12 +39,11 @@ export class ConfirmationDialog extends AppDialog {
   // The whole of a prompt: its title, the question, what else to know, and
   // Cancel before the action (none without `action`).
   prompt({ title, titleId, body, notes = nothing, action, kind = 'danger', disabled = false, cancel = 'Cancel', status = nothing }) {
-    return html`<dialog aria-labelledby=${titleId ?? nothing} @close=${this._onClose}>
-      <header><h3 id=${titleId ?? nothing}>${title}</h3></header>
+    return this.frame(title, html`
       <p class="lwd-body">${body}</p>
       ${notes}
       ${actions(html`${button(cancel, this._onCancel, { role: 'cancel' })}${action ? button(action, this._onConfirm, { kind, disabled }) : nothing}`, status)}
-    </dialog>`
+    `, { titleId })
   }
 }
 

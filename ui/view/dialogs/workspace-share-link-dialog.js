@@ -87,12 +87,7 @@ class WorkspaceShareLinkDialog extends PasswordDialog {
   }
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>${this._url ? 'Workspace share link' : 'Share workspace by link'}</h3>
-      </header>
-      ${this._body()}
-    </dialog>`
+    return this.frame(this._url ? 'Workspace share link' : 'Share workspace by link', this._body())
   }
 }
 

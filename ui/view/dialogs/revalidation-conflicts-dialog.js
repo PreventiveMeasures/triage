@@ -20,11 +20,8 @@ class RevalidationConflictsDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(severityCSS), unsafeCSS(fileIconCSS), unsafeCSS(conflictsCSS)]
 
   render() {
-    return html`<dialog aria-labelledby="revalidation-conflicts-title" @close=${this._onClose}>
-      <header>
-        <h3 id="revalidation-conflicts-title">Revalidation conflicts</h3>
-        <p class="nwd-intro">Reports disagree about ${this.conflicts.length} finding${this.conflicts.length === 1 ? '' : 's'}. App view is unavailable until the conflicting reports are separated or updated.</p>
-      </header>
+    const intro = html`<p class="nwd-intro">Reports disagree about ${this.conflicts.length} finding${this.conflicts.length === 1 ? '' : 's'}. App view is unavailable until the conflicting reports are separated or updated.</p>`
+    return this.frame('Revalidation conflicts', html`
       <ul class="conflicts-list">${this.conflicts.map(({ finding, copies }) => html`<li class="conflict-card">
         <div class="finding-meta">
           ${severityBadge(finding.severity)}
@@ -44,7 +41,7 @@ class RevalidationConflictsDialog extends AppDialog {
         `)}</dl>
       </li>`)}</ul>
       ${actions(button('Close', this._onClose))}
-    </dialog>`
+    `, { titleId: 'revalidation-conflicts-title', extra: intro })
   }
 }
 

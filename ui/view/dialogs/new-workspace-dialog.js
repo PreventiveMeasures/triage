@@ -17,10 +17,7 @@ class NewWorkspaceDialog extends FieldDialog {
   _onKeydown = onEnter(() => this._onCreate())
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>New workspace</h3>
-      </header>
+    return this.frame('New workspace', html`
       ${workspaceNameInput(this._value, this._onInput, this._onKeydown)}
       <p class="nwd-note ui-hint">
         Workspace triage is synchronized by default over an
@@ -28,7 +25,7 @@ class NewWorkspaceDialog extends FieldDialog {
         reports stays local to this browser.
       </p>
       ${actions(html`${button('Cancel', this._onCancel)}${button('Create', this._onCreate, { kind: 'primary', disabled: !this._value.trim() })}`)}
-    </dialog>`
+    `)
   }
 }
 
