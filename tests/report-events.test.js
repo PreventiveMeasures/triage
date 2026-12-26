@@ -49,6 +49,11 @@ mock.module('../ui/view/ingest.js', { exports: {
   ...none('beginViewNavigation bundleKind currentViewGeneration goHome leaveWorkspace switchToManagedTeam switchToWorkspace switchToWorkspaceContent'),
 } })
 const { state } = await import('../client/state.ts')
+let detailsReady = true, exportAnswer = null
+mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'),
+  openExportConfirmDialog: () => Promise.resolve(exportAnswer), openExportViewDialog: called('openExportViewDialog') } })
+mock.module('../ui/view/managed-details.js', { exports: { ...await import('../ui/view/managed-details.js'), managedDetailsReady: () => Promise.resolve(detailsReady) } })
+mock.module('../ui/view/toast.js', { exports: { hideToast() {}, showToast: called('showToast') } })
 const { treeAnchor } = await import('../ui/view/file-counts.js')
 const { renderTreeView } = await import('../ui/view/render-files.js')
 await import('../ui/view/events.js')
@@ -193,4 +198,20 @@ test('a finding\'s Code button opens the file as published, whose line it names;
   }
   assert.deepEqual(open({ findingCodeLine: '6' }), ['package.json', false, false])
   assert.deepEqual(open({}), ['package.json', 'indented', true])
+})
+
+test('an export says when finding details failed to load; cancelled, it says nothing', async () => {
+  const answered = async (answer, ready) => {
+    calls.length = 0
+    exportAnswer = { fields: null, mode: 'markdown', oneSamplePerGroup: false, ...answer }
+    detailsReady = ready
+    page.fire('download-requested', {})
+    await frame()
+    return calls.map(([name]) => name)
+  }
+  state.reports = [{ fileName: 'a.json', groups: [] }]
+  assert.deepEqual(await answered({ confirmed: false, view: false }, false), [])
+  assert.deepEqual(await answered({ confirmed: true, view: false }, false), ['showToast'])
+  assert.deepEqual(await answered({ confirmed: false, view: true }, false), ['showToast'])
+  assert.deepEqual(await answered({ confirmed: false, view: true }, true), ['openExportViewDialog'])
 })

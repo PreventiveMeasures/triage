@@ -1480,6 +1480,7 @@ const withExportFilters = (fields, fn) => fields ? withFilterOverride(fields, fn
 document.addEventListener('download-requested', async () => {
   if (state.reports.length === 0) return
   const { confirmed, view, fields, mode, oneSamplePerGroup } = await openExportConfirmDialog('download')
+  if (!confirmed && !view) return
   // A team's findings are written with their detail, which may still be on its way.
   if (!(await managedDetailsReady())) {
     showToast('Could not load finding details to export. Open the team again to retry.')
@@ -1489,7 +1490,6 @@ document.addEventListener('download-requested', async () => {
     await openExportViewDialog({ markdown: withExportFilters(fields, () => reportsToMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo })) })
     return
   }
-  if (!confirmed) return
   if (mode === 'print') {
     await runPrint(fields, { oneSamplePerGroup })
     return
