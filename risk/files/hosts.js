@@ -41,10 +41,12 @@ const GIT = /\.git$/iu
 const LONGEST_PATH = 4096
 const GITHUB_PATH = new RegExp(String.raw`[^\s'"\x60]{0,${LONGEST_PATH}}`, 'uy')
 const decoded = part => { try { return decodeURIComponent(part) } catch { return part } }
-function githubNamed(path) {
+// `url` to its host, whose user may end the host a request goes to
+// (`https://evil.example?@github.com`), and the `path` after it.
+function githubNamed(url, path) {
   let parsed = null
   const read = path.length < LONGEST_PATH ? path : path.split('/', 3).join('/')
-  try { parsed = new URL(`https://github.com${read.replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')}`) } catch {}
+  try { parsed = new URL(`${url}${read}`.replace(/^(\w+)\?:/u, '$1:').replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
   const segments = parsed.pathname.split('/').slice(1).map(decoded)
@@ -74,7 +76,7 @@ export function npmHosts(path, text, script = false, commands = npmInstallComman
       if (hosts.size >= NPM_MAX_HOSTS) break
       const host = name.toLowerCase()
       GITHUB_PATH.lastIndex = at + url.length
-      const named = host === 'github.com' ? githubNamed(GITHUB_PATH.exec(string)[0]) : host
+      const named = host === 'github.com' ? githubNamed(url, GITHUB_PATH.exec(string)[0]) : host
       if (hosts.has(named) || !(NAMED.test(host) || IPV4.test(host)) || LOCAL.test(host)) continue
       for (; escape && escape.index - removed < at; escape = escapes.next().value) removed++
       hosts.set(named, lineAt(at + removed))
