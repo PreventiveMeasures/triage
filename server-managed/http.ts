@@ -2847,8 +2847,8 @@ const handleRepositoryPulse = wholeRead((deps, repoId, query) => {
   const weeks = Number(query.get('weeks') ?? '4')
   if (!PULSE_WEEKS.includes(weeks)) return null
   return async (fullName, token) => {
-    const year = pulseYearRead(deps, repoId, fullName, token, weeks)
     const last = lastPulseYear(deps, repoId, pulseSince(52, Date.now()))
+    const year = pulseYearRead(deps, repoId, fullName, token, weeks, last)
     const [period, counted] = await Promise.all([
       keptAnswer(deps, `${repoId}\0pulse\0${weeks}`, () => pulseActivity(deps, repoId, fullName, token, weeks), { stamp: stampOf(deps, repoId, fullName, token, today()), view: true }),
       Promise.race([year.reading, last.then(kept => delay(kept ? PULSE_LAST_WAIT_MS : PULSE_YEAR_WAIT_MS, null, { ref: false }))]),
@@ -2870,7 +2870,7 @@ const PULSE_YEAR_PARTS = 200
 type PulseYear = Awaited<ReturnType<typeof pulseCommits>>
 type PulseYearRead = { reading: Promise<PulseYear>; progress: { commits: number }; began: number }
 const pulseYearReads = perOwner(() => new Map<string, PulseYearRead>())
-function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number) {
+function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, last: Promise<LastYear | null>) {
   const reads = pulseYearReads(deps.db)
   const key = `${repoId}\0${weeks}`
   const held = reads.get(key)
@@ -2879,7 +2879,7 @@ function pulseYearRead(deps: ManagedHttpDeps, repoId: number, fullName: string, 
   // Null once the year is read whole.
   const reached = (part: PulseYear) => part.reading ?? part.pulls
   const readOn = async () => {
-    let part = await pulseCommits(deps, repoId, fullName, token, weeks, progress)
+    let part = await pulseCommits(deps, repoId, fullName, token, weeks, progress, last)
     // Serverless reads one part per answer (keptWalk); otherwise parts go on while each reads further.
     for (let parts = 1; !deps.config.serverless && reached(part) !== null && parts < PULSE_YEAR_PARTS; parts++) {
       year.began = Date.now()
@@ -2947,8 +2947,10 @@ const handleRepositoryPulseItems = wholeRead((deps, repoId, query) => {
 
 // The default branch's year, counted from its commits as the Commits tab keeps them
 // and kept by the head read from; agents' merges come from the Agents tab's kept PRs.
-// Until read as far as the period needs, it answers its progress beside the year last counted.
-async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, progress: { commits: number }) {
+// Until read as far as the period needs, it answers its progress beside the year last counted (`lastRead`,
+// read by who asks, else here).
+async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, weeks: number, progress: { commits: number },
+  lastRead: Promise<LastYear | null> | null = null) {
   const now = Date.now()
   const first = pulseSince(52, now)
   // The period and as many weeks before it, which it is shown beside.
@@ -2960,7 +2962,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   const views = repositoryViewStore(deps.db, deps.config.debug)
   const key = `${repoId}\0pulse-year\0${PULSE_YEAR_VERSION}\0${head.sha}\0${first}`
   const mergesKey = pulseMergesKey(repoId)
-  const last = await lastPulseYear(deps, repoId, first)
+  const last = await (lastRead ?? lastPulseYear(deps, repoId, first))
   const sha = head.sha
   // A walk cut short goes on where it stopped; a head moved on is read only as
   // far as what is new.
@@ -3016,16 +3018,16 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       .catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err); return null })
     return { stats: recounted.stats ?? stats, stale: headStale ?? (told?.stale ? told.at : null) }
   }
+  const enough = (stats: PulseStats) => stats.from === undefined || stats.from <= need
+  const toldBy = async (stats: PulseStats) => ({ ...await relabelled(stats), reading: null, pulls: null, pending: false, kept: head.kept })
+  // The year last counted, where of this head, tells what the one kept by it does.
+  if (last?.sha === sha && last.first === first && last.version === PULSE_YEAR_VERSION && enough(last.stats)) return toldBy(last.stats)
   // Where commits are too many to read back to `within`, GitHub's statistics
   // stand in, so a week may still be read where the year can't.
   const tooManyKey = `${key}\0too-many`
-  // The year of this head as last counted stands in for one kept by it no longer.
-  const lastHeld = last?.sha === sha && last.first === first && last.version === PULSE_YEAR_VERSION ? last.stats : undefined
   const [held, tooMany] = await Promise.all([store.read(key), store.read(tooManyKey)]).then(([year, marked]) => [
-    (year?.value as PulseStats | { tooMany: true } | undefined) ?? lastHeld, marked?.value as { within?: unknown } | undefined] as const)
-  if (held && !('tooMany' in held) && (held.from === undefined || held.from <= need)) {
-    return { ...await relabelled(held), reading: null, pulls: null, pending: false, kept: head.kept }
-  }
+    year?.value as PulseStats | { tooMany: true } | undefined, marked?.value as { within?: unknown } | undefined] as const)
+  if (held && !('tooMany' in held) && enough(held)) return toldBy(held)
   const unread = { reading: null, pulls: null, pending: false, kept: false, stale: headStale }
   // A head being read again behind is counted once it is told, not twice.
   if (headStale !== null && last && (last.stats.from ?? first) <= need) return { ...unread, stats: last.stats, kept: head.kept }

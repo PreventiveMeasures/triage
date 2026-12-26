@@ -51,17 +51,19 @@ const year = () => Array.from({ length: 52 }, (_, at) => {
   return { week, days, commits: days.reduce((sum, count) => sum + count, 0), additions: 10, deletions: 2, dayLines: days.map((count, day) => day === 0 ? [10, 2] : [0, 0]) }
 })
 const punch = () => Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (__, hour) => day === 2 && hour === 14 ? 12 : day === 6 ? 0 : 1))
-// Its contributors, by their weeks and days, as counted from its commits.
-const stats = (more = {}) => ({ weeks: year(), contributors: [
+// Its contributors, by their weeks and days.
+const everyone = () => [
   { login: 'ada', name: 'Ada', weeks: [[SINCE, 3, 30, 4], [SINCE + WEEK, 2, 5, 1], [SINCE - WEEK, 9, 9, 9]],
     days: [[SINCE, 3, 30, 4], [SINCE + WEEK + DAY, 2, 5, 1], [SINCE - WEEK, 9, 9, 9]] },
   { login: 'grace', name: null, weeks: [[SINCE - 2 * WEEK, 4, 1, 0]], days: [[SINCE - 2 * WEEK, 4, 1, 0]] },
   { login: 'claude[bot]', name: null, weeks: [[SINCE + 2 * WEEK, 5, 2000, 10]], days: [[SINCE + 2 * WEEK + 2 * DAY, 5, 2000, 10]] },
   { login: null, name: 'Alan Kay', weeks: [[SINCE + WEEK, 1, 3, 0]], days: [[SINCE + WEEK + DAY, 1, 3, 0]] },
-], punch: punch(), periodPunch: true, lines: true, ...more })
+]
+// As counted from its commits: by their days alone.
+const stats = (more = {}) => ({ weeks: year(), contributors: everyone().map(person => ({ ...person, weeks: [] })), punch: punch(), periodPunch: true, lines: true, ...more })
 // GitHub's statistics of a year too large to read: no day's lines, nor
 // anyone's days, and when commits are made, not only the period's.
-const counted = (more = {}) => stats({ weeks: year().map(week => ({ ...week, dayLines: undefined })), contributors: stats().contributors.map(person => ({ ...person, days: undefined })),
+const counted = (more = {}) => stats({ weeks: year().map(week => ({ ...week, dayLines: undefined })), contributors: everyone().map(person => ({ ...person, days: undefined })),
   periodPunch: false, ...more })
 const item = (number, more = {}) => ({ number, title: `Item ${number}`, author: 'ada', at: NOW - 3 * 3_600_000, createdAt: NOW - DAY, kind: 'pulls', state: 'merged', draft: false, ...more })
 const pulse = (more = {}) => ({ weeks: 4, since: SINCE, previousSince: SINCE - 4 * WEEK,

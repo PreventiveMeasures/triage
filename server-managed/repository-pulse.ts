@@ -34,8 +34,8 @@ export class StatsPending extends Error {
 // `releaseDays`, of the rest `agentDays`, and `directDays` (pushed directly).
 interface PulseWeek { week: number; days: number[]; commits: number; additions: number | null; deletions: number | null; dayLines?: [number, number][]
   agentDays?: number[]; releaseDays?: number[]; directDays?: number[] }
-// `weeks`: `[week, commits, additions, deletions]`; counted from commits, `days`
-// too: `[day, commits, additions, deletions, agents, releases, direct]`.
+// `weeks`: `[week, commits, additions, deletions]`; counted from commits, none, but
+// `days`: `[day, commits, additions, deletions, agents, releases, direct]`.
 interface PulseContributor { login: string | null; id?: number | null; name: string | null; weeks: [number, number, number, number][]
   days?: [number, number, number, number, number, number, number][] }
 // A commit pushed to the branch directly.
@@ -157,7 +157,7 @@ const withAgent = (commit: HistoryCommit, merges: ReadonlySet<string>, direct: R
 // Named as the first (newest) of their commits listed names them; `logins`: every
 // login they committed as.
 type Counts = Map<number, number[]>
-type Person = { login: string | null; logins: Set<string>; id: number | null; name: string | null; weeks: Counts; days: Counts; commits: number }
+type Person = { login: string | null; logins: Set<string>; id: number | null; name: string | null; days: Counts; commits: number }
 const addCounts = (counts: Counts, at: number, made: number[]) => counts.set(at, made.map((value, index) => (counts.get(at)?.[index] ?? 0) + value))
 
 // Folds a login's commits read before ids were known into the one account that
@@ -170,7 +170,6 @@ function mergedLogins(people: Map<string, Person>) {
     const [owner, ...others] = person.login !== null && person.id === null ? accounts.get(person.login.toLowerCase()) ?? [] : []
     if (!owner || others.length > 0) continue
     const account = owner.person
-    for (const [week, counts] of person.weeks) addCounts(account.weeks, week, counts)
     for (const [day, counts] of person.days) addCounts(account.days, day, counts)
     account.commits += person.commits
     people.delete(key)
@@ -215,18 +214,16 @@ export function commitStats(commits: HistoryCommit[], first: number, merges: Rea
     if (!key) continue
     keys.set(commit.sha, key)
     const person = people.get(key) ?? { login: commit.authorLogin, logins: new Set<string>(), id: commit.authorId ?? null, name: commit.authorName,
-      weeks: new Map(), days: new Map(), commits: 0 }
+      days: new Map(), commits: 0 }
     if (commit.authorLogin) person.logins.add(commit.authorLogin.toLowerCase())
-    addCounts(person.weeks, week.week, [1, additions, deletions])
     addCounts(person.days, Math.floor(commit.committedAt / DAY_MS) * DAY_MS, [1, additions, deletions, agent ? 1 : 0, release ? 1 : 0, direct.has(commit.sha) ? 1 : 0])
     person.commits++
     people.set(key, person)
   }
   // Of a login an account took on, that account.
   const merged = mergedLogins(people)
-  const rows = (counts: Counts) => [...counts].toSorted(([a], [b]) => a - b).map(([at, made]) => [at, ...made])
-  const contributors = [...people.values()].toSorted((a, b) => b.commits - a.commits).slice(0, MAX_CONTRIBUTORS).map(({ login, id, name, weeks: theirs, days }) => ({
-    login, id, name, weeks: rows(theirs) as [number, number, number, number][], days: rows(days) as [number, number, number, number, number, number, number][] }))
+  const contributors = [...people.values()].toSorted((a, b) => b.commits - a.commits).slice(0, MAX_CONTRIBUTORS).map(({ login, id, name, days }) => ({ login, id, name, weeks: [],
+    days: [...days].toSorted(([a], [b]) => a - b).map(([at, made]) => [at, ...made] as [number, number, number, number, number, number, number]) }))
   // Each pushed directly by the contributor its author's commits are counted
   // as, whatever account it named.
   const directCommits = commits.filter(commit => direct.has(commit.sha) && commit.committedAt !== null && commit.committedAt >= first)
@@ -240,12 +237,13 @@ export function commitStats(commits: HistoryCommit[], first: number, merges: Rea
 }
 
 // The period's punch card where counted from commits (`periodPunch`), else the
-// year's; direct commits of the period alone.
+// year's; direct commits of the period alone. Years kept may hold weeks beside days, which no page reads.
 export function periodStats(stats: PulseStats, weeks: number) {
   const { punches, directCommits, ...rest } = stats
   const punch = punches?.[weeks]
   const since = stats.weeks.at(-weeks)?.week ?? Number.NEGATIVE_INFINITY
-  return { ...rest, punch: punch ?? rest.punch, periodPunch: Boolean(punch), ...directCommits ? { directCommits: directCommits.filter(commit => commit.at >= since) } : {} }
+  return { ...rest, contributors: rest.contributors.map(person => person.days ? { ...person, weeks: [] } : person), punch: punch ?? rest.punch, periodPunch: Boolean(punch),
+    ...directCommits ? { directCommits: directCommits.filter(commit => commit.at >= since) } : {} }
 }
 
 // `lines` null while GitHub is counting them.

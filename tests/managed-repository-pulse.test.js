@@ -289,8 +289,8 @@ test('a year counted from its commits: a week a row from its first Sunday, merge
   assert.deepEqual(read.weeks[1], { week: FIRST + WEEK, days: [1, 0, 1, 0, 0, 0, 0], commits: 2, additions: 11, deletions: 1,
     dayLines: [[1, 1], none, [10, 0], none, none, none, none], agentDays: noAgents, releaseDays: noAgents, directDays: noAgents })
   assert.deepEqual(read.contributors, [
-    { login: 'ada', id: 7, name: 'Ada', weeks: [[FIRST, 1, 3, 1], [FIRST + WEEK, 1, 1, 1]], days: [[FIRST + DAY, 1, 3, 1, 0, 0, 0], [FIRST + WEEK, 1, 1, 1, 0, 0, 0]] },
-    { login: null, id: null, name: 'Alan Kay', weeks: [[FIRST + WEEK, 1, 10, 0]], days: [[FIRST + WEEK + 2 * DAY, 1, 10, 0, 0, 0, 0]] },
+    { login: 'ada', id: 7, name: 'Ada', weeks: [], days: [[FIRST + DAY, 1, 3, 1, 0, 0, 0], [FIRST + WEEK, 1, 1, 1, 0, 0, 0]] },
+    { login: null, id: null, name: 'Alan Kay', weeks: [], days: [[FIRST + WEEK + 2 * DAY, 1, 10, 0, 0, 0, 0]] },
   ])
   assert.deepEqual(read.directCommits, [], 'none told pushed directly')
   assert.equal(read.punch[1][12], 2, 'Ada\'s Monday 10:00 UTC and Sunday 10:00 UTC… two hours east')
@@ -730,6 +730,12 @@ test('when a period\'s commits are made, where counted from them: its last weeks
   assert.deepEqual(periodStats(counted, 4), { ...counted, periodPunch: false })
 })
 
+test('a period\'s contributors are sent by their days alone, a year kept with their weeks too; by their weeks where GitHub\'s statistics count no days', () => {
+  const [weeks, days] = [[[0, 2, 1, 1]], [[DAY, 2, 1, 1, 0, 0, 0]]]
+  const kept = { weeks: [], contributors: [{ login: 'ada', id: 7, name: null, weeks, days }, { login: 'grace', id: null, name: null, weeks }], punch: [], lines: true }
+  assert.deepEqual(periodStats(kept, 4).contributors, [{ login: 'ada', id: 7, name: null, weeks: [], days }, kept.contributors[1]])
+})
+
 test('a year\'s contributors are its authors\' accounts, whatever they were renamed from: a login GitHub named two by, each apart; one\'s commits read before ids were, its one account\'s', () => {
   const commit = (sha, authorLogin, authorId) => made(sha, { authorName: null, authorLogin, authorId, additions: 1, deletions: 0, authoredAt: null, authorZone: null })
   // Ada committed as ada-old before renaming, a commit of each read before
@@ -737,7 +743,7 @@ test('a year\'s contributors are its authors\' accounts, whatever they were rena
   // OCTO, one commit read before ids were.
   const read = commitStats([commit('a', 'octo', 2), commit('b', 'octo', 9), commit('c', 'octo', 9), commit('d', 'octo', undefined), commit('i', 'OCTO', undefined),
     commit('e', 'ada', null), commit('f', 'ada', 7), commit('g', 'ada-old', 7), commit('h', 'Ada-Old', null), commit('j', 'linus', 5), commit('k', 'LINUS', null)], FIRST)
-  assert.deepEqual(read.contributors.map(person => [person.login, person.id, person.weeks[0][1]]),
+  assert.deepEqual(read.contributors.map(person => [person.login, person.id, person.days[0][1]]),
     [['ada', 7, 4], ['octo', 9, 2], ['octo', null, 2], ['linus', 5, 2], ['octo', 2, 1]],
     'one contributor by the login it committed as first listed; whose the commit with no id of a login named by two is, no telling')
   assert.deepEqual([...namedAccounts(read)], [['ada', 7], ['octo', 'ambiguous'], ['linus', 5]], 'such a login no one\'s')
@@ -900,6 +906,34 @@ test('a month counted once its weeks and as many before are read, the rest of th
   assert.deepEqual([year.body.reading, 'from' in year.body.stats, graphQueries(asked), windowPages(asked)], [null, false, 3, 3],
     'two pages read on from the page kept, the rest at once')
   assert.equal(yearTotal((await request({ repoId: '1' })).body), yearTotal(year.body), 'the year whole kept for every period')
+})
+
+test('the year last counted is read once an answer, and the one kept by its head only where that is another\'s or reaches back less far', async t => {
+  const request = await fixture(t)
+  const all = chain(703, Date.now(), 11 * HOUR)
+  const commits = all.slice(3)
+  github(t, { commits })
+  const read = t.mock.method(request.db, 'getUpstreamCacheEntry')
+  const years = async (weeks, head) => {
+    await repositoryViewStore(request.db).write('1\0pulse-head', { sha: head }, Date.now())
+    await request.settled()
+    read.mock.resetCalls()
+    const { body } = await request({ repoId: '1', weeks })
+    const rows = await Promise.all(read.mock.calls.map(call => call.result))
+    return [body.reading, yearTotal(body), rows.filter(row => row?.includes('"dayLines"')).length]
+  }
+  await request({ repoId: '1', weeks: '52' })
+  assert.deepEqual(await years('52', all[3].oid), [null, 700, 1])
+  assert.deepEqual(await years('1', all[3].oid), [null, 700, 1])
+  commits.unshift(...all.slice(0, 3))
+  await request({ repoId: '1', weeks: '1' })
+  await years('52', all[0].oid)
+  assert.deepEqual(await years('52', all[0].oid), [null, 703, 1])
+  // Back to the head before, as a push forced makes it.
+  assert.deepEqual(await years('52', all[3].oid), [null, 700, 2])
+  const last = (await repositoryViewStore(request.db).read('1\0pulse-year-last')).value
+  await repositoryViewStore(request.db).write('1\0pulse-year-last', { ...last, stats: { ...last.stats, from: Date.now() - 2 * WEEK } }, Date.now())
+  assert.deepEqual(await years('52', all[0].oid), [null, 703, 2])
 })
 
 test('a year counted before a push stays one, a week asked of the new head first: no commits of it read again, the push\'s alone', async t => {
