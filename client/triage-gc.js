@@ -3,12 +3,13 @@
 import { state } from './state.ts'
 import { bucketOf, isReportIgnored, patchEntry, setReportIgnored } from './triage-entry.ts'
 import { SESSION_ID_RE, saveTriage } from './triage.js'
-import { listFiles, readFile } from './storage.js'
+import { listFiles, readFileFresh } from './storage.js'
 import { loadFindings } from '@preventive/report'
 
 // Read failures propagate: pruning keys a destructive decision on these ids,
 // and an unreadable report would orphan all of its triage. Only a file
-// deleted since `listFiles` (say, by a sibling tab) is skipped.
+// deleted since `listFiles` (say, by a sibling tab) is skipped. Read as stored:
+// a text this tab kept may lack the findings a sibling tab imported since.
 function isReadFileNotFound(err) {
   return err?.name === 'NotFoundError'
     || (typeof err?.message === 'string' && err.message.startsWith('File not found:'))
@@ -18,7 +19,7 @@ async function collectReachableIds(names) {
   for (const name of names) {
     let content
     try {
-      content = await readFile(name)
+      content = await readFileFresh(name)
     } catch (err) {
       if (isReadFileNotFound(err)) continue
       throw new Error(`Failed to read ${name}: ${err.message}`, { cause: err })
