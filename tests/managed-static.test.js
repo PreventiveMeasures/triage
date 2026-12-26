@@ -9,6 +9,33 @@ import { loadStatic } from '../server-e2e/static.ts'
 import { MANAGED_PAGES } from '../common/managed/routes.js'
 import { tempDir } from './_temp-dir.js'
 
+test('an Activity page alone names the modules its views load besides, a 304 of it too; a build listing none names none', async t => {
+  const dir = await tempDir(t)
+  await writeFile(join(dir, 'index.html'), '<!doctype html><html><head><link rel="modulepreload" href="./view.js"></head><body>App</body></html>')
+  const answered = (serve, url, headers = {}) => {
+    const answer = {}
+    assert.equal(serve({ method: 'GET', url, headers }, { writeHead(status, told) { Object.assign(answer, told, { status }) }, end() {} }), true, url)
+    return answer
+  }
+  const commit = 'c'.repeat(40), own = '</view.js>; rel="modulepreload"'
+  const pages = [`/repo/7/${commit}/commits`, `/repo/7/${commit}/pulse/year?path=src`, `/repo/7/${commit}/replay`]
+  assert.equal(answered(loadManagedStatic(dir), pages[0]).link, own)
+  await writeFile(join(dir, 'activity-preload.json'), '["chunk-activity-1.js","chunk-A.js"]')
+  for (const indexOnly of [false, true]) {
+    const serve = loadManagedStatic(dir, { indexOnly })
+    const { etag, link } = answered(serve, '/')
+    assert.equal(link, own)
+    for (const page of pages) {
+      const activity = answered(serve, page)
+      assert.equal(activity.link, `${own}, </chunk-activity-1.js>; rel="modulepreload", </chunk-A.js>; rel="modulepreload"`, page)
+      assert.equal(activity.etag, etag)
+      const unchanged = answered(serve, page, { 'if-none-match': etag })
+      assert.deepEqual([unchanged.status, unchanged.link], [304, activity.link])
+    }
+    for (const page of ['/repo/7', `/repo/7/${commit}/code/3`, `/repo/7/${commit}/risk`, '/manage', '/pulse']) assert.equal(answered(serve, page).link, own, page)
+  }
+})
+
 test('managed page GET/HEAD share HTML; API and missing assets never fall back; E2E unchanged', async t => {
   const dir = await tempDir(t)
   const html = '<!doctype html><html><head><base href="/"><link rel="modulepreload" href="./view.js"><script type="module" src="./view.js"></script></head><body>App</body></html>'

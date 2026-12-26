@@ -127,6 +127,15 @@ if (mode === 'build') {
   // Preload view.js's chunks beside it so they download in parallel (the
   // static server lifts these into a Link header).
   const chunks = metafile.outputs['out/view.js'].imports.filter(i => i.kind === 'import-statement').map(i => basename(i.path))
+  // What a page opening on an Activity view loads besides, which it learns a file at a time: its
+  // server names them all up front (server-managed/static.ts).
+  const loads = (path, seen = new Set()) => {
+    for (const { path: next, kind } of metafile.outputs[path].imports) if (kind === 'import-statement' && !seen.has(next)) loads(next, seen.add(next))
+    return seen
+  }
+  const held = loads('out/view.js')
+  const activity = new Set(['client-managed.js', 'activity.js'].flatMap(name => [lazyFiles[`./${name}`], ...[...loads(`out/${name}`)].filter(path => !held.has(path))]))
+  await writeFile('out/activity-preload.json', JSON.stringify([...activity].map(path => basename(path))))
   const index = await readFile('out/index.html', 'utf8')
   const preload = '<link rel="modulepreload" href="./view.js" />'
   if (!index.includes(preload)) throw new Error('out/index.html lost its view.js modulepreload')

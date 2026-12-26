@@ -44,7 +44,8 @@ type StaticEntry = {
   csp: string | null
 }
 
-export type StaticHandler = (req: HttpRequest, res: ServerResponse) => boolean
+// `preload`: Link values told besides the file's own.
+export type StaticHandler = (req: HttpRequest, res: ServerResponse, preload?: string | null) => boolean
 
 // The handler returns false when the request isn't a static-file GET/HEAD,
 // so the caller falls through to its next route.
@@ -52,7 +53,7 @@ type StaticOptions = { transformIndex?: (html: string) => string, indexOnly?: bo
 
 export function loadStatic(staticDir: string, deepviewScanServer: string | null = null, options: StaticOptions = {}): StaticHandler {
   const files = readStaticFiles(staticDir, deepviewScanServer, options)
-  return function handleStatic(req: HttpRequest, res: ServerResponse): boolean {
+  return function handleStatic(req: HttpRequest, res: ServerResponse, preload: string | null = null): boolean {
     if (req.method !== 'GET' && req.method !== 'HEAD') return false
     if (typeof req.url !== 'string') return false
     const path = req.url.split('?', 1)[0]!
@@ -66,7 +67,8 @@ export function loadStatic(staticDir: string, deepviewScanServer: string | null 
     // §4.3.4) so a strict shared cache freshens the right variant.
     const variantHeaders: Record<string, string> = { 'etag': entry.etag, 'cache-control': 'no-cache', 'vary': 'accept-encoding' }
     if (encoding != null) variantHeaders['content-encoding'] = encoding
-    if (entry.link != null) variantHeaders['link'] = entry.link
+    const link = [entry.link, preload].filter(Boolean).join(', ')
+    if (link) variantHeaders['link'] = link
     if (entry.csp != null) variantHeaders['content-security-policy'] = entry.csp
     if (typeof ifNoneMatch === 'string' && matchesETag(ifNoneMatch, entry.etag)) {
       res.writeHead(304, { ...SECURITY_HEADERS, ...variantHeaders })

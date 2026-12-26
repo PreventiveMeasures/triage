@@ -158,10 +158,12 @@ function parseNpmRoute(path, hash, search) {
 // and an Activity view's sub-tab past the first (`/pulse/year`). Without a commit
 // it opens on the default branch's head; older links name `/manage/code/`.
 export const REPOSITORY_CODE_TABS = new Set(['code', 'search', 'treemap', 'compare', 'commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
+// Its Activity views, each a tab.
+export const REPOSITORY_ACTIVITY_TABS = new Set(['commits', 'issues', 'pulls', 'agents', 'pulse', 'replay'])
 // The tabs reading none of the directory's files, which a directory at a
 // commit shows alone: its Activity views, and its Risk, which scans the
 // repository as its default branch has it.
-export const REPOSITORY_FILELESS_TABS = new Set(['commits', 'issues', 'pulls', 'agents', 'pulse', 'replay', 'risk'])
+export const REPOSITORY_FILELESS_TABS = new Set([...REPOSITORY_ACTIVITY_TABS, 'risk'])
 const COMMIT = /^[a-f\d]{40}$/u
 
 function repositoryCodePath(route) {

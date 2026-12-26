@@ -427,6 +427,7 @@
     "client/linked-findings.d.ts",
     "client/linked-findings.js",
     "out/activity.js",
+    "out/activity-preload.json",
     "out/brotli-fallback.js",
     "out/chunk-*.js",
     "out/client-managed.js",
