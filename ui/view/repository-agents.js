@@ -9,7 +9,7 @@ import { timeAgo } from './repository-history.js'
 import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines, knowAgents, sessionLink } from './repository-tiles.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
-import { RETRY_MS, askedAgain, filtered, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
+import { RETRY_MS, askedAgain, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
@@ -353,14 +353,12 @@ class RepositoryAgents extends Shown {
     if (hidden) return html`<div class="agents-end"></div>`
     const errors = [...new Set(Object.values(entry.parts).flatMap(part => part.error ?? []))]
     const older = OLDER.map(name => entry.parts[name]).filter(olderLeft)
-    if (errors.length > 0) {
-      return html`<div class="history-more issues-more"><span role="alert">${errors.join(' ')}</span><button type="button" @click=${() => this.retry(entry)}>Retry</button></div>`
-    }
+    if (errors.length > 0) return moreButton({ moreError: errors.join(' ') }, () => this.retry(entry), 'Retry', 'history-more issues-more')
     if (reading) return html`<p class="history-note agents-reading" role="status">Reading what the agents did…</p>`
     if (older.length === 0) return nothing
     const asked = older.some(part => part.asked)
     if (!asked && (this._filter.trim() || older.every(part => part.quiet >= QUIET_PAGES))) {
-      return html`<div class="history-more issues-more"><button type="button" @click=${() => readOlder(this.repository.repoId, entry, true)}>Read older</button></div>`
+      return moreButton({ more: true }, () => readOlder(this.repository.repoId, entry, true), 'Read older', 'history-more issues-more')
     }
     return html`<p class="history-note agents-end agents-reading" role="status">${asked ? 'Reading older work…' : ''}</p>`
   }
