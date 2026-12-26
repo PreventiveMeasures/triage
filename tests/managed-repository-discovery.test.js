@@ -16,11 +16,16 @@ const repositories = [
   { id: 3, full_name: 'Org/Other', private: true, visibility: 'private' },
 ]
 
-function fixture(t) {
+// The repositories read of GitHub, its answer to a path what `answer` says of
+// it, else the App's installation and the two people below: `calls` those asked
+// of the latter, and `directory` a reader of them, by a clock of its own.
+function fixture(t, answer = () => null) {
   const calls = []
   const state = { permissionStatus: 200, allowed: true, userStatus: 200 }
   const fetch = async (url, options) => {
     const path = new URL(url).pathname
+    const answered = await answer(path, options)
+    if (answered) return answered
     const token = new Headers(options.headers).get('authorization')
     calls.push({ path, token })
     await setImmediate()
@@ -39,9 +44,10 @@ function fixture(t) {
   }
   t.mock.method(globalThis, 'fetch', fetch)
   let now = 1000
-  return { calls, state, fetch, advance: () => { now += 60_001 }, directory: new RepositoryDiscovery(config, fetch, () => now) }
+  return { calls, state, advance: () => { now += 60_001 }, directory: new RepositoryDiscovery(config, fetch, () => now) }
 }
 const names = listing => listing.repositories.map(repo => repo.fullName)
+const times = (calls, path) => calls.filter(call => call.path === path).length
 
 test('installed discovery checks effective GH access, isolates admins, and Show all skips user requests', async (t) => {
   const { directory, calls } = fixture(t)
@@ -50,8 +56,8 @@ test('installed discovery checks effective GH access, isolates admins, and Show 
   const beforeAll = calls.length
   assert.deepEqual(names(await directory.list('installed', 'admin-a', null, true)), ['Org/Other', 'Org/Public', 'Org/Team'])
   assert.equal(calls.length, beforeAll)
-  assert.equal(calls.filter(call => call.path === '/app/installations').length, 1)
-  assert.equal(calls.filter(call => call.path === '/user/repos').length, 0, 'installed scope skips unrelated public discovery')
+  assert.equal(times(calls, '/app/installations'), 1)
+  assert.equal(times(calls, '/user/repos'), 0, 'installed scope skips unrelated public discovery')
   assert.ok(!calls.some(call => call.path.includes('/Public/collaborators/')), 'public repos are already readable')
 })
 
@@ -62,7 +68,7 @@ test('search/page discovery coalesces and caches, expires, and refresh bypasses 
   const count = calls.length
   await directory.list('installed', 'a', 'alice')
   assert.equal(calls.length, count)
-  assert.equal(calls.filter(call => call.path === '/user').length, 1)
+  assert.equal(times(calls, '/user'), 1)
   advance()
   await directory.list('installed', 'a', 'alice')
   assert.equal(calls.length, 2 * count)
@@ -101,11 +107,7 @@ test('public discovery preserves the uninstalled-only list and caches both GitHu
 })
 
 test('permission lookup uses fresh identity and rejects a permission response for another account', async (t) => {
-  const { fetch } = fixture(t)
-  const directory = new RepositoryDiscovery(config, t.mock.method(globalThis, 'fetch', (url, options) => {
-    if (new URL(url).pathname.includes('/collaborators/')) return Promise.resolve(Response.json({ permission: 'admin', user: { id: 999 } }))
-    return fetch(url, options)
-  }))
+  const { directory } = fixture(t, path => path.includes('/collaborators/') ? Response.json({ permission: 'admin', user: { id: 999 } }) : null)
   assert.deepEqual(names(await directory.list('installed', 'a', 'alice')), ['Org/Public'])
 })
 
@@ -137,7 +139,6 @@ test('all installation pages are listed with bounded parallel installation work'
 })
 
 test('internal and unknown visibility require permission checks even with private=false', async (t) => {
-  const { fetch, state } = fixture(t)
   const extra = [
     { id: 11, full_name: 'Org/InternalAllowed', private: false, visibility: 'internal' },
     { id: 12, full_name: 'Org/InternalDenied', private: false, visibility: 'internal' },
@@ -145,17 +146,14 @@ test('internal and unknown visibility require permission checks even with privat
     { id: 14, full_name: 'Org/Unexpected', private: false, visibility: 'unexpected' },
   ]
   const checked = []
-  const directory = new RepositoryDiscovery(config, t.mock.method(globalThis, 'fetch', (url, options) => {
-    const path = new URL(url).pathname
-    if (path === '/installation/repositories') return Promise.resolve(Response.json({ total_count: 7, repositories: [...repositories, ...extra] }))
-    if (extra.some(repo => path.startsWith(`/repos/${repo.full_name}/collaborators/`))) {
-      checked.push(path)
-      assert.equal(options.headers.authorization, 'Bearer installation')
-      return Promise.resolve(Response.json({ permission: path.includes('/InternalAllowed/') ? 'read' : 'none', user: { id: 10 } }))
-    }
-    if (path === '/user/repos') return Promise.resolve(Response.json([...extra, { id: 15, full_name: 'Org/UserPublic', private: false, visibility: 'public' }]))
-    return fetch(url, options)
-  }))
+  const userRepos = path => path === '/user/repos' ? Response.json([...extra, { id: 15, full_name: 'Org/UserPublic', private: false, visibility: 'public' }]) : null
+  const { directory, state } = fixture(t, (path, options) => {
+    if (path === '/installation/repositories') return Response.json({ total_count: 7, repositories: [...repositories, ...extra] })
+    if (!extra.some(repo => path.startsWith(`/repos/${repo.full_name}/collaborators/`))) return userRepos(path)
+    checked.push(path)
+    assert.equal(options.headers.authorization, 'Bearer installation')
+    return Response.json({ permission: path.includes('/InternalAllowed/') ? 'read' : 'none', user: { id: 10 } })
+  })
   assert.deepEqual(names(await directory.list('installed', 'a', 'alice')), ['Org/InternalAllowed', 'Org/Public', 'Org/Team'])
   assert.equal(checked.length, 4, 'internal, missing and unrecognized visibility all get checked')
   assert.deepEqual(names(await directory.list('installed', 'a', null)), ['Org/Public'])
@@ -165,33 +163,23 @@ test('internal and unknown visibility require permission checks even with privat
   assert.equal(all.repositories.length, 7, 'explicit Show all still includes internal repositories')
   assert.equal(all.repositories.find(repo => repo.id === 11).visibility, 'internal', 'parsing preserves visibility')
   assert.equal(all.repositories.find(repo => repo.id === 13).visibility, null)
-  state.userStatus = 200
   // None of the nonpublic user repos are installed in this fixture response.
   // Public discovery still requires explicit public visibility.
-  const publicDirectory = new RepositoryDiscovery(config, t.mock.method(globalThis, 'fetch', (url, options) => {
-    if (new URL(url).pathname === '/user/repos') return Promise.resolve(Response.json([...extra, { id: 15, full_name: 'Org/UserPublic', private: false, visibility: 'public' }]))
-    return fetch(url, options)
-  }))
-  assert.deepEqual(names(await publicDirectory.list('public', 'a', 'alice')), ['Org/UserPublic'])
+  assert.deepEqual(names(await fixture(t, userRepos).directory.list('public', 'a', 'alice')), ['Org/UserPublic'])
 })
 
 for (const failure of [401, 403, 429, 503, 'network', 'malformed']) {
   test(`public discovery survives installation failure (${failure}) and retries after recovery`, async (t) => {
-    const { fetch, calls } = fixture(t)
     t.mock.method(console, 'warn', () => {})
     let broken = true
     let installationAttempts = 0
-    const directory = new RepositoryDiscovery(config, t.mock.method(globalThis, 'fetch', (url, options) => {
-      if (new URL(url).pathname === '/app/installations') {
-        installationAttempts++
-        if (broken) {
-          if (failure === 'network') return Promise.reject(new Error('unreachable'))
-          if (failure === 'malformed') return Promise.resolve(Response.json({ invalid: true }))
-          return Promise.resolve(Response.json({ message: 'unavailable' }, { status: failure }))
-        }
-      }
-      return fetch(url, options)
-    }))
+    const { directory, calls } = fixture(t, path => {
+      if (path !== '/app/installations') return null
+      installationAttempts++
+      if (!broken) return null
+      if (failure === 'network') throw new Error('unreachable')
+      return failure === 'malformed' ? Response.json({ invalid: true }) : Response.json({ message: 'unavailable' }, { status: failure })
+    })
     const fallback = await directory.list('public', 'a', 'alice')
     assert.equal(fallback.tokenMissing, false, 'installation failures do not invalidate the user login')
     assert.deepEqual(names(fallback), ['Org/Public', 'Org/Uninstalled'])
@@ -200,20 +188,15 @@ for (const failure of [401, 403, 429, 503, 'network', 'malformed']) {
     const recovered = await directory.list('public', 'a', 'alice')
     assert.deepEqual(names(recovered), ['Org/Uninstalled'], 'installation deduplication recovers without waiting for cache expiry')
     assert.equal(installationAttempts, 2)
-    assert.equal(calls.filter(call => call.path === '/user/repos').length, 1, 'healthy user repos stay cached')
+    assert.equal(times(calls, '/user/repos'), 1, 'healthy user repos stay cached')
   })
 }
 
 test('public discovery still surfaces user-repository failures independently of installation discovery', async (t) => {
-  const { fetch } = fixture(t)
   t.mock.method(console, 'warn', () => {})
   let userStatus = 403
-  const directory = new RepositoryDiscovery(config, t.mock.method(globalThis, 'fetch', (url, options) => {
-    const path = new URL(url).pathname
-    if (path === '/app/installations') return Promise.resolve(Response.json({}, { status: 503 }))
-    if (path === '/user/repos') return Promise.resolve(Response.json({}, { status: userStatus }))
-    return fetch(url, options)
-  }))
+  const { directory } = fixture(t, path => path === '/app/installations' ? Response.json({}, { status: 503 })
+    : path === '/user/repos' ? Response.json({}, { status: userStatus }) : null)
   await assert.rejects(directory.list('public', 'a', 'alice'), /github-status-403/u)
   userStatus = 401
   assert.deepEqual(await directory.list('public', 'a', 'alice'), { repositories: [], tokenMissing: true })
@@ -256,18 +239,17 @@ test('upstream repository discovery rejects malformed pages and pagination overf
 })
 
 test('GitHub not reached is told with what failed and after how long, and an answer\'s text never is', async t => {
+  const unreachable = detail => error => error.status === 502 && error.message === 'github-unreachable' && detail.test(error.detail)
+  const read = fetch => githubJson('https://api.github.com/repos/org/repo', 'token', fetch)
   const closed = Object.assign(new Error('other side closed'), { name: 'SocketError', code: 'UND_ERR_SOCKET' })
   const fetch = t.mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('fetch failed', { cause: closed })))
-  await assert.rejects(listUserRepos('user-token'), error => error.status === 502 && error.message === 'github-unreachable'
-    && /^TypeError: fetch failed; SocketError UND_ERR_SOCKET: other side closed, after \d+\.\ds$/u.test(error.detail))
-  const timedOut = () => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))
-  await assert.rejects(githubJson('https://api.github.com/repos/org/repo', 'token', timedOut), error => error.message === 'github-unreachable'
-    && /^TimeoutError: The operation was aborted due to timeout, after \d+\.\ds$/u.test(error.detail))
+  await assert.rejects(listUserRepos('user-token'), unreachable(/^TypeError: fetch failed; SocketError UND_ERR_SOCKET: other side closed, after \d+\.\ds$/u))
+  await assert.rejects(read(() => Promise.reject(new DOMException('The operation was aborted due to timeout', 'TimeoutError'))),
+    unreachable(/^TimeoutError: The operation was aborted due to timeout, after \d+\.\ds$/u))
   // An answer cut short is GitHub not reached too; one that isn't JSON is malformed.
-  const cut = () => Promise.resolve(new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('terminated')) } })))
-  await assert.rejects(githubJson('https://api.github.com/repos/org/repo', 'token', cut), error => error.message === 'github-unreachable'
-    && /^TypeError: terminated, after \d+\.\ds$/u.test(error.detail))
-  await assert.rejects(githubJson('https://api.github.com/repos/org/repo', 'token', () => Promise.resolve(new Response('{'))), error => error.message === 'github-malformed' && error.detail === null)
+  await assert.rejects(read(() => Promise.resolve(new Response(new ReadableStream({ start(controller) { controller.error(new TypeError('terminated')) } })))),
+    unreachable(/^TypeError: terminated, after \d+\.\ds$/u))
+  await assert.rejects(read(() => Promise.resolve(new Response('{'))), error => error.message === 'github-malformed' && error.detail === null)
   fetch.mock.mockImplementation(() => Promise.resolve(Response.json({ message: 'GitHub\'s own text' }, { status: 500 })))
   await assert.rejects(listUserRepos('user-token'), error => error.message === 'github-status-500' && error.detail === null)
 })

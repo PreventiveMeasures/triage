@@ -1,41 +1,27 @@
 // The lines a version changes against another, or against none, a whole
 // package's (GET /api/npm/delta, server-managed/npm-delta.ts): added and
 // removed, of its text files, as git's --numstat counts them, and of each
-// file as Compare draws it with the fewest; whether a binary file changed; kept by both sides' integrities, each version's
-// access checked as it is asked.
+// file as Compare draws it with the fewest; whether a binary file changed;
+// kept by both sides' integrities, each version's access checked as it is
+// asked.
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
-import { Readable } from 'node:stream'
+import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
+import { countedDeltas, deltaKey, keptVersionDeltas, npmDelta, versionDeltaKey } from '../server-managed/npm-delta.ts'
+import { VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } from '../server-managed/npm-kept.ts'
+import { ask, cookieOf, openDb, routesOf, signIn } from './_managed-server.js'
 import { packageOf, registry, withToken } from './_managed-npm.js'
 import { readLines } from './_managed-lines.js'
 
+// Requests by an `admin` and by a `triage` user, or by none; `lines` a
+// streamed answer's, off a real listener.
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const config = { sessionCookieName: 'sid', sessionTtlMs: 3600000 }
+  const db = openDb(t)
   const sessions = {}
-  for (const [i, role] of ['admin', 'triage'].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 1, login: role, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    sessions[role] = session
-  }
-  const handler = createManagedRequestHandler({ db, config, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  // A streamed answer's lines, off a real listener.
-  const lines = (path, who = 'triage') => readLines(t, handler, path, sessions[who]?.setCookie.split(';')[0])
-  return Object.assign(async (path, who = 'triage') => {
-    const session = sessions[who]
-    const req = Object.assign(Readable.from([]), { url: path, method: 'GET', headers: session ? { cookie: session.setCookie.split(';')[0] } : {} })
-    // ServerResponse exposes Node's EventEmitter contract.
-    // eslint-disable-next-line unicorn/prefer-event-target
-    const res = Object.assign(new EventEmitter(), { status: 0, headers: {}, body: '', setTimeout() {},
-      writeHead(status, headers) { this.status = status; this.headers = headers }, end(value) { this.body = JSON.parse(value); this.writableEnded = true } })
-    await handler(req, res)
-    return res
-  }, { lines, db })
+  for (const [i, role] of ['admin', 'triage'].entries()) sessions[role] = await signIn(db, role, { role, githubUserId: i + 1 })
+  const handler = routesOf(db)
+  const lines = (path, who = 'triage') => readLines(t, handler, path, who && cookieOf(sessions[who]))
+  return Object.assign((path, who = 'triage') => ask(handler, path, { session: sessions[who] }), { lines, db })
 }
 const delta = (name, version, otherVersion) => `/api/npm/delta?${new URLSearchParams({ name, version, otherVersion })}`
 
@@ -45,12 +31,16 @@ const versions = [
   { 'index.js': 'a\nb\n', 'types/index.d.ts': 'export interface A { a: string }\n', 'README.md': 'x\n', 'logo.bin': Buffer.from([0, 1]) },
   { 'index.js': 'a\nc\nd\n', 'types/index.d.ts': 'export interface A { a: number }\n', 'README.md': 'x\n', 'logo.bin': Buffer.from([0, 2]) },
 ]
+const LIBS = [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1])]
+const PRIVATE = { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }
+
+// One side of a comparison, its files by path.
+const side = (integrity, files, copies = null) => ({ integrity, copies, files: () => Promise.resolve(Object.entries(files).map(([path, data]) => ({ path, bytes: Buffer.from(data) }))) })
 
 test('a version\'s lines against another, and at their fewest, a declaration file changed in types alone none; against none, its whole package\'s; kept, a private one\'s to its readers', async t => {
   const send = await fixture(t)
   withToken(t)
-  const calls = registry(t, [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]), packageOf('plain', '1.0.0', { 'a.js': 'a\n' }),
-    packageOf('plain', '2.0.0', { 'a.js': 'b\n' }), { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }])
+  const calls = registry(t, [...LIBS, packageOf('plain', '1.0.0', { 'a.js': 'a\n' }), packageOf('plain', '2.0.0', { 'a.js': 'b\n' }), PRIVATE])
   const res = await send(delta('lib', '1.1.0', '1.0.0'))
   assert.equal(res.status, 200)
   assert.deepEqual(res.body, { name: 'lib', version: '1.1.0', otherVersion: '1.0.0', additions: 3, deletions: 2, best: { additions: 2, deletions: 1 },
@@ -79,7 +69,7 @@ const byAsked = lines => Object.fromEntries(lines.map(line => [`${line.name}@${l
 test('several versions\' lines in one request, each as GET delta answers it, as lines as each is counted; a private one\'s to its readers alone; fifty at most', async t => {
   const send = await fixture(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]), { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }])
+  registry(t, [...LIBS, PRIVATE])
   const asked = [['lib', '1.1.0', '1.0.0'], ['lib', '1.1.0', '(empty)'], ['@corp/lib', '1.1.0', '(empty)'], ['lib', '9.9.9', '1.0.0']]
   // Each as GET delta answers it, of the version asked against.
   const alone = async ([name, version, otherVersion], who) => {
@@ -108,8 +98,7 @@ test('several versions\' lines in one request, each as GET delta answers it, as 
 test('several versions\' lines each against a version of another package, as the host may name a review\'s base; a private one\'s to its readers alone', async t => {
   const send = await fixture(t)
   withToken(t)
-  registry(t, [packageOf('fork', '1.1.0', versions[1]), packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]),
-    { ...packageOf('@corp/lib', '1.0.0', versions[0]), private: true }])
+  registry(t, [packageOf('fork', '1.1.0', versions[1]), ...LIBS, { ...packageOf('@corp/lib', '1.0.0', versions[0]), private: true }])
   const asked = [['fork', '1.1.0', '1.0.0', null, 'lib'], ['fork', '1.1.0', '1.0.0', null, '@corp/lib'], ['fork', '1.1.0', '1.0.0', null, 'fork']]
   const told = lines => Object.fromEntries(lines.map(line => [`${line.otherName ?? line.name}@${line.otherVersion}`, line]))
   const answer = told((await send.lines(deltas(asked))).lines)
@@ -127,8 +116,6 @@ test('several versions\' lines each against a version of another package, as the
 })
 
 test('a binary file added, removed or changed is told of, one moved as it was not; one kept before binary files were told of worked out again', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, bytes]) => ({ path, bytes: Buffer.from(bytes) }))) })
   const icon = [0, 3], logo = [0, 1, 2]
   const base = side('sha512-bin-base', { 'a.js': 'a\n', 'logo.png': logo, 'icon.png': icon })
   const binary = async (integrity, files) => (await npmDelta(base, side(integrity, files))).binary
@@ -157,8 +144,6 @@ const minifiedAs = (param, item) => `var a=[${Array.from({ length: 400 }, (_, i)
 const signed = (options, client, result, end) => `import { Q } from 'q'\nexport declare function use<TData = unknown, TError = Error, TKey extends string = string>(options: ${options}<TData, TError, TKey>, client?: ${client}): ${result}<TData, TError>\nexport default use${end}\n`
 
 test('each file at its fewest lines added, then removed, as Compare can draw it: as published, its type-only and whitespace changes hidden, pretty-printed, its renamed names hidden', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   // Each file's two sides, its lines as published, and at their fewest.
   const files = {
     'call.js': ['call(first, second, third)\nother()\n', 'call(\n  first,\n  second,\n  fourth\n)\nother()\n', [5, 1], [1, 1]],
@@ -186,8 +171,6 @@ test('each file at its fewest lines added, then removed, as Compare can draw it:
 })
 
 test('JSON counted folded only where Compare offers that: where a file but a package.json folds more than ten lines and a tenth of a side\'s and of its diff\'s, a package.json then too', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   // Items two spaces deep, each four lines, two of them changed; folded, one.
   const items = (count, name, from = 0) => `${JSON.stringify({ items: Array.from({ length: count }, (_, id) => ({ id: id + from, name: `${name} ${id}` })) }, null, 2)}\n`
   const pkg = [items(20, 'item'), items(20, 'thing', 100)], small = ['{"a":1,"b":[1,2]}\n', '{"a":2,"b":[1,3]}\n']
@@ -200,8 +183,6 @@ test('JSON counted folded only where Compare offers that: where a file but a pac
 })
 
 test('where Compare proves no types nor prints code, as of a patched version, a file counts no such way, apart from the same two counted alike', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, files) => ({ integrity, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   const before = { 'call.js': 'call(first, second, third)\n', 'types.d.ts': 'export interface A { a: string }\n' }
   const after = { 'call.js': 'call(\n  first,\n  second,\n  fourth\n)\n', 'types.d.ts': 'export interface A { a: number }\n' }
   const drawn = await npmDelta(side('sha512-drawn-base', before), side('sha512-drawn-other', after))
@@ -211,8 +192,6 @@ test('where Compare proves no types nor prints code, as of a patched version, a 
 })
 
 test('Compare\'s copies read where kept, those printed kept for it; a count not all printed in time told partial, held, not kept', async t => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, files, copies = null) => ({ integrity, copies, files: () => Promise.resolve(Object.entries(files).map(([path, text]) => ({ path, bytes: Buffer.from(text) }))) })
   const after = { 'call.js': 'call(\n  first,\n  second,\n  fourth\n)\nother()\n' }, before = { 'call.js': 'call(first, second, third)\nother()\n' }
   const kept = [], printed = { text: 'call(first, second, fourth);\nother();\n', blank: [] }
   const copies = copy => ({ kept: () => Promise.resolve(copy), keep: (path, bytes, made) => { kept.push([path, Buffer.from(bytes).toString(), made]); return Promise.resolve() } })
@@ -230,26 +209,24 @@ test('Compare\'s copies read where kept, those printed kept for it; a count not 
 })
 
 test('a symlink is no text to count, and told of as a binary file is', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
-  const side = (integrity, link) => ({ integrity, files: () => Promise.resolve([{ path: 'index.js', bytes: Buffer.from(link), link }]) })
-  const told = await npmDelta(side('sha512-link-base', 'a.js'), side('sha512-link-retarget', '../other/a.js'))
+  const linking = (integrity, link) => ({ integrity, files: () => Promise.resolve([{ path: 'index.js', bytes: Buffer.from(link), link }]) })
+  const told = await npmDelta(linking('sha512-link-base', 'a.js'), linking('sha512-link-retarget', '../other/a.js'))
   assert.deepEqual([told.additions, told.deletions, told.binary], [0, 0, true])
 })
 
 test('a delta\'s files are read only once its turn comes, two at a time, and one asked again meanwhile shares the first\'s', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const read = []
   const held = []
-  const side = (integrity, text, hold = false) => ({ integrity, files: () => {
+  const reading = (integrity, text, hold = false) => ({ integrity, files: () => {
     read.push(integrity)
     const files = [{ path: 'index.js', bytes: Buffer.from(text) }]
     return hold ? new Promise(resolve => { held.push(() => resolve(files)) }) : Promise.resolve(files)
   } })
-  const first = npmDelta(null, side('sha512-one', 'a\n', true))
-  const again = npmDelta(null, side('sha512-one', 'a\n', true))
-  const second = npmDelta(null, side('sha512-two', 'a\nb\n', true))
-  const third = npmDelta(null, side('sha512-three', 'a\nb\nc\n'))
-  await new Promise(resolve => { setTimeout(resolve, 20) })
+  const first = npmDelta(null, reading('sha512-one', 'a\n', true))
+  const again = npmDelta(null, reading('sha512-one', 'a\n', true))
+  const second = npmDelta(null, reading('sha512-two', 'a\nb\n', true))
+  const third = npmDelta(null, reading('sha512-three', 'a\nb\nc\n'))
+  await delay(20)
   assert.deepEqual(read, ['sha512-one', 'sha512-two'], 'the third\'s files not read while two are counted, nor the first\'s twice')
   for (const release of held) release()
   assert.deepEqual(await Promise.all([first, again, second, third]).then(answers => answers.map(answer => answer.additions)), [1, 1, 2, 3])
@@ -257,7 +234,6 @@ test('a delta\'s files are read only once its turn comes, two at a time, and one
 })
 
 test('a delta holds its turn till both sides\' files are read, though one fails first', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const read = []
   const releases = []
   const held = name => () => { read.push(name); return new Promise(resolve => { releases.push(() => resolve([{ path: 'index.js', bytes: Buffer.from('a\n') }])) }) }
@@ -265,24 +241,23 @@ test('a delta holds its turn till both sides\' files are read, though one fails 
     { integrity: 'sha512-fail-other', files: held('fail-other') })
   const busy = npmDelta(null, { integrity: 'sha512-busy', files: held('busy') })
   const waiting = npmDelta(null, { integrity: 'sha512-waiting', files: held('waiting') })
-  await new Promise(resolve => { setTimeout(resolve, 20) })
+  await delay(20)
   assert.deepEqual(read, ['fail-base', 'fail-other', 'busy'], 'the third waits, the first\'s other side still read')
   releases[0]()
   await assert.rejects(failing, /gone/u)
-  await new Promise(resolve => { setTimeout(resolve, 20) })
+  await delay(20)
   assert.deepEqual(read, ['fail-base', 'fail-other', 'busy', 'waiting'], 'its turn given up once both are')
   for (const release of releases.slice(1)) release()
-  await new Promise(resolve => { setTimeout(resolve, 20) })
+  await delay(20)
   for (const release of releases.slice(2)) release()
   await Promise.all([busy, waiting])
 })
 
 test('a delta asked again while where it is kept is still being looked in shares the first\'s look and work, even where its own look would have ended after that work', async () => {
-  const { npmDelta } = await import('../server-managed/npm-delta.ts')
   const [looks, read] = [[], []]
   const kept = { read() { return new Promise(resolve => { looks.push(resolve) }) }, write: () => Promise.resolve() }
-  const side = { integrity: 'sha512-four', files() { read.push('sha512-four'); return Promise.resolve([{ path: 'index.js', bytes: Buffer.from('a\n') }]) } }
-  const [first, again] = [npmDelta(null, side, kept), npmDelta(null, side, kept)]
+  const four = { integrity: 'sha512-four', files() { read.push('sha512-four'); return Promise.resolve([{ path: 'index.js', bytes: Buffer.from('a\n') }]) } }
+  const [first, again] = [npmDelta(null, four, kept), npmDelta(null, four, kept)]
   looks[0](null)
   assert.equal((await first).additions, 1)
   looks[1]?.(null)
@@ -293,9 +268,7 @@ test('a delta asked again while where it is kept is still being looked in shares
 test('several versions\' lines, each kept by their names and versions too, for a team\'s Dependencies to tell without asking npm; a private one\'s apart', async t => {
   const send = await fixture(t)
   withToken(t)
-  registry(t, [packageOf('lib', '1.0.0', versions[0]), packageOf('lib', '1.1.0', versions[1]), { ...packageOf('@corp/lib', '1.1.0', versions[1]), private: true }])
-  const { npmVersionDeltaStore, privateVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
-  const { keptVersionDeltas, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  registry(t, [...LIBS, PRIVATE])
   const kept = keys => keptVersionDeltas(keys, npmVersionDeltaStore(send.db))
   const keys = [versionDeltaKey('lib', '1.1.0', 'lib', '1.0.0'), versionDeltaKey('lib', '1.1.0', 'lib', '(empty)'), versionDeltaKey('@corp/lib', '1.1.0', '@corp/lib', '(empty)')]
   assert.equal((await kept(keys)).size, 0)
@@ -309,15 +282,11 @@ test('several versions\' lines, each kept by their names and versions too, for a
   assert.equal((await keptVersionDeltas(keys, privateVersionDeltaStore(send.db))).get(keys[2])?.additions, 5,
     'kept by its name apart, for those reading a repository locking it to be told it')
   assert.ok(!(await keptVersionDeltas(keys, privateVersionDeltaStore(send.db))).has(keys[0]), 'none public there')
-  const { VERSION_DELTA_KEPT_MS } = await import('../server-managed/npm-kept.ts')
   assert.equal((await keptVersionDeltas(keys, npmVersionDeltaStore(send.db), Date.now() + VERSION_DELTA_KEPT_MS)).size, 0, 'none read past a month, pruned or not')
 })
 
 test('the lines counted already of the versions dependencies\' answers list wanting reviews, as their rows count them: by their names, else their integrities, then kept by their names; patched ones and those against another package\'s version told with their patch and base', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const { npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } = await import('../server-managed/npm-kept.ts')
-  const { countedDeltas, deltaKey, keptVersionDeltas, versionDeltaKey } = await import('../server-managed/npm-delta.ts')
+  const db = openDb(t)
   const counts = additions => ({ additions, deletions: 1, best: { additions, deletions: 1 }, binary: false })
   const hash = 'a'.repeat(64)
   const wants = (name, more = {}) => ({ name, version: '2.0.0', source: 'registry', reviews: 0, ...more })

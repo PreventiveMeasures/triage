@@ -31,3 +31,24 @@ export async function startPglite() {
   } catch { /* the cache only saves time */ }
   return pg
 }
+
+// Connections to `pg`, as the managed Postgres opens them. It has only the
+// one, so each is a lease, given once the one before is released: it covers
+// a complete transaction, just like distinct connections do in production.
+// Never interleave BEGINs.
+export function leases(pg) {
+  let tail = Promise.resolve()
+  return async () => {
+    const previous = tail, { promise, resolve: release } = Promise.withResolvers()
+    tail = promise
+    await previous
+    return {
+      async query(sql, params) {
+        if (!params && sql.includes(';')) { await pg.exec(sql); return { rows: [] } }
+        const result = await pg.query(sql, params)
+        return { ...result, rowCount: result.affectedRows }
+      },
+      release() { release(); return Promise.resolve() },
+    }
+  }
+}

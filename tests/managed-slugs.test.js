@@ -1,23 +1,21 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { managedRouteForIds, managedRoutePath, parseManagedRoute, resolveManagedRoute } from '../common/managed/routes.js'
 import { createManagedHistory } from '../ui/view/managed-history.js'
+import { identity } from './_managed-accounts.js'
 import { browserAt } from './_managed-browser.js'
+import { openDbFile } from './_managed-db-file.js'
+import { repo } from './_managed-repository.js'
 
 const first = '11111111-1111-4111-8111-123456789abc'
 const second = '22222222-2222-4222-8222-123456789abc'
 const short = '123456789abc'
 
 async function seed(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 100)
+  const user = await db.upsertUser(identity(1, 'member'), 100)
   for (const [index, id] of [first, second].entries()) {
     const repoId = index + 1
-    await db.selectRepo({ repoId, fullName: `owner/repo${repoId}`, private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'h', addedBy: user }, 100)
+    await db.selectRepo({ ...repo, repoId, fullName: `owner/repo${repoId}` }, 100)
     await db.createTeam(id, `Team ${repoId}`, 100)
     await db.setTeamRepo(id, repoId, null)
     await db.insertBundle({ id, integrity: id, filename: `${repoId}.map`, kind: 'sourcemap', byteSize: 1, uploadedBy: user, repoId }, 100)
@@ -27,19 +25,22 @@ async function seed(db) {
   return user
 }
 
+// A team, a report and a bundle all have the same ID: the slug of each, and of
+// each there is.
+const slugsOf = async (db, id) => [await db.getTeam(id), await db.getReport(id), await db.getBundle(id)].map(row => row.slug)
+const allSlugs = async db => [await db.listTeams(), await db.listReports(), await db.listBundles()].map(rows => rows.map(row => [row.id, row.slug]))
+const eachOf = value => [value, value, value]
+
+function dropSlugs(legacy) {
+  for (const table of ['managed_team', 'managed_report', 'managed_bundle']) legacy.exec(`DROP INDEX ${table}_slug_idx; ALTER TABLE ${table} DROP COLUMN slug`)
+}
+
 test('slugs are global within each namespace, persistent, and leave UUID relationships intact', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-slugs-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  t.after(() => db.close())
+  const file = await openDbFile(t)
+  let { db } = file
   const user = await seed(db)
-  assert.equal((await db.getTeam(first)).slug, short)
-  assert.equal((await db.getReport(first)).slug, short)
-  assert.equal((await db.getBundle(first)).slug, short)
-  assert.equal((await db.getTeam(second)).slug, second)
-  assert.equal((await db.getReport(second)).slug, second)
-  assert.equal((await db.getBundle(second)).slug, second)
+  assert.deepEqual(await slugsOf(db, first), eachOf(short))
+  assert.deepEqual(await slugsOf(db, second), eachOf(second))
   assert.equal(await db.getTeam(short), null, 'DB lookups keep using UUIDs')
   assert.equal(await db.getReport(short), null)
   assert.equal(await db.getBundle(short), null)
@@ -57,87 +58,57 @@ test('slugs are global within each namespace, persistent, and leave UUID relatio
   await db.deleteTeam(first)
   await db.deleteReport(first)
   await db.deleteBundle(first)
-  await db.close()
-  db = openSqliteManagedDb(path)
-  assert.equal((await db.getTeam(second)).slug, second, 'renaming or removing a collision does not break links')
-  assert.equal((await db.getReport(second)).slug, second)
-  assert.equal((await db.getBundle(second)).slug, second)
+  db = await file.reopen()
+  assert.deepEqual(await slugsOf(db, second), eachOf(second), 'renaming or removing a collision does not break links')
   assert.equal((await db.listTeamsForUser(user))[0].reports[0].id, second)
 })
 
 test('existing teams and reports are backfilled deterministically without changing IDs or access', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-slug-migration-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  const user = await seed(db)
-  await db.close()
-  const legacy = new DatabaseSync(path)
-  for (const table of ['managed_team', 'managed_report', 'managed_bundle']) {
-    legacy.exec(`DROP INDEX ${table}_slug_idx; ALTER TABLE ${table} DROP COLUMN slug`)
-  }
-  legacy.close()
-  db = openSqliteManagedDb(path)
-  t.after(() => db.close())
-  assert.deepEqual((await db.listTeams()).map(team => [team.id, team.slug]), [[first, short], [second, second]])
-  assert.deepEqual((await db.listReports()).map(report => [report.id, report.slug]), [[first, short], [second, second]])
-  assert.deepEqual((await db.listBundles()).map(bundle => [bundle.id, bundle.slug]), [[first, short], [second, second]])
+  const file = await openDbFile(t)
+  const user = await seed(file.db)
+  let db = await file.reopen(dropSlugs)
+  assert.deepEqual(await allSlugs(db), eachOf([[first, short], [second, second]]))
   assert.equal(await db.userCanReadReport(user, first), false)
   assert.equal(await db.userCanReadReport(user, second), true)
-  await db.close()
-  db = openSqliteManagedDb(path)
-  assert.equal((await db.getTeam(first)).slug, short)
-  assert.equal((await db.getReport(second)).slug, second)
-  assert.equal((await db.getBundle(second)).slug, second)
+  db = await file.reopen()
+  assert.deepEqual(await allSlugs(db), eachOf([[first, short], [second, second]]))
 })
 
 test('migration reserves legacy IDs before UUIDs can claim their suffixes', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-legacy-slugs-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  await db.close()
+  const file = await openDbFile(t)
   const ids = ['00000000-0000-4000-8000-123456789abc', short, 'ffffffff-ffff-4fff-8fff-123456789abc']
-  const legacy = new DatabaseSync(path)
-  try {
-    for (const table of ['managed_team', 'managed_report', 'managed_bundle']) {
-      legacy.exec(`DROP INDEX ${table}_slug_idx; ALTER TABLE ${table} DROP COLUMN slug`)
-    }
+  let db = await file.reopen(legacy => {
+    dropSlugs(legacy)
     for (const id of ids) {
       legacy.prepare(`INSERT INTO managed_bundle (id, integrity, filename, byte_size, uploaded_at) VALUES (?, ?, ?, 1, 100)`).run(id, id, `${id}.map`)
       legacy.prepare('INSERT INTO managed_team (id, name, created_at, updated_at) VALUES (?, ?, 100, 100)').run(id, id)
       legacy.prepare(`INSERT INTO managed_report (id, filename, content_type, byte_size, sha256, uploaded_at)
         VALUES (?, ?, 'application/json', 1, 'hash', 100)`).run(id, `${id}.json`)
     }
-  } finally { legacy.close() }
-  db = openSqliteManagedDb(path)
-  t.after(() => db.close())
-  for (const id of ids) {
-    assert.equal((await db.getTeam(id)).slug, id)
-    assert.equal((await db.getReport(id)).slug, id)
-    assert.equal((await db.getBundle(id)).slug, id)
-  }
-  await db.close()
-  db = openSqliteManagedDb(path)
-  assert.deepEqual((await db.listTeams()).map(team => team.slug), ids)
-  assert.deepEqual((await db.listReports()).map(report => report.slug), ids)
-  assert.deepEqual((await db.listBundles()).map(bundle => bundle.slug), ids)
+  })
+  for (const id of ids) assert.deepEqual(await slugsOf(db, id), eachOf(id))
+  db = await file.reopen()
+  assert.deepEqual(await allSlugs(db), eachOf(ids.map(id => [id, id])))
 })
 
 const teams = [
   { id: first, slug: short, reports: [{ id: first, slug: short }] },
   { id: second, slug: second, reports: [{ id: first, slug: short }, { id: second, slug: second }] },
 ]
+const duplicateTeam = [...teams, { id: 'other', slug: short, reports: [] }]
+const duplicateReport = [...teams, { id: 'other', slug: 'other', reports: [{ id: 'other-report', slug: short }] }]
+
+const parsed = path => parseManagedRoute(new URL(path, 'https://triage.test'))
+const resolved = (path, catalogue = teams) => resolveManagedRoute(parsed(path), catalogue)
 
 test('managed routes use exact server slugs and resolve back to internal UUIDs', () => {
   for (const team of teams) {
     for (const report of [null, ...team.reports]) {
       for (const view of ['findings', 'files']) {
         const internal = { view, teamId: team.id, reportId: report?.id ?? null }
-        const external = managedRouteForIds(internal, teams)
-        const path = managedRoutePath(external)
+        const path = managedRoutePath(managedRouteForIds(internal, teams))
         assert.equal(path, `/team/${team.slug}${report ? `/report/${report.slug}` : ''}${view === 'files' ? '/files' : ''}`)
-        assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams), internal)
+        assert.deepEqual(resolved(path), internal)
       }
     }
     // A team's lists, by what each lists, and its risk.
@@ -145,7 +116,7 @@ test('managed routes use exact server slugs and resolve back to internal UUIDs',
       const internal = { view: `workspace-${kind}`, teamId: team.id }
       const path = managedRoutePath(managedRouteForIds(internal, teams))
       assert.equal(path, `/team/${team.slug}/${kind}`)
-      assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams), internal)
+      assert.deepEqual(resolved(path), internal)
     }
     // Its dependencies' sub-tabs, past the first, which its list's own
     // address names.
@@ -153,13 +124,13 @@ test('managed routes use exact server slugs and resolve back to internal UUIDs',
       const internal = { view: 'workspace-dependencies', teamId: team.id, dependencyTab }
       const path = managedRoutePath(managedRouteForIds(internal, teams))
       assert.equal(path, `/team/${team.slug}/dependencies${dependencyTab === 'pulls' ? '' : `/${dependencyTab}`}`)
-      assert.deepEqual(resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), teams),
+      assert.deepEqual(resolved(path),
         dependencyTab === 'pulls' ? { view: 'workspace-dependencies', teamId: team.id } : internal)
     }
-    assert.deepEqual(parseManagedRoute(new URL(`/team/${team.slug}/dependencies/pulls`, 'https://triage.test')),
+    assert.deepEqual(parsed(`/team/${team.slug}/dependencies/pulls`),
       { view: 'workspace-dependencies', teamSlug: team.slug, dependencyTab: 'pulls' })
     for (const path of [`/team/${team.slug}/dependencies/other`, `/team/${team.slug}/repositories/versions`, `/team/${team.slug}/risk/all`]) {
-      assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null, path)
+      assert.equal(parsed(path), null, path)
     }
     assert.equal(managedRoutePath({ view: 'workspace-dependencies', teamSlug: team.slug, dependencyTab: 'other' }), null)
     assert.equal(managedRoutePath({ view: 'workspace-repositories', teamSlug: team.slug, dependencyTab: 'versions' }), `/team/${team.slug}/repositories`,
@@ -171,8 +142,6 @@ test('managed routes use exact server slugs and resolve back to internal UUIDs',
 })
 
 test('unknown and ambiguous slugs go home; duplicate report membership is not ambiguous', async () => {
-  const duplicateTeam = [...teams, { id: 'other', slug: short, reports: [] }]
-  const duplicateReport = [...teams, { id: 'other', slug: 'other', reports: [{ id: 'other-report', slug: short }] }]
   for (const [catalogue, path] of [
     [teams, '/team/missing'], [teams, `/team/${short}/report/missing`], [teams, `/team/${short}/report/${second}`], [teams, `/team/missing/report/${short}/files`],
     [duplicateTeam, `/team/${short}`], [duplicateReport, `/team/${short}/report/${short}`],
@@ -180,10 +149,9 @@ test('unknown and ambiguous slugs go home; duplicate report membership is not am
     const { browser } = browserAt(path)
     let shown
     await createManagedHistory(browser).start(route => {
-      const resolved = resolveManagedRoute(route, catalogue)
-      if (!resolved) return false
-      shown = resolved
-      return true
+      const found = resolveManagedRoute(route, catalogue)
+      if (found) shown = found
+      return Boolean(found)
     })
     assert.deepEqual(shown, { view: 'home' })
     assert.equal(browser.location.pathname, '/')
@@ -194,10 +162,7 @@ test('unknown and ambiguous slugs go home; duplicate report membership is not am
 })
 
 test('a finding link resolves the team and report it can, for its finding to be looked up by', () => {
-  const duplicateTeam = [...teams, { id: 'other', slug: short, reports: [] }]
-  const duplicateReport = [...teams, { id: 'other', slug: 'other', reports: [{ id: 'other-report', slug: short }] }]
   const finding = { id: 'issue' }
-  const resolved = (path, catalogue = teams) => resolveManagedRoute(parseManagedRoute(new URL(path, 'https://triage.test')), catalogue)
   for (const [path, teamId, reportId, catalogue] of [
     [`/team/${short}/report/${short}/finding/issue`, first, first],
     [`/team/${short}/report/${second}/finding/issue`, first, second, teams, 'a report of another team'],
@@ -223,10 +188,10 @@ test('slug history resolves UUIDs on clicks, Back/Forward and reload', async () 
   const { browser } = browserAt(`/team/${short}/report/${short}`)
   let shown
   const restore = route => {
-    const resolved = resolveManagedRoute(route, teams)
-    if (!resolved) return false
-    shown = resolved
-    return managedRouteForIds(resolved, teams)
+    const found = resolveManagedRoute(route, teams)
+    if (!found) return false
+    shown = found
+    return managedRouteForIds(found, teams)
   }
   const nav = createManagedHistory(browser)
   await nav.start(restore)

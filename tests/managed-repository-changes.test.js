@@ -2,8 +2,9 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CHANGES_ASKED, FILES_PAGE, MAX_FILES, MAX_TREE_FILES, changesAsked, changesWithin, commitChanges, directoryFiles, repositoryChanges, repositoryTree, scopeFiles }
   from '../server-managed/repository-changes.ts'
-import { publicMetadata } from './_managed-repository.js'
-import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
+import { keptPages } from './_managed-kept.js'
+import { mockGithub } from './_managed-repository.js'
+import { repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b, c] = ['a', 'b', 'c'].map(char => char.repeat(40))
 
@@ -28,29 +29,44 @@ const TREE = [{ path: 'src/allowed/lib/b.ts', type: 'blob', size: 20 }, { path: 
 // files were read of it, and the trees.
 function github(t) {
   const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
-    const tree = /^\/repos\/org\/repo\/git\/trees\/([a-f\d]{40})$/u.exec(url.pathname)?.[1]
-    if (tree) asked.push(`tree:${tree}:${url.searchParams.get('recursive')}`)
-    if (tree === a) return Promise.resolve(Response.json({ sha: 't', tree: TREE, truncated: false }))
-    if (tree) return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-    const sha = /^\/repos\/org\/repo\/commits\/([a-f\d]{40})$/u.exec(url.pathname)?.[1]
-    if (sha) asked.push(sha)
-    if (sha && FILES[sha]) assert.deepEqual(Object.fromEntries(url.searchParams), { per_page: '100', page: '1' })
-    if (sha && FILES[sha]) return Promise.resolve(Response.json({ sha, files: FILES[sha] }))
-    if (sha) return Promise.resolve(Response.json({ message: 'No commit found for SHA' }, { status: 422 }))
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+  mockGithub(t, ({ pathname, searchParams }) => {
+    const [, kind, sha] = /^\/repos\/org\/repo\/(git\/trees|commits)\/([a-f\d]{40})$/u.exec(pathname) ?? []
+    if (kind === 'git/trees') {
+      asked.push(`tree:${sha}:${searchParams.get('recursive')}`)
+      return sha === a ? { sha: 't', tree: TREE, truncated: false } : null
+    }
+    if (!sha) return null
+    asked.push(sha)
+    if (!FILES[sha]) return Response.json({ message: 'No commit found for SHA' }, { status: 422 })
+    assert.deepEqual(Object.fromEntries(searchParams), { per_page: '100', page: '1' })
+    return { sha, files: FILES[sha] }
   })
   return asked
 }
 
-async function fixture(t, { role = 'admin' } = {}) {
-  const db = openDb(t)
-  const session = await signIn(db, 'manager', { role })
-  await connectRepo(db, { path: 'src/allowed', member: session })
-  const handler = routesOf(db)
-  return (query, route = 'changes') => ask(handler, `/api/admin/repositories/${route}?${new URLSearchParams(query)}`, { session })
+const fixture = (t, options) => repositoryRoute(t, 'changes', options)
+
+// GitHub listing `trees`, by `id:recursive`: a tree whole (`1`), or its own
+// entries. Each asked noted, by its id's first character.
+function listTrees(t, trees) {
+  const asked = []
+  mockGithub(t, ({ pathname, searchParams }) => {
+    const key = `${pathname.split('/').at(-1)}:${searchParams.get('recursive') ?? ''}`
+    asked.push(`${key[0]}${key.slice(40)}`)
+    return trees[key]
+  })
+  return asked
+}
+const listing = (tree, truncated = false) => ({ tree, truncated })
+const CUT = listing([], true)
+const blob = (path, size) => ({ path, type: 'blob', size })
+const tree = (path, sha) => ({ path, type: 'tree', sha })
+const blobs = (length, path, size) => Array.from({ length }, (_, at) => blob(path(at), size))
+
+// Trees kept in memory, by their ids.
+function keptTrees() {
+  const kept = new Map()
+  return { kept, read: sha => Promise.resolve(kept.get(sha) ?? null), write(sha, value) { kept.set(sha, value); return Promise.resolve() } }
 }
 
 test('a commit\'s files as git names their changes: copies added, renames with the path before, those unchanged none, as many as three hundred', () => {
@@ -111,55 +127,43 @@ test('a request naming no commits, or what isn\'t one, is refused before GitHub 
 test('the files a commit holds, which Replay starts from, and their bytes: its blobs, as GitHub lists its whole tree at once, kept by the commit, within the reader\'s directory', async t => {
   const request = await fixture(t)
   const asked = github(t)
-  const { status, body } = await request({ repoId: '1', path: '', commit: a }, 'tree')
+  const { status, body } = await request({ repoId: '1', path: '', commit: a }, { path: 'tree' })
   assert.equal(status, 200)
   assert.deepEqual(body, { commit: a, path: '', files: ['README.md', 'src/allowed/a.js', 'src/allowed/lib/b.ts', 'src/other/secret.ts'], sizes: [300, 0, 20, 0], cut: false },
     'no directories nor submodules, by path, each with its bytes')
-  assert.deepEqual((await request({ repoId: '1', path: 'src/allowed', commit: a }, 'tree')).body, { commit: a, path: 'src/allowed', files: ['src/allowed/a.js', 'src/allowed/lib/b.ts'],
+  assert.deepEqual((await request({ repoId: '1', path: 'src/allowed', commit: a }, { path: 'tree' })).body, { commit: a, path: 'src/allowed', files: ['src/allowed/a.js', 'src/allowed/lib/b.ts'],
     sizes: [0, 20], cut: false })
   assert.deepEqual(asked, [`tree:${a}:1`], 'read of GitHub once')
-  assert.deepEqual((await request({ repoId: '1', path: '', commit: b }, 'tree')).body, { commit: b, path: '', files: null, sizes: null, cut: false }, 'a commit GitHub has none of')
-  for (const commit of ['', 'main', a.slice(1)]) assert.deepEqual((await request({ repoId: '1', path: '', commit }, 'tree')).status, 400, commit)
+  assert.deepEqual((await request({ repoId: '1', path: '', commit: b }, { path: 'tree' })).body, { commit: b, path: '', files: null, sizes: null, cut: false }, 'a commit GitHub has none of')
+  for (const commit of ['', 'main', a.slice(1)]) assert.deepEqual((await request({ repoId: '1', path: '', commit }, { path: 'tree' })).status, 400, commit)
   const manager = await fixture(t, { role: 'manage' })
-  assert.deepEqual((await manager({ repoId: '1', path: 'src/allowed', commit: a }, 'tree')).body.files, ['src/allowed/a.js', 'src/allowed/lib/b.ts'])
-  assert.deepEqual((await manager({ repoId: '1', path: '', commit: a }, 'tree')).body, { error: 'no-directory' })
+  assert.deepEqual((await manager({ repoId: '1', path: 'src/allowed', commit: a }, { path: 'tree' })).body.files, ['src/allowed/a.js', 'src/allowed/lib/b.ts'])
+  assert.deepEqual((await manager({ repoId: '1', path: '', commit: a }, { path: 'tree' })).body, { error: 'no-directory' })
 })
 
 test('a tree of more files than are answered keeps those nearest the root, told cut', async t => {
-  const kept = new Map()
-  const store = { read: sha => Promise.resolve(kept.get(sha) ?? null), write: (sha, tree) => { kept.set(sha, tree); return Promise.resolve() } }
-  const files = [...Array.from({ length: MAX_TREE_FILES - 1 }, (_, at) => ({ path: `f${at}`, type: 'blob', size: at + 1 })), { path: 'a/b/c.js', type: 'blob', size: 7 },
-    { path: 'a/d.js', type: 'blob', size: 9 }]
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ tree: files, truncated: false })))
+  const store = keptTrees()
+  listTrees(t, { [`${a}:1`]: listing([...Array.from({ length: MAX_TREE_FILES - 1 }, (_, at) => blob(`f${at}`, at + 1)), blob('a/b/c.js', 7), blob('a/d.js', 9)]) })
   const many = await repositoryTree('org/repo', null, a, store)
   assert.deepEqual([many.files.length, many.sizes.length, many.cut, many.files.includes('a/d.js'), many.files.includes('a/b/c.js')], [MAX_TREE_FILES, MAX_TREE_FILES, true, true, false])
   assert.deepEqual([many.files.slice(0, 2), many.sizes.slice(0, 2)], [['a/d.js', 'f0'], [9, 1]], 'by path, each with its bytes')
-  assert.equal(kept.size, 1)
+  assert.equal(store.kept.size, 1)
 })
 
 test('a directory of a commit whose whole tree is cut short is read itself, kept by its id, its files nearest it kept; of one not cut, from the whole', async t => {
-  const kept = new Map()
-  const store = { read: sha => Promise.resolve(kept.get(sha) ?? null), write: (sha, tree) => { kept.set(sha, tree); return Promise.resolve() } }
+  const store = keptTrees()
   const [x, y] = ['5', '6'].map(digit => digit.repeat(40))
   // As many files nearest the root as are answered, past which those of x/y, deeper, are left out of the whole.
-  const trees = {
-    [`${a}:1`]: { tree: [...Array.from({ length: MAX_TREE_FILES }, (_, at) => ({ path: `f${at}`, type: 'blob', size: 1 })), { path: 'x/y/a.js', type: 'blob', size: 3 },
-      { path: 'x/y/lib/b.js', type: 'blob', size: 4 }], truncated: false },
-    [`${a}:`]: { tree: [{ path: 'f0', type: 'blob' }, { path: 'x', type: 'tree', sha: x }], truncated: false },
-    [`${x}:`]: { tree: [{ path: 'y', type: 'tree', sha: y }], truncated: false },
-    [`${y}:1`]: { tree: [{ path: 'a.js', type: 'blob', size: 3 }, { path: 'lib', type: 'tree' }, { path: 'lib/b.js', type: 'blob', size: 4 }], truncated: false },
-    [`${b}:1`]: { tree: [{ path: 'x/y/a.js', type: 'blob', size: 3 }, { path: 'z.js', type: 'blob', size: 1 }], truncated: false },
-  }
-  const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
-    asked.push(`${key.slice(0, 1)}${key.slice(40)}`)
-    return Promise.resolve(trees[key] ? Response.json(trees[key]) : Response.json({ message: 'Not Found' }, { status: 404 }))
+  const asked = listTrees(t, {
+    [`${a}:1`]: listing([...blobs(MAX_TREE_FILES, at => `f${at}`, 1), blob('x/y/a.js', 3), blob('x/y/lib/b.js', 4)]),
+    [`${a}:`]: listing([blob('f0'), tree('x', x)]),
+    [`${x}:`]: listing([tree('y', y)]),
+    [`${y}:1`]: listing([blob('a.js', 3), tree('lib'), blob('lib/b.js', 4)]),
+    [`${b}:1`]: listing([blob('x/y/a.js', 3), blob('z.js', 1)]),
   })
   assert.deepEqual(await directoryFiles('org/repo', null, a, 'x/y', store), { files: ['x/y/a.js', 'x/y/lib/b.js'], sizes: [3, 4], cut: false })
   assert.deepEqual(asked, ['a:1', 'a:', '5:', '6:1'], 'the whole, then a level at a time down to it, then it whole')
-  assert.deepEqual([...kept.keys()], [a, y], 'kept by the commit and the tree')
+  assert.deepEqual([...store.kept.keys()], [a, y], 'kept by the commit and the tree')
   asked.length = 0
   assert.deepEqual((await directoryFiles('org/repo', null, a, 'x/y', store)).files, ['x/y/a.js', 'x/y/lib/b.js'])
   assert.deepEqual(asked, ['a:', '5:'], 'read again of neither, its id read again alone')
@@ -172,23 +176,14 @@ test('a directory of a commit whose whole tree is cut short is read itself, kept
 })
 
 test('what a scan of a directory reads of a commit whose whole tree is cut: its files and those directly above it, read a level at a time', async t => {
-  const kept = new Map()
-  const store = { read: sha => Promise.resolve(kept.get(sha) ?? null), write: (sha, tree) => { kept.set(sha, tree); return Promise.resolve() } }
+  const store = keptTrees()
   const [x, y, z] = ['5', '6', '7'].map(digit => digit.repeat(40))
   // The root's own stasis.config.json sorts past the files kept, as do all of x's.
-  const trees = {
-    [`${a}:1`]: { tree: [...Array.from({ length: MAX_TREE_FILES }, (_, at) => ({ path: `f${at}`, type: 'blob', size: 1 })),
-      { path: 'stasis.config.json', type: 'blob', size: 2 }, { path: 'x/stasis.config.json', type: 'blob', size: 3 }], truncated: false },
-    [`${a}:`]: { tree: [{ path: 'stasis.config.json', type: 'blob', size: 2 }, { path: 'x', type: 'tree', sha: x }], truncated: false },
-    [`${x}:`]: { tree: [{ path: 'stasis.config.json', type: 'blob', size: 3 }, { path: 'y', type: 'tree', sha: y }, { path: 'z', type: 'tree', sha: z }], truncated: false },
-    [`${y}:1`]: { tree: [{ path: 'lib/stasis.config.json', type: 'blob', size: 4 }], truncated: false },
-  }
-  const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
-    asked.push(`${key.slice(0, 1)}${key.slice(40)}`)
-    return Promise.resolve(trees[key] ? Response.json(trees[key]) : Response.json({ message: 'Not Found' }, { status: 404 }))
+  const asked = listTrees(t, {
+    [`${a}:1`]: listing([...blobs(MAX_TREE_FILES, at => `f${at}`, 1), blob('stasis.config.json', 2), blob('x/stasis.config.json', 3)]),
+    [`${a}:`]: listing([blob('stasis.config.json', 2), tree('x', x)]),
+    [`${x}:`]: listing([blob('stasis.config.json', 3), tree('y', y), tree('z', z)]),
+    [`${y}:1`]: listing([blob('lib/stasis.config.json', 4)]),
   })
   assert.deepEqual(await scopeFiles('org/repo', null, a, 'x/y', store),
     { files: ['stasis.config.json', 'x/stasis.config.json', 'x/y/lib/stasis.config.json'], sizes: [2, 3, 4], cut: false })
@@ -199,78 +194,59 @@ test('what a scan of a directory reads of a commit whose whole tree is cut: its 
 })
 
 test('a tree GitHub lists cut short, as a large repository\'s, is read a tree at a time: each tree\'s own entries, and each tree in it whole', async t => {
-  const kept = new Map()
-  const store = { read: sha => Promise.resolve(kept.get(sha) ?? null), write: (sha, tree) => { kept.set(sha, tree); return Promise.resolve() } }
+  const store = keptTrees()
   const [src, deps, v8, big] = ['1', '2', '3', '4'].map(digit => digit.repeat(40))
   // The commit's and deps' listings whole cut short; v8's and src's not; big's own entries cut short too.
-  const trees = {
-    [`${a}:1`]: { tree: [{ path: 'README.md', type: 'blob' }], truncated: true },
-    [`${a}:`]: { tree: [{ path: 'README.md', type: 'blob' }, { path: 'deps', type: 'tree', sha: deps }, { path: 'src', type: 'tree', sha: src },
-      { path: 'vendor', type: 'commit', sha: v8 }, { path: 'bad', type: 'tree', sha: 'main' }], truncated: false },
-    [`${src}:1`]: { tree: [{ path: 'a.js', type: 'blob', size: 5 }, { path: 'lib', type: 'tree' }, { path: 'lib/b.js', type: 'blob', size: 6 }], truncated: false },
-    [`${deps}:1`]: { tree: [], truncated: true },
-    [`${deps}:`]: { tree: [{ path: 'x.c', type: 'blob' }, { path: 'v8', type: 'tree', sha: v8 }], truncated: false },
-    [`${v8}:1`]: { tree: [{ path: 'y.cc', type: 'blob', size: 8 }], truncated: false },
-    [`${b}:1`]: { tree: [], truncated: true },
-    [`${b}:`]: { tree: [{ path: 'z.js', type: 'blob' }, { path: 'big', type: 'tree', sha: big }], truncated: false },
-    [`${big}:1`]: { tree: [], truncated: true },
-    [`${big}:`]: { tree: [{ path: 'w.js', type: 'blob' }], truncated: true },
-  }
-  const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
-    asked.push(`${key.slice(0, 1)}${key.slice(40)}`)
-    return Promise.resolve(trees[key] ? Response.json(trees[key]) : Response.json({ message: 'Not Found' }, { status: 404 }))
+  const asked = listTrees(t, {
+    [`${a}:1`]: listing([blob('README.md')], true),
+    [`${a}:`]: listing([blob('README.md'), tree('deps', deps), tree('src', src), { path: 'vendor', type: 'commit', sha: v8 }, tree('bad', 'main')]),
+    [`${src}:1`]: listing([blob('a.js', 5), tree('lib'), blob('lib/b.js', 6)]),
+    [`${deps}:1`]: CUT,
+    [`${deps}:`]: listing([blob('x.c'), tree('v8', v8)]),
+    [`${v8}:1`]: listing([blob('y.cc', 8)]),
+    [`${b}:1`]: CUT,
+    [`${b}:`]: listing([blob('z.js'), tree('big', big)]),
+    [`${big}:1`]: CUT,
+    [`${big}:`]: listing([blob('w.js')], true),
   })
   assert.deepEqual(await repositoryTree('org/repo', null, a, store), { files: ['README.md', 'deps/v8/y.cc', 'deps/x.c', 'src/a.js', 'src/lib/b.js'], sizes: [0, 8, 0, 5, 6], cut: false },
     'no directories, submodules nor trees named by no id; each file with its bytes, as each tree read lists them')
   assert.deepEqual(asked, ['a:1', 'a:', '2:1', '1:1', '2:', '3:1'], 'nearest the root first')
   assert.deepEqual(await repositoryTree('org/repo', null, b, store), { files: ['big/w.js', 'z.js'], sizes: [0, 0], cut: true }, 'a tree\'s own entries cut short, cut')
-  assert.equal(kept.size, 2)
+  assert.equal(store.kept.size, 2)
 })
 
 test('a tree cut short beside trees of as many files as are answered is read alone still, as are trees in it, its files nearer the root kept', async t => {
-  const store = { read: () => Promise.resolve(null), write: () => Promise.resolve() }
   const sha = name => name.padEnd(40, '0')
   // Three trees of 26,000 files three levels down, and one listed whole cut short: ten files of its own, and a tree of five.
-  const trees = { [`${a}:1`]: { tree: [], truncated: true },
-    [`${a}:`]: { tree: [...['1', '2', '3', 'd'].map(name => ({ path: `t${name}`, type: 'tree', sha: sha(name) }))], truncated: false },
-    [`${sha('d')}:1`]: { tree: [], truncated: true },
-    [`${sha('d')}:`]: { tree: [...Array.from({ length: 10 }, (_, file) => ({ path: `f${file}`, type: 'blob' })), { path: 'in', type: 'tree', sha: sha('e') }], truncated: false },
-    [`${sha('e')}:1`]: { tree: Array.from({ length: 5 }, (_, file) => ({ path: `g${file}`, type: 'blob' })), truncated: false } }
-  for (const name of ['1', '2', '3']) trees[`${sha(name)}:1`] = { tree: Array.from({ length: 26_000 }, (_, file) => ({ path: `x/y/f${file}`, type: 'blob' })), truncated: false }
-  const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
-    asked.push(key)
-    return Promise.resolve(Response.json(trees[key]))
+  const names = ['1', '2', '3']
+  const asked = listTrees(t, {
+    [`${a}:1`]: CUT,
+    [`${a}:`]: listing([...names, 'd'].map(name => tree(`t${name}`, sha(name)))),
+    ...Object.fromEntries(names.map(name => [`${sha(name)}:1`, listing(blobs(26_000, at => `x/y/f${at}`))])),
+    [`${sha('d')}:1`]: CUT,
+    [`${sha('d')}:`]: listing([...blobs(10, at => `f${at}`), tree('in', sha('e'))]),
+    [`${sha('e')}:1`]: listing(blobs(5, at => `g${at}`)),
   })
-  const read = await repositoryTree('org/repo', null, a, store)
+  const read = await repositoryTree('org/repo', null, a, keptTrees())
   assert.deepEqual([read.files.length, read.cut], [MAX_TREE_FILES, true])
   assert.deepEqual(read.files.filter(path => path.startsWith('td/')).length, 15, 'its own files, and those of the tree in it')
   assert.equal(asked.length, 8, 'each tree read once, alone where cut short')
 })
 
 test('each of a cut-short tree\'s trees is read, past as many files as are answered, those nearest the root kept, whichever answers first', async t => {
-  const store = { read: () => Promise.resolve(null), write: () => Promise.resolve() }
   // Twelve trees of thirteen thousand files deep in them, six of them more than are answered, then one of ten files of its own, answering soonest.
   const names = [...'abcdefghijkl', 'z']
   const sha = at => at.toString(16).padStart(2, '0').repeat(20)
-  const trees = { [`${a}:1`]: { tree: [], truncated: true },
-    [`${a}:`]: { tree: names.map((name, at) => ({ path: name, type: 'tree', sha: sha(at) })), truncated: false } }
-  for (const [at, name] of names.entries()) {
-    trees[`${sha(at)}:1`] = { tree: name === 'z' ? Array.from({ length: 10 }, (_, file) => ({ path: `f${file}`, type: 'blob' }))
-      : Array.from({ length: 13_000 }, (_, file) => ({ path: `x/y/f${file}`, type: 'blob' })), truncated: false }
-  }
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const key = `${url.pathname.split('/').at(-1)}:${url.searchParams.get('recursive') ?? ''}`
-    if (!key.startsWith(sha(names.length - 1))) await new Promise(resolve => { setTimeout(resolve, 5) })
-    return Response.json(trees[key])
+  const own = sha(names.length - 1)
+  mockGithub(t, async ({ pathname, searchParams }) => {
+    const id = pathname.split('/').at(-1)
+    if (id === own) return listing(blobs(10, at => `f${at}`))
+    await new Promise(resolve => { setTimeout(resolve, 5) })
+    if (id !== a) return listing(blobs(13_000, at => `x/y/f${at}`))
+    return searchParams.has('recursive') ? CUT : listing(names.map((name, at) => tree(name, sha(at))))
   })
-  const read = await repositoryTree('org/repo', null, a, store)
+  const read = await repositoryTree('org/repo', null, a, keptTrees())
   assert.deepEqual([read.files.length, read.cut], [MAX_TREE_FILES, true])
   assert.deepEqual(read.files.filter(path => path.startsWith('z/')).length, 10, 'the last tree\'s files, nearest the root, kept')
 })
@@ -279,20 +255,18 @@ test('a commit\'s files are read a hundred a page while each page is full, as ma
   // Commits of 250 and 420 files, and one of exactly a page.
   const counts = { [a]: 250, [b]: 420, [c]: FILES_PAGE }
   const pages = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    const sha = url.pathname.split('/').at(-1)
-    const [size, page] = [Number(url.searchParams.get('per_page')), Number(url.searchParams.get('page'))]
+  mockGithub(t, ({ pathname, searchParams }) => {
+    const sha = pathname.split('/').at(-1)
+    const [size, page] = [Number(searchParams.get('per_page')), Number(searchParams.get('page'))]
     pages.push([sha.slice(0, 1), page])
     const files = Array.from({ length: Math.max(0, Math.min(size, counts[sha] - (page - 1) * size)) }, (_, at) => ({ filename: `f${(page - 1) * size + at}.js`, status: 'added' }))
-    return Promise.resolve(Response.json({ sha, files }))
+    return { sha, files }
   })
-  const kept = new Map()
-  const store = { read: () => Promise.resolve(new Map()), write: (sha, changes) => { kept.set(sha, changes); return Promise.resolve() } }
+  const store = keptPages()
   const read = await repositoryChanges('org/repo', null, [a, b, c], store)
   assert.deepEqual([a, b, c].map(sha => [read.get(sha).files.length, read.get(sha).more]), [[250, false], [MAX_FILES, true], [FILES_PAGE, false]])
   assert.deepEqual(read.get(a).files.at(-1), ['f249.js', 'A'], 'the last page\'s files too')
   assert.deepEqual(pages.toSorted(), [['a', 1], ['a', 2], ['a', 3], ['b', 1], ['b', 2], ['b', 3], ['c', 1], ['c', 2]],
     'no page past the three hundredth file, and a full page\'s next asked')
-  assert.equal(kept.size, 3)
+  assert.equal(store.kept.size, 3)
 })

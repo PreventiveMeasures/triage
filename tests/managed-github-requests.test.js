@@ -1,11 +1,31 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
+import { HttpError } from '@preventive/upstream/github.js'
+import { upstreamGithub } from '../server-managed/github-errors.ts'
 import { githubJson, keepTaggedReadsIn } from '../server-managed/github-requests.ts'
 import { githubGraphql } from '../server-managed/github-graphql.ts'
 
 const url = 'https://api.github.com/repos/org/repo'
 const query = 'query($name: String!) { repository(owner: "org", name: $name) { id } }'
+
+// GitHub answering each of its `calls` with what `answer` makes of it, though
+// none before it is `open`ed.
+function gated(answer) {
+  const gate = Promise.withResolvers()
+  const github = { calls: [], open: gate.resolve, async fetch(...args) { github.calls.push(args); await gate.promise; return answer(...args) } }
+  return github
+}
+
+// GitHub answering with `body` and its `etag`, or a 304 where that is asked
+// for If-None-Match; `asked` the URL, credentials and ETag of each request.
+function tagged(body, etag = '"one"') {
+  const github = { body, etag, asked: [], fetch(input, { headers }) {
+    github.asked.push([input, headers.authorization ?? null, headers['if-none-match'] ?? null])
+    return Promise.resolve(headers['if-none-match'] === github.etag ? new Response(null, { status: 304 }) : Response.json(github.body, { headers: { etag: github.etag } }))
+  } }
+  return github
+}
 
 test('overlapping GitHub GETs share the complete body read, then subsequent reads ask again', async () => {
   const body = Promise.withResolvers()
@@ -28,32 +48,20 @@ test('overlapping GitHub GETs share the complete body read, then subsequent read
 })
 
 test('GitHub GET sharing is scoped to the exact URL, token and transport', async () => {
-  const gate = Promise.withResolvers()
-  const calls = []
-  const fetch = async (input, options) => {
-    calls.push([input, options.headers.authorization])
-    await gate.promise
-    return Response.json({ read: true })
-  }
+  const { calls, fetch, open } = gated(() => Response.json({ read: true }))
   const otherFetch = (input, options) => fetch(input, options)
   const reads = [
     githubJson(url, 'alice', fetch), githubJson(url, 'alice', fetch),
     githubJson(url, 'bob', fetch), githubJson(url, null, fetch),
     githubJson(`${url}?page=2`, 'alice', fetch), githubJson(url, 'alice', otherFetch),
   ]
-  gate.resolve()
+  open()
   await Promise.all(reads)
   assert.equal(calls.length, 5)
 })
 
 test('a GET GitHub answered with an ETag is asked again If-None-Match, a 304 answered by the body kept; by its URL, token and transport', async () => {
-  const asked = []
-  let body = { name: 'one' }, etag = 'W/"one"'
-  const fetch = (input, options) => {
-    asked.push([input, options.headers.authorization ?? null, options.headers['if-none-match'] ?? null])
-    if (options.headers['if-none-match'] === etag) return Promise.resolve(new Response(null, { status: 304, headers: { etag } }))
-    return Promise.resolve(Response.json(body, { headers: { etag } }))
-  }
+  const github = tagged({ name: 'one' }, 'W/"one"'), { asked, fetch } = github
   const first = await githubJson(url, 'alice', fetch)
   first.name = 'changed by its caller'
   assert.deepEqual(await githubJson(url, 'alice', fetch), { name: 'one' }, 'not modified: the body kept, each caller its own')
@@ -62,7 +70,7 @@ test('a GET GitHub answered with an ETag is asked again If-None-Match, a 304 ans
   await githubJson(`${url}?page=2`, 'alice', fetch)
   await githubJson(url, 'alice', (input, options) => fetch(input, options))
   assert.deepEqual(asked.slice(2).map(([, , tag]) => tag), [null, null, null], 'another token, URL or transport its own')
-  ;[body, etag] = [{ name: 'two' }, 'W/"two"']
+  Object.assign(github, { body: { name: 'two' }, etag: 'W/"two"' })
   assert.deepEqual(await githubJson(url, 'alice', fetch), { name: 'two' }, 'modified: read whole, and kept by its new ETag')
   assert.deepEqual(await githubJson(url, 'alice', fetch), { name: 'two' })
   assert.equal(asked.at(-1)[2], 'W/"two"')
@@ -99,15 +107,11 @@ test('a 202, GitHub still working out its answer, is never kept, though it comes
 })
 
 test('an installation\'s tokens, minted anew every few minutes, share the answers kept; a user\'s token its own', async () => {
-  const asked = []
-  const fetch = (input, options) => {
-    asked.push([options.headers.authorization, options.headers['if-none-match'] ?? null])
-    return Promise.resolve(options.headers['if-none-match'] === '"one"' ? new Response(null, { status: 304 }) : Response.json({ name: 'one' }, { headers: { etag: '"one"' } }))
-  }
+  const { asked, fetch } = tagged({ name: 'one' })
   await githubJson(url, 'ghs_first', fetch)
   assert.deepEqual(await githubJson(url, 'ghs_second', fetch), { name: 'one' })
   await githubJson(url, 'gho_user', fetch)
-  assert.deepEqual(asked, [['Bearer ghs_first', null], ['Bearer ghs_second', '"one"'], ['Bearer gho_user', null]])
+  assert.deepEqual(asked, [[url, 'Bearer ghs_first', null], [url, 'Bearer ghs_second', '"one"'], [url, 'Bearer gho_user', null]])
 })
 
 test('an answer kept beyond the process is asked again If-None-Match where the process holds none, as an instance starting anew; none larger than a quarter megabyte kept so', async t => {
@@ -118,77 +122,55 @@ test('an answer kept beyond the process is asked again If-None-Match where the p
     write: (key, read) => { if (failing) return Promise.reject(new Error('down')); stored.set(key, read); return Promise.resolve() },
   })
   t.after(() => keepTaggedReadsIn(null))
-  const transport = big => {
-    const asked = []
-    const fetch = (input, options) => {
-      asked.push(options.headers['if-none-match'] ?? null)
-      return Promise.resolve(options.headers['if-none-match'] === '"one"' ? new Response(null, { status: 304 })
-        : Response.json({ name: 'one', padding: big ? 'x'.repeat(300 * 1024) : '' }, { headers: { etag: '"one"' } }))
-    }
-    return { fetch, asked }
-  }
-  const first = transport(false)
-  await githubJson(url, 'alice', first.fetch)
+  await githubJson(url, 'alice', tagged({ name: 'one' }).fetch)
   assert.equal(stored.size, 1, 'kept beyond the process')
-  const fresh = transport(false)
-  assert.deepEqual(await githubJson(url, 'alice', fresh.fetch), { name: 'one', padding: '' }, 'not modified: the body kept beyond it')
-  assert.deepEqual(fresh.asked, ['"one"'])
+  const fresh = tagged({ name: 'one' })
+  assert.deepEqual(await githubJson(url, 'alice', fresh.fetch), { name: 'one' }, 'not modified: the body kept beyond it')
+  assert.deepEqual(fresh.asked, [[url, 'Bearer alice', '"one"']])
   // One too large for it, held by the process alone.
-  const large = transport(true)
-  await githubJson(`${url}/large`, 'alice', large.fetch)
+  await githubJson(`${url}/large`, 'alice', tagged({ padding: 'x'.repeat(300 * 1024) }).fetch)
   assert.equal(stored.size, 1)
   // The store failing: none kept, none written, GitHub asked whole.
   failing = true
-  const down = transport(false)
-  assert.deepEqual(await githubJson(`${url}/down`, 'alice', down.fetch), { name: 'one', padding: '' })
-  assert.deepEqual(down.asked, [null])
+  const down = tagged({ name: 'one' })
+  assert.deepEqual(await githubJson(`${url}/down`, 'alice', down.fetch), { name: 'one' })
+  assert.deepEqual(down.asked, [[`${url}/down`, 'Bearer alice', null]])
 })
 
 test('a full pending-read map lets new reads proceed without evicting work already shared', async () => {
-  const gate = Promise.withResolvers()
-  let calls = 0
-  const fetch = async () => { calls++; await gate.promise; return Response.json({ ok: true }) }
+  const { calls, fetch, open } = gated(() => Response.json({ ok: true }))
   const reads = Array.from({ length: 1001 }, (_, index) => githubJson(`${url}?page=${index}`, 'alice', fetch))
   reads.push(githubJson(`${url}?page=0`, 'alice', fetch), githubJson(`${url}?page=1000`, 'alice', fetch))
-  const started = calls
-  gate.resolve()
+  const started = calls.length
+  open()
   await Promise.all(reads)
   assert.equal(started, 1002, 'the overflow read proceeds independently; the first still shares')
 })
 
 for (const failure of ['network', '401', '429', 'json', 'body']) {
   test(`a shared GitHub ${failure} failure releases the read for a retry`, async () => {
-    const gate = Promise.withResolvers()
-    let calls = 0, failed = true
-    const fetch = async () => {
-      calls++
-      await gate.promise
+    let failed = true
+    const { calls, fetch, open } = gated(() => {
       if (!failed) return Response.json({ recovered: true })
       if (failure === 'network') throw new TypeError('offline')
       if (failure === 'json') return new Response('not JSON')
       if (failure === 'body') return { ok: true, status: 200, json: () => Promise.reject(new TypeError('terminated')) }
       return Response.json({ message: 'refused' }, { status: Number(failure), headers: { 'retry-after': '1' } })
-    }
+    })
     const reads = Promise.allSettled([githubJson(url, 'alice', fetch), githubJson(url, 'alice', fetch)])
-    gate.resolve()
+    open()
     const answers = await reads
-    assert.equal(calls, 1)
+    assert.equal(calls.length, 1)
     assert.ok(answers.every(answer => answer.status === 'rejected'))
     assert.equal(answers[0].reason.message, answers[1].reason.message)
     failed = false
     assert.deepEqual(await githubJson(url, 'alice', fetch), { recovered: true })
-    assert.equal(calls, 2)
+    assert.equal(calls.length, 2)
   })
 }
 
 test('GraphQL queries share matching reads but keep variables, tokens and error policies separate', async () => {
-  const gate = Promise.withResolvers()
-  let calls = 0
-  const fetch = async () => {
-    calls++
-    await gate.promise
-    return Response.json({ data: { repository: { id: 'one' } }, errors: [{ type: 'FORBIDDEN', path: ['repository', 'checks'] }] })
-  }
+  const { calls, fetch, open } = gated(() => Response.json({ data: { repository: { id: 'one' } }, errors: [{ type: 'FORBIDDEN', path: ['repository', 'checks'] }] }))
   const allow = () => true
   const reads = Promise.allSettled([
     githubGraphql(query, { name: 'repo' }, 'alice', fetch, allow),
@@ -197,43 +179,36 @@ test('GraphQL queries share matching reads but keep variables, tokens and error 
     githubGraphql(query, { name: 'repo' }, 'bob', fetch, allow),
     githubGraphql(query + ' ', { name: 'repo' }, 'alice', fetch, allow),
   ])
-  gate.resolve()
+  open()
   const answers = await reads
-  assert.equal(calls, 4)
+  assert.equal(calls.length, 4)
   assert.deepEqual(answers[0].value, { repository: { id: 'one' } })
   assert.equal(answers[1].status, 'rejected', 'each caller applies its own tolerated errors')
   assert.equal(answers[1].reason.message, 'github-status-403')
   await githubGraphql(query, { name: 'repo' }, 'alice', fetch, allow)
-  assert.equal(calls, 5, 'a finished query is read again')
+  assert.equal(calls.length, 5, 'a finished query is read again')
 })
 
 test('POST requests, including GraphQL mutations, are never implicitly shared', async () => {
-  const gate = Promise.withResolvers()
-  let calls = 0
-  const fetch = async () => { calls++; await gate.promise; return Response.json({ ok: true }) }
+  const { calls, fetch, open } = gated(() => Response.json({ ok: true }))
   const mutation = { query: 'mutation { updateIssue(input: { id: "issue", title: "Title" }) { clientMutationId } }' }
   const reads = [
     ...Array.from({ length: 2 }, () => githubJson(url, 'alice', fetch, 'POST', { title: 'Title' })),
     ...Array.from({ length: 2 }, () => githubJson('https://api.github.com/graphql', 'alice', fetch, 'POST', mutation)),
   ]
-  gate.resolve()
+  open()
   await Promise.all(reads)
-  assert.equal(calls, 4)
+  assert.equal(calls.length, 4)
 })
 
 test('a redirect is never followed: it fails as github-moved, with the repository by id GitHub sends it to, where it names one', async () => {
-  const { HttpError } = await import('@preventive/upstream/github.js')
-  const { upstreamGithub } = await import('../server-managed/github-errors.ts')
   for (const [location, movedTo] of [['https://api.github.com/repositories/7', 7], ['https://api.github.com/repositories/7/branches?per_page=100', 7],
     ['https://example.com/repositories/7', null], [null, null]]) {
-    const redirect = { asked: null }
-    const fetch = (_url, options) => {
-      redirect.asked = options.redirect
-      return Promise.resolve(new Response(null, { status: 301, headers: location ? { location } : {} }))
-    }
-    await assert.rejects(githubJson(`${url}/branches?per_page=100`, null, fetch), error => error.message === 'github-moved' && error.status === 502 && error.movedTo === movedTo)
-    assert.equal(redirect.asked, 'manual')
     const headers = new Headers(location ? { location } : {})
+    let asked
+    const fetch = (_url, { redirect }) => { asked = redirect; return Promise.resolve(new Response(null, { status: 301, headers })) }
+    await assert.rejects(githubJson(`${url}/branches?per_page=100`, null, fetch), error => error.message === 'github-moved' && error.status === 502 && error.movedTo === movedTo)
+    assert.equal(asked, 'manual')
     await assert.rejects(upstreamGithub(() => Promise.reject(new HttpError(301, 'moved', headers))), error => error.message === 'github-moved' && error.movedTo === movedTo)
   }
   const failed = await githubJson(url, null, () => Promise.reject(new TypeError('fetch failed'))).catch(error => error)

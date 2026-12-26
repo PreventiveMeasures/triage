@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { hashToken } from '../server-managed/crypto.ts'
-import { harness, memoryStore, setup } from './_managed-mutation-safety.js'
+import { randomUUID } from 'node:crypto'
+import { harness, joinTeam, memoryStore, setup } from './_managed-mutation-safety.js'
+import { sidOf } from './_managed-reviewers.js'
+import { insertReport } from './_managed-storage-db.js'
 
 const app = id => ({ id, severity: 'high', confidence: 9, file: 'app.js', revalidate: 'revalidation', isApp: true })
 const source = (id, extra = {}) => ({ id, severity: 'high', confidence: 9, file: 'app.js', isApp: false, ...extra })
@@ -11,15 +12,12 @@ const source = (id, extra = {}) => ({ id, severity: 'high', confidence: 9, file:
 // its team's snapshot, its public link's, and changes its catalog key.
 export async function checkReportOpenings(db) {
   const reports = memoryStore(), send = harness(db, reports), session = await setup(db)
-  const sessionId = hashToken(session.setCookie.split(';')[0].slice(4))
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, '')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
+  const sessionId = sidOf(session)
+  await joinTeam(db, session)
   const legacy = async (name, data) => {
     const bytes = Buffer.from(JSON.stringify(data)), id = randomUUID()
     await reports.put(id, bytes)
-    await db.insertReport({ id, filename: `${name}.json`, contentType: 'application/json', byteSize: bytes.length,
-      sha256: createHash('sha256').update(bytes).digest('base64url'), uploadedBy: session.userId, repoId: 1, visible: true }, Date.now())
+    await insertReport(db, id, bytes, { filename: `${name}.json`, uploadedBy: session.userId, repoId: 1, visible: true })
     return id
   }
   const offered = await legacy('offered', { findings: [[app('A'), source('S', { revalidate: 'confirmed' })], source('U')] })

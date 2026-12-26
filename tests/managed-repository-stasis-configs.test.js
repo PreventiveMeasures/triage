@@ -3,11 +3,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MAX_TREE_FILES } from '../server-managed/repository-changes.ts'
 import { mockGithub, userTokens } from './_managed-repository.js'
-import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
+import { stampAnswer } from './_managed-repository-graphql.js'
+import { repositoryRoute } from './_managed-repository-routes.js'
 
 const head = 'a'.repeat(40)
-const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 1 }, tags: { totalCount: 0 },
-  pullRequests: { totalCount: 0, nodes: [] }, issues: { totalCount: 0, nodes: [] } } }
 const FILES = ['stasis.config.json', 'src/allowed/stasis.config.json', 'src/allowed/lib/stasis.config.json', 'src/other/stasis.config.json',
   'src/allowed/node_modules/dep/stasis.config.json', 'src/allowed/index.js']
 
@@ -24,20 +23,12 @@ function github(t, files = FILES, levels = {}) {
     }
     if (levels[tree]) return { tree: levels[tree], truncated: false }
     if (pathname !== '/graphql') return null
-    return { data: body.query.includes('pushedAt') ? stamped : { repository: { defaultBranchRef: { target: { oid: head } } } } }
+    return body.query.includes('pushedAt') ? stampAnswer() : { data: { repository: { defaultBranchRef: { target: { oid: head } } } } }
   })
   return asked
 }
 
-async function fixture(t, { path = 'src/allowed' } = {}) {
-  const db = openDb(t)
-  const session = await signIn(db, 'member', { role: 'view', tokens: userTokens })
-  await connectRepo(db, { path, member: session, sees: { dependencies: false, security: false } })
-  const handler = routesOf(db)
-  return Object.assign(query => ask(handler, `/api/admin/repositories/stasis-configs?${new URLSearchParams(query)}`, { session }), {
-    repos: async () => (await ask(handler, '/api/teams', { session })).body.teams[0].repos,
-  })
-}
+const fixture = (t, options) => repositoryRoute(t, 'stasis-configs', { role: 'view', tokens: userTokens, sees: { dependencies: false, security: false }, ...options })
 
 test('a path’s stasis.config.json files at the default branch’s head, and its parents’, as a risk scan of it reads them', async t => {
   const request = await fixture(t)

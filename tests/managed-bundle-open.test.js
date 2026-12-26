@@ -101,7 +101,17 @@ async function fixture(t) {
   await setImmediate()
   assert.equal(page._opening, true)
   assert.equal(requests.length, 1)
-  return { browser, history, landings, opening, page, refresh, requests }
+  // The metadata arrives in answer to request `at`, and the bundle opens.
+  const arrives = async at => {
+    requests[at].resolve(Response.json(metadata))
+    assert.equal(await opening, true)
+  }
+  // The Code tab picked, as the app does it: shown, then in the URL.
+  const pickCode = () => {
+    state.bundleDetailsTab = 'code'
+    history.pushRoute(managedRouteForIds({ view: 'bundles', teamId: null, bundleId: bundle.id, bundleTab: 'code' }, [], [bundle]))
+  }
+  return { arrives, browser, history, landings, opening, page, pickCode, refresh, requests }
 }
 
 test('a bundle shows its catalogue entry at once and its files once the metadata arrives', async t => {
@@ -110,8 +120,7 @@ test('a bundle shows its catalogue entry at once and its files once the metadata
   assert.equal(state.selectedBundle, bundle.integrity)
   assert.equal(state.bundleDetails, null)
   assert.equal(f.browser.location.pathname, '/manage/bundle', 'the URL follows once the open succeeds')
-  f.requests[0].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
+  await f.arrives(0)
   assert.equal(state.bundleDetails.managedId, bundle.id)
   assert.deepEqual([...state.bundleDetails.fileSizes.keys()], ['index.js'])
   assert.equal(f.browser.location.pathname, '/manage/bundle/created')
@@ -127,8 +136,7 @@ test('a tab picked while the metadata loads still gets the files, or says why th
   for (const [outcome, response] of responses) {
     await t.test(String(outcome), async st => {
       const f = await fixture(st)
-      state.bundleDetailsTab = 'code'
-      f.history.pushRoute(managedRouteForIds({ view: 'bundles', teamId: null, bundleId: bundle.id, bundleTab: 'code' }, [], [bundle]))
+      f.pickCode()
       f.requests[0].resolve(response())
       assert.equal(await f.opening, false, 'the tab change took over the navigation')
       assert.equal(f.browser.location.pathname, '/manage/bundle/created/code')
@@ -143,8 +151,7 @@ test('a tab picked while the metadata loads still gets the files, or says why th
 
 test('a catalogue refresh while the metadata loads rehomes the bundle, which still gets its files', async t => {
   const f = await fixture(t)
-  state.bundleDetailsTab = 'code'
-  f.history.pushRoute(managedRouteForIds({ view: 'bundles', teamId: null, bundleId: bundle.id, bundleTab: 'code' }, [], [bundle]))
+  f.pickCode()
   const teams = [team('moved')]
   assert.equal(await refreshManagedBundleView(state, teams, { fetchCatalog: () => assert.fail('the team catalogue confirms access'),
     isCurrent: () => true, render() {}, replaceRoute: route => f.history.replaceRoute(route) }), true)
@@ -164,14 +171,12 @@ test('creation opens the bundle when its first team refresh cancels the metadata
   assert.deepEqual(f.landings, [])
   assert.equal(f.requests.length, 2, 'Opening must restart the invalidated read rather than navigate to landing')
   assert.equal(f.page._opening, true)
-  f.requests[1].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
+  await f.arrives(1)
   assert.equal(state.currentView, 'bundles')
   assert.equal(state.bundleDetails.managedId, bundle.id)
   assert.equal(state.bundleDetailsTab, 'overview')
   assert.equal(f.browser.location.pathname, '/manage/bundle/created')
-  assert.deepEqual(f.landings, [])
-  assert.deepEqual(notices, [])
+  assert.deepEqual([f.landings, notices], [[], []])
 })
 
 test('repeated grant refreshes during Opening restart authorization until metadata is ready', async t => {
@@ -183,8 +188,7 @@ test('repeated grant refreshes during Opening restart authorization until metada
     assert.equal(f.page._opening, true)
   }
   assert.equal(f.requests.length, 4)
-  f.requests[3].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
+  await f.arrives(3)
   assert.equal(f.browser.location.pathname, '/manage/bundle/created')
   assert.deepEqual(notices, [])
 })
@@ -211,8 +215,7 @@ test('a late response body from an invalidated request cannot supply the opened 
   await setImmediate()
   assert.equal(f.requests.length, 2)
   assert.deepEqual(f.landings, [])
-  f.requests[1].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
+  await f.arrives(1)
   assert.equal(state.bundleDetails.integrity, bundle.integrity)
 })
 
@@ -230,8 +233,7 @@ test('leaving during invalidation or a restarted metadata read wins over the old
       assert.equal(state.currentView, 'manage')
       assert.equal(state.bundleDetails, null)
       assert.equal(f.browser.location.pathname, '/manage')
-      assert.deepEqual(f.landings, [])
-      assert.deepEqual(notices, [])
+      assert.deepEqual([f.landings, notices], [[], []])
     })
   }
 })
@@ -245,8 +247,7 @@ test('a catalogue refresh after leaving Opening cannot retry metadata or show a 
   assert.equal(await f.opening, false)
   assert.equal(state.currentView, 'manage')
   assert.equal(f.browser.location.pathname, '/manage')
-  assert.deepEqual(f.landings, [])
-  assert.deepEqual(notices, [])
+  assert.deepEqual([f.landings, notices], [[], []])
 })
 
 test('account and role changes during Opening never retry with a different managed identity', async t => {
@@ -259,8 +260,7 @@ test('account and role changes during Opening never retry with a different manag
       assert.equal(await f.opening, false)
       assert.equal(f.requests.length, 1)
       assert.equal(state.bundleDetails, null)
-      assert.deepEqual(f.landings, [])
-      assert.deepEqual(notices, [])
+      assert.deepEqual([f.landings, notices], [[], []])
     })
   }
 })
@@ -292,15 +292,19 @@ test('an unrelated transport cancellation does not restart the same metadata res
   assert.equal(state.bundleDetails, null)
 })
 
-test('a Code link carries its file number into the opened bundle until its sources load', async t => {
-  const f = await fixture(t)
-  f.requests[0].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
+// `f`'s bundle opened, then a link to its Code tab at `location` followed.
+async function followCodeLink(f, location) {
+  await f.arrives(0)
   const requested = f.requests.length
-  const opening = f.history.navigate({ view: 'bundles', teamSlug: null, bundleSlug: bundle.slug, bundleTab: 'code', file: 3 })
+  const opening = f.history.navigate({ view: 'bundles', teamSlug: null, bundleSlug: bundle.slug, bundleTab: 'code', ...location })
   await setImmediate()
   if (f.requests.length > requested) f.requests.at(-1).resolve(Response.json(metadata))
   assert.equal(await opening, true)
+}
+
+test('a Code link carries its file number into the opened bundle until its sources load', async t => {
+  const f = await fixture(t)
+  await followCodeLink(f, { file: 3 })
   assert.equal(state.bundleDetailsTab, 'code')
   assert.deepEqual(state.bundleCodeFileRequest, { bundle: bundle.integrity, file: 3 })
   assert.equal(f.browser.location.pathname, '/manage/bundle/created/code/3')
@@ -308,13 +312,7 @@ test('a Code link carries its file number into the opened bundle until its sourc
 
 test('a Code link carries its marked lines with its file number', async t => {
   const f = await fixture(t)
-  f.requests[0].resolve(Response.json(metadata))
-  assert.equal(await f.opening, true)
-  const requested = f.requests.length
-  const opening = f.history.navigate({ view: 'bundles', teamSlug: null, bundleSlug: bundle.slug, bundleTab: 'code', file: 1, line: 42, endLine: 69 })
-  await setImmediate()
-  if (f.requests.length > requested) f.requests.at(-1).resolve(Response.json(metadata))
-  assert.equal(await opening, true)
+  await followCodeLink(f, { file: 1, line: 42, endLine: 69 })
   assert.deepEqual(state.bundleCodeFileRequest, { bundle: bundle.integrity, file: 1, line: 42, endLine: 69 })
   assert.equal(f.browser.location.pathname + f.browser.location.hash, '/manage/bundle/created/code/1#L42-L69')
 })

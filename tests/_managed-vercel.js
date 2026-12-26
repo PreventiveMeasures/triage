@@ -2,6 +2,7 @@
 /* eslint-disable require-await */
 import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
+import { setTimeout as delay } from 'node:timers/promises'
 // The SDK's error subclasses inherit Error.name; callers must use instanceof.
 export class BlobNotFoundError extends Error {
   constructor() { super('Vercel Blob: The requested blob does not exist') }
@@ -11,6 +12,23 @@ export class BlobStoreNotFoundError extends Error {
 }
 export class BlobPreconditionFailedError extends Error {}
 const etag = bytes => `"${createHash('sha256').update(bytes).digest('hex')}"`
+
+// A request that never answers: it fails as `signal` aborts it, or as
+// `message` says once it has not for two seconds.
+export async function untilAborted(signal, message) {
+  await delay(2000, null, { signal }).catch(() => signal.throwIfAborted())
+  throw new Error(message)
+}
+
+// `list` over `objects` two at a time, its cursor an offset into those left
+// as each page is asked for.
+export const listByOffset = objects => async ({ prefix, cursor }) => {
+  const paths = [...objects.keys()].filter(path => path.startsWith(prefix)).toSorted()
+  const start = Number(cursor ?? 0)
+  const end = start + 2
+  return { blobs: paths.slice(start, end).map(pathname => ({ pathname, uploadedAt: objects.get(pathname).uploadedAt })), hasMore: end < paths.length, cursor: String(end) }
+}
+
 export function sdkFixture({ compressDownloads = false } = {}) {
   const calls = [], objects = new Map()
   const sdk = {

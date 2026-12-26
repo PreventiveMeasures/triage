@@ -1,16 +1,28 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { managedCsv } from './_managed-csv.js'
+import { tempDir } from './_temp-dir.js'
+
+// The database as plain SQLite, before any upgrade or past it.
+function withSql(path, run) {
+  const raw = new DatabaseSync(path)
+  try { return run(raw) } finally { raw.close() }
+}
+const upgraded = path => withSql(path, raw => raw.prepare('PRAGMA table_info(managed_report)').all().some(column => column.name === 'repo_directory'))
+
+function open(t, path) {
+  const db = openSqliteManagedDb(path)
+  t.after(() => db.close())
+  return db
+}
 
 async function legacyDatabase(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-report-migration-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await tempDir(t)
   const path = join(dir, 'managed.sqlite')
   // Seed the original disk format that existed alongside this legacy schema.
   // Current production stores compress new reports, after schema upgrades finish.
@@ -38,16 +50,13 @@ async function legacyDatabase(t) {
     ids.push(id)
   }
   await db.close()
-  const legacy = new DatabaseSync(path)
-  legacy.exec('DROP INDEX managed_report_repo_idx; ALTER TABLE managed_report DROP COLUMN repo_directory')
-  legacy.exec('ALTER TABLE managed_report DROP COLUMN repo_embedded')
-  legacy.close()
+  withSql(path, raw => raw.exec('DROP INDEX managed_report_repo_idx; ALTER TABLE managed_report DROP COLUMN repo_directory; ALTER TABLE managed_report DROP COLUMN repo_embedded'))
   return { path, store, userId, teamId, ids }
 }
 
 test('legacy report migration preserves scoped access from blob headers without admitting siblings or root reports', async (t) => {
   const { path, userId, ids } = await legacyDatabase(t)
-  let db = openSqliteManagedDb(path)
+  const db = openSqliteManagedDb(path)
   const reports = await db.listReports()
   assert.deepEqual(ids.map((id) => reports.find((r) => r.id === id).repoDirectory), ['packages/a', 'packages/a/sub', 'packages/ab', 'packages/b', ''])
   assert.ok(reports.every((r) => r.repoEmbedded))
@@ -58,19 +67,14 @@ test('legacy report migration preserves scoped access from blob headers without 
   }
   await db.setReportRepo(ids[0], 7, 'new/location')
   await db.close()
-  db = openSqliteManagedDb(path)
-  t.after(() => db.close())
-  assert.equal((await db.getReport(ids[0])).repoDirectory, 'new/location', 'reopening never overwrites already-migrated metadata')
+  assert.equal((await open(t, path).getReport(ids[0])).repoDirectory, 'new/location', 'reopening never overwrites already-migrated metadata')
 })
 
 test('legacy CSV migration keeps its assigned repository and raw bytes, with no invented directory', async (t) => {
   const { path, store, userId, ids } = await legacyDatabase(t)
-  const raw = new DatabaseSync(path)
-  raw.prepare('UPDATE managed_report SET filename = ?, content_type = ? WHERE id = ?').run('export.CSV', 'text/csv', ids[0])
-  raw.close()
+  withSql(path, raw => raw.prepare('UPDATE managed_report SET filename = ?, content_type = ? WHERE id = ?').run('export.CSV', 'text/csv', ids[0]))
   await store.put(ids[0], Buffer.from(managedCsv))
-  const db = openSqliteManagedDb(path)
-  t.after(() => db.close())
+  const db = open(t, path)
   const migrated = await db.getReport(ids[0])
   assert.equal(migrated.repoId, 7)
   assert.equal(migrated.repoDirectory, '')
@@ -82,18 +86,12 @@ test('legacy CSV migration keeps its assigned repository and raw bytes, with no 
 
 test('invalid legacy CSV rolls back migration and allows a repaired export to retry', async (t) => {
   const { path, store, ids } = await legacyDatabase(t)
-  const raw = new DatabaseSync(path)
-  raw.prepare('UPDATE managed_report SET filename = ? WHERE id = ?').run('bad.csv', ids[1])
-  raw.close()
+  withSql(path, raw => raw.prepare('UPDATE managed_report SET filename = ? WHERE id = ?').run('bad.csv', ids[1]))
   await store.put(ids[1], Buffer.from('not,a,codex,export\na,b,c,d'))
   assert.throws(() => openSqliteManagedDb(path), /unreadable report/u)
-  const rolledBack = new DatabaseSync(path)
-  assert.ok(!rolledBack.prepare('PRAGMA table_info(managed_report)').all().some((column) => column.name === 'repo_directory'))
-  rolledBack.close()
+  assert.equal(upgraded(path), false)
   await store.put(ids[1], Buffer.from(managedCsv))
-  const repaired = openSqliteManagedDb(path)
-  t.after(() => repaired.close())
-  assert.equal((await repaired.getReport(ids[1])).repoDirectory, '')
+  assert.equal((await open(t, path).getReport(ids[1])).repoDirectory, '')
 })
 
 for (const failure of ['missing', 'malformed', 'oversized directory', 'internal control character', 'leading control character', 'trailing control character', 'leading space', 'trailing space', 'backslash']) {
@@ -115,12 +113,9 @@ for (const failure of ['missing', 'malformed', 'oversized directory', 'internal 
       await store.put(ids[1], Buffer.from(JSON.stringify({ repo: { github: 'o/r', directory }, findings: [] })))
     }
     assert.throws(() => openSqliteManagedDb(path))
-    const raw = new DatabaseSync(path)
-    assert.ok(!raw.prepare('PRAGMA table_info(managed_report)').all().some((c) => c.name === 'repo_directory'), 'failed migration must not be mistaken for a completed upgrade')
-    raw.close()
+    assert.equal(upgraded(path), false, 'failed migration must not be mistaken for a completed upgrade')
     await store.put(ids[1], bytes)
-    const db = openSqliteManagedDb(path)
-    t.after(() => db.close())
+    const db = open(t, path)
     assert.equal(await db.userCanReadReport(userId, ids[0]), true)
     assert.equal(await db.userCanReadReport(userId, ids[1]), true)
     assert.equal(await db.userCanReadReport(userId, ids[2]), false)

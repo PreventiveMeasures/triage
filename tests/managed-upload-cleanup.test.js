@@ -1,42 +1,22 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { Readable } from 'node:stream'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { vercelStores } from './_managed-storage.js'
 import { UPLOAD_CHUNK_BYTES } from '../server-managed/uploads.ts'
+import { signInUsers } from './_managed-mutation-safety.js'
+import { config as sessionConfig } from './_managed-repository.js'
+import { ask, openDb, routesOf } from './_managed-server.js'
+import { vercelStores } from './_managed-storage.js'
 import { sdkFixture } from './_managed-vercel.js'
 
 async function fixture(t) {
-  const config = { sessionCookieName: 'sid', sessionTtlMs: 3_600_000, cookieSecure: false,
-    maxReportBytes: UPLOAD_CHUNK_BYTES + 1, maxBundleBytes: UPLOAD_CHUNK_BYTES + 1 }
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const sessions = {}
-  for (const [index, role] of ['admin', 'manage', 'view'].entries()) {
-    const session = await createSession(config, db, { githubUserId: index + 1, login: role, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    sessions[role] = session
-  }
+  const config = { ...sessionConfig, maxReportBytes: UPLOAD_CHUNK_BYTES + 1, maxBundleBytes: UPLOAD_CHUNK_BYTES + 1 }
+  const db = openDb(t), sessions = await signInUsers(db, { admin: 'admin', manage: 'manage', view: 'view' })
   const { sdk, objects } = sdkFixture()
   const storage = await vercelStores(t, 'test', sdk, db)
-  const handler = createManagedRequestHandler({ config, db, ...storage,
-    originGate: { isOriginAllowed: req => req.headers.origin !== 'blocked' },
-    isShuttingDown: () => false, track() {},
-  })
+  const routes = routesOf(db, { config, ...storage, originGate: { isOriginAllowed: req => req.headers.origin !== 'blocked' } })
   async function send(path, { method = 'POST', body = 'part', role = 'admin', headers = {} } = {}) {
-    const session = sessions[role]
-    const req = Readable.from([Buffer.from(body)])
-    Object.assign(req, { url: path, method, headers: {
-      ...(session ? { cookie: session.setCookie.split(';')[0], 'x-csrf-token': session.csrfToken } : {}), ...headers,
-    } })
-    const res = { status: 200, headersSent: false,
-      writeHead(status) { this.status = status }, end(bytes) { this.body = JSON.parse(bytes); this.headersSent = true },
-    }
-    await handler(req, res)
-    return { status: res.status, ...res.body }
+    const answer = await ask(routes, path, { method, session: sessions[role], body, headers })
+    return { status: answer.status, ...answer.body }
   }
   return { config, objects, send, storage }
 }

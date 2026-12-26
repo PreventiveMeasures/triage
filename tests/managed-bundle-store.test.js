@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, open, readFile, readdir, rm } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir } from 'node:fs/promises'
 import { once } from 'node:events'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { brotliDecompressSync } from 'node:zlib'
 import { diskStores } from './_managed-storage.js'
+import { tempDir } from './_temp-dir.js'
 
 const source = Buffer.from(JSON.stringify({ sourcesContent: ['export default "hello €😀";\n'.repeat(100)] }))
 
 test('sourcemaps have only .map.br storage and survive restart', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-bundle-store-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await tempDir(t)
   const id = randomUUID(), { bundleStore: store } = await diskStores(t, dir)
   await store.put(id, source, 'sourcemap')
   assert.deepEqual(await readdir(join(dir, 'bundles')), [`${id}.map.br`])
@@ -27,8 +26,7 @@ test('sourcemaps have only .map.br storage and survive restart', async t => {
 })
 
 test('parallel opens of large bundles inspect only a bounded prefix and keep the payload streaming', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-bundle-stream-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
+  const dir = await tempDir(t)
   const { bundleStore: store, raw } = await diskStores(t, dir)
   t.mock.method(store, 'get', () => { throw new Error('must not buffer source bytes') })
   const openRaw = raw.open.bind(raw), sources = []

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { repo } from './_managed-repository.js'
+import { enroll } from './_managed-mutation-safety.js'
+import { connectRepo, signIn } from './_managed-server.js'
 
 // A team's icon as the store keeps it, on SQLite and PostgreSQL alike: on the
 // team wherever it is read, in its members' catalog and its revision, and
@@ -6,14 +9,9 @@ import assert from 'node:assert/strict'
 // GitHub's grow to.
 export async function checkTeamIcons(db) {
   const icon = { id: 3_000_000_001, login: 'Acme' }
-  const member = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 1)
-  const outsider = await db.upsertUser({ githubUserId: 2, login: 'outsider', name: null, avatarUrl: null }, 1)
-  for (const user of [member, outsider]) await db.setUserRole(user, 'view')
-  await db.createSession({ id: 'session', userId: member, csrfToken: 'csrf', expiresAt: Date.now() + 60_000 }, 1)
-  await db.selectRepo({ repoId: 1, fullName: 'acme/app', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: member }, 1)
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, null)
-  await db.setTeamMember('team', member, { dependencies: false, security: false })
+  const member = await enroll(db, 'view', { expiresAt: Date.now() + 60_000 })
+  const { userId: outsider } = await signIn(db, 'outsider', { role: 'view', githubUserId: 2 })
+  await connectRepo(db, { repo: { ...repo, fullName: 'acme/app', private: true, addedBy: member }, member: { userId: member }, sees: { dependencies: false, security: false } })
 
   const before = await db.getUserTeamFeedSnapshot('session', 10)
   assert.equal('icon' in await db.getTeam('team'), false, 'none chosen: the default icon')

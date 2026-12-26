@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict'
+import { repo } from './_managed-repository.js'
+import { enroll } from './_managed-mutation-safety.js'
+import { connectRepo } from './_managed-server.js'
 
 // Exercise the same authorization paths on SQLite and PostgreSQL.
 export async function checkHiddenTeams(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 1)
-  await db.setUserRole(user, 'manage')
-  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: Date.now() + 60_000 }, 1)
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: user }, 1)
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, 'app')
-  await db.setTeamMember('team', user, { dependencies: true, security: true })
+  const user = await enroll(db, 'manage', { expiresAt: Date.now() + 60_000 })
+  await connectRepo(db, { repo: { ...repo, private: true, addedBy: user }, path: 'app', member: { userId: user } })
   await db.insertReport({ id: 'report', filename: 'report.json', contentType: 'application/json', byteSize: 2, sha256: 'report',
     uploadedBy: null, repoId: 1, repoDirectory: 'app/src', visible: true, bundleIntegrity: 'bundle' }, 1)
   await db.insertBundle({ id: 'bundle', integrity: 'bundle', filename: 'bundle.map', kind: 'sourcemap', byteSize: 2,

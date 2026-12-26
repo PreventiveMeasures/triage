@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { repo } from './_managed-repository.js'
+import { enroll } from './_managed-mutation-safety.js'
+import { connectRepo } from './_managed-server.js'
 
 export async function checkBundleAccessSnapshots(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 1)
-  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 1)
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: user }, 1)
+  const user = await enroll(db)
+  await db.selectRepo({ ...repo, private: true, addedBy: user }, 1)
   for (const [team, security] of [['secure', true], ['plain', false]]) {
     await db.createTeam(team, team, 1)
     await db.setTeamRepo(team, 1, 'app')
@@ -38,10 +40,8 @@ export async function checkBundleAccessSnapshots(db) {
 // Run the same scope checks through both SQL adapters, including activity and
 // public snapshots: none of those surfaces should fall back to repo-only access.
 export async function checkBundleLocations(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 1)
-  await db.setUserRole(user, 'manage')
-  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 1)
-  for (const repoId of [1, 2]) await db.selectRepo({ repoId, fullName: `org/repo${repoId}`, private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: user }, 1)
+  const user = await enroll(db, 'manage')
+  for (const repoId of [1, 2]) await db.selectRepo({ ...repo, repoId, fullName: `org/repo${repoId}`, private: true, addedBy: user }, 1)
   for (const [team, directory] of [['root', ''], ['foo', 'foo'], ['literal', 'foo%']]) {
     await db.createTeam(team, team, 1)
     await db.setTeamRepo(team, 1, directory)
@@ -89,13 +89,8 @@ export async function checkBundleLocations(db) {
 }
 
 export async function checkBundleVisibility(db) {
-  const user = await db.upsertUser({ githubUserId: 1, login: 'member', name: null, avatarUrl: null }, 1)
-  await db.setUserRole(user, 'manage')
-  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: Date.now() + 60_000 }, 1)
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: user }, 1)
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, 'app')
-  await db.setTeamMember('team', user, { dependencies: true, security: true })
+  const user = await enroll(db, 'manage', { expiresAt: Date.now() + 60_000 })
+  await connectRepo(db, { repo: { ...repo, private: true, addedBy: user }, path: 'app', member: { userId: user } })
   await db.insertBundle({ id: 'bundle', integrity: 'hash', filename: 'app.map', kind: 'sourcemap', byteSize: 2, repoId: 1, repoDirectory: 'app', uploadedBy: user }, 1)
   await db.insertReport({ id: 'report', filename: 'report.json', contentType: 'application/json', byteSize: 2, sha256: 'report-hash', repoId: 1, repoDirectory: 'app', uploadedBy: user, visible: false }, 1)
   await db.createWorkspaceShare('session', 10, 'team', 'share', { dependencies: true, security: true })
@@ -118,7 +113,6 @@ export async function checkBundleVisibility(db) {
   const share = await db.getWorkspaceShare('share')
   assert.deepEqual(share.bundles, [])
   assert.deepEqual(share.team.bundles, [])
-  await db.setUserRole(user, 'manage')
   await db.mutateBundle('session', 'bundle', { type: 'visibility', visible: true })
   await db.setUserRole(user, 'view')
   assert.equal((await db.getBundleAccessSnapshot('session', 10, 'bundle')).bundle.visible, true)

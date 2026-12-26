@@ -36,12 +36,10 @@ export function tar(entries) {
 
 export function packageOf(name, version, files, extra = {}) {
   const tgz = gzipSync(tar(Object.entries(files).map(([path, data]) => ({ name: `package/${path}`, data }))))
-  const base = name.split('/').at(-1)
   const doc = { name, version, description: `${name} for tests`, license: 'MIT', main: 'lib/index.js',
     repository: { type: 'git', url: 'git+https://github.com/org/repo.git', directory: 'packages/pkg' }, gitHead: 'a'.repeat(40),
     dependencies: { dep: '^1.0.0' }, scripts: { postinstall: 'node setup.js', test: 'node --test' }, _npmUser: { name: 'publisher-1', email: 'p@example.com' },
-    dist: { tarball: `${REGISTRY}/${name}/-/${base}-${version}.tgz`, integrity: `sha512-${createHash('sha512').update(tgz).digest('base64')}`,
-      shasum: createHash('sha1').update(tgz).digest('hex'), unpackedSize: 100, fileCount: 2 }, ...extra }
+    dist: { tarball: tarballUrl(name, version), integrity: sri(tgz), shasum: createHash('sha1').update(tgz).digest('hex'), unpackedSize: 100, fileCount: 2 }, ...extra }
   return { doc, tgz }
 }
 
@@ -53,10 +51,13 @@ export const OSV = 'https://api.osv.dev/v1/querybatch'
 export const osvNone = (init = {}) => Response.json({ results: JSON.parse(init.body).queries.map(() => ({})) })
 
 // The registry: public packages answer anyone; private ones only the token.
-// A package's `time` adds to, or replaces, what its whole document lists.
-// Its advisories have none, nor OSV records.
+// A package's whole document lists the `versions` it has, those of them that
+// are packages here in full, and its `time` adds to, or replaces, what the
+// document says. Its advisories have none, nor OSV records.
 export function registry(t, packages) {
   const calls = []
+  // A private one is read with NPM_TOKEN, or with the token it names.
+  const readBy = (auth, { private: secret }) => !secret || auth === `Bearer ${typeof secret === 'string' ? secret : process.env['NPM_TOKEN']}`
   t.mock.method(globalThis, 'fetch', (input, init = {}) => {
     const url = String(input)
     const headers = new Headers(init.headers)
@@ -64,16 +65,15 @@ export function registry(t, packages) {
     calls.push({ url, auth })
     if (url === ADVISORIES) return Promise.resolve(Response.json({}))
     if (url === OSV) return Promise.resolve(osvNone(init))
-    for (const { doc, tgz, private: secret, versions, time: times = {} } of packages) {
-      // A private one is read with NPM_TOKEN, or with the token it names.
-      if (secret && auth !== `Bearer ${typeof secret === 'string' ? secret : process.env['NPM_TOKEN']}`) continue
+    const readable = packages.filter(pkg => readBy(auth, pkg))
+    for (const { doc, tgz, versions, time: times = {} } of readable) {
       if (url === `${REGISTRY}/${doc.name}/${encodeURIComponent(doc.version)}` || url === `${REGISTRY}/${doc.name}/latest`) return Promise.resolve(Response.json(doc))
       if (url === `${REGISTRY}/${doc.name}`) {
         const listed = versions ?? [doc.version]
         // The whole document has when each was published, the abbreviated one not.
         const time = headers.get('accept') === 'application/json'
           ? { time: { created: '2020-01-01T00:00:00.000Z', modified: '2026-01-01T00:00:00.000Z', ...Object.fromEntries(listed.map((v, i) => [v, `2025-0${i + 1}-01T00:00:00.000Z`])), ...times } } : {}
-        return Promise.resolve(Response.json({ name: doc.name, 'dist-tags': { latest: doc.version, next: '9.9.9' }, versions: Object.fromEntries(listed.map(v => [v, v === doc.version ? doc : {}])), ...time }))
+        return Promise.resolve(Response.json({ name: doc.name, 'dist-tags': { latest: doc.version, next: '9.9.9' }, versions: Object.fromEntries(listed.map(v => [v, v === doc.version ? doc : readable.find(pkg => pkg.doc.name === doc.name && pkg.doc.version === v)?.doc ?? {}])), ...time }))
       }
       if (url === doc.dist.tarball) return Promise.resolve(new Response(tgz))
     }
@@ -82,9 +82,26 @@ export function registry(t, packages) {
   return calls
 }
 
-// A server npm token, for a test.
-export function withToken(t, token = 'server-token', name = 'NPM_TOKEN') {
-  const previous = process.env[name]
-  process.env[name] = token
-  t.after(() => { if (previous === undefined) delete process.env[name]; else process.env[name] = previous })
+// fetch, answered by `route(url, init)` where it answers, a Response as it
+// is or anything else as JSON, else as it was. Returns the URLs asked for.
+export function intercept(t, route) {
+  const asked = [], rest = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
+    asked.push(String(input))
+    const answer = await route(String(input), init)
+    if (answer == null) return rest(input, init)
+    return answer instanceof Response ? answer : Response.json(answer)
+  })
+  return asked
 }
+
+// The environment's `name`, for a test: `value`, or unset where it is null.
+export function withEnv(t, name, value) {
+  const set = to => { if (to == null) delete process.env[name]; else process.env[name] = to }
+  const previous = process.env[name]
+  t.after(() => set(previous))
+  set(value)
+}
+
+// A server npm token, for a test.
+export const withToken = (t, token = 'server-token', name = 'NPM_TOKEN') => withEnv(t, name, token)

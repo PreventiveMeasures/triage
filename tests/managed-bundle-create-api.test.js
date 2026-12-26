@@ -1,73 +1,63 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
 import { mock, test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession, endSession, readSession } from '../server-managed/session.ts'
+import { endSession, readSession } from '../server-managed/session.ts'
 import * as builder from '../server-managed/bundle-build.ts'
 import { bundleIntegrity } from '../server-managed/bundle.ts'
 import { managedBundleEntry, managedBundleRoute } from '../ui/view/managed-bundle-navigation.js'
 import { managedRoutePath } from '../common/managed/routes.js'
 import { refreshManagedBundleView } from '../ui/view/managed-bundle-refresh.js'
 import { ManagedAppState } from '../ui/managed/state.js'
+import { answerFetch } from './_fetch.js'
+import { config, publicMetadata } from './_managed-repository.js'
 
 let build
 mock.module('../server-managed/bundle-build.ts', { namedExports: { ...builder, buildRepositoryBundle: (...args) => build(...args) } })
-const { createManagedRequestHandler } = await import('../server-managed/http.ts')
+const { ask, connectRepo, cookieOf, openDb, routesOf, signIn } = await import('./_managed-server.js')
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 600_000, maxBundleBytes: 1_000_000 }
 const commit = 'a'.repeat(40)
 const body = { repoId: 1, commit, entries: ['index.js'], conditions: { preset: 'node', conditions: ['node'], platforms: [] } }
 const result = { bytes: Buffer.from('compressed bundle'), directory: '', filename: 'org-repo.aaaaaaa.stasis.code.br' }
 
 async function fixture(t, { role = 'admin', member = true, scope = null } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'builder', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, scope)
-  if (member) await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
+  const db = openDb(t)
+  const session = await signIn(db, 'builder', { role })
+  await connectRepo(db, { path: scope, member: member ? session : null })
   const blobs = new Map()
   const bundleStore = { put: async (id, bytes) => { blobs.set(id, bytes); await Promise.resolve() },
     get: id => Promise.resolve(blobs.get(id)), delete: id => Promise.resolve(blobs.delete(id)) }
-  const handler = createManagedRequestHandler({ config, db, bundleStore,
-    originGate: { isOriginAllowed: req => req.headers.origin !== 'https://evil.test' }, isShuttingDown: () => false, track() {} })
-  const metadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
+  const handler = routesOf(db, { config: { ...config, maxBundleBytes: 1_000_000 }, bundleStore,
+    originGate: { isOriginAllowed: req => req.headers.origin !== 'https://evil.test' } })
+  const metadata = { ...publicMetadata }
   let commitReads = 0, reads = 0
-  t.mock.method(globalThis, 'fetch', url => {
+  answerFetch(t, url => {
     if (url === `https://api.github.com/repos/org/repo/commits?sha=${commit}&per_page=1`) {
       commitReads++
-      return Promise.resolve(Response.json([{ sha: commit, author: null, commit: { message: 'Built commit', author: { name: 'Builder', date: '2026-10-01T10:00:00Z' } } }]))
+      return [{ sha: commit, author: null, commit: { message: 'Built commit', author: { name: 'Builder', date: '2026-10-01T10:00:00Z' } } }]
     }
     assert.equal(url, 'https://api.github.com/repos/org/repo')
     reads++
-    return Promise.resolve(Response.json(metadata))
+    return metadata
   })
   const builds = []
   build = (...args) => { builds.push(args); return Promise.resolve(result) }
-  const send = async (input = body, { method = 'POST', csrf = session.csrfToken, origin, beforeBody, url = '/api/admin/bundles/create', extraHeaders = {} } = {}) => {
-    // ServerResponse uses Node's EventEmitter close lifecycle.
-    // oxlint-disable-next-line unicorn/prefer-event-target
-    const res = Object.assign(new EventEmitter(), { status: 0, body: '', headers: {},
-      writeHead(status, headers) { this.status = status; this.headers = headers }, end(value) { this.body = value ?? '' } })
-    const req = { method, url, headers: { cookie: session.setCookie.split(';')[0], 'x-csrf-token': csrf, ...(origin ? { origin } : {}), ...extraHeaders },
-      async *[Symbol.asyncIterator]() { await beforeBody?.(); yield Buffer.isBuffer(input) ? input : Buffer.from(JSON.stringify(input)) } }
-    await handler(req, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
+  const send = (input = body, { method = 'POST', csrf = session.csrfToken, origin, url = '/api/admin/bundles/create', headers = origin ? { origin } : {} } = {}) =>
+    ask(handler, url, { method, session, csrf, headers, body: input })
   // A manual upload of the bytes the mocked builder returns.
-  const upload = filename => send(result.bytes, { url: '/api/admin/bundles', extraHeaders: { 'x-bundle-filename': filename, 'x-repo-id': '1' } })
+  const upload = filename => send(result.bytes, { url: '/api/admin/bundles', headers: { 'x-bundle-filename': filename, 'x-repo-id': '1' } })
   return { db, session, blobs, builds, send, upload, metadata, reads: () => reads, commitReads: () => commitReads, bundleStore }
 }
 
+// Where a created bundle opens, by what creating it answered.
+const pathOf = created => managedRoutePath(managedBundleRoute([], managedBundleEntry(created), null))
+// The bytes a build makes, kept as `id` before it by another, in `repoId` or in none.
+const keptBefore = (f, id, filename, repoId) => f.db.insertBundle({ id, integrity: bundleIntegrity(result.bytes), filename, kind: 'stasis',
+  byteSize: result.bytes.length, uploadedBy: null, uploadedByLogin: 'someone', repoId, provenance: 'upload' }, 1)
 const uploads = { page: 1, limit: 100, kind: 'upload', query: '', contexts: null }
 
 test('creation stores a Stasis bundle with a routable slug and deduplicates retries', async t => {
   const f = await fixture(t, { role: 'manage' })
   const response = await f.send()
-  assert.equal(response.status, 201)
-  assert.equal(response.body.filename, result.filename)
+  assert.deepEqual([response.status, response.body.filename], [201, result.filename])
   const stored = await f.db.getBundle(response.body.id)
   assert.equal(stored.kind, 'stasis')
   assert.equal(stored.repoId, 1)
@@ -76,8 +66,9 @@ test('creation stores a Stasis bundle with a routable slug and deduplicates retr
   assert.equal(f.builds[0][1].token, null)
   assert.equal(f.builds[0][1].input.commit, commit)
   assert.equal(f.reads(), 2, 'GitHub access is rechecked after building')
-  assert.deepEqual(await f.db.listGithubCommits([`1:${commit}`]), [{ key: `1:${commit}`, message: 'Built commit', authorName: 'Builder', authorLogin: null,
-    authoredAt: Date.parse('2026-10-01T10:00:00Z'), committedAt: null, fetchedAt: (await f.db.listGithubCommits([`1:${commit}`]))[0].fetchedAt }], 'creation caches the commit it builds on')
+  const commits = await f.db.listGithubCommits([`1:${commit}`])
+  assert.deepEqual(commits, [{ key: `1:${commit}`, message: 'Built commit', authorName: 'Builder', authorLogin: null,
+    authoredAt: Date.parse('2026-10-01T10:00:00Z'), committedAt: null, fetchedAt: commits[0].fetchedAt }], 'creation caches the commit it builds on')
   const duplicate = await f.send()
   assert.equal(duplicate.status, 200)
   assert.equal(duplicate.body.id, response.body.id)
@@ -86,8 +77,7 @@ test('creation stores a Stasis bundle with a routable slug and deduplicates retr
   assert.equal(f.commitReads(), 1, 'a cached commit is not read again')
   for (const created of [response.body, duplicate.body]) {
     assert.equal(created.slug, stored.slug)
-    const route = managedBundleRoute([], managedBundleEntry(created), null)
-    assert.equal(managedRoutePath(route), `/manage/bundle/${stored.slug}`)
+    assert.equal(pathOf(created), `/manage/bundle/${stored.slug}`)
   }
 })
 
@@ -125,8 +115,7 @@ test('uploads and builds rename uploaded bytes; a build takes over and later upl
 
 test('a build labels identical bytes the builder cannot see, without renaming them', async t => {
   const f = await fixture(t, { role: 'manage' })
-  await f.db.insertBundle({ id: 'elsewhere', integrity: bundleIntegrity(result.bytes), filename: 'private.stasis.code.br', kind: 'stasis',
-    byteSize: result.bytes.length, uploadedBy: null, uploadedByLogin: 'someone', repoId: null, provenance: 'upload' }, 1)
+  await keptBefore(f, 'elsewhere', 'private.stasis.code.br', null)
   assert.deepEqual(await f.send(), { status: 409, body: { error: 'bundle-conflict' } })
   const stored = await f.db.getBundle('elsewhere')
   assert.deepEqual([stored.filename, stored.provenance], ['private.stasis.code.br', 'build'])
@@ -135,8 +124,7 @@ test('a build labels identical bytes the builder cannot see, without renaming th
 
 test('repeated bytes are renamed only with access held in the renaming transaction', async t => {
   const f = await fixture(t, { role: 'manage' })
-  await f.db.insertBundle({ id: 'team-bundle', integrity: bundleIntegrity(result.bytes), filename: 'team.stasis.code.br', kind: 'stasis',
-    byteSize: result.bytes.length, uploadedBy: null, uploadedByLogin: 'someone', repoId: 1, provenance: 'upload' }, 1)
+  await keptBefore(f, 'team-bundle', 'team.stasis.code.br', 1)
   const reuse = f.db.reuseBundleUpload.bind(f.db)
   // Revoke after the request's earlier access checks, just before the rename.
   t.mock.method(f.db, 'reuseBundleUpload', async (...args) => { await f.db.removeTeamMember('team', f.session.userId); return reuse(...args) })
@@ -190,8 +178,7 @@ test('creation returns the persisted slug when the shortened UUID collides', asy
   const stored = await f.db.getBundle(response.body.id)
   assert.equal(stored.slug, response.body.id, 'a collision uses the full UUID as its slug')
   assert.equal(response.body.slug, stored.slug)
-  const route = managedBundleRoute([], managedBundleEntry(response.body), null)
-  assert.equal(managedRoutePath(route), `/manage/bundle/${stored.slug}`)
+  assert.equal(pathOf(response.body), `/manage/bundle/${stored.slug}`)
 })
 
 test('the real creation and catalogue responses keep the newly opened Manage bundle visible', async t => {
@@ -289,7 +276,7 @@ for (const change of ['role', 'logout', 'team', 'repository', 'github', 'root'])
     const f = await fixture(t, { role: 'manage' })
     build = async () => {
       if (change === 'role') await f.db.setUserRole(f.session.userId, 'view')
-      if (change === 'logout') await endSession(config, f.db, f.session.setCookie.split(';')[0])
+      if (change === 'logout') await endSession(config, f.db, cookieOf(f.session))
       if (change === 'team') await f.db.removeTeamMember('team', f.session.userId)
       if (change === 'repository') await f.db.deleteRepo(1)
       if (change === 'github') Object.assign(f.metadata, { private: true, visibility: 'private' })

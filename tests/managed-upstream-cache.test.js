@@ -1,16 +1,15 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readdir, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { fetchBundleAdvisories } from '../server-managed/bundle-advisories.ts'
 import { setCacheDir } from '@preventive/upstream/npm.js'
 import { auditCache, auditedKeys, lastListing, upstreamCache } from '../server-managed/upstream-cache.ts'
+import { openDbFile } from './_managed-db-file.js'
+import { openDb } from './_managed-server.js'
 import { checkUpstreamCacheStore } from './_managed-upstream-cache.js'
-import { OSV, osvNone } from './_managed-npm.js'
+import { OSV, osvNone, sri, tarballUrl } from './_managed-npm.js'
+import { tempDir } from './_temp-dir.js'
 
 const signal = () => new AbortController().signal
 const listing = 'https://api.github.com/repos/org/dep/security-advisories?state=published&per_page=100'
@@ -23,6 +22,21 @@ const advisory = { ghsa_id: 'GHSA-2345-6789-cfgh', state: 'published', summary: 
 // package: the repository, lowercased, where `url` asks so; else null.
 const served = url => /^https:\/\/github\.com\/([^/?]+\/[^/?]+)\.git\/info\/refs\?service=git-upload-pack$/u.exec(url)?.[1].toLowerCase() ?? null
 const serving = () => new Response('001e# service=git-upload-pack\n0000', { status: 200 })
+
+// npm's advisories and OSV's, asked for any: none. Null for another `url`.
+const none = (url, init) => url.endsWith('/advisories/bulk') ? Response.json({}) : url === OSV ? osvNone(init) : null
+
+// npm's document of a version, of the repository org/`name`, which upstream's
+// disk cache would keep: its dist is the registry's.
+const versionOf = (name, version) => Response.json({ name, version, repository: `https://github.com/org/${name}`,
+  dist: { tarball: tarballUrl(name, version), integrity: sri(name) } })
+
+// A store of nothing, and the keys asked of it or given to it.
+function recording() {
+  const used = []
+  const note = key => { used.push(key); return Promise.resolve(null) }
+  return { used, db: { getUpstreamCacheEntry: note, setUpstreamCacheEntry: note } }
+}
 
 // GitHub's listing of org/dep, each ask noted (`calls.served` those of
 // github.com whether it serves it to anyone, which it does); and OSV, asked of
@@ -44,24 +58,13 @@ function stubGithub(t, answer = () => Response.json([advisory])) {
 }
 
 test('SQLite adds the upstream cache to existing databases and retains it across restarts', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-upstream-cache-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.db')
-  await openSqliteManagedDb(path).close()
-  const legacy = new DatabaseSync(path)
-  legacy.exec('DROP TABLE managed_upstream_cache')
-  legacy.close()
-  const db = openSqliteManagedDb(path)
-  const { key, value } = await checkUpstreamCacheStore(db)
-  await db.close()
-  const reopened = openSqliteManagedDb(path)
-  try { assert.equal(await reopened.getUpstreamCacheEntry(key), value) }
-  finally { await reopened.close() }
+  const file = await openDbFile(t)
+  const { key, value } = await checkUpstreamCacheStore(await file.reopen(raw => raw.exec('DROP TABLE managed_upstream_cache')))
+  assert.equal(await (await file.reopen()).getUpstreamCacheEntry(key), value)
 })
 
 test('repository listings are shared across audits, viewers and details through the database', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const calls = stubGithub(t)
   const first = await fetchBundleAdvisories(packages, signal(), { githubToken: 'viewer-token', details: true, cache: upstreamCache(db, signal()) })
   assert.equal(first.status, 200)
@@ -94,8 +97,7 @@ test('a failed audit is logged, but for one its client gave up on: one past its 
 })
 
 test('gone repositories and failed listings are not cached', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   for (const status of [404, 500]) {
     stubGithub(t, () => Response.json({ message: 'unavailable' }, { status }))
     const result = await fetchBundleAdvisories(packages, signal(), { cache: upstreamCache(db, signal()) })
@@ -124,21 +126,16 @@ test('database failures are cache misses, never failed audits', async t => {
 })
 
 test('only repository listings and public names are kept, never npm version documents', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const integrity = `sha512-${createHash('sha512').update('dep').digest('base64')}`
+  const db = openDb(t)
   const calls = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
     calls.push(url)
-    const { hostname, pathname } = new URL(url)
-    if (pathname.endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
+    const { hostname, pathname } = new URL(url), advisories = none(url, init)
+    if (advisories) return Promise.resolve(advisories)
     if (pathname === '/dep/latest') return Promise.resolve(Response.json({ name: 'dep', version: '2.0.0' }))
     if (hostname === 'registry.npmjs.org') {
       assert.equal(pathname, '/dep/2.0.0')
-      // Keepable as upstream's disk cache would keep it: its dist is the registry's.
-      return Promise.resolve(Response.json({ name: 'dep', version: '2.0.0', repository: 'https://github.com/org/dep',
-        dist: { tarball: 'https://registry.npmjs.org/dep/-/dep-2.0.0.tgz', integrity } }))
+      return Promise.resolve(versionOf('dep', '2.0.0'))
     }
     assert.equal(url, listing)
     return Promise.resolve(Response.json([advisory]))
@@ -152,11 +149,7 @@ test('only repository listings and public names are kept, never npm version docu
   assert.equal(calls.filter(url => url === 'https://registry.npmjs.org/dep/2.0.0').length, 2, 'npm is asked each time')
   assert.equal(calls.filter(url => url === listing).length, 1, 'the listing is answered from the database')
 
-  const used = []
-  const store = upstreamCache({
-    getUpstreamCacheEntry: key => { used.push(key); return Promise.resolve(null) },
-    setUpstreamCacheEntry: key => { used.push(key); return Promise.resolve() },
-  }, signal())
+  const { used, db: unused } = recording(), store = upstreamCache(unused, signal())
   for (const type of ['npm/versions', 'npm/tarballs', 'cargo/repos', 'composer/repos', 'soldeer/repos']) {
     assert.equal(await store.read(type, 'dep@2.0.0'), null)
     await store.write(type, 'dep@2.0.0', { name: 'dep' })
@@ -165,21 +158,15 @@ test('only repository listings and public names are kept, never npm version docu
 })
 
 test('with a cache directory, audits keep listings in the database, as every other place that asks for them does, and npm version documents on disk as upstream keeps them', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const dir = await mkdtemp(join(tmpdir(), 'triage-upstream-disk-'))
+  const db = openDb(t), dir = await tempDir(t)
   setCacheDir(dir)
-  t.after(async () => { setCacheDir(false); db.close(); await rm(dir, { recursive: true, force: true }) })
-  const integrity = `sha512-${createHash('sha512').update('dep').digest('base64')}`
+  t.after(() => setCacheDir(false))
   const calls = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
     calls.push(url)
-    const { hostname, pathname } = new URL(url)
-    if (pathname.endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
-    if (hostname === 'registry.npmjs.org') {
-      return Promise.resolve(Response.json({ name: 'dep', version: '2.0.0', repository: 'https://github.com/org/dep',
-        dist: { tarball: 'https://registry.npmjs.org/dep/-/dep-2.0.0.tgz', integrity } }))
-    }
+    const advisories = none(url, init)
+    if (advisories) return Promise.resolve(advisories)
+    if (new URL(url).hostname === 'registry.npmjs.org') return Promise.resolve(versionOf('dep', '2.0.0'))
     assert.equal(url, listing)
     return Promise.resolve(Response.json([advisory]))
   })
@@ -204,9 +191,8 @@ test('with a cache directory, audits keep listings in the database, as every oth
 })
 
 test('a listing as last kept, however old, is read from the database, where every audit keeps it, and answered as kept now', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  const dir = await mkdtemp(join(tmpdir(), 'triage-upstream-last-'))
-  t.after(async () => { setCacheDir(false); db.close(); await rm(dir, { recursive: true, force: true }) })
+  const db = openDb(t), dir = await tempDir(t)
+  t.after(() => setCacheDir(false))
   const calls = stubGithub(t)
   assert.equal(await lastListing(db, 'org/dep'), null, 'none is kept yet')
   const kept = await fetchBundleAdvisories(packages, signal(), { details: true, cache: auditCache(null, db, signal()) })
@@ -231,23 +217,19 @@ test('a listing as last kept, however old, is read from the database, where ever
 })
 
 test('an audit asks for the listings of the repositories it knows, and whether its npm packages are public, in one database read', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const integrity = `sha512-${createHash('sha512').update('found').digest('base64')}`
+  const db = openDb(t)
   const repos = ['org/a', 'org/b', 'org/c', 'org/found', 'org/dep']
   const github = [], latest = [], refs = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
-    const { hostname, pathname } = new URL(url)
-    if (pathname.endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
-    if (url === OSV) return Promise.resolve(osvNone(init))
+    const { hostname, pathname } = new URL(url), advisories = none(url, init)
+    if (advisories) return Promise.resolve(advisories)
     if (pathname.endsWith('/latest')) {
       latest.push(pathname)
       return Promise.resolve(Response.json({ name: pathname.slice(1, -'/latest'.length), version: '1.0.0' }))
     }
     if (hostname === 'registry.npmjs.org') {
       assert.equal(pathname, '/found/1.0.0')
-      return Promise.resolve(Response.json({ name: 'found', version: '1.0.0', repository: 'https://github.com/org/found',
-        dist: { tarball: 'https://registry.npmjs.org/found/-/found-1.0.0.tgz', integrity } }))
+      return Promise.resolve(versionOf('found', '1.0.0'))
     }
     if (served(url) === 'org/dep') {
       refs.push(url)
@@ -299,16 +281,12 @@ test('an audit asks for the listings of the repositories it knows, and whether i
 })
 
 test('whether an npm package is public is kept a month, shared through the database; a private one\'s never, and asked again', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const asked = [], osv = []
   t.mock.method(globalThis, 'fetch', (url, init) => {
-    const { pathname } = new URL(url)
-    if (pathname.endsWith('/advisories/bulk')) return Promise.resolve(Response.json({}))
-    if (url === OSV) {
-      osv.push(...JSON.parse(init.body).queries.map(query => query.package.name))
-      return Promise.resolve(osvNone(init))
-    }
+    const { pathname } = new URL(url), advisories = none(url, init)
+    if (url === OSV) osv.push(...JSON.parse(init.body).queries.map(query => query.package.name))
+    if (advisories) return Promise.resolve(advisories)
     if (init?.method === 'HEAD') {
       asked.push(`HEAD ${pathname}`)
       return Promise.resolve(new Response(null, { status: pathname === '/@acme/secret' ? 404 : 200 }))
@@ -351,11 +329,7 @@ test('audits batch what they ask for: github packages\' and soldeer repositories
 })
 
 test('an abandoned audit leaves the database alone', async () => {
-  const used = []
-  const db = {
-    getUpstreamCacheEntry: key => { used.push(key); return Promise.resolve(null) },
-    setUpstreamCacheEntry: key => { used.push(key); return Promise.resolve() },
-  }
+  const { used, db } = recording()
   const store = upstreamCache(db, AbortSignal.abort())
   assert.equal(await store.read('github/advisories', 'org/dep'), null)
   await store.write('github/advisories', 'org/dep', { at: 1 })

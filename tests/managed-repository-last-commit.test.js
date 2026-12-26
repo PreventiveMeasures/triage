@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createSession } from '../server-managed/session.ts'
-import { config, publicMetadata } from './_managed-repository.js'
-import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
+import { mockGithub } from './_managed-repository.js'
+import { appUser, repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b] = ['a', 'b'].map(char => char.repeat(40))
 
@@ -15,34 +14,21 @@ const restCommit = (sha, message, login = 'octo') => ({
 // repository is public, or gone once `asked.gone` is set.
 function github(t, latest) {
   const asked = []
-  t.mock.method(globalThis, 'fetch', input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo' && !asked.gone) return Promise.resolve(Response.json(publicMetadata))
-    if (url.pathname === '/repos/org/repo/commits') {
-      const query = Object.fromEntries(url.searchParams)
-      asked.push(query)
-      return Promise.resolve(latest(query))
-    }
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+  mockGithub(t, ({ pathname, searchParams }) => {
+    if (pathname === '/repos/org/repo' && asked.gone) return Response.json({ message: 'Not Found' }, { status: 404 })
+    if (pathname !== '/repos/org/repo/commits') return null
+    const query = Object.fromEntries(searchParams)
+    asked.push(query)
+    return latest(query)
   })
   return asked
 }
 
-async function fixture(t, { role = 'view', path = 'src/allowed' } = {}) {
-  const db = openDb(t)
-  const session = await signIn(db, 'member', { role })
-  await connectRepo(db, { path, member: session, sees: { dependencies: false, security: false } })
-  const handler = routesOf(db)
-  return Object.assign((query, as = session) => ask(handler, `/api/admin/repositories/last-commit?${new URLSearchParams(query)}`, { session: as }), {
-    db,
-    // The team's repositories as the reader's catalog lists them.
-    repos: async (as = session) => (await ask(handler, '/api/teams', { session: as })).body.teams[0].repos,
-  })
-}
+const fixture = (t, options) => repositoryRoute(t, 'last-commit', { role: 'view', sees: { dependencies: false, security: false }, ...options })
 
 test('a repository’s last commit within the team’s directory is its subject, author and date', async t => {
   const request = await fixture(t)
-  const asked = github(t, () => Response.json([restCommit(a, 'Fix the parser\n\nA longer body')]))
+  const asked = github(t, () => [restCommit(a, 'Fix the parser\n\nA longer body')])
   const { status, body } = await request({ repoId: '1', path: 'src/allowed' })
   assert.equal(status, 200)
   assert.deepEqual(asked, [{ per_page: '1', path: 'src/allowed' }])
@@ -55,7 +41,7 @@ test('a repository’s last commit within the team’s directory is its subject,
 
 test('a directory the grants reach only part of, or another repository, tells no commit', async t => {
   const request = await fixture(t)
-  const asked = github(t, () => Response.json([restCommit(a, 'Elsewhere')]))
+  const asked = github(t, () => [restCommit(a, 'Elsewhere')])
   const whole = await request({ repoId: '1', path: '' })
   assert.equal(whole.status, 404)
   assert.equal(whole.body.error, 'no-directory')
@@ -68,11 +54,10 @@ test('a directory the grants reach only part of, or another repository, tells no
 test('a kept last commit answers at once, and `fresh` reads the latest', async t => {
   const request = await fixture(t, { role: 'admin', path: '' })
   let latest = a
-  const asked = github(t, () => Response.json([restCommit(latest, `Commit ${latest[0]}`)]))
+  const asked = github(t, () => [restCommit(latest, `Commit ${latest[0]}`)])
   assert.equal((await request({ repoId: '1' })).body.commit.sha, a)
   latest = b
-  // Half a minute on (the session lasts a minute): within the time a kept one is answered as it is, past the
-  // floor a fresh read waits for.
+  // Within the time a kept one is answered as it is, past the floor a fresh read waits for.
   const now = Date.now()
   t.mock.method(Date, 'now', () => now + 30_000)
   const kept = await request({ repoId: '1' })
@@ -94,18 +79,16 @@ test('an empty repository has no last commit', async t => {
 
 test('an author who is a user of the app is named as the app names them, by their account', async t => {
   const request = await fixture(t, { role: 'admin', path: '' })
-  github(t, () => Response.json([restCommit(a, 'Work')]))
-  const octo = await createSession(config, request.db, { githubUserId: 2, login: 'Octo-Cat', name: 'Octavia', avatarUrl: null }, Date.now())
-  await request.db.setUserRole(octo.userId, 'view')
+  github(t, () => [restCommit(a, 'Work')])
+  const octo = await appUser(request.db, 2, 'Octo-Cat', 'Octavia')
   const { body } = await request({ repoId: '1' })
   assert.deepEqual(body.users, { octo: { id: octo.userId, login: 'Octo-Cat', name: 'Octavia' } })
 })
 
 test('the team catalog comes with the last commit each reader was last told, for the row to show at once', async t => {
   const request = await fixture(t)
-  const asked = github(t, () => Response.json([restCommit(a, 'Fix the parser')]))
-  const octo = await createSession(config, request.db, { githubUserId: 2, login: 'octo', name: 'Octavia', avatarUrl: null }, Date.now())
-  await request.db.setUserRole(octo.userId, 'view')
+  const asked = github(t, () => [restCommit(a, 'Fix the parser')])
+  const octo = await appUser(request.db, 2, 'octo', 'Octavia')
   await request.db.setTeamMember('team', octo.userId, { dependencies: false, security: false })
   assert.deepEqual(await request.repos(), [{ repoId: 1, fullName: 'org/repo', path: 'src/allowed' }], 'none told yet')
   assert.equal((await request({ repoId: '1', path: 'src/allowed' })).status, 200)

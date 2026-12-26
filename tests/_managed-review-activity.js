@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
-import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
+import { signInUsers } from './_managed-mutation-safety.js'
+import { reviewTeam } from './_managed-reviewers.js'
 
-const config = { sessionCookieName: 'sid', sessionTtlMs: 3600000 }
 const query = { page: 1, limit: 100, kind: 'all', query: '', contexts: null }
 const update = { ecosystem: 'npm', package: '@scope/pkg', version: '2.0.0', integrity: 'sha512-target', patchHash: null,
   basePackage: '@scope/pkg', baseVersion: '1.0.0', baseIntegrity: 'sha512-base', basePatchHash: null }
@@ -14,22 +13,13 @@ const swap = { ...update, basePackage: 'other', baseVersion: '0.9.0', baseIntegr
 // to an admin, and to a manager who reads them in a team they are published
 // to, or who wrote them. They count as their author's Last activity.
 export async function checkReviewActivity(db) {
-  const users = {}
-  for (const [i, [login, role]] of [['admin', 'admin'], ['alice', 'triage'], ['manager', 'manage'], ['other', 'manage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 900, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[login] = { id: session.userId, sid: hashToken(session.setCookie.split(';')[0].slice(4)) }
-  }
-  for (const team of ['one', 'two']) {
-    await db.createTeam(team, team, 1)
-    await db.setTeamDependencyReview(users.admin.sid, team, true)
-    await db.setTeamMember(team, users.alice.id, { dependencies: true, security: false })
-  }
-  await db.setTeamMember('one', users.manager.id, { dependencies: false, security: false })
-  await db.setTeamMember('two', users.other.id, { dependencies: false, security: false })
-  const lastActivity = async who => (await db.listUsers()).find(user => user.id === users[who].id).lastActivityAt
+  const users = await signInUsers(db, { admin: 'admin', alice: 'triage', manager: 'manage', other: 'manage' })
+  for (const team of ['one', 'two']) await reviewTeam(db, users.admin, team, users.alice)
+  await db.setTeamMember('one', users.manager.userId, { dependencies: false, security: false })
+  await db.setTeamMember('two', users.other.userId, { dependencies: false, security: false })
+  const lastActivity = async who => (await db.listUsers()).find(user => user.id === users[who].userId).lastActivityAt
   const reviews = async (options = {}) => (await db.listActivity({ ...query, ...options })).history.filter(entry => entry.kind === 'review')
-  const manager = who => ({ contexts: [], userId: users[who].id })
+  const manager = who => ({ contexts: [], userId: users[who].userId })
 
   // Each a review of `context` by `who`, its files saved at `at`, published
   // to `teams` at `at + 1`.
@@ -45,7 +35,7 @@ export async function checkReviewActivity(db) {
   assert.equal(await lastActivity('alice'), null)
   let first = await review('alice', update, 'accept-with-nits', ['one'], 1000)
   assert.equal(await lastActivity('alice'), 1001, 'publishing is its author\'s activity, saving a draft not')
-  const entry = { id: `review:${first.id}`, kind: 'review', actor: 'alice', actorId: users.alice.id, actorName: null,
+  const entry = { id: `review:${first.id}`, kind: 'review', actor: 'alice', actorId: users.alice.userId, actorName: null,
     action: 'published a review (Accept with nits)', repo: null, reportId: null, report: '@scope/pkg@2.0.0 compared with 1.0.0', finding: null, at: 1001 }
   assert.deepEqual(await reviews(), [entry])
   assert.doesNotMatch(JSON.stringify(await db.listActivity(query)), /private/u, 'no review comment is in history')

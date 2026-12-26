@@ -46,7 +46,7 @@ function fixture(entries, files, { scopes = [null], failAt, bundleDirectory, mod
 for (const extension of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'jsx', 'mjsx', 'cjsx', 'tsx', 'mtsx', 'ctsx', 'JSX', 'TSX']) {
   test(`${extension} entry points use the nearest common package.json, ignoring Solidity manifests`, async () => {
     const entry = `packages/app/src/main.${extension}`
-    const f = await fixture([entry], [file('package.json'), file('packages/app/package.json'), file('packages/app/src/foundry.toml')])
+    const f = fixture([entry], [file('package.json'), file('packages/app/package.json'), file('packages/app/src/foundry.toml')])
     const result = await f.run()
     assert.equal(f.builds[0].directory, 'packages/app')
     assert.deepEqual(f.builds[0].entries, [`src/main.${extension}`])
@@ -58,7 +58,7 @@ for (const extension of ['js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'jsx', 'mjsx', 
 }
 
 test('entries in sibling packages use their common manifest, not either entry point’s own package', async () => {
-  const f = await fixture(['packages/a/src/a.ts', 'packages/b/src/b.js'], [
+  const f = fixture(['packages/a/src/a.ts', 'packages/b/src/b.js'], [
     file('package.json'), file('packages/a/package.json'), file('packages/b/package.json'),
   ])
   await f.run()
@@ -69,7 +69,7 @@ test('entries in sibling packages use their common manifest, not either entry po
 
 for (const manifest of ['foundry.toml', 'soldeer.toml', 'soldeer.lock']) {
   test(`Solidity entry points use ${manifest}, ignoring a closer package.json`, async () => {
-    const f = await fixture(['contracts/token/src/Token.sol', 'contracts/token/src/Base.sol'], [
+    const f = fixture(['contracts/token/src/Token.sol', 'contracts/token/src/Base.sol'], [
       file(manifest), file(`contracts/token/${manifest}`), file('contracts/token/src/package.json'),
     ])
     await f.run()
@@ -80,7 +80,7 @@ for (const manifest of ['foundry.toml', 'soldeer.toml', 'soldeer.lock']) {
 }
 
 test('a manifest in the common entry directory keeps that directory', async () => {
-  const f = await fixture(['app/main.ts', 'app/worker.js'], [file('package.json'), file('app/package.json', '100755')])
+  const f = fixture(['app/main.ts', 'app/worker.js'], [file('package.json'), file('app/package.json', '100755')])
   await f.run()
   assert.equal(f.builds[0].directory, 'app')
   assert.deepEqual(f.builds[0].entries, ['main.ts', 'worker.js'])
@@ -90,7 +90,7 @@ test('a manifest in the common entry directory keeps that directory', async () =
 for (const [name, filename] of [['app', 'app'], ['@org/app', 'org-app'], ['@org/org-app', 'org-app'], ['@org/org', 'org'],
   ['@org/my app', 'org-my_app'], ['@org/organizer', 'org-organizer']]) {
   test(`a project package named ${name} names the bundle without the repo or directory`, async () => {
-    const f = await fixture(['packages/app/src/main.ts'], [file('package.json'), file('packages/app/package.json')],
+    const f = fixture(['packages/app/src/main.ts'], [file('package.json'), file('packages/app/package.json')],
       { modules: { '.': { name } } })
     assert.equal((await f.run()).filename, `${filename}.aaaaaaa.stasis.code.br`)
     assert.deepEqual(f.reads, ['packages/app/src', 'packages/app', 'packages', ''], 'the name reuses the build’s listings')
@@ -98,30 +98,28 @@ for (const [name, filename] of [['app', 'app'], ['@org/app', 'org-app'], ['@org/
 }
 
 test('a workspace root wider than the project still names the bundle for the project’s package', async () => {
-  const f = await fixture(['packages/app/src/main.ts'], [file('package.json'), file('packages/app/package.json')],
+  const f = fixture(['packages/app/src/main.ts'], [file('package.json'), file('packages/app/package.json')],
     { bundleDirectory: '', modules: { '.': { name: 'root' }, 'packages/app': { name: '@org/org-app' } } })
   assert.equal((await f.run()).filename, 'org-app.aaaaaaa.stasis.code.br')
 })
 
 test('bundles keep repository names without a usable package name of the provided directory', async () => {
-  const named = { modules: { '.': { name: 'named' } } }
+  const filenameOf = async (entry, manifests, modules) => (await fixture([entry], manifests.map(path => file(path)), { modules }).run()).filename
+  const named = { '.': { name: 'named' } }
   // The repository root is never a provided directory.
-  assert.equal((await fixture(['src/main.ts'], [file('package.json')], named).run()).filename, 'org-repo.aaaaaaa.stasis.code.br')
+  assert.equal(await filenameOf('src/main.ts', ['package.json'], named), 'org-repo.aaaaaaa.stasis.code.br')
   // Without a package.json there, Stasis's module name is an ancestor's or a Solidity placeholder.
-  assert.equal((await fixture(['app/src/main.ts'], [], named).run()).filename, 'org-repo.app-src.aaaaaaa.stasis.code.br')
-  assert.equal((await fixture(['app/src/Token.sol'], [file('app/foundry.toml'), file('app/package.json')], { modules: { '.': { name: 'solidity-bundle' } } }).run()).filename,
-    'org-repo.app.aaaaaaa.stasis.code.br')
-  assert.equal((await fixture(['app/main.ts'], [file('app/package.json')], { modules: { 'app/lib': { name: 'lib' } } }).run()).filename,
-    'org-repo.app.aaaaaaa.stasis.code.br')
+  assert.equal(await filenameOf('app/src/main.ts', [], named), 'org-repo.app-src.aaaaaaa.stasis.code.br')
+  assert.equal(await filenameOf('app/src/Token.sol', ['app/foundry.toml', 'app/package.json'], { '.': { name: 'solidity-bundle' } }), 'org-repo.app.aaaaaaa.stasis.code.br')
+  assert.equal(await filenameOf('app/main.ts', ['app/package.json'], { 'app/lib': { name: 'lib' } }), 'org-repo.app.aaaaaaa.stasis.code.br')
   for (const name of ['', '.hidden', '@org/', '@.org/app', 'a/b', 'x'.repeat(215), undefined]) {
-    assert.equal((await fixture(['app/main.ts'], [file('app/package.json')], { modules: { '.': { name } } }).run()).filename,
-      'org-repo.app.aaaaaaa.stasis.code.br', `package name ${name}`)
+    assert.equal(await filenameOf('app/main.ts', ['app/package.json'], { '.': { name } }), 'org-repo.app.aaaaaaa.stasis.code.br', `package name ${name}`)
   }
 })
 
 for (const entry of ['app/src/main.ts', 'app/src/Token.sol']) {
   test(`absent dependency files retain the common directory for ${entry}`, async () => {
-    const f = await fixture([entry], [])
+    const f = fixture([entry], [])
     await f.run()
     assert.equal(f.builds[0].directory, 'app/src')
     assert.deepEqual(f.builds[0].entries, [posix.basename(entry)])
@@ -130,7 +128,7 @@ for (const entry of ['app/src/main.ts', 'app/src/Token.sol']) {
 }
 
 test('symlinks and directories named package.json do not select a project root', async () => {
-  const f = await fixture(['app/src/main.ts'], [
+  const f = fixture(['app/src/main.ts'], [
     file('package.json'), { ...file('app/package.json'), type: 'tree', mode: '040000' }, file('app/src/package.json', '120000'),
   ])
   await f.run()
@@ -140,19 +138,19 @@ test('symlinks and directories named package.json do not select a project root',
 
 test('failed GitHub reads cannot masquerade as absent dependency files, nor as a directory the commit hasn’t', async () => {
   // `app` is a directory of the root's listing, so its read failing fails the build.
-  const f = await fixture(['app/src/main.ts'], [file('package.json'), file('app/src/main.ts')], { failAt: 'app' })
+  const f = fixture(['app/src/main.ts'], [file('package.json'), file('app/src/main.ts')], { failAt: 'app' })
   await assert.rejects(f.run(), /GitHub unavailable/u)
   assert.equal(f.builds.length, 0)
 })
 
 test('a discovered project outside the team scope is rejected before building', async () => {
-  const f = await fixture(['app/src/main.ts'], [file('app/package.json')], { scopes: ['app/src'] })
+  const f = fixture(['app/src/main.ts'], [file('app/package.json')], { scopes: ['app/src'] })
   await assert.rejects(f.run(), /build-scope/u)
   assert.equal(f.builds.length, 0)
 })
 
 test('a workspace lockfile widening the bundle beyond the project still needs access', async () => {
-  const f = await fixture(['app/src/main.ts'], [file('app/package.json')], { scopes: ['app'], bundleDirectory: '' })
+  const f = fixture(['app/src/main.ts'], [file('app/package.json')], { scopes: ['app'], bundleDirectory: '' })
   await assert.rejects(f.run(), /build-scope/u)
   assert.equal(f.builds.length, 1)
 })
@@ -163,7 +161,7 @@ test('Prisma Clients and TypeScript are Stasis’s to detect: no generate given,
     ['packages/app/src/main.ts', [file('package.json'), file('packages/app/package.json')]],
     ['contracts/src/Token.sol', [file('contracts/foundry.toml'), file('contracts/package.json')]],
   ]) {
-    const f = await fixture([entry], files, { contents })
+    const f = fixture([entry], files, { contents })
     await f.run()
     assert.equal(f.builds[0].generate, undefined, entry)
     assert.equal(f.builds[0].typescript, undefined, entry)
@@ -180,14 +178,14 @@ test('a Solidity build names Soldeer, but where the stasis.config.json it builds
     [{ lockfiles: ['soldeer.lock'] }, undefined, 'one naming its lockfiles alone, the project’s'],
     [{ lockfiles: 'soldeer.lock' }, undefined, 'one naming them as Stasis refuses, for its build to say why'],
   ]) {
-    const f = await fixture(['contracts/src/Token.sol'], contents === null ? solidity : [...solidity, file('contracts/stasis.config.json')],
+    const f = fixture(['contracts/src/Token.sol'], contents === null ? solidity : [...solidity, file('contracts/stasis.config.json')],
       { contents: contents === null ? {} : { 'contracts/stasis.config.json': JSON.stringify(contents) } })
     await f.run()
     assert.equal(f.builds[0].directory, 'contracts', why)
     assert.equal(f.builds[0].packageManager, packageManager, why)
     assert.deepEqual(f.fileReads, contents === null ? [] : ['contracts/stasis.config.json'], `${why}: read once`)
   }
-  const js = await fixture(['app/index.ts'], [file('app/package.json'), file('app/stasis.config.json')],
+  const js = fixture(['app/index.ts'], [file('app/package.json'), file('app/stasis.config.json')],
     { contents: { 'app/stasis.config.json': JSON.stringify({ lockfiles: ['../pnpm-lock.yaml'] }) } })
   await js.run()
   assert.equal(js.builds[0].packageManager, undefined)
@@ -201,7 +199,7 @@ test('entries a stasis.config.json lists build from its directory, with no optio
     './src/main.ts': { conditions: 'browser', mainFields: ['browser', 'main'] }, 'src/worker.ts': {}, 'bin/cli.js': {}, 'src/other.ts': { metro: true, platforms: 'ios' },
   }) }
   const files = [file('package.json'), file('packages/app/package.json'), file('packages/app/stasis.config.json')]
-  const f = await fixture(['packages/app/src/main.ts', 'packages/app/src/worker.ts', 'packages/app/bin/cli.js'], files, { contents, conditions: null })
+  const f = fixture(['packages/app/src/main.ts', 'packages/app/src/worker.ts', 'packages/app/bin/cli.js'], files, { contents, conditions: null })
   const result = await f.run()
   assert.equal(f.builds.length, 1)
   const { github: _github, sha: _sha, client: _client, cache: _cache, ...options } = f.builds[0]
@@ -213,12 +211,12 @@ test('entries a stasis.config.json lists build from its directory, with no optio
 test('a stasis.config.json above the entries’ package builds them from there, the nearest one naming each', async () => {
   const files = [file('package.json'), file('stasis.config.json'), file('packages/app/package.json'), file('packages/app/stasis.config.json')]
   const outer = { 'stasis.config.json': config({ 'packages/app/src/main.ts': { jsx: true } }) }
-  const f = await fixture(['packages/app/src/main.ts'], files, { conditions: null, bundleDirectory: '',
+  const f = fixture(['packages/app/src/main.ts'], files, { conditions: null, bundleDirectory: '',
     contents: { ...outer, 'packages/app/stasis.config.json': config({ 'src/other.ts': {} }) } })
   await f.run()
   assert.equal(f.builds[0].directory, undefined)
   assert.deepEqual(f.builds[0].entries, ['packages/app/src/main.ts'])
-  const inner = await fixture(['packages/app/src/main.ts'], files, { conditions: null,
+  const inner = fixture(['packages/app/src/main.ts'], files, { conditions: null,
     contents: { ...outer, 'packages/app/stasis.config.json': config({ 'src/main.ts': {} }) } })
   await inner.run()
   assert.equal(inner.builds[0].directory, 'packages/app')
@@ -235,11 +233,11 @@ test('entries a stasis.config.json lists are never built with others, nor with c
     [['index.ts'], node, 'config-conditions'],
     [['other.ts'], null, 'bad-conditions'],
   ]) {
-    const f = await fixture(entries, files, { contents, conditions })
+    const f = fixture(entries, files, { contents, conditions })
     await assert.rejects(f.run(), { message: code }, JSON.stringify(entries))
     assert.equal(f.builds.length, 0)
   }
-  const solidity = await fixture(['contracts/Token.sol'], [file('foundry.toml'), ...files], { contents, conditions: null })
+  const solidity = fixture(['contracts/Token.sol'], [file('foundry.toml'), ...files], { contents, conditions: null })
   await solidity.run()
   assert.deepEqual(solidity.builds[0].entries, ['contracts/Token.sol'], 'Solidity takes no conditions either way')
 })
@@ -247,7 +245,7 @@ test('entries a stasis.config.json lists are never built with others, nor with c
 test('an entry a stasis.config.json’s pattern matches is listed, by a `*` within a name alone', async () => {
   const files = [file('package.json'), file('app/package.json'), file('app/stasis.config.json')]
   const contents = { 'app/stasis.config.json': config({ 'src/*.ts': {}, '*/index.js': {}, 'lib/**/*.js': {}, 'src/*.{js,jsx}': {} }) }
-  const f = await fixture(['app/src/main.ts', 'app/src/other.ts', 'app/bin/index.js'], files, { contents, conditions: null })
+  const f = fixture(['app/src/main.ts', 'app/src/other.ts', 'app/bin/index.js'], files, { contents, conditions: null })
   await f.run()
   assert.equal(f.builds[0].directory, 'app')
   assert.deepEqual(f.builds[0].entries, ['src/main.ts', 'src/other.ts', 'bin/index.js'])
@@ -257,10 +255,10 @@ test('an entry a stasis.config.json’s pattern matches is listed, by a `*` with
     [['app/lib/a/b.js'], 'bad-conditions'],
     [['app/src/view.jsx'], 'bad-conditions'],
   ]) {
-    const unlisted = await fixture(entries, files, { contents, conditions: null })
+    const unlisted = fixture(entries, files, { contents, conditions: null })
     await assert.rejects(unlisted.run(), { message: code }, JSON.stringify(entries))
   }
-  const named = await fixture(['app/src/main.ts'], files, { contents: { 'app/stasis.config.json': config({ 'src/*.ts': {}, './src/main.ts': {} }) }, conditions: null })
+  const named = fixture(['app/src/main.ts'], files, { contents: { 'app/stasis.config.json': config({ 'src/*.ts': {}, './src/main.ts': {} }) }, conditions: null })
   await assert.rejects(named.run(), error => error.message === 'config-invalid'
     && error.cause.message.endsWith('entries "./src/main.ts" names the same entry as "src/*.ts": src/main.ts'), 'one a pattern and a path both name, as Stasis refuses it')
   assert.equal(named.builds.length, 0)
@@ -268,7 +266,7 @@ test('an entry a stasis.config.json’s pattern matches is listed, by a `*` with
 
 test('a stasis.config.json whose entries Stasis can’t tell fails builds below it, which it may list', async () => {
   for (const text of ['{', JSON.stringify({ entries: [] }), config({ '../index.js': {} }), config({ 'index.js': {}, './index.js': {} }), config({ 'app/../*.js': {} }), 'x'.repeat(256 * 1024 + 1)]) {
-    const f = await fixture(['app/other.js'], [file('stasis.config.json'), file('app/package.json')], { contents: { 'stasis.config.json': text } })
+    const f = fixture(['app/other.js'], [file('stasis.config.json'), file('app/package.json')], { contents: { 'stasis.config.json': text } })
     await assert.rejects(f.run(), { message: 'config-invalid' })
     assert.equal(f.builds.length, 0)
   }
@@ -276,14 +274,14 @@ test('a stasis.config.json whose entries Stasis can’t tell fails builds below 
 
 test('only a regular stasis.config.json with entries lists any', async () => {
   for (const [entry, text] of [[file('stasis.config.json', '120000'), config({ 'index.ts': {} })], [file('stasis.config.json'), JSON.stringify({ scope: 'full' })]]) {
-    const f = await fixture(['index.ts'], [file('package.json'), entry], { contents: { 'stasis.config.json': text } })
+    const f = fixture(['index.ts'], [file('package.json'), entry], { contents: { 'stasis.config.json': text } })
     await f.run()
     assert.deepEqual(f.builds[0].conditions, ['node'])
   }
 })
 
 test('a stasis.config.json outside the team scope can’t build the entries it lists', async () => {
-  const f = await fixture(['app/src/main.ts'], [file('stasis.config.json'), file('app/package.json')],
+  const f = fixture(['app/src/main.ts'], [file('stasis.config.json'), file('app/package.json')],
     { contents: { 'stasis.config.json': config({ 'app/src/main.ts': {} }) }, conditions: null, scopes: ['app'] })
   await assert.rejects(f.run(), /build-scope/u)
   assert.equal(f.builds.length, 0)
@@ -293,10 +291,10 @@ test('a bundle past 512 MiB of JSON is too large, as one with a module too long 
   assert.equal(MAX_SERIALIZED_BYTES, 512 * 1024 * 1024)
   const past = { length: MAX_SERIALIZED_BYTES + 1 }
   for (const serializedBytes of [() => past, () => { throw new RangeError('Invalid string length') }]) {
-    const f = await fixture(['app/index.js'], [file('app/package.json')], { serializedBytes })
+    const f = fixture(['app/index.js'], [file('app/package.json')], { serializedBytes })
     await assert.rejects(f.run(), { message: 'too-large' })
   }
-  const failing = await fixture(['app/index.js'], [file('app/package.json')], { serializedBytes: () => { throw new TypeError('not a size') } })
+  const failing = fixture(['app/index.js'], [file('app/package.json')], { serializedBytes: () => { throw new TypeError('not a size') } })
   await assert.rejects(failing.run(), { message: 'not a size' }, 'any other failure is its own')
 })
 

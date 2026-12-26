@@ -6,6 +6,7 @@ import { lastingRead, lockedNames, readActions, resolvingActions } from '../serv
 import { githubActionsSource } from '../server-managed/github-actions.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 import { actionsSourceOf } from './_actions-source.js'
+import { keptRows } from './_managed-kept.js'
 import { sri } from './_managed-npm.js'
 
 const SHA = char => char.repeat(40)
@@ -85,6 +86,17 @@ function actionsSource({ fail = null, advisories } = {}) {
 const reposAsked = source => source.asked.flatMap(([method, name]) => method === 'repo' ? [name] : [])
 
 const scan = (source, caches = riskCaches(), options) => Array.fromAsync(repositoryRiskLines(source, new AbortController().signal, caches, options))
+// References resolved as a scan does, of `source`, each told to `told`; and all
+// of `keys` resolved, with what they name in turn: what each was told as.
+const resolvingFrom = (source, caches, told) => resolvingActions({ source, signal: new AbortController().signal,
+  tell: line => { told.push(line) }, memory: caches.actions, answers: caches.actionAnswers })
+async function resolveAll(keys, source, caches) {
+  const told = []
+  const resolving = resolvingFrom(source, caches, told)
+  resolving.add(keys.map(key => ({ key, owner: 'org', depth: 0 })))
+  await resolving.close()
+  return told
+}
 const ofType = (lines, type) => lines.filter(line => line.type === type)
 const findingIds = findings => findings.map(({ id, severity, line }) => `${id}/${severity}@${line}`)
 
@@ -165,8 +177,7 @@ test('a repository missing is red where another owner\'s workflow names it, whic
   for (const owners of [['missing', 'org'], ['org', 'missing']]) {
     for (const wait of [false, true]) {
       const told = []
-      const caches = riskCaches()
-      const resolving = resolvingActions({ source: actionsSource(), signal: new AbortController().signal, tell: line => { told.push(line) }, memory: caches.actions, answers: caches.actionAnswers })
+      const resolving = resolvingFrom(actionsSource(), riskCaches(), told)
       for (const owner of owners) {
         resolving.add([{ key: 'missing/action@v1', owner, depth: 0 }])
         if (wait) await setImmediate()
@@ -180,13 +191,13 @@ test('a repository missing is red where another owner\'s workflow names it, whic
 test('a reference first met too deep to follow is followed where met again nearer', async () => {
   for (const wait of [false, true]) {
     const told = []
-    const caches = riskCaches()
-    const resolving = resolvingActions({ source: actionsSource(), signal: new AbortController().signal, tell: line => { told.push(line.key) }, memory: caches.actions, answers: caches.actionAnswers })
+    const resolving = resolvingFrom(actionsSource(), riskCaches(), told)
+    const toldOf = name => told.some(({ key }) => key === name)
     resolving.add([{ key: 'third/party@v1', owner: 'org', depth: 4 }])
-    if (wait) while (!told.includes('third/party@v1')) await setImmediate()
+    if (wait) while (!toldOf('third/party@v1')) await setImmediate()
     resolving.add([{ key: 'third/party@v1', owner: 'org', depth: 0 }])
     await resolving.close()
-    assert.ok(told.includes('nested/one@main'), wait ? 'once resolved' : 'before')
+    assert.ok(toldOf('nested/one@main'), wait ? 'once resolved' : 'before')
   }
 })
 
@@ -212,9 +223,7 @@ test('what GitHub answers of a public repository is kept for every scan, whichev
   // What a scan resolving `keys` asks GitHub, by what and of which repository.
   const asked = async keys => {
     const source = actionsSource()
-    const resolving = resolvingActions({ source, signal: new AbortController().signal, tell: () => {}, memory: caches.actions, answers: caches.actionAnswers })
-    resolving.add(keys.map(key => ({ key, owner: 'org', depth: 0 })))
-    await resolving.close()
+    await resolveAll(keys, source, caches)
     return source.asked.map(([method, name]) => `${method} ${name}`)
   }
   assert.ok((await asked(['third/party@v1'])).includes('file third/party'))
@@ -231,13 +240,7 @@ test('advisories are asked of what a reference runs, a public repository\'s kept
     if (failing) return Promise.reject(new GithubApiError(502, 'upstream-unavailable'))
     return Promise.resolve(name === 'third/party' ? [{ ecosystem: 'github', name, source: 'osv', id: 'GHSA-2345-6789-cfgh', aliases: [], severity: 'high', cwe: [], versions }] : [])
   }
-  const resolve = async keys => {
-    const told = []
-    const resolving = resolvingActions({ source: actionsSource({ advisories }), signal: new AbortController().signal, tell: line => { told.push(line) }, memory: caches.actions, answers: caches.actionAnswers })
-    resolving.add(keys.map(key => ({ key, owner: 'org', depth: 0 })))
-    await resolving.close()
-    return new Map(told.map(line => [line.key, line]))
-  }
+  const resolve = async keys => new Map((await resolveAll(keys, actionsSource({ advisories }), caches)).map(line => [line.key, line]))
   const told = await resolve(['third/party@v1'])
   assert.deepEqual(told.get('third/party@v1').findings.filter(({ id }) => id === 'advisory').map(({ advisory, versions }) => [advisory, versions]), [['GHSA-2345-6789-cfgh', ['v1.0.0']]])
   assert.ok(told.has('nested/one@main'))
@@ -253,11 +256,9 @@ test('advisories are asked of what a reference runs, a public repository\'s kept
 })
 
 test('a reference of a public repository is kept beyond the instance, a private one\'s not', async () => {
-  const rows = new Map()
-  const actionLines = { read: key => Promise.resolve(rows.get(key) ?? null), readMany: keys => Promise.resolve(new Map(keys.flatMap(key => rows.has(key) ? [[key, rows.get(key)]] : []))),
-    write(key, value, at) { rows.set(key, { at, value }); return Promise.resolve() } }
+  const actionLines = keptRows()
   await scan(Object.assign(sourceOf(), { actionLines }))
-  assert.deepEqual([...rows.values()].map(({ value }) => value.key).toSorted(), ['actions/checkout@v4', `third/party@${SHA('b')} # v1.0.0`, 'third/party@v1'])
+  assert.deepEqual([...actionLines.kept.values()].map(({ value }) => value.key).toSorted(), ['actions/checkout@v4', `third/party@${SHA('b')} # v1.0.0`, 'third/party@v1'])
   // Another instance reads them there.
   const again = sourceOf()
   await scan(Object.assign(again, { actionLines }))
@@ -284,10 +285,7 @@ test('a workflow that isn\'t YAML GitHub reads is told so, a tag making code amo
 
 test('a scan in parts resolves in the next what a part before named but didn\'t resolve', async () => {
   // Where its lockfile is kept beyond an instance, as the server keeps it.
-  const keptLockfiles = new Map()
-  const lockfiles = { read: key => Promise.resolve(keptLockfiles.get(key) ?? null),
-    readMany: keys => Promise.resolve(new Map(keys.flatMap(key => keptLockfiles.has(key) ? [[key, keptLockfiles.get(key)]] : []))),
-    write(key, value, at) { keptLockfiles.set(key, { at, value }); return Promise.resolve() } }
+  const lockfiles = keptRows()
   let kept = null
   const progress = { read: () => Promise.resolve(kept && { at: Date.now(), value: kept }), write: value => { kept = structuredClone(value); return Promise.resolve() } }
   // Resolving outlasts the first part, given up on as the scan stops.

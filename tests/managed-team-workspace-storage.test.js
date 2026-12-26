@@ -1,40 +1,35 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { test } from 'node:test'
-import { parseStorageKey } from '../server-common/storage-crypto.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { openVercelObjectStorage } from '../server-managed/object-storage-vercel.ts'
-import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
-import { createEncryptedObjectStorage } from '../server-managed/storage-encryption.ts'
-import { createManagedStores } from '../server-managed/storage-stores.ts'
 import { loadTeamReportsResponse, loadTeamSummary, teamSnapshot, teamSourcePaths, teamWorkspaceRows } from '../server-managed/team-reports.ts'
 import { shareTeamWorkspaces } from '../server-managed/team-workspace-cache.ts'
 import { TEAM_WORKSPACE_KEPT_MS, createTeamWorkspaceStorage } from '../server-managed/team-workspace-storage.ts'
+import { repo } from './_managed-repository.js'
+import { sidOf } from './_managed-reviewers.js'
+import { ask, connectRepo, routesOf, signIn } from './_managed-server.js'
+import { insertReport, storageTestKey as key } from './_managed-storage-db.js'
+import { managedStores } from './_managed-storage.js'
 import { sdkFixture } from './_managed-vercel.js'
 import { readTeamResponse } from './_team-response.js'
-import { config } from './_managed-repository.js'
+import { tempDir } from './_temp-dir.js'
 
-const key = parseStorageKey(Buffer.alloc(32, 7).toString('base64'))
 const PARTS = ['lite', 'reports', 'trees']
+const storable = Object.fromEntries(['opening', ...PARTS].map(part => [part, Buffer.from(`Private ${part}`)]))
 const STORED = '.managed/cache-encrypted-v1/team-workspaces/'
 
 // A team of two reports in encrypted storage; each instance has a database
 // connection, stores and memory of its own.
 async function fixture(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-team-workspaces-')), path = join(dir, 'managed.db')
-  const blobs = sdkFixture(), open = []
-  t.after(async () => { for (const db of open) await db.close(); await rm(dir, { recursive: true, force: true }) })
+  const blobs = sdkFixture(), path = join(await tempDir(t), 'managed.db')
   const raw = await openVercelObjectStorage('token', blobs.sdk)
   async function instance(deployment = 'deployment') {
     const db = openSqliteManagedDb(path, { storageEncryptionKey: key })
-    open.push(db)
+    t.after(() => db.close())
     await db.enableStorageEncryption()
-    const stores = createManagedStores(await createEncryptedObjectStorage(raw, db, key), false)
+    const stores = await managedStores(t, raw, { db, key })
     const behind = [], storage = createTeamWorkspaceStorage(raw, db, key, deployment)
     let reads = 0
     const store = { ...stores.reportStore, get: id => { reads++; return stores.reportStore.get(id) } }
@@ -46,19 +41,15 @@ async function fixture(t) {
   }
   const first = await instance(), { db } = first
   const member = async (githubUserId, access) => {
-    const created = await createSession(config, db, { githubUserId, login: `user${githubUserId}`, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(created.userId, 'view')
-    await db.setTeamMember('team', created.userId, access)
-    return { cookie: created.setCookie.split(';')[0], id: hashToken(created.setCookie.split(';')[0].slice(4)) }
+    const session = await signIn(db, `user${githubUserId}`, { role: 'view', githubUserId })
+    await db.setTeamMember('team', session.userId, access)
+    return { ...session, id: sidOf(session) }
   }
-  const owner = await createSession(config, db, { githubUserId: 1, login: 'owner', name: null, avatarUrl: null }, Date.now())
-  await db.selectRepo({ repoId: 1, fullName: 'own/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: owner.userId }, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, '')
+  const { userId } = await signIn(db, 'owner')
+  await connectRepo(db, { repo: { ...repo, fullName: 'own/repo', private: true, addedBy: userId } })
   async function addReport(data) {
     const bytes = Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)), id = randomUUID()
-    await db.insertReport({ id, filename: `${id}.json`, contentType: 'application/json', byteSize: bytes.length, sha256: createHash('sha256').update(bytes).digest('base64url'),
-      uploadedBy: owner.userId, repoId: 1, repoDirectory: '', visible: true, dataKey: await first.stores.reportStore.put(id, bytes) }, Date.now())
+    await insertReport(db, id, bytes, { uploadedBy: userId, repoId: 1, repoDirectory: '', visible: true, dataKey: await first.stores.reportStore.put(id, bytes) })
     return id
   }
   const finding = name => ({ id: name, file: `src/${name}.js`, title: `Private ${name}`, description: `Private detail of ${name}`, evidence: [{ file: `src/${name}-evidence.js` }] })
@@ -69,6 +60,13 @@ async function fixture(t) {
   const stored = () => [...blobs.objects.keys()].filter(name => name.startsWith(STORED))
   return { ...blobs, raw, instance, first, ids, addReport, stored,
     whole: await member(2, { security: true, dependencies: true }), restricted: await member(3, { security: true, dependencies: false }) }
+}
+
+// The parts as `instance` builds them for `session`, once it has stored them.
+async function build(instance, session) {
+  const bodies = await instance.parts(session.id)
+  await instance.settled()
+  return bodies
 }
 
 test('an instance answers a team\'s every part from what another stored, reading none of its reports', async t => {
@@ -93,8 +91,7 @@ test('an instance answers a team\'s every part from what another stored, reading
 
 test('requests asking together for a stored part share one read of it', async t => {
   const h = await fixture(t)
-  await h.first.parts(h.whole.id)
-  await h.first.settled()
+  await build(h.first, h.whole)
   const second = await h.instance()
   const before = h.calls.length
   await Promise.all([second.parts(h.whole.id), second.parts(h.whole.id)])
@@ -103,8 +100,7 @@ test('requests asking together for a stored part share one read of it', async t 
 
 test('stored copies are encrypted, and one of a reader\'s access is never another\'s', async t => {
   const h = await fixture(t), { objects, whole, restricted } = h
-  await h.first.parts(whole.id)
-  await h.first.settled()
+  await build(h.first, whole)
   const all = h.stored()
   for (const name of all) assert.equal(objects.get(name).bytes.subarray(0, 16).toString(), 'DeepView.storage', name)
   const second = await h.instance()
@@ -132,17 +128,15 @@ test('stored copies are encrypted, and one of a reader\'s access is never anothe
 
 test('once any of its reports is deleted, nothing opens a stored copy', async t => {
   const h = await fixture(t), { first, whole, ids } = h
-  await first.parts(whole.id)
-  await first.settled()
-  const parts = Object.fromEntries(['opening', ...PARTS].map(part => [part, Buffer.from(`Private ${part}`)]))
-  await first.storage.write('named', ids, parts)
+  await build(first, whole)
+  await first.storage.write('named', ids, storable)
   assert.equal((await first.storage.read('named', ids, 'lite')).toString(), 'Private lite')
   const stored = h.stored()
   assert.equal(stored.length, 8)
   await first.db.deleteReport(ids[1])
   assert.equal(await first.storage.read('named', ids, 'lite'), null)
   await assert.rejects(first.storage.read('named', [ids[0]], 'lite'), 'the keys left don\'t open it')
-  await first.storage.write('late', ids, parts)
+  await first.storage.write('late', ids, storable)
   assert.deepEqual(h.stored(), stored, 'a build that ends after the deletion stores nothing')
   const second = await h.instance(), [lite] = await second.parts(whole.id)
   assert.deepEqual(readTeamResponse(JSON.parse(lite)).reports.map(report => report.id), [ids[0]])
@@ -151,12 +145,10 @@ test('once any of its reports is deleted, nothing opens a stored copy', async t 
 
 test('a deployment reads only its own copies', async t => {
   const h = await fixture(t)
-  await h.first.parts(h.whole.id)
-  await h.first.settled()
+  await build(h.first, h.whole)
   const next = await h.instance('next')
-  await next.parts(h.whole.id)
+  await build(next, h.whole)
   assert.equal(next.reads, 2)
-  await next.settled()
   assert.equal(h.stored().length, 8)
 })
 
@@ -164,8 +156,7 @@ test('storage that fails only costs a build, and a workspace that fails to build
   const h = await fixture(t), warned = t.mock.method(console, 'warn', () => {})
   const { get, put } = h.sdk
   h.sdk.put = () => Promise.reject(new Error('blob store unavailable'))
-  const bodies = await h.first.parts(h.whole.id)
-  await h.first.settled()
+  const bodies = await build(h.first, h.whole)
   assert.equal(h.stored().length, 0)
   assert.match(warned.mock.calls[0].arguments[0], /storing a team workspace failed/u)
   h.sdk.put = put
@@ -188,16 +179,14 @@ test('a workspace with a report not yet given its data key is built, and not sto
   const h = await fixture(t), rows = h.first.db.getStorageRows
   h.first.db.getStorageRows = async (...args) => (await rows(...args)).map(row => row.id === h.ids[1] ? { ...row, dataKey: null } : row)
   const storage = createTeamWorkspaceStorage(h.raw, h.first.db, key, 'deployment')
-  const parts = Object.fromEntries(['opening', ...PARTS].map(part => [part, Buffer.from(part)]))
-  for (const ids of [h.ids, []]) await storage.write('key', ids, parts)
+  for (const ids of [h.ids, []]) await storage.write('key', ids, storable)
   assert.equal(h.stored().length, 0)
   assert.deepEqual([await storage.read('key', h.ids, 'lite'), await storage.read('key', [], 'lite')], [null, null])
 })
 
 test('copies are removed a while after they were stored, and nothing else with them', async t => {
   const h = await fixture(t)
-  await h.first.parts(h.whole.id)
-  await h.first.settled()
+  await build(h.first, h.whole)
   const others = [...h.objects.keys()].filter(name => !name.startsWith(STORED))
   assert.equal(await h.first.storage.reap(), 0)
   assert.equal(await h.first.storage.reap(AbortSignal.abort()), 0)
@@ -211,13 +200,10 @@ test('the board is answered before its workspace is stored, its invocation kept 
   const gate = Promise.withResolvers(), h = await fixture(t), { put } = h.sdk, retained = [], tracked = []
   h.sdk.put = async (...args) => { await gate.promise; return put(...args) }
   const { db, stores, storage } = await h.instance()
-  const handler = createManagedRequestHandler({ config, db, ...stores, teamWorkspaceStorage: storage, originGate: { isOriginAllowed: () => true },
-    isShuttingDown: () => false, track: work => { tracked.push(work) }, waitUntil: work => { retained.push(work) } })
-  const res = { chunks: [], writeHead(status) { this.status = status; this.headersSent = true; return this }, setHeader() {}, on() {}, once() {}, off() {},
-    write(chunk) { this.chunks.push(Buffer.from(chunk)); return true }, end(chunk) { if (chunk) this.chunks.push(Buffer.from(chunk)); this.ended = true } }
+  const routes = routesOf(db, { ...stores, teamWorkspaceStorage: storage, track: work => { tracked.push(work) }, waitUntil: work => { retained.push(work) } })
   try {
-    await handler({ url: '/api/teams/team/reports?lite=1', method: 'GET', headers: { cookie: h.whole.cookie } }, res)
-    assert.deepEqual([res.status, res.ended], [200, true])
+    const { status, body } = await ask(routes, '/api/teams/team/reports?lite=1', { session: h.whole })
+    assert.deepEqual([status, readTeamResponse(body).reports.length], [200, 2])
     assert.equal(retained.length, 1)
     assert.ok(tracked.includes(retained[0]), 'the database outlives it too')
     assert.equal(h.stored().length, 0)

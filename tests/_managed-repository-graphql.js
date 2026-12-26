@@ -1,0 +1,58 @@
+// GitHub's GraphQL API as the server asks it of a repository, and what it
+// keeps of the pull requests read.
+import { AGENTS_READ_VERSION } from '../server-managed/repository-agents.ts'
+import { PULLS_READ_VERSION } from '../server-managed/repository-pulls.ts'
+import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
+import { mockGithub } from './_managed-repository.js'
+
+// GitHub, its GraphQL API answering a query what `graphql` makes of its body:
+// the queries asked, each with whose token (`auth`).
+export function mockGraphql(t, graphql) {
+  const asked = []
+  mockGithub(t, ({ pathname }, options, body) => {
+    if (pathname !== '/graphql') return null
+    asked.push({ ...body, auth: options.headers?.authorization ?? null })
+    return graphql(body)
+  })
+  return asked
+}
+
+// GitHub's answers to the GraphQL queries asked from now on, but for a
+// repository's stamp, held till what this returns is called.
+export function holdGraphql(t) {
+  const { promise, resolve } = Promise.withResolvers(), answer = globalThis.fetch
+  t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
+    if (String(input.url ?? input).includes('graphql') && !options.body.includes('pushedAt')) await promise
+    return answer(input, options)
+  })
+  return resolve
+}
+
+// A query asks of many things at once, by variables of a letter and a number
+// (`o0`, `o1`, …): what those of `letter` name, and `answer` to each, given
+// its number too, by `alias` and that number.
+const numbered = (variables, letter) => Object.entries(variables).filter(([name]) => name[0] === letter && /^\d+$/u.test(name.slice(1)))
+export const askedOf = (variables, letter = 'o') => numbered(variables, letter).map(([, value]) => value)
+export const answerEach = (variables, alias, answer, letter = 'o') => Object.fromEntries(numbered(variables, letter).map(([name, value]) => [alias + name.slice(1), answer(value, name.slice(1))]))
+
+// The answer to a repository's change stamp (repository-stamp.ts).
+export const stampAnswer = (more = {}) => ({ data: { repository: { pushedAt: '2026-10-19T00:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 3 }, tags: { totalCount: 1 },
+  pullRequests: { totalCount: 5, nodes: [{ updatedAt: '2026-10-18T00:00:00Z' }] }, issues: { totalCount: 0, nodes: [] }, ...more } } })
+
+// `pulls`, the most recently updated first, listed as many a page as asked
+// from the cursor asked (a position here); any other query `other` answers.
+export const PULLS_LISTED = 'pullRequests(first: $first, after: $after'
+export const pullPages = (pulls, other) => body => {
+  if (!body.query.includes(PULLS_LISTED)) return other(body)
+  const [from, size] = [Number(body.variables.after ?? 0), body.variables.first]
+  return { data: { repository: { pullRequests: { pageInfo: { hasNextPage: from + size < pulls.length, endCursor: String(from + size) }, nodes: pulls.slice(from, from + size) } } } }
+}
+
+// What marks agents' work, none of it but what `more` says.
+export const signals = (more = {}) => ({ sessions: [], tasks: [], claude: false, codex: false, agents: [], ...more })
+
+// The key repository 1's pull requests are kept by (pullListStore), for the
+// Agents tab and the Pulse; and one of them, merged.
+export const PULLS_KEPT = `1\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`
+export const keptPull = (number, updatedAt, more = {}) => ({ number, title: `Pull ${number}`, state: 'merged', draft: false, author: null, authorId: null, createdAt: null, updatedAt,
+  head: null, fork: null, additions: 0, deletions: 0, commits: 1, closes: [], signals: signals(), ...more })

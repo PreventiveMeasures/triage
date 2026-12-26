@@ -27,14 +27,22 @@ function memory() {
 }
 // A reader whose builds are handed over as asked for and settled as the test
 // tells it (`builds`: its npm versions, reaching nothing of other ecosystems,
-// or both), what goes on behind its answers awaited by `settled`.
+// or both), what goes on behind its answers awaited by `settled`. `ask` waits
+// till those asked for are under way, `make` till the one is built.
 function reader({ store = memory(), stopping = () => false } = {}) {
   const behind = [], builds = []
   const read = stasisDependencyReader({ store, stopping, behind: work => { behind.push(work) },
     build: (input, github, token, signal) => new Promise((resolve, reject) => {
       builds.push({ input, github, token, signal, resolve: built => resolve(Array.isArray(built) ? { dependencies: built, advised: [] } : built), reject })
     }) })
-  return { ...read, store, builds, settled: () => Promise.all(behind) }
+  const settled = () => Promise.all(behind)
+  const ask = (...wants) => { read.build(wants); return tick() }
+  const make = async (wanted, built) => {
+    await ask(wanted)
+    builds.shift().resolve(built)
+    await settled()
+  }
+  return { ...read, store, builds, settled, ask, make }
 }
 const key = (commit, path = config) => `1\0${STASIS_DEPENDENCIES_READ}\0${commit}\0${path}`
 const pending = { status: 'pending' }
@@ -48,8 +56,7 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
   const one = reader()
   assert.deepEqual(await one.read(1, head, config), pending, 'not kept: told so at once')
   assert.equal(one.builds.length, 0, 'built only once asked for')
-  one.build([want(head, { branch: 'release' })])
-  await tick()
+  await one.ask(want(head, { branch: 'release' }))
   assert.deepEqual(one.builds.map(({ input, github, token }) => [input, github, token]), [[{ repoId: 1, commit: head, config, branch: 'release' }, 'org/repo', 'token']],
     'told the branch its commit is said to be of')
   const dependencies = [dep('ms', '2.1.3'), dep('tool', '1.0.0', { patch: PATCH, reason: { 'bundle': 1, 'bundle:metro:build': 1 } })]
@@ -79,12 +86,7 @@ test('what a stasis.config.json reaches at a commit is built once asked for, beh
 
 test('the last built of a stasis.config.json at a branch\'s head is told, for a risk scan to show while a later commit\'s is still to be made, that read as the head last whichever was built or told last; none of another branch or file, nor of a build told no branch or not of its head', async () => {
   const one = reader()
-  const made = async (commit, more, version) => {
-    one.build([want(commit, more)])
-    await tick()
-    one.builds.shift().resolve([dep('ms', version)])
-    await one.settled()
-  }
+  const made = (commit, more, version) => one.make(want(commit, more), [dep('ms', version)])
   const lastOf = async () => (await reader({ store: one.store }).last(1, 'main', config))?.commit
   assert.equal(await one.last(1, 'main', config), null, 'none built')
   await made(base, {}, '2.1.2')
@@ -109,15 +111,13 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(one.builds.length, 0)
   // One being built, as a dependency review asked for it, read as the head meanwhile: the last once made.
   const between = 'f'.repeat(40)
-  one.build([want(between)])
-  await tick()
+  await one.ask(want(between))
   one.build([want(between, { branch: 'main', headAt: 5 })])
   one.builds.shift().resolve([dep('ms', '2.1.5')])
   await one.settled()
   assert.equal(await lastOf(), between, 'the last once made')
   // One read as the head, still built as the branch is reset to one built already: that one still once it is made.
-  one.build([want('a'.repeat(40), { branch: 'main', headAt: 6 })])
-  await tick()
+  await one.ask(want('a'.repeat(40), { branch: 'main', headAt: 6 }))
   await one.atTip({ repoId: 1, commit: between, config, branch: 'main' }, 7)
   one.builds.shift().resolve([dep('ms', '2.1.6')])
   await one.settled()
@@ -126,10 +126,7 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
 
 test('the last built at a branch\'s head is told with its versions, though its commit\'s own lapsed or an older read built it: one kept before as a commit alone too, the latest read\'s still built', async () => {
   const built = [dep('ms', '2.1.3', { reason: { bundle: 1 } })], one = reader()
-  one.build([want(head, { branch: 'main', headAt: 1 })])
-  await tick()
-  one.builds.shift().resolve(built)
-  await one.settled()
+  await one.make(want(head, { branch: 'main', headAt: 1 }), built)
   one.store.kept.delete(key(head))
   const cold = reader({ store: one.store })
   assert.deepEqual(await cold.read(1, head, config), pending, 'its own lapsed: to be built again')
@@ -157,8 +154,7 @@ test('those asked for while one is built wait, and follow it at once: the one of
   const one = reader()
   one.build([want('1'.repeat(40))])
   one.build([want('1'.repeat(40)), want('2'.repeat(40), { priority: 1 }), want('3'.repeat(40), { priority: 4 }), want('4'.repeat(40), { priority: 1, branch: 'old' })])
-  one.build([want('2'.repeat(40), { token: 'newer' }), want('4'.repeat(40), { token: 'newer' }), want('3'.repeat(40))])
-  await tick()
+  await one.ask(want('2'.repeat(40), { token: 'newer' }), want('4'.repeat(40), { token: 'newer' }), want('3'.repeat(40)))
   assert.deepEqual(commits(one), ['1'], 'one at a time; the one being built asked for no more')
   for (let at = 0; at < 4; at++) {
     one.builds[at].resolve([])
@@ -177,8 +173,7 @@ test('a failed build is held in this instance, GitHub\'s for less; one whose slo
   let stopped = false
   const one = reader({ stopping: () => stopped })
   const fails = async (commit, error) => {
-    one.build([want(commit)])
-    await tick()
+    await one.ask(want(commit))
     one.builds.shift().reject(error)
     await one.settled()
     return one.read(1, commit, config)
@@ -194,8 +189,7 @@ test('a failed build is held in this instance, GitHub\'s for less; one whose slo
   assert.deepEqual(await one.read(1, '1'.repeat(40), config), pending)
 
   // One begun a minute ago or longer is followed by none, lest builds on end outlast what they run behind: the next waits for one to be asked for again.
-  one.build([want('4'.repeat(40))])
-  await tick()
+  await one.ask(want('4'.repeat(40)))
   t.mock.timers.tick(60_000)
   one.build([want('5'.repeat(40)), want('6'.repeat(40))])
   one.builds.shift().resolve([])
@@ -203,29 +197,25 @@ test('a failed build is held in this instance, GitHub\'s for less; one whose slo
   assert.equal(one.builds.length, 0)
   // Two minutes not asked for again, one waiting is let go.
   t.mock.timers.tick(2 * 60_000)
-  one.build([want('6'.repeat(40))])
-  await tick()
+  await one.ask(want('6'.repeat(40)))
   assert.deepEqual(commits(one), ['6'], 'the one asked for again; the other let go')
   one.builds.shift().resolve([])
   await one.settled()
   // Busy, or yielding to a build asked for: none tried for ten seconds, then built as asked.
   for (const code of ['build-busy', 'build-yielded']) {
     assert.deepEqual(await fails('1'.repeat(40), new BundleBuildError(429, code)), pending, code)
-    one.build([want('1'.repeat(40))])
-    await tick()
+    await one.ask(want('1'.repeat(40)))
     assert.equal(one.builds.length, 0, 'not tried at once')
     t.mock.timers.tick(10_000)
   }
-  one.build([want('1'.repeat(40))])
-  await tick()
+  await one.ask(want('1'.repeat(40)))
   const [build] = one.builds.splice(0)
   build.signal.addEventListener('abort', () => build.reject(build.signal.reason))
   stopped = true
   t.mock.timers.tick(1000)
   await one.settled()
   assert.equal(build.signal.aborted, true, 'stopped with the server')
-  one.build([want('1'.repeat(40))])
-  await tick()
+  await one.ask(want('1'.repeat(40)))
   assert.equal(one.builds.length, 0, 'none started while it stops')
 })
 

@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
+import { repo } from './_managed-repository.js'
+import { enroll } from './_managed-mutation-safety.js'
 
 export async function checkManagementCatalog(db) {
-  const owner = await db.upsertUser({ githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, 1)
-  await db.setUserRole(owner, 'manage')
-  await db.createSession({ id: 'catalog-session', userId: owner, csrfToken: 'csrf', expiresAt: 100 }, 1)
-  for (const repoId of [1, 2]) {
-    await db.selectRepo({ repoId, fullName: `org/repo${repoId}`, private: true,
-      installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: owner }, 1)
-  }
+  const owner = await enroll(db, 'manage', { expiresAt: 100 })
+  for (const repoId of [1, 2]) await db.selectRepo({ ...repo, repoId, fullName: `org/repo${repoId}`, private: true, addedBy: owner }, 1)
   await db.createTeam('catalog-team', 'Team', 1)
   await db.setTeamMember('catalog-team', owner, { dependencies: false, security: false })
   await db.setTeamRepo('catalog-team', 1, 'src')
@@ -22,8 +19,8 @@ export async function checkManagementCatalog(db) {
   // An owned report must not disclose an inaccessible linked bundle's name.
   await db.insertReport({ id: 'hidden-link', filename: 'hidden-link.json', sha256: 'hidden-link', contentType: 'application/json',
     byteSize: 2, repoId: 1, repoDirectory: 'src', uploadedBy: owner, bundleId: 'hidden' }, 1)
-  const reports = await db.getReportCatalog('catalog-session', 2)
-  const bundles = await db.getBundleCatalog('catalog-session', 2)
+  const reports = await db.getReportCatalog('session', 2)
+  const bundles = await db.getBundleCatalog('session', 2)
   for (const catalog of [reports, bundles]) {
     assert.deepEqual(catalog.repos, [{ repoId: 1, fullName: 'org/repo1' }])
     assert.deepEqual(catalog.repoScopes.map(scope => ({ ...scope })), [{ repoId: 1, path: 'src' }])
@@ -37,12 +34,12 @@ export async function checkManagementCatalog(db) {
   assert.equal(reports.reports.find(r => r.id === 'sibling').bundleId, 'owned', 'ownership still grants bundle reads')
   assert.deepEqual((await db.listReadableBundleIds(owner, ['granted', 'granted', 'hidden', 'missing', 'owned'])).toSorted(), ['granted', 'owned'])
   await db.removeTeamMember('catalog-team', owner)
-  assert.equal((await db.getReportCatalog('catalog-session', 3)).reports.some(r => r.id === 'granted'), false)
+  assert.equal((await db.getReportCatalog('session', 3)).reports.some(r => r.id === 'granted'), false)
   await db.setUserRole(owner, 'admin')
-  assert.ok((await db.getReportCatalog('catalog-session', 4)).reports.every(r => r.canChangeRepo))
-  assert.equal((await db.getBundleCatalog('catalog-session', 4)).repoScopes, null)
+  assert.ok((await db.getReportCatalog('session', 4)).reports.every(r => r.canChangeRepo))
+  assert.equal((await db.getBundleCatalog('session', 4)).repoScopes, null)
   await db.setUserRole(owner, 'view')
-  await assert.rejects(db.getReportCatalog('catalog-session', 5), { status: 403 })
-  await assert.rejects(db.getBundleCatalog('catalog-session', 5), { status: 403 })
-  await assert.rejects(db.getReportCatalog('catalog-session', 100), { status: 401 })
+  await assert.rejects(db.getReportCatalog('session', 5), { status: 403 })
+  await assert.rejects(db.getBundleCatalog('session', 5), { status: 403 })
+  await assert.rejects(db.getReportCatalog('session', 100), { status: 401 })
 }

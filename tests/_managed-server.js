@@ -57,9 +57,9 @@ class Answer extends Writable {
 // What `handler` answers a request with: its status and its `body`, parsed
 // where it is JSON, else as text; its `headers` and `bytes` too, though not
 // among what a test comparing the answer whole compares. `session` is whose
-// it is, its CSRF token sent with any method but GET unless `csrf` says; a
-// `body` not yet bytes or text is sent as JSON.
-export async function ask(handler, url, { method = 'GET', session = null, csrf = method === 'GET' ? null : session?.csrfToken, body, headers = {} } = {}) {
+// it is, its CSRF token sent with any method but GET and HEAD unless `csrf`
+// says; a `body` not yet bytes or text is sent as JSON.
+export async function ask(handler, url, { method = 'GET', session = null, csrf = ['GET', 'HEAD'].includes(method) ? null : session?.csrfToken, body, headers = {} } = {}) {
   const res = new Answer()
   await handler({ method, url,
     headers: { ...session ? { cookie: cookieOf(session) } : {}, ...csrf ? { 'x-csrf-token': csrf } : {}, ...headers },

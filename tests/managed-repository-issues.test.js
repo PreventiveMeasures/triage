@@ -1,54 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
-import { publicMetadata, repo, userTokens } from './_managed-repository.js'
+import { config, userTokens } from './_managed-repository.js'
+import { mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
+import { repositoryRoute } from './_managed-repository-routes.js'
+import { signIn } from './_managed-server.js'
 
-const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 24 * 60 * 60_000 }
-
-// GitHub, as the reader and the list read it: `asked` the GraphQL queries made.
-function github(t, graphql) {
-  const asked = []
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
-    if (url.pathname === '/graphql') {
-      const body = JSON.parse(options.body)
-      asked.push({ ...body, auth: options.headers?.authorization ?? null })
-      return Promise.resolve(graphql(body)).then(data => Response.json(data))
-    }
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-  })
-  return asked
-}
-
-// The endpoint over a database of its own: `tracked` what it reads behind its
-// answers, on a deployment `serverless` or not.
-async function fixture(t, { role = 'admin', tokens = userTokens, serverless = false, tracked = [], retained = null } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const config = { ...baseConfig, serverless }
-  const session = await createSession(config, db, { githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  if (tokens) await db.setUserTokens(session.userId, tokens)
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, 'src/allowed')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track(work) { tracked.push(work) },
-    ...retained ? { waitUntil: work => { retained.push(work) } } : {} })
-  // Another admin, with a GitHub token of their own.
-  const other = await createSession(config, db, { githubUserId: 90_001, login: 'other', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(other.userId, 'admin')
-  await db.setUserTokens(other.userId, { ...userTokens, accessToken: 'other-token' })
-  return async (query, { method = 'GET', path = 'issues', as = session } = {}) => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method, url: `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, headers: { cookie: (as === 'other' ? other : as).setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
-}
+// The endpoint, on a deployment `serverless` or not, its reader signed in as
+// long as the tests move on.
+const fixture = (t, { serverless = false, ...options } = {}) =>
+  repositoryRoute(t, 'issues', { tokens: userTokens, config: { ...config, sessionTtlMs: 60 * 24 * 60 * 60_000, serverless }, ...options })
 
 // A cursor as GitHub gives one, base64url.
 const cursor = 'Y3Vyc29yOnYyOpK0MjAyNi0xMC0xNVQwODozNToxN1rOrK_u7Q=='
@@ -56,11 +17,14 @@ const page = (nodes, { hasNextPage = false, endCursor = null, open = 3, closed =
   open: { totalCount: open }, closed: { totalCount: closed }, page: { pageInfo: { hasNextPage, endCursor }, nodes },
 } } })
 const labels = (...names) => ({ totalCount: names.length + 1, nodes: names.map(name => ({ name, color: 'D73A4A' })) })
+// A page of one issue, or pull request, open.
+const listing = title => page([{ number: 2, title, state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null, author: null,
+  comments: { totalCount: 0 }, labels: labels() }])
 
 test('concurrent cold issues requests share the GitHub query and populate the persistent cache', async t => {
   const request = await fixture(t)
   const gate = Promise.withResolvers()
-  const asked = github(t, async () => { await gate.promise; return page([{ number: 12, title: 'Shared read', state: 'OPEN' }]) })
+  const asked = mockGraphql(t, async () => { await gate.promise; return page([{ number: 12, title: 'Shared read', state: 'OPEN' }]) })
   const reads = Array.from({ length: 6 }, () => request({ repoId: '1', kind: 'issues' }))
   await setImmediate()
   gate.resolve()
@@ -73,7 +37,7 @@ test('concurrent cold issues requests share the GitHub query and populate the pe
 
 test('issues read a page of those open, the most recently updated first, each as a tile shows it, with how many are open and closed', async t => {
   const request = await fixture(t)
-  const asked = github(t, () => page([
+  const asked = mockGraphql(t, () => page([
     { number: 12, title: 'Treemap labels overlap', state: 'OPEN', stateReason: null, createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-02T00:00:00Z', closedAt: null,
       author: { login: 'octo', databaseId: 2 }, comments: { totalCount: 4 }, labels: labels('bug', 'ui') },
     { number: 9, title: 'Wontfix', state: 'CLOSED', stateReason: 'NOT_PLANNED', createdAt: null, updatedAt: null, closedAt: '2026-10-03T00:00:00Z',
@@ -112,7 +76,7 @@ test('pull requests name their branches, size, review and checks, a merged one a
   const request = await fixture(t)
   const pull = (number, more) => ({ number, title: `Pull ${number}`, createdAt: null, updatedAt: null, closedAt: null, mergedAt: null, author: { login: 'dependabot', databaseId: 49699333 },
     comments: { totalCount: 1 }, labels: labels(), isDraft: false, additions: 12, deletions: 3, headRefName: 'feature/x', baseRefName: 'main', ...more })
-  const asked = github(t, () => page([
+  const asked = mockGraphql(t, () => page([
     pull(5, { state: 'OPEN', isDraft: true, reviewDecision: 'CHANGES_REQUESTED', commits: { nodes: [{ commit: { statusCheckRollup: { state: 'ERROR' } } }] } }),
     pull(4, { state: 'MERGED', mergedAt: '2026-10-04T00:00:00Z', reviewDecision: 'APPROVED', commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }),
     pull(3, { state: 'CLOSED', reviewDecision: null, commits: { nodes: [] } }),
@@ -136,7 +100,7 @@ test('open pull requests are read with their reviews: each reviewer\'s latest, t
   const request = await fixture(t)
   const head = 'd'.repeat(40)
   const codex = { login: 'chatgpt-codex-connector', databaseId: 199175422 }
-  const asked = github(t, () => page([{ number: 8, title: 'Pull 8', state: 'OPEN', author: { login: 'grace', databaseId: 6 }, comments: { totalCount: 1 }, labels: labels(),
+  const asked = mockGraphql(t, () => page([{ number: 8, title: 'Pull 8', state: 'OPEN', author: { login: 'grace', databaseId: 6 }, comments: { totalCount: 1 }, labels: labels(),
     isDraft: false, additions: 1, deletions: 1, headRefName: 'feature/y', baseRefName: 'main', commits: { nodes: [] }, baseRefOid: 'e'.repeat(40), headRefOid: head,
     latestReviews: { nodes: [{ author: { login: 'grace', databaseId: 6 }, state: 'COMMENTED', submittedAt: null, commit: { oid: head } }] },
     reviewRequests: { nodes: [{ requestedReviewer: { __typename: 'User', login: 'ada', databaseId: 5 } }] },
@@ -158,7 +122,7 @@ test('open pull requests are read with their reviews: each reviewer\'s latest, t
 })
 
 test('issues are read only with a token, by a reader whose grants reach the whole repository, and of a repository GitHub has', async t => {
-  github(t, () => ({ data: { repository: null } }))
+  mockGraphql(t, () => ({ data: { repository: null } }))
   assert.deepEqual(await (await fixture(t, { tokens: null }))({ repoId: '1', kind: 'issues' }), { status: 403, body: { error: 'github-token-required' } })
   assert.deepEqual(await (await fixture(t, { role: 'manage' }))({ repoId: '1', kind: 'pulls' }), { status: 404, body: { error: 'no-directory' } })
   assert.deepEqual(await (await fixture(t))({ repoId: '2', kind: 'pulls' }), { status: 404, body: { error: 'no-repository' } })
@@ -168,7 +132,7 @@ test('issues are read only with a token, by a reader whose grants reach the whol
 test('a GitHub App refused a pull request\'s checks lists it without them; refused the list, it says so', async t => {
   const refused = path => ({ type: 'FORBIDDEN', path, message: 'Resource not accessible by integration' })
   let errors = [refused(['repository', 'page', 'nodes', 0, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup'])]
-  github(t, () => ({ ...page([{ number: 2, title: 'Pull', state: 'OPEN', isDraft: false, labels: labels(), commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }]), errors }))
+  mockGraphql(t, () => ({ ...page([{ number: 2, title: 'Pull', state: 'OPEN', isDraft: false, labels: labels(), commits: { nodes: [{ commit: { statusCheckRollup: null } }] } }]), errors }))
   const listed = await (await fixture(t))({ repoId: '1', kind: 'pulls' })
   assert.equal(listed.status, 200)
   assert.deepEqual(listed.body.items.map(item => [item.number, item.checks]), [[2, null]])
@@ -182,7 +146,7 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
   // error, no data.
   let answer = { errors: [{ path: ['query', 'repository', 'page', 'nodes', 'reviewRequests', 'nodes', 'requestedReviewer', '... on EnterpriseTeam'],
     extensions: { code: 'undefinedType', typeName: 'EnterpriseTeam' }, locations: [{ line: 12, column: 9 }], message: 'No such type EnterpriseTeam, so it can\'t be a fragment condition' }] }
-  github(t, () => answer)
+  mockGraphql(t, () => answer)
   const request = await fixture(t)
   assert.deepEqual(await request({ repoId: '1', kind: 'pulls' }), { status: 502, body: { error: 'github-malformed' } })
   assert.match(warned.mock.calls[0].arguments.join(' '), /No such type EnterpriseTeam/u)
@@ -203,7 +167,7 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
 
 test('a list that names no kind or state, or a cursor that isn\'t one, is a bad request', async t => {
   const request = await fixture(t)
-  github(t, () => page([]))
+  mockGraphql(t, () => page([]))
   for (const query of [{ repoId: '1' }, { repoId: '1', kind: 'commits' }, { repoId: '0', kind: 'issues' }, { repoId: '1', kind: 'issues', state: 'all' },
     { repoId: '1', kind: 'issues', after: '' }, { repoId: '1', kind: 'issues', after: 'a b' }, { repoId: '1', kind: 'issues', after: 'a'.repeat(257) }]) {
     assert.equal((await request(query)).status, 400, JSON.stringify(query))
@@ -215,13 +179,11 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   let title = 'Kept'
   // GitHub's answers, held till released where `held` is.
   let held = null
-  const asked = github(t, () => {
-    const listed = page([{ number: 2, title, state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null, author: null,
-      comments: { totalCount: 0 }, labels: labels() }])
+  const asked = mockGraphql(t, () => {
+    const listed = listing(title)
     return held ? held.promise.then(() => listed) : listed
   })
-  const tracked = []
-  const request = await fixture(t, { tracked })
+  const request = await fixture(t)
   const titled = async query => (await request(query)).body.items[0].title
   assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'Kept')
   title = 'Changed'
@@ -235,7 +197,7 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   assert.equal(asked.length, 3, 'read again once while it is read')
   held.resolve()
   held = null
-  await Promise.all(tracked)
+  await request.settled()
   assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'Changed', 'the next to ask has what was read behind it')
   // Days on, as kept at once too, so told, with when it was read, for the client to ask again shortly.
   title = 'Days on'
@@ -243,7 +205,7 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   t.mock.timers.setTime(readAt + 3 * 24 * 60 * 60_000)
   const { body } = await request({ repoId: '1', kind: 'issues' })
   assert.deepEqual([body.items[0].title, body.stale, body.readAt], ['Changed', readAt, readAt])
-  await Promise.all(tracked)
+  await request.settled()
   const { body: latest } = await request({ repoId: '1', kind: 'issues' })
   assert.deepEqual([latest.items[0].title, 'stale' in latest], ['Days on', false])
   // Kept a month, no longer: read before it is answered.
@@ -252,7 +214,7 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   assert.equal(await titled({ repoId: '1', kind: 'issues' }), 'A month on')
   // Serverless, the read behind it kept alive by the function's waitUntil.
   const retained = []
-  const first = await fixture(t, { serverless: true, tracked, retained })
+  const first = await fixture(t, { serverless: true, waitUntil: work => { retained.push(work) } })
   title = 'Before'
   await first({ repoId: '1', kind: 'pulls' })
   const asking = asked.length
@@ -269,20 +231,15 @@ test('a page read is kept for every reader: answered as kept a while, then at on
 
 test('a page of issues kept is read again behind its readers only where its repository\'s stamp moved since it was read whole, or an hour on; one of pull requests, their checks with them, each time', async t => {
   let issueAt = '2026-10-19T00:00:00Z'
-  const stamp = () => ({ data: { repository: { pushedAt: '2026-10-19T00:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 3 }, tags: { totalCount: 1 },
-    pullRequests: { totalCount: 5, nodes: [{ updatedAt: '2026-10-18T00:00:00Z' }] }, issues: { totalCount: 9, nodes: [{ updatedAt: issueAt }] } } } })
-  const asked = github(t, body => body.query.includes('pushedAt') ? stamp()
-    : page([{ number: 2, title: 'Kept', state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null, author: null, comments: { totalCount: 0 },
-      labels: labels() }]))
-  const tracked = []
-  const request = await fixture(t, { tracked })
+  const asked = mockGraphql(t, ({ query }) => query.includes('pushedAt') ? stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: issueAt }] } }) : listing('Kept'))
+  const request = await fixture(t)
   const count = () => [asked.filter(({ query }) => query.includes('pushedAt')).length, asked.filter(({ query }) => !query.includes('pushedAt')).length]
   let now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })
   const later = async (minutes, kind = 'issues') => {
     t.mock.timers.setTime(now += minutes * 60_000)
     const answer = await request({ repoId: '1', kind })
-    await Promise.all(tracked)
+    await request.settled()
     return answer
   }
   await later(0)
@@ -308,12 +265,11 @@ test('a page of issues kept is read again behind its readers only where its repo
 })
 
 test('a page none kept asked for by several readers at once is read once, with the first one\'s token, each answered by that read; once it is, the next asks again', async t => {
-  let held = Promise.withResolvers()
-  const asked = github(t, () => held.promise.then(() => page([{ number: 2, title: 'Shared', state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null,
-    author: null, comments: { totalCount: 0 }, labels: labels() }])))
-  const tracked = []
-  const request = await fixture(t, { tracked })
-  const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: 'other' }), request({ repoId: '1', kind: 'pulls' })])
+  const held = Promise.withResolvers()
+  const asked = mockGraphql(t, () => held.promise.then(() => listing('Shared')))
+  const request = await fixture(t)
+  const other = await signIn(request.db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
+  const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: other }), request({ repoId: '1', kind: 'pulls' })])
   while (asked.length < 2) await setImmediate()
   for (let turn = 0; turn < 50; turn++) await setImmediate()
   assert.equal(asked.length, 2, 'the issues read once, the pull requests their own')
@@ -321,11 +277,9 @@ test('a page none kept asked for by several readers at once is read once, with t
   held.resolve()
   const [first, second] = await answers
   assert.deepEqual([first.body.items[0].title, second.body.items[0].title, first.body.readAt], ['Shared', 'Shared', second.body.readAt])
-  held = Promise.withResolvers()
-  held.resolve()
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 25 * 60 * 60_000 })
   await request({ repoId: '1', kind: 'issues' })
-  await Promise.all(tracked)
+  await request.settled()
   assert.equal(asked.length, 4, 'a day on, its stamp and the page asked again behind it')
 })
 
@@ -342,15 +296,14 @@ test('an item is one issue or pull request as its popup shows it: as its tile, w
     3: { __typename: 'Issue', ...common, number: 3, title: 'Chips unreadable', issueState: 'CLOSED', stateReason: 'COMPLETED', body: 'x'.repeat(30_000), author: null,
       closedByPullRequestsReferences: { totalCount: 12, nodes: [{ number: 7, title: 'Fix the chips', pullState: 'MERGED', isDraft: false }, { number: 'x' }] } },
   }
-  const asked = github(t, ({ variables }) => ({ data: { repository: { item: items[variables.number] ?? null } } }))
+  const asked = mockGraphql(t, ({ variables }) => ({ data: { repository: { item: items[variables.number] ?? null } } }))
   const request = await fixture(t)
   const item = number => request({ repoId: '1', number }, { path: 'item' })
   const before = Date.now()
   const { status, body: { readAt, ...body } } = await item('7')
-  const pull = { status, body }
-  assert.equal(pull.status, 200)
+  assert.equal(status, 200)
   assert.ok(readAt >= before && readAt <= Date.now(), 'when it was read from GitHub')
-  assert.deepEqual(pull.body, { kind: 'pulls', number: 7, title: 'Fix the chips', author: 'grace', authorId: 6, createdAt: Date.parse(common.createdAt), updatedAt: Date.parse(common.updatedAt),
+  assert.deepEqual(body, { kind: 'pulls', number: 7, title: 'Fix the chips', author: 'grace', authorId: 6, createdAt: Date.parse(common.createdAt), updatedAt: Date.parse(common.updatedAt),
     closedAt: Date.parse(common.closedAt), comments: 2, labels: [{ name: 'bug', color: 'd73a4a' }], moreLabels: 1, state: 'merged', draft: false,
     mergedAt: Date.parse('2026-10-02T00:00:00Z'), review: 'approved', checks: 'success', additions: 30, deletions: 4, head: 'claude/fix-chips', base: 'main',
     body: '    npm test\n\nFixes #3.\n\nhttps://claude.ai/code/session_X', bodyShortened: false, moreLinked: 0, closes: [{ number: 3, title: 'Chips unreadable', state: 'closed', reason: 'completed' }],
@@ -373,16 +326,15 @@ test('an item is one issue or pull request as its popup shows it: as its tile, w
 
 test('a kept page GitHub refuses to read again is no longer kept: the next to ask is refused as GitHub refused it', async t => {
   let refused = false
-  const asked = github(t, () => refused ? { data: null, errors: [{ type: 'FORBIDDEN', path: ['repository', 'page'], message: 'Resource not accessible by integration' }] }
-    : page([{ number: 2, title: 'Kept', state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null, author: null, comments: { totalCount: 0 }, labels: labels() }]))
-  const tracked = []
-  const request = await fixture(t, { tracked })
+  const asked = mockGraphql(t, () => refused ? { data: null, errors: [{ type: 'FORBIDDEN', path: ['repository', 'page'], message: 'Resource not accessible by integration' }] }
+    : listing('Kept'))
+  const request = await fixture(t)
   assert.equal((await request({ repoId: '1', kind: 'issues' })).status, 200)
   // The App's Issues permission withdrawn: kept, it is answered once more as it is read again, refused.
   refused = true
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60_000 })
   assert.equal((await request({ repoId: '1', kind: 'issues' })).body.items[0].title, 'Kept')
-  await Promise.allSettled(tracked)
+  await request.settled()
   assert.equal(asked.filter(({ query }) => !query.includes('pushedAt')).length, 2, 'read again behind it, its repository\'s stamp asked first')
   assert.deepEqual(await request({ repoId: '1', kind: 'issues' }), { status: 502, body: { error: 'github-status-403' } })
   // Read again once GitHub allows it, it is kept again.

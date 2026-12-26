@@ -2,13 +2,11 @@
 // the same on SQLite and Postgres: each its owner's, its targets held to
 // their grants as they are now.
 import assert from 'node:assert/strict'
-import { config, setup } from './_managed-mutation-safety.js'
-import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
+import { setup, signInUsers } from './_managed-mutation-safety.js'
+import { sidOf } from './_managed-reviewers.js'
 import { DEFAULT_MANAGED_SCAN_MODEL } from '../common/managed/scan-models.ts'
 import { nextScheduleRun } from '../common/managed/scan-schedule.ts'
 
-const sidOf = session => hashToken(session.setCookie.split(';')[0].slice(4))
 export const scheduleScan = { mode: 'code', analyzer: 'security', isolate: false, model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }
 export const scheduleInput = (targets, more = {}) => ({ name: 'Nightly', enabled: true, cadence: { every: 'day', hour: 6 }, onlyChanged: true,
   targets, scans: [scheduleScan], ...more })
@@ -17,12 +15,7 @@ export const scheduleInput = (targets, more = {}) => ({ name: 'Nightly', enabled
 // reads repository 1's `apps`, and a triage user; each's session id.
 export async function scheduleUsers(db) {
   const admin = await setup(db)
-  const users = { admin: { ...admin, sid: sidOf(admin) } }
-  for (const [n, [login, role]] of [['manager', 'manage'], ['triager', 'triage']].entries()) {
-    const session = await createSession(config, db, { githubUserId: 10 + n, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role)
-    users[login] = { ...session, sid: sidOf(session) }
-  }
+  const users = { admin: { ...admin, sid: sidOf(admin) }, ...await signInUsers(db, { manager: 'manage', triager: 'triage' }, { first: 10 }) }
   await db.createTeam('apps', 'apps', Date.now())
   await db.setTeamRepo('apps', 1, 'apps')
   for (const who of ['manager', 'triager']) await db.setTeamMember('apps', users[who].userId, { dependencies: false, security: false })

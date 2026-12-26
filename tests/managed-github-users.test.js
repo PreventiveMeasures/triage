@@ -4,22 +4,18 @@
 // a linked account as its user.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { appUsersOf, withAppUsers, withLineUsers } from '../server-managed/github-users.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { agentOperated, githubAgent } from '../common/managed/github-agents.ts'
 import { namedAccounts } from '../common/managed/github-logins.ts'
 import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
+import { identity } from './_managed-accounts.js'
 import { checkUsersByAccount } from './_managed-github-links.js'
-import { config, publicMetadata, repo } from './_managed-repository.js'
-
-const identity = (id, login, name = null) => ({ githubUserId: id, login, name, avatarUrl: null })
+import { config, mockGithub, repo, userTokens } from './_managed-repository.js'
+import { sidOf } from './_managed-reviewers.js'
+import { ask, openDb, routesOf, signIn } from './_managed-server.js'
 
 test('the app\'s users by GitHub account: SQLite semantics', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkUsersByAccount(db)
+  await checkUsersByAccount(openDb(t))
 })
 
 test('an answer\'s accounts are those it names as an author, one who merged or a contributor, each once, with the id named beside it', () => {
@@ -59,9 +55,7 @@ test('an account agents work as is told by its id where GitHub gives it, whateve
 })
 
 test('logins named under keys of their own, a Dependabot alert\'s dismisser, are the app\'s users and agents alike, by login alone, each once', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const octo = await db.upsertUser({ githubUserId: 2, login: 'octo', name: 'Octo', avatarUrl: null }, 1)
+  const db = openDb(t), octo = await db.upsertUser(identity(2, 'octo', 'Octo'), 1)
   await db.setUserRole(octo, 'view')
   assert.deepEqual(await appUsersOf(db, ['octo', 'octo', 'stranger', 'dependabot[bot]']), { octo: { id: octo, login: 'octo', name: 'Octo' }, 'dependabot[bot]': { agent: 'dependabot' } })
   assert.deepEqual(await appUsersOf(db, []), {}, 'none asked of none')
@@ -75,9 +69,7 @@ test('logins named under keys of their own, a Dependabot alert\'s dismisser, are
 })
 
 test('a login an answer names beside more than one account, one GitHub named by it once and one it names by it now, is no one\'s', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const octo = await db.upsertUser({ githubUserId: 2, login: 'octo', name: 'Octo', avatarUrl: null }, 1)
+  const db = openDb(t), octo = await db.upsertUser(identity(2, 'octo', 'Octo'), 1)
   await db.setUserRole(octo, 'view')
   const answer = { commits: [{ authorLogin: 'octo', authorId: 2 }, { authorLogin: 'Octo', authorId: 3 }, { authorLogin: 'octo', authorId: null }],
     items: [{ author: 'dependabot', authorId: 49699333 }, { author: 'Dependabot', authorId: 5 }, { author: 'ada', authorId: 7 }, { author: 'ada', authorId: 7 }] }
@@ -98,29 +90,18 @@ test('a login an answer names beside more than one account, one GitHub named by 
 // issues by `authors` (a login, or a login and its account's id); `asked` how
 // many times GitHub was.
 async function fixture(t, authors) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const reader = await createSession(config, db, identity(1, 'reader'), Date.now())
-  await db.setUserRole(reader.userId, 'admin')
-  await db.setUserTokens(reader.userId, { accessToken: 'token', refreshToken: null, expiresAt: null })
+  const db = openDb(t), reader = await signIn(db, 'reader', { role: 'admin', tokens: userTokens })
   await db.selectRepo(repo, Date.now())
   const github = { asked: 0 }
-  t.mock.method(globalThis, 'fetch', (input) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
-    if (url.pathname !== '/graphql') return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
+  mockGithub(t, url => {
+    if (url.pathname !== '/graphql') return null
     github.asked++
-    return Promise.resolve(Response.json({ data: { repository: { open: { totalCount: authors.length }, closed: { totalCount: 0 },
+    return { data: { repository: { open: { totalCount: authors.length }, closed: { totalCount: 0 },
       page: { pageInfo: { hasNextPage: false }, nodes: authors.map((author, at) => ({ number: at + 1, title: `Issue ${at + 1}`, state: 'OPEN',
-        author: typeof author === 'string' ? { login: author } : author, comments: { totalCount: 0 }, labels: { totalCount: 0, nodes: [] } })) } } } }))
+        author: typeof author === 'string' ? { login: author } : author, comments: { totalCount: 0 }, labels: { totalCount: 0, nodes: [] } })) } } } }
   })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  const request = async () => {
-    const res = { status: 0, body: '', writeHead(status) { this.status = status }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url: '/api/admin/repositories/issues?repoId=1&kind=issues', headers: { cookie: reader.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
-  return { db, request, github }
+  const handler = routesOf(db)
+  return { db, github, request: () => ask(handler, '/api/admin/repositories/issues?repoId=1&kind=issues', { session: reader }) }
 }
 
 test('activity answers name the app\'s users and agents among their authors, a linked account as its user, resolved afresh even where the answer was kept', async t => {
@@ -128,8 +109,8 @@ test('activity answers name the app\'s users and agents among their authors, a l
     { login: 'dependabot', databaseId: 49699333 }, 'renovate[bot]', null])
   const alice = await createSession(config, db, identity(2, 'alice', 'Alice'), Date.now())
   await db.setUserRole(alice.userId, 'view')
-  await createSession(config, db, identity(3, 'pending'), Date.now())
-  const sessionId = hashToken(alice.setCookie.split(';')[0].split('=')[1])
+  await signIn(db, 'pending', { githubUserId: 3 })
+  const sessionId = sidOf(alice)
   const work = await db.linkGithubAccount(sessionId, identity(4, 'alice-work', 'Alice at Work'), Date.now())
 
   const first = await request()

@@ -7,13 +7,13 @@
 // manager's preview, and the report's own in both.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createHash } from 'node:crypto'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { hashToken } from '../server-managed/crypto.ts'
 import { loadTeamReports, teamSnapshot } from '../server-managed/team-reports.ts'
 import { filterReportData } from '../common/managed/report-filter.ts'
 import { isStrayRepo, ourRepoSlugs, withoutStrayRepos } from '../common/finding-repo.js'
 import { harness, memoryStore, setup } from './_managed-mutation-safety.js'
+import { sidOf } from './_managed-reviewers.js'
+import { openDb } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
 
 const advised = (id, github, npm = 'body-parser') => ({ id, title: id, file: 'package.json', package: { npm: { name: npm } },
   advisory: { package: 'body-parser', url: 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc' }, ...(github ? { repo: { github } } : {}) })
@@ -34,7 +34,6 @@ test('a stray repository is told by the advisory\'s package and our repositories
   assert.deepEqual(out.findings[1][0].repo, { github: 'org/repo1' })
   assert.equal(out.findings[1][1].repo, undefined)
   assert.equal(out.findings[1][1].parent, 'p', 'only `repo` goes')
-  assert.equal(withoutStrayRepos({ findings: [advised('kept', 'org/repo1')] }, ours).findings[0].repo.github, 'org/repo1')
   const unchanged = { findings: [advised('kept', 'org/repo1')] }
   assert.equal(withoutStrayRepos(unchanged, ours), unchanged)
 })
@@ -66,9 +65,7 @@ test('the permission filter removes a stray repository for every viewer, and cou
 })
 
 test('the team\'s board and a manager\'s previews leave out a stray repository', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await setup(db), store = memoryStore()
+  const db = openDb(t), session = await setup(db), store = memoryStore()
   const request = harness(db, store)
   await db.createTeam('team', 'Team', Date.now())
   await db.setTeamRepo('team', 1, '')
@@ -77,10 +74,9 @@ test('the team\'s board and a manager\'s previews leave out a stray repository',
     advised('other-package', 'pillarjs/other', 'express'), advised('none', null)]
   const bytes = Buffer.from(JSON.stringify({ findings }))
   await store.put('report', bytes)
-  await db.insertReport({ id: 'report', filename: 'report.json', contentType: 'application/json', byteSize: bytes.length,
-    sha256: createHash('sha256').update(bytes).digest('base64url'), uploadedBy: session.userId, repoId: 1, visible: true }, Date.now())
+  await insertReport(db, 'report', bytes, { uploadedBy: session.userId, repoId: 1, visible: true })
 
-  const snapshot = await teamSnapshot(db, hashToken(session.setCookie.split(';')[0].slice(4)), 'team')
+  const snapshot = await teamSnapshot(db, sidOf(session), 'team')
   const [board] = await loadTeamReports(db, store, snapshot)
   assert.deepEqual(repos(board.data.findings), { stray: null, team: 'org/repo1', instance: null, 'other-package': 'pillarjs/other', none: null })
 

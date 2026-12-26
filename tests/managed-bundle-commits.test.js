@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { backfillBundleCommits, bundleCommits, cacheCommitDetails, commitSubject, parseGithubCommit } from '../server-managed/bundle-commits.ts'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 
@@ -11,6 +12,9 @@ const listed = (extra = {}, commit = {}) => [{
 }]
 const details = { message: 'Fix the parser\n\nLonger body', authorName: 'Alice Example', authorLogin: 'alice',
   authoredAt: Date.parse('2026-10-01T10:00:00Z'), committedAt: Date.parse('2026-10-02T11:30:00Z') }
+
+// A commit of `repoId` missing from the cache, as `bundleCommits` tells it.
+const missingOf = (repoId, commit) => ({ repoId, sha: commit, key: `${repoId}:${commit}` })
 
 async function database(t) {
   const db = openSqliteManagedDb(':memory:')
@@ -50,23 +54,18 @@ test('catalogs read the cached details and tags of each bundle summary commit in
   await db.setGithubCommits([{ key: `1:${sha}`, ...details, fetchedAt: 1 }])
   await db.refreshGithubTags(1, [{ name: 'v1.0.0', sha }], true, 1)
   await db.refreshGithubTags(2, [{ name: 'v2.0.0', sha: other }, { name: 'elsewhere', sha }], true, 1)
-  const summaries = new Map([
-    ['hash-a', { summary: { files: 1, codeFiles: 1, lines: 1, commit: sha } }],
-    ['hash-b', { summary: { files: 1, codeFiles: 1, lines: 1, commit: other } }],
-    ['hash-c', { summary: { files: 1, codeFiles: 1, lines: 1 } }],
-    ['hash-d', { summary: { files: 1, codeFiles: 1, lines: 1, commit: 'not a commit' } }],
-  ])
+  const summaries = new Map(Object.entries({ 'hash-a': { commit: sha }, 'hash-b': { commit: other }, 'hash-c': {}, 'hash-d': { commit: 'not a commit' } })
+    .map(([hash, of]) => [hash, { summary: { files: 1, codeFiles: 1, lines: 1, ...of } }]))
   const bundle = (integrity, repoId) => ({ integrity, repoId, repoFullName: repoId == null ? null : `org/repo${repoId}` })
   const read = [bundle('hash-a', 1), bundle('hash-a', 1), bundle('hash-b', 2), bundle('hash-b', 1), bundle('hash-a', null),
     bundle('hash-c', 1), bundle('hash-d', 1), bundle('hash-cold', 1)]
   const { commitInfo, missing } = await bundleCommits(db, read, summaries)
   const { message: _message, ...sent } = details
-  const subjectDetails = { subject: 'Fix the parser', ...sent }
+  const known = { sha, github: 'org/repo1', tags: ['v1.0.0'], details: { subject: 'Fix the parser', ...sent } }
   assert.deepEqual(read.map(commitInfo), [
-    { sha, github: 'org/repo1', tags: ['v1.0.0'], details: subjectDetails }, { sha, github: 'org/repo1', tags: ['v1.0.0'], details: subjectDetails },
-    { sha: other, github: 'org/repo2', tags: ['v2.0.0'], details: null }, null, null, null, null, null,
+    known, known, { sha: other, github: 'org/repo2', tags: ['v2.0.0'], details: null }, null, null, null, null, null,
   ])
-  assert.deepEqual(missing, [{ repoId: 2, sha: other, key: `2:${other}` }, { repoId: 1, sha: other, key: `1:${other}` }],
+  assert.deepEqual(missing, [missingOf(2, other), missingOf(1, other)],
     'only missing details are backfilled, never tags, once per repository and commit')
   assert.equal(commitInfo(bundle('hash-a', 2)), null, 'a bundle moved after the read gets nothing for its new repository')
   assert.equal(commitInfo({ ...bundle('hash-a', 1), repoFullName: null }), null)
@@ -78,12 +77,8 @@ test('catalogs read the cached details and tags of each bundle summary commit in
 
 test('backfill reads at most four missing commits with the viewer access and retries failures for that viewer later', async t => {
   const db = await database(t)
-  const missing = Array.from({ length: 6 }, (_, i) => {
-    const commit = String(i).repeat(40)
-    return { repoId: 1 + (i % 2), sha: commit, key: `${1 + (i % 2)}:${commit}` }
-  })
-  const reads = []
-  const readers = []
+  const missing = Array.from({ length: 6 }, (_, i) => missingOf(1 + (i % 2), String(i).repeat(40)))
+  const readers = [], reads = []
   const reader = repoId => {
     readers.push(repoId)
     return Promise.resolve({ commitDetails: commit => {
@@ -104,8 +99,8 @@ test('backfill reads at most four missing commits with the viewer access and ret
   assert.deepEqual(reads, ['2'.repeat(40)], 'another viewer may read it sooner')
 
   let unavailable = 0
-  await backfillBundleCommits(db, 'viewer-c', [{ repoId: 1, sha: '9'.repeat(40), key: `1:${'9'.repeat(40)}` }], () => { unavailable++; return Promise.reject(new Error('no access')) })
-  await backfillBundleCommits(db, 'viewer-c', [{ repoId: 1, sha: '9'.repeat(40), key: `1:${'9'.repeat(40)}` }], () => { unavailable++; return Promise.resolve(null) })
+  await backfillBundleCommits(db, 'viewer-c', [missingOf(1, '9'.repeat(40))], () => { unavailable++; return Promise.reject(new Error('no access')) })
+  await backfillBundleCommits(db, 'viewer-c', [missingOf(1, '9'.repeat(40))], () => { unavailable++; return Promise.resolve(null) })
   assert.equal(unavailable, 1, 'an unreadable repository is retried later too')
   await backfillBundleCommits(db, 'viewer-c', [], () => assert.fail('nothing to read'))
 })
@@ -113,16 +108,15 @@ test('backfill reads at most four missing commits with the viewer access and ret
 test('concurrent backfills never read the same commit twice', async t => {
   const db = await database(t)
   const commit = 'c'.repeat(40)
-  const missing = [{ repoId: 1, sha: commit, key: `1:${commit}` }]
-  let release
-  const gate = new Promise(resolve => { release = resolve })
+  const missing = [missingOf(1, commit)]
+  const gate = Promise.withResolvers()
   let reads = 0
-  const reader = () => Promise.resolve({ async commitDetails() { reads++; await gate; return details } })
+  const reader = () => Promise.resolve({ async commitDetails() { reads++; await gate.promise; return details } })
   const first = backfillBundleCommits(db, 'viewer-a', missing, reader)
-  await new Promise(resolve => { setImmediate(resolve) })
-  await new Promise(resolve => { setImmediate(resolve) })
+  await setImmediate()
+  await setImmediate()
   await backfillBundleCommits(db, 'viewer-b', missing, reader)
-  release()
+  gate.resolve()
   await first
   assert.equal(reads, 1)
   assert.equal((await db.listGithubCommits([`1:${commit}`])).length, 1)

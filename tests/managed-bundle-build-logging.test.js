@@ -27,6 +27,11 @@ const { BundleBuildError, buildHeapLimitMib, buildRepositoryBundle, buildReposit
 const token = 'private-test-credential'
 const input = parseBundleBuild({ repoId: 12, commit: 'a'.repeat(40), entries: ['src/index.js'], conditions: { preset: 'node', conditions: ['node'] } })
 const request = { input, github: 'org/repo', token, maxBytes: 1_000_000, scopes: [null] }
+const signal = () => new AbortController().signal
+const build = (user = 'user') => buildRepositoryBundle(user, request, signal())
+const EMPTY = { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }
+// Has a worker started from here on send `messages`.
+const workerSends = (...messages) => { Worker.start = worker => queueMicrotask(() => { for (const message of messages) worker.emit('message', message) }) }
 
 function capture(t) {
   const records = []
@@ -47,18 +52,15 @@ test('the worker env holds the npm tokens and VERCEL_ENV alone, each when set', 
   const set = (name, value) => { if (value === undefined) delete process.env[name]; else process.env[name] = value }
   t.after(() => { for (const name of names) set(name, before[name]) })
   for (const name of names) set(name, undefined)
-  const build = async () => {
-    Worker.start = worker => queueMicrotask(() => worker.emit('message', { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }))
-    await buildRepositoryBundle('user', request, new AbortController().signal)
-    return Worker.env
-  }
-  assert.deepEqual(await build(), {})
+  workerSends(EMPTY)
+  const envOf = async () => { await build(); return Worker.env }
+  assert.deepEqual(await envOf(), {})
   for (const [name, value] of Object.entries({ ...tokens, ...others })) set(name, value)
-  assert.deepEqual(await build(), tokens)
+  assert.deepEqual(await envOf(), tokens)
   // Stasis takes VERCEL_ENV as set even when empty.
   for (const vercel of ['production', '']) {
     set('VERCEL_ENV', vercel)
-    assert.deepEqual(await build(), { ...tokens, VERCEL_ENV: vercel })
+    assert.deepEqual(await envOf(), { ...tokens, VERCEL_ENV: vercel })
   }
   assert.deepEqual(workerEnv({ ...tokens, PATH: '/bin' }), tokens)
 })
@@ -66,13 +68,8 @@ test('the worker env holds the npm tokens and VERCEL_ENV alone, each when set', 
 test('progress messages do not settle a build; success and termination log one outcome', async t => {
   const logs = capture(t)
   const bytes = new Uint8Array([1, 2, 3])
-  Worker.start = worker => queueMicrotask(() => {
-    worker.emit('message', { type: 'progress', stage: 'build' })
-    worker.emit('message', { type: 'progress', stage: 'compress' })
-    worker.emit('message', { bytes, directory: 'src', filename: 'bundle.br' })
-  })
-  assert.deepEqual(await buildRepositoryBundle('user', request, new AbortController().signal),
-    { bytes: Buffer.from(bytes), directory: 'src', filename: 'bundle.br' })
+  workerSends({ type: 'progress', stage: 'build' }, { type: 'progress', stage: 'compress' }, { bytes, directory: 'src', filename: 'bundle.br' })
+  assert.deepEqual(await build(), { bytes: Buffer.from(bytes), directory: 'src', filename: 'bundle.br' })
   assert.deepEqual(logs.map(log => log.event), ['started', 'progress', 'progress', 'completed'])
   assert.equal(logs.at(-1).stage, 'compress')
   assert.equal(logs.at(-1).byteSize, 3)
@@ -85,20 +82,17 @@ test('a lockfile’s build asks the worker for one in place of a bundle, and ans
   const logs = capture(t)
   const dependencies = [{ name: 'ms', version: '2.1.3', integrity: 'sha512-x' }, { name: 'tool', version: '1.0.0' }]
   const advised = [{ ecosystem: 'cargo', name: 'serde', version: '1.0.200' }]
-  Worker.start = worker => queueMicrotask(() => {
-    worker.emit('message', { type: 'progress', stage: 'lockfile' })
-    worker.emit('message', { dependencies, advised })
-  })
+  workerSends({ type: 'progress', stage: 'lockfile' }, { dependencies, advised })
   const asked = { input: { repoId: 12, commit: 'a'.repeat(40), config: 'app/stasis.config.json' }, github: 'org/repo', token, cacheDir: null }
   const leases = { claimBundleBuildLease: () => Promise.resolve(true), releaseBundleBuildLease: () => Promise.resolve() }
-  assert.deepEqual(await buildRepositoryLockfile(leases, asked, new AbortController().signal), { dependencies, advised })
+  assert.deepEqual(await buildRepositoryLockfile(leases, asked, signal()), { dependencies, advised })
   assert.deepEqual(Worker.data, { ...asked, instanceDir: join(tmpdir(), 'triage-stasis-cache'), lockfileOnly: true, type: 'managed-bundle-build' })
   assert.deepEqual(logs.map(log => log.event), ['started', 'progress', 'completed'])
   assert.deepEqual([logs.at(-1).stage, logs.at(-1).dependencies, logs.at(-1).advised, logs.at(-1).config, logs.at(-1).lockfileOnly], ['lockfile', 2, 1, 'app/stasis.config.json', true])
   assert.ok(!JSON.stringify(logs).includes(token))
-  Worker.start = worker => queueMicrotask(() => worker.emit('message', { error: 'config-invalid', status: 422, diagnostic: { message: 'stasis.config.json is not valid JSON' } }))
-  await assert.rejects(buildRepositoryLockfile(leases, asked, new AbortController().signal), { code: 'config-invalid', status: 422 })
-  await assert.rejects(buildRepositoryLockfile({ ...leases, claimBundleBuildLease: () => Promise.resolve(false) }, asked, new AbortController().signal), { code: 'build-busy' },
+  workerSends({ error: 'config-invalid', status: 422, diagnostic: { message: 'stasis.config.json is not valid JSON' } })
+  await assert.rejects(buildRepositoryLockfile(leases, asked, signal()), { code: 'config-invalid', status: 422 })
+  await assert.rejects(buildRepositoryLockfile({ ...leases, claimBundleBuildLease: () => Promise.resolve(false) }, asked, signal()), { code: 'build-busy' },
     'the deployment\'s builds busy')
 })
 
@@ -118,8 +112,7 @@ test('worker construction, runtime errors, and premature exits log the actual fa
       })
     }
     // Reusing the same user also verifies cleanup after every failure path.
-    await assert.rejects(buildRepositoryBundle('user', request, new AbortController().signal),
-      kind === 'constructor' ? error : { code: 'build-failed', status: 422 })
+    await assert.rejects(build(), kind === 'constructor' ? error : { code: 'build-failed', status: 422 })
     const failures = logs.filter(log => log.event === 'failed')
     assert.equal(failures.length, 1)
     const failure = failures[0]
@@ -176,7 +169,7 @@ test('a worker is given that heap, and one running out of it is told so, its lim
     worker.emit('error', Object.assign(new Error('Worker terminated due to reaching memory limit: JS heap out of memory'), { code: 'ERR_WORKER_OUT_OF_MEMORY' }))
     worker.emit('exit', 1)
   })
-  await assert.rejects(buildRepositoryBundle('user', request, new AbortController().signal), { code: 'build-memory', status: 413 })
+  await assert.rejects(build(), { code: 'build-memory', status: 413 })
   assert.deepEqual(Worker.resourceLimits, { maxOldGenerationSizeMb: buildHeapLimitMib() })
   const failures = logs.filter(log => log.event === 'failed')
   assert.deepEqual(failures.map(log => [log.code, log.heapLimitMib, log.diagnostic.code]), [['build-memory', buildHeapLimitMib(), 'ERR_WORKER_OUT_OF_MEMORY']])
@@ -184,31 +177,29 @@ test('a worker is given that heap, and one running out of it is told so, its lim
 
 test('one build at a time in a process, each user’s alike', async () => {
   let finish
-  Worker.start = worker => { finish = () => worker.emit('message', { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }) }
-  const running = buildRepositoryBundle('one', request, new AbortController().signal)
-  await assert.rejects(buildRepositoryBundle('other', request, new AbortController().signal), { code: 'build-busy', status: 429 })
+  Worker.start = worker => { finish = () => worker.emit('message', EMPTY) }
+  const running = build('one')
+  await assert.rejects(build('other'), { code: 'build-busy', status: 429 })
   finish()
   await running
-  Worker.start = worker => queueMicrotask(() => worker.emit('message', { bytes: new Uint8Array(), directory: '', filename: 'bundle.br' }))
-  await buildRepositoryBundle('other', request, new AbortController().signal)
+  workerSends(EMPTY)
+  await build('other')
 })
 
 test('the worker’s memory and notes are the log’s alone, beside how this Node was built', async t => {
   const logs = capture(t)
   const memory = { rssMib: 900, heapUsedMib: 700, heapTotalMib: 750, externalMib: 20, arrayBuffersMib: 300 }
   const bytes = new Uint8Array([1])
-  Worker.start = worker => queueMicrotask(() => {
-    worker.emit('message', { type: 'note', event: 'project', details: { project: 'app', configured: true } })
-    worker.emit('message', { type: 'progress', stage: 'build', memory })
-    worker.emit('message', { type: 'note', event: 'download', details: { tree: 'repo', bytes: 1234 } })
-    worker.emit('message', { type: 'memory', memory: { ...memory, heapUsedMib: 2900 } })
-    worker.emit('message', { bytes, directory: 'app', filename: 'bundle.br' })
-  })
-  assert.deepEqual(await buildRepositoryBundle('user', request, new AbortController().signal), { bytes: Buffer.from(bytes), directory: 'app', filename: 'bundle.br' },
+  workerSends({ type: 'note', event: 'project', details: { project: 'app', configured: true } },
+    { type: 'progress', stage: 'build', memory },
+    { type: 'note', event: 'download', details: { tree: 'repo', bytes: 1234 } },
+    { type: 'memory', memory: { ...memory, heapUsedMib: 2900 } },
+    { bytes, directory: 'app', filename: 'bundle.br' })
+  assert.deepEqual(await build(), { bytes: Buffer.from(bytes), directory: 'app', filename: 'bundle.br' },
     'the bundle alone, nothing of the worker’s memory')
   assert.deepEqual(logs.map(log => log.event), ['started', 'project', 'progress', 'download', 'memory', 'completed'])
-  assert.deepEqual(logs.find(log => log.event === 'project').project, 'app')
-  assert.deepEqual(logs.find(log => log.event === 'download').bytes, 1234)
+  assert.equal(logs.find(log => log.event === 'project').project, 'app')
+  assert.equal(logs.find(log => log.event === 'download').bytes, 1234)
   assert.deepEqual(logs.find(log => log.event === 'progress').memory, memory)
   assert.equal(logs.find(log => log.event === 'memory').memory.heapUsedMib, 2900)
   const [started] = logs
@@ -216,8 +207,8 @@ test('the worker’s memory and notes are the log’s alone, beside how this Nod
   assert.equal(started.pointerCompression, process.config.variables.v8_enable_pointer_compression)
   assert.equal(started.memoryMib, Math.round(Math.min(process.constrainedMemory() || Infinity, totalmem()) / 1024 ** 2))
 
-  Worker.start = worker => queueMicrotask(() => worker.emit('message', { error: 'build-failed', status: 422, diagnostic: { message: 'x' }, memory }))
-  const failure = await buildRepositoryBundle('user', request, new AbortController().signal).then(() => null, error => error)
+  workerSends({ error: 'build-failed', status: 422, diagnostic: { message: 'x' }, memory })
+  const failure = await build().then(() => null, error => error)
   assert.deepEqual({ ...failure, message: failure.message }, { status: 422, code: 'build-failed', message: 'build-failed' }, 'the error’s code alone')
   assert.deepEqual(logs.filter(log => log.event === 'failed').map(log => log.memory), [memory])
 })

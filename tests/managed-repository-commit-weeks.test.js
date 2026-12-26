@@ -3,11 +3,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { pulseSince } from '../server-managed/repository-pulse.ts'
 import { mockGithub, userTokens } from './_managed-repository.js'
-import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
+import { answerEach, stampAnswer } from './_managed-repository-graphql.js'
+import { repositoryRoute } from './_managed-repository-routes.js'
 
 const WEEK_MS = 7 * 24 * 60 * 60_000
-const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 1 }, tags: { totalCount: 0 },
-  pullRequests: { totalCount: 0, nodes: [] }, issues: { totalCount: 0, nodes: [] } } }
 
 // GitHub counting `count(week since, path)` commits a week, `null` for an empty repository; `asked` its count queries.
 function github(t, count) {
@@ -15,25 +14,15 @@ function github(t, count) {
   mockGithub(t, ({ pathname }, _, body) => {
     if (pathname !== '/graphql') return null
     const { query, variables } = body
-    if (query.includes('pushedAt')) return { data: stamped }
+    if (query.includes('pushedAt')) return stampAnswer()
     asked.push({ query, variables })
-    const weeks = Object.keys(variables).filter(name => /^s\d+$/u.test(name))
-    const target = count(0, null) === null ? null
-      : Object.fromEntries(weeks.map(name => [`w${name.slice(1)}`, { totalCount: count(Date.parse(variables[name]), variables.path ?? '') }]))
+    const target = count(0, null) === null ? null : answerEach(variables, 'w', since => ({ totalCount: count(Date.parse(since), variables.path ?? '') }), 's')
     return { data: { repository: { defaultBranchRef: target && { target } } } }
   })
   return asked
 }
 
-async function fixture(t, { path = 'src/allowed' } = {}) {
-  const db = openDb(t)
-  const session = await signIn(db, 'member', { role: 'view', tokens: userTokens })
-  await connectRepo(db, { path, member: session, sees: { dependencies: false, security: false } })
-  const handler = routesOf(db)
-  return Object.assign(query => ask(handler, `/api/admin/repositories/commit-weeks?${new URLSearchParams(query)}`, { session }), {
-    repos: async () => (await ask(handler, '/api/teams', { session })).body.teams[0].repos,
-  })
-}
+const fixture = (t, options) => repositoryRoute(t, 'commit-weeks', { role: 'view', tokens: userTokens, sees: { dependencies: false, security: false }, ...options })
 
 test('a path’s commits a week over the past year, its weeks the Pulse tab’s', async t => {
   const request = await fixture(t)

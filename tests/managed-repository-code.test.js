@@ -1,24 +1,21 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { brotliDecompressSync, gzipSync } from 'node:zlib'
 import { STORAGE_MAGIC } from '../server-common/storage-crypto.ts'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { codeHeadStore } from '../server-managed/npm-kept.ts'
 import { createDiskObjectStorage } from '../server-managed/object-storage-disk.ts'
-import { createSession } from '../server-managed/session.ts'
 import { MAX_NPM_JSON_LENGTH, MAX_NPM_PACKAGE_BYTES, MAX_NPM_PACKAGE_FILES } from '../server-managed/npm-packages.ts'
 import { MAX_KEPT_CODE_BYTES, MAX_REPOSITORY_CODE_BYTES, MAX_REPOSITORY_CODE_FILES, loadRepositoryCodeBody, repositoryCodeFits,
   repositoryCodeKept } from '../server-managed/repository-code.ts'
 import { tar } from './_managed-npm.js'
+import { mockGithub, publicMetadata, repo } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
 import { managedStores } from './_managed-storage.js'
 import { storageTestKey } from './_managed-storage-db.js'
-import { config, publicMetadata, repo } from './_managed-repository.js'
+import { tempDir } from './_temp-dir.js'
 
 const commit = 'a'.repeat(40)
 // Another commit, of the same tree: another branch's and a tag's, and the
@@ -70,21 +67,21 @@ function treeId(dir) {
 const trees = new Map()
 for (const prefix of ['', 'escape/', 'src/', 'src/allowed/', 'src/allowed/lib/', 'src/linked/', 'src/other/']) trees.set(treeId(treeOf(prefix)).toString('hex'), prefix.replace(/\/$/u, ''))
 const treeAt = path => [...trees].find(([, dir]) => dir === path)[0]
+const prefixOf = tree => trees.get(tree) ? `${trees.get(tree)}/` : ''
 
 // GitHub's listing of a tree, as git/trees answers it: its own entries, or
 // with `recursive` every entry under it by its path in it.
 function listing(tree, recursive) {
-  const prefix = trees.get(tree) ? `${trees.get(tree)}/` : ''
   const walk = (dir, at) => [...dir].flatMap(([name, entry]) => entry instanceof Map
     ? [{ path: at + name, mode: '040000', type: 'tree', sha: treeId(entry).toString('hex') }, ...recursive ? walk(entry, `${at}${name}/`) : []]
     : [{ path: at + name, mode: modeOf(entry), type: 'blob', sha: objectId('blob', blobOf(entry)).toString('hex'), size: blobOf(entry).length }])
-  return { sha: tree, tree: walk(treeOf(prefix), ''), truncated: false }
+  return { sha: tree, tree: walk(treeOf(prefixOf(tree)), ''), truncated: false }
 }
 
 // GitHub's tarball of a tree, as git archive writes it: its files under one
 // top directory, owned by root.
 function tarball(tree) {
-  const prefix = trees.get(tree) ? `${trees.get(tree)}/` : ''
+  const prefix = prefixOf(tree)
   const blocks = []
   const entry = (path, type, body = Buffer.alloc(0), linkname = '') => {
     const header = Buffer.alloc(512)
@@ -110,83 +107,72 @@ function tarball(tree) {
   return gzipSync(Buffer.concat([...blocks, Buffer.alloc(1024)]))
 }
 
+// What GitHub is asked: whether its reader may read the repository, the
+// default branch's head, a commit's tree, and what `src/allowed` holds.
+const ACCESS = '/repos/org/repo'
+const HEAD = `${ACCESS}/commits/heads%2Fmain`
+const COMMIT = `${ACCESS}/git/commits/${commit}`
+const LISTED = `${ACCESS}/git/trees/${treeAt('src/allowed')}?recursive=1`
+const tarballOf = path => `${ACCESS}/tarball/${treeAt(path)}`
+const times = (asked, path) => asked.filter(entry => entry === path).length
+const tarballs = asked => asked.filter(entry => entry.includes('/tarball/')).length
+
 // GitHub, as the reader and upstream's client ask it; `asked` the paths asked
 // for, `truncate` cutting recursive listings short, `reads` how many times
-// the repository answers before it is gone, `archives` the tree whose
-// tarball it sends for the one asked, `head` the default branch's commit,
-// and `hold` what a tree's tarball waits on before it is sent.
-function github(t, { truncate = false, reads = Infinity, archives = tree => tree, head = () => commit, hold = () => null } = {}) {
+// the repository answers before it is gone, `head` the default branch's
+// commit, and by a directory's path, `archives` the one whose tarball it
+// sends for it, and `hold` what its tarball waits on before it is sent.
+function github(t, { truncate = false, reads = Infinity, archives = {}, head = () => commit, hold = {} } = {}) {
   const asked = []
-  t.mock.method(globalThis, 'fetch', async input => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
+  mockGithub(t, async ({ pathname, search, searchParams }) => {
     // The repository renamed (`org/renamed`) answers as it, by its new name.
-    const renamed = url.pathname.startsWith('/repos/org/renamed')
-    const path = renamed ? url.pathname.replace('/repos/org/renamed', '/repos/org/repo') : url.pathname
-    asked.push(path + url.search)
-    if (path === '/repos/org/repo' && asked.filter(entry => entry === '/repos/org/repo').length > reads) return Response.json({ message: 'Not Found' }, { status: 404 })
-    if (path === '/repos/org/repo') return Response.json(renamed ? { ...publicMetadata, full_name: 'org/renamed' } : publicMetadata)
-    if (path === '/repos/org/repo/commits/heads%2Fmain') return Response.json({ sha: await head() })
-    if (path === '/repos/org/repo/commits/heads%2Ffeature' || path === '/repos/org/repo/commits/tags%2Fv1') return Response.json({ sha: other })
-    const at = /^\/repos\/org\/repo\/git\/commits\/([a-f\d]{40})$/u.exec(path)?.[1]
-    if (at === commit || at === other) return Response.json({ sha: at, tree: { sha: treeAt('') } })
-    const tree = /^\/repos\/org\/repo\/git\/trees\/([a-f\d]{40})$/u.exec(path)?.[1]
-    if (tree && trees.has(tree)) {
-      const recursive = url.searchParams.get('recursive') === '1'
-      return Response.json({ ...listing(tree, recursive), ...(recursive && truncate ? { truncated: true } : {}) })
-    }
-    const archived = /^\/repos\/org\/repo\/tarball\/([a-f\d]{40})$/u.exec(path)?.[1]
-    if (archived && trees.has(archived)) {
-      await hold(archived)
-      return new Response(tarball(archives(archived)))
-    }
-    return Response.json({ message: 'Not Found' }, { status: 404 })
+    const path = pathname.replace(/^\/repos\/org\/renamed/u, ACCESS)
+    asked.push(path + search)
+    if (path === ACCESS) return times(asked, ACCESS) > reads ? Response.json({ message: 'Not Found' }, { status: 404 }) : path === pathname ? publicMetadata : { ...publicMetadata, full_name: 'org/renamed' }
+    if (path === HEAD) return { sha: await head() }
+    if (path === `${ACCESS}/commits/heads%2Ffeature` || path === `${ACCESS}/commits/tags%2Fv1`) return { sha: other }
+    const [, kind, id] = /^\/repos\/org\/repo\/(git\/commits|git\/trees|tarball)\/([a-f\d]{40})$/u.exec(path) ?? []
+    if (kind === 'git/commits') return id === commit || id === other ? { sha: id, tree: { sha: treeAt('') } } : null
+    if (!trees.has(id)) return null
+    const recursive = searchParams.get('recursive') === '1'
+    if (kind === 'git/trees') return { ...listing(id, recursive), truncated: recursive && truncate }
+    const dir = trees.get(id)
+    await hold[dir]
+    return new Response(tarball(treeAt(archives[dir] ?? dir)))
   })
   return asked
 }
 
+async function untilAsked(asked, path) {
+  while (!asked.includes(path)) await setImmediate()
+}
+
 // The managed server reading the fixture, as `role`, with byte storage for
 // the code it keeps where `storage` asks for it (on disk, encrypted with
-// `key` where one is given). Its `elsewhere()` is another instance: the same
-// database and byte storage, none of this one's memory. `settle()` waits for
-// the work done behind its answers, `kept()` lists what its byte storage
-// holds, and `post` sends an admin's mutation.
-async function fixture(t, { role = 'manage', storage = false, key = null } = {}) {
-  const db = openSqliteManagedDb(':memory:', { storageEncryptionKey: key })
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, 'src/allowed')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
+// `key` where one is given): a request of a directory at a revision, or of
+// any `query`. Its `elsewhere()` is another instance: the same database and
+// byte storage, none of this one's memory. `settle()` waits for the work done
+// behind its answers, `kept()` lists what its byte storage holds, and `post`
+// sends an admin's mutation.
+async function fixture(t, { role = 'admin', storage = false, key = null } = {}) {
+  const db = openDb(t, { storageEncryptionKey: key })
+  const session = await signIn(db, 'manager', { role })
+  await connectRepo(db, { path: 'src/allowed', member: session })
   let stores = null
   if (storage) {
-    const dir = await mkdtemp(join(tmpdir(), 'triage-repository-code-'))
-    t.after(() => rm(dir, { recursive: true, force: true }))
     if (key) await db.enableStorageEncryption()
-    stores = await managedStores(t, createDiskObjectStorage(dir), { db, key, disk: true })
+    stores = await managedStores(t, createDiskObjectStorage(await tempDir(t)), { db, key, disk: true })
   }
   const pending = []
-  const handlerOf = instance => createManagedRequestHandler({ config, db: instance, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false,
-    track: work => { pending.push(work) }, ...stores ? { repositoryCodeStorage: stores.repositoryCodeStorage } : {} })
+  const handlerOf = instance => routesOf(instance, { track(work) { pending.push(work) }, ...stores ? { repositoryCodeStorage: stores.repositoryCodeStorage } : {} })
   const handler = handlerOf(db)
-  const cookie = session.setCookie.split(';')[0]
-  const requestOf = served => async (query, { method = 'GET', signedIn = true } = {}) => {
-    const chunks = []
-    let closed = () => {}
-    const res = {
-      status: 0, headers: {}, headersSent: false, destroyed: false,
-      writeHead(status, headers) { this.status = status; this.headers = headers; this.headersSent = true },
-      write(chunk) { chunks.push(Buffer.from(chunk)) },
-      end(chunk) { if (chunk) chunks.push(Buffer.from(chunk)); closed() },
-      once(event, listener) { if (event === 'close') closed = listener },
-      off() {}, setTimeout() {},
+  const requestOf = served => {
+    const query = async (asked, options) => {
+      const answer = await ask(served, `/api/admin/repositories/code?${new URLSearchParams(asked)}`, { session, ...options })
+      if (answer.headers['content-encoding'] === 'br') answer.body = JSON.parse(brotliDecompressSync(answer.bytes).toString())
+      return answer
     }
-    await served({ method, url: `/api/admin/repositories/code?${new URLSearchParams(query)}`, headers: { cookie: signedIn ? cookie : undefined } }, res)
-    const body = Buffer.concat(chunks)
-    // As sent, too (`bytes`), left out of comparisons.
-    return Object.defineProperty({ status: res.status, headers: res.headers, body: JSON.parse(res.headers['content-encoding'] === 'br' ? brotliDecompressSync(body).toString() : body.toString()) },
-      'bytes', { value: body })
+    return Object.assign((path, ref = commit) => query({ repoId: '1', ref, path }), { query })
   }
   return Object.assign(requestOf(handler), {
     db, raw: stores?.raw,
@@ -194,115 +180,108 @@ async function fixture(t, { role = 'manage', storage = false, key = null } = {})
     settle: async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) },
     // Byte storage's paths, of either generation.
     kept: async () => (await Promise.all(['cache/', 'cache-encrypted-v1/'].map(async prefix => (await stores.raw.list(prefix, null, 100)).objects.map(object => object.key)))).flat(),
-    async post(path, body) {
-      const res = { status: 0, writeHead(status) { this.status = status }, end() {} }
-      await handler(Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), { method: 'POST', url: path,
-        headers: { cookie, 'x-csrf-token': session.csrfToken, 'content-type': 'application/json' } }), res)
-      return res.status
-    },
+    post: async (path, body) => (await ask(handler, path, { method: 'POST', session, body })).status,
   })
 }
-// The commit of each directory a fixture's byte storage keeps.
-const keptCommits = async request => (await request.kept()).map(path => /\/repository-code\/1\/([a-f\d]{40})\//u.exec(path)?.[1] ?? path)
+// The commit of each directory a fixture's byte storage keeps, once all it read is kept.
+async function keptCommits(request) {
+  await request.settle()
+  return (await request.kept()).map(path => /\/repository-code\/1\/([a-f\d]{40})\//u.exec(path)?.[1] ?? path)
+}
+const refused = (answer, status, error, message) =>
+  assert.deepEqual({ ...answer, headers: answer.headers }, { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: { error } }, message)
+const paths = answer => answer.body.files.map(([path]) => path)
+const digest = text => `sha256-${createHash('sha256').update(text).digest('base64')}`
 
 test('a directory reads at its revision\'s commit, its files as the npm viewer reads a package\'s, by their paths in it', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   const asked = github(t)
-  const { status, headers, body } = await request({ repoId: '1', ref: 'heads/main', path: 'src/allowed' })
+  const { status, headers, body } = await request('src/allowed', 'heads/main')
   assert.equal(status, 200)
   assert.equal(headers['cache-control'], 'private, no-store')
   assert.deepEqual(body, {
     repoId: 1, repo: 'org/repo', commit, path: 'src/allowed', tree: treeAt('src/allowed'),
     files: [['index.js', 19, 'export const a = 1\n'], ['lib/util.js', 19, 'export const b = 2\n'],
-      ['logo.png', 4, null, `sha256-${createHash('sha256').update('\0PNG').digest('base64')}`]], executable: [],
+      ['logo.png', 4, null, digest('\0PNG')]], executable: [],
   })
-  assert.ok(asked.includes(`/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`), 'its size is asked before its tarball')
-  assert.ok(asked.indexOf(`/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`) < asked.indexOf(`/repos/org/repo/tarball/${treeAt('src/allowed')}`))
+  assert.ok(asked.includes(LISTED), 'its size is asked before its tarball')
+  assert.ok(asked.indexOf(LISTED) < asked.indexOf(tarballOf('src/allowed')))
 })
 
 test('a directory opened again at its commit asks GitHub for neither its tree nor its listing again, its reader\'s access still asked', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   const asked = github(t, { reads: 4 })
-  const commits = () => asked.filter(entry => entry === `/repos/org/repo/git/commits/${commit}`).length
-  const listings = () => asked.filter(entry => entry === `/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`).length
-  const access = () => asked.filter(entry => entry === '/repos/org/repo').length
-  const first = await request({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const first = await request('src/allowed')
   assert.equal(first.status, 200)
-  assert.deepEqual([commits(), listings(), access()], [1, 1, 2])
-  const again = await request({ repoId: '1', ref: commit, path: 'src/allowed' })
+  assert.deepEqual([times(asked, COMMIT), times(asked, LISTED), times(asked, ACCESS)], [1, 1, 2])
+  const again = await request('src/allowed')
   assert.equal(again.status, 200)
   assert.deepEqual(again.body, first.body)
-  assert.deepEqual([commits(), listings()], [1, 1], 'the commit\'s tree at the directory, and what it holds, as GitHub answered them')
-  assert.equal(access(), 4, 'the reader\'s access asked as ever, before and after')
+  assert.deepEqual([times(asked, COMMIT), times(asked, LISTED)], [1, 1], 'the commit\'s tree at the directory, and what it holds, as GitHub answered them')
+  assert.equal(times(asked, ACCESS), 4, 'the reader\'s access asked as ever, before and after')
   // The repository gone from GitHub: its reader is refused before anything kept is read.
-  const gone = await request({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const gone = await request('src/allowed')
   assert.notEqual(gone.status, 200)
 })
 
 test('a directory too large to read is told so again without its listing asked again', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   const asked = github(t, { truncate: true })
-  const listings = () => asked.filter(entry => entry.endsWith('?recursive=1')).length
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src/allowed' })).status, 413)
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src/allowed' })).status, 413)
-  assert.equal((await request.elsewhere()({ repoId: '1', ref: commit, path: 'src/allowed' })).status, 413, 'nor by another instance')
-  assert.equal(listings(), 1)
+  assert.equal((await request('src/allowed')).status, 413)
+  assert.equal((await request('src/allowed')).status, 413)
+  assert.equal((await request.elsewhere()('src/allowed')).status, 413, 'nor by another instance')
+  assert.equal(asked.filter(entry => entry.endsWith('?recursive=1')).length, 1)
 })
 
 test('an admin reads the whole repository; a manager, or any team member, only the directories their teams reach whole', async t => {
-  const admin = await fixture(t, { role: 'admin' })
+  const admin = await fixture(t)
   github(t)
-  const root = await admin({ repoId: '1', ref: 'heads/main' })
+  const root = await admin.query({ repoId: '1', ref: 'heads/main' })
   assert.equal(root.status, 200)
-  assert.deepEqual(root.body.files.map(([path]) => path), [...Object.keys(files), ...Object.keys(links)].toSorted(), 'its symlinks too')
+  assert.deepEqual(paths(root), [...Object.keys(files), ...Object.keys(links)].toSorted(), 'its symlinks too')
 
-  const manager = await fixture(t)
-  assert.deepEqual((await manager({ repoId: '1', ref: commit, path: 'src/allowed/lib' })).body.files.map(([path]) => path), ['util.js'])
-  for (const path of ['', 'src', 'src/other']) {
-    assert.deepEqual(await manager({ repoId: '1', ref: commit, path }), { status: 404, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: { error: 'no-directory' } }, path)
-  }
-  assert.equal((await manager({ repoId: '2', ref: commit, path: 'src/allowed' })).body.error, 'no-repository')
+  const manager = await fixture(t, { role: 'manage' })
+  assert.deepEqual(paths(await manager('src/allowed/lib')), ['util.js'])
+  for (const path of ['', 'src', 'src/other']) refused(await manager(path), 404, 'no-directory', path)
+  assert.equal((await manager.query({ repoId: '2', ref: commit, path: 'src/allowed' })).body.error, 'no-repository')
 
   // A member at the view or triage role reads as a manager does; none, nothing.
   for (const role of ['view', 'triage']) {
     const member = await fixture(t, { role })
-    assert.deepEqual((await member({ repoId: '1', ref: commit, path: 'src/allowed/lib' })).body.files.map(([path]) => path), ['util.js'], role)
-    assert.equal((await member({ repoId: '1', ref: commit, path: '' })).body.error, 'no-directory', role)
+    assert.deepEqual(paths(await member('src/allowed/lib')), ['util.js'], role)
+    assert.equal((await member('')).body.error, 'no-directory', role)
   }
-  assert.equal((await (await fixture(t, { role: 'none' }))({ repoId: '1', ref: commit, path: 'src/allowed/lib' })).status, 403)
+  assert.equal((await (await fixture(t, { role: 'none' }))('src/allowed/lib')).status, 403)
 })
 
 test('a directory\'s symlinks may reach the repository\'s root, as a monorepo package\'s LICENSE does, and no further', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   github(t)
-  const digest = `sha256-${createHash('sha256').update('../../README.md').digest('base64')}`
+  const target = '../../README.md'
   for (const [path, at] of [['src/linked', 'LICENSE'], ['src', 'linked/LICENSE'], ['', 'src/linked/LICENSE']]) {
-    const { status, body } = await request({ repoId: '1', ref: commit, path })
+    const { status, body } = await request(path)
     assert.equal(status, 200, path)
-    assert.deepEqual(body.files.find(([file]) => file === at), [at, '../../README.md'.length, null, digest, '../../README.md'], `${path}: a link listed with its target, no text`)
+    assert.deepEqual(body.files.find(([file]) => file === at), [at, target.length, null, digest(target), target], `${path}: a link listed with its target, no text`)
   }
-  assert.deepEqual(await request({ repoId: '1', ref: commit, path: 'escape' }),
-    { status: 422, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: { error: 'directory-unreadable' } },
-    'a link past the root, as @preventive/archive refuses its tarball')
+  refused(await request('escape'), 422, 'directory-unreadable', 'a link past the root, as @preventive/archive refuses its tarball')
 })
 
 test('a directory\'s tarball holding another tree is GitHub\'s answer gone wrong, not one the viewer cannot read', async t => {
-  const request = await fixture(t, { role: 'admin' })
-  github(t, { archives: tree => tree === treeAt('src/allowed') ? treeAt('src/other') : tree })
-  assert.deepEqual(await request({ repoId: '1', ref: commit, path: 'src/allowed' }),
-    { status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: { error: 'github-malformed' } })
+  const request = await fixture(t)
+  github(t, { archives: { 'src/allowed': 'src/other' } })
+  refused(await request('src/allowed'), 502, 'github-malformed')
 })
 
 test('a directory too large to hold, or listed short, is refused before its tarball is asked for', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   const asked = github(t, { truncate: true })
-  assert.deepEqual((await request({ repoId: '1', ref: commit })).body, { error: 'directory-too-large', commit })
-  assert.ok(!asked.some(path => path.includes('/tarball/')))
-  assert.equal(asked.filter(path => path === '/repos/org/repo').length, 2, 'access is checked again before the commit is named')
+  assert.deepEqual((await request.query({ repoId: '1', ref: commit })).body, { error: 'directory-too-large', commit })
+  assert.equal(tarballs(asked), 0)
+  assert.equal(times(asked, ACCESS), 2, 'access is checked again before the commit is named')
   t.mock.restoreAll()
   // Access gone meanwhile names nothing.
   github(t, { truncate: true, reads: 1 })
-  const gone = await request({ repoId: '1', ref: commit })
+  const gone = await request.query({ repoId: '1', ref: commit })
   assert.equal(gone.status, 404)
   assert.equal(gone.body.commit, undefined)
   assert.equal(repositoryCodeFits({ files: 80_000, bytes: 256 * 1024 * 1024 }), true)
@@ -311,32 +290,34 @@ test('a directory too large to hold, or listed short, is refused before its tarb
   assert.equal(repositoryCodeFits(null), false)
 })
 
+// A directory's tree being read, listed as so many files of so many bytes,
+// its tarball `tgz` or a promise of it.
+const loading = (tree, count, bytes, tgz) =>
+  loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: tree.repeat(40), listed: { files: count, bytes } }, () => Promise.resolve(tgz))
+const archive = entries => gzipSync(tar(entries.map(([path, data]) => ({ name: `org-repo-aaaaaaa/${path}`, data }))))
+async function filesRead(load) {
+  try { return JSON.parse(brotliDecompressSync(await load.result).toString()).files } finally { load.release() }
+}
+
 test('a directory unpacks within its own bounds, past a package\'s, and no further', async () => {
-  const read = async (count, as) => {
-    const tgz = gzipSync(tar(Array.from({ length: count }, (_, i) => ({ name: `org-repo-aaaaaaa/f${i}`, data: 'x' }))))
-    const load = loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: as, listed: { files: count, bytes: count } }, () => Promise.resolve(tgz))
-    try { return JSON.parse(brotliDecompressSync(await load.result).toString()).files.length } finally { load.release() }
-  }
-  assert.equal(await read(MAX_NPM_PACKAGE_FILES + 1, 'b'.repeat(40)), MAX_NPM_PACKAGE_FILES + 1)
-  await assert.rejects(read(MAX_REPOSITORY_CODE_FILES + 1, 'c'.repeat(40)), err => err.status === 413 && err.message === 'directory-too-large')
+  const read = async (count, tree) => (await filesRead(loading(tree, count, count, archive(Array.from({ length: count }, (_, i) => [`f${i}`, 'x']))))).length
+  assert.equal(await read(MAX_NPM_PACKAGE_FILES + 1, 'b'), MAX_NPM_PACKAGE_FILES + 1)
+  await assert.rejects(read(MAX_REPOSITORY_CODE_FILES + 1, 'c'), err => err.status === 413 && err.message === 'directory-too-large')
 })
 
 test('a directory reads two files at paths differing only in case, as git holds them, where a package\'s are refused', async () => {
-  const tgz = gzipSync(tar([{ name: 'org-repo-aaaaaaa/README.md', data: 'a' }, { name: 'org-repo-aaaaaaa/readme.md', data: 'b' }]))
-  const load = loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: 'd'.repeat(40), listed: { files: 2, bytes: 2 } }, () => Promise.resolve(tgz))
-  try { assert.deepEqual(JSON.parse(brotliDecompressSync(await load.result).toString()).files, [['README.md', 1, 'a'], ['readme.md', 1, 'b']]) } finally { load.release() }
+  assert.deepEqual(await filesRead(loading('d', 2, 2, archive([['README.md', 'a'], ['readme.md', 'b']]))), [['README.md', 1, 'a'], ['readme.md', 1, 'b']])
 })
 
 test('a directory past a package\'s bounds takes as many places among the active loads as packages its files would fill', async () => {
-  const gate = Promise.withResolvers(), tgz = gzipSync(tar([{ name: 'org-repo-aaaaaaa/a', data: 'a' }]))
-  const load = (tree, count, bytes) => loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: tree.repeat(40), listed: { files: count, bytes } },
-    () => gate.promise.then(() => tgz))
+  const gate = Promise.withResolvers()
+  const load = (tree, count, bytes) => loading(tree, count, bytes, gate.promise)
   const busy = /repository-busy/u
   const held = [load('1', 1, 1), load('2', MAX_NPM_PACKAGE_FILES, MAX_NPM_PACKAGE_BYTES)]
   await assert.rejects(load('3', 1, 2 * MAX_NPM_PACKAGE_BYTES + 1).result, busy, 'three packages\' bytes find two places')
   held.push(load('4', MAX_NPM_PACKAGE_FILES + 1, 1))
   await assert.rejects(load('5', 1, 1).result, busy, 'two packages\' files take the other two')
-  gate.resolve()
+  gate.resolve(archive([['a', 'a']]))
   await Promise.all(held.map(each => each.result))
   for (const each of held) each.release()
   const largest = load('6', MAX_REPOSITORY_CODE_FILES, MAX_REPOSITORY_CODE_BYTES)
@@ -350,51 +331,40 @@ test('a directory past a package\'s bounds takes as many places among the active
 
 test('a directory\'s JSON is held to what its places hold, as its listing cannot tell how far escaping grows it', async () => {
   const size = Math.floor(MAX_NPM_JSON_LENGTH / 6) + 1
-  const tgz = gzipSync(tar([{ name: 'org-repo-aaaaaaa/controls', data: Buffer.alloc(size, 1) }]))
-  const load = (tree, bytes) => loadRepositoryCodeBody({ repoId: 1, repo: 'org/repo', commit, path: '', tree: tree.repeat(40), listed: { files: 1, bytes } },
-    () => Promise.resolve(tgz))
-  const one = load('8', size)
+  const tgz = archive([['controls', Buffer.alloc(size, 1)]])
+  const one = loading('8', 1, size, tgz)
   await assert.rejects(one.result, err => err.status === 413 && err.message === 'directory-too-large', 'one place holds a package\'s JSON')
   one.release()
-  const two = load('9', MAX_NPM_PACKAGE_BYTES + 1)
+  const two = loading('9', 1, MAX_NPM_PACKAGE_BYTES + 1, tgz)
   assert.ok((await two.result).byteLength > 0, 'two hold twice that')
   two.release()
 })
 
 test('a directory the commit has none at is none to read; bad queries, other methods and signed-out readers are refused', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   github(t)
-  assert.deepEqual((await request({ repoId: '1', ref: commit, path: 'missing' })).body, { error: 'no-directory' })
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'missing' })).status, 404)
-  assert.equal((await request({ repoId: 'x' })).status, 400)
-  assert.equal((await request({ repoId: '1', path: '../src' })).status, 400)
-  assert.equal((await request({ repoId: '1' }, { method: 'POST' })).status, 405)
-  assert.equal((await request({ repoId: '1' }, { signedIn: false })).status, 401)
+  refused(await request('missing'), 404, 'no-directory')
+  assert.equal((await request.query({ repoId: 'x' })).status, 400)
+  assert.equal((await request.query({ repoId: '1', path: '../src' })).status, 400)
+  assert.equal((await request.query({ repoId: '1' }, { method: 'POST' })).status, 405)
+  assert.equal((await request.query({ repoId: '1' }, { session: null })).status, 401)
 })
 
-// Until GitHub has been asked for the tarball of `tree`.
-async function tarballAsked(asked, tree) {
-  while (!asked.includes(`/repos/org/repo/tarball/${tree}`)) await new Promise(resolve => { setImmediate(resolve) })
-}
-
 test('a directory\'s tree and what it holds, as GitHub answered them, are kept in the database for another instance to read', async t => {
-  const request = await fixture(t, { role: 'admin' })
+  const request = await fixture(t)
   const asked = github(t)
-  const commits = () => asked.filter(entry => entry === `/repos/org/repo/git/commits/${commit}`).length
-  const listings = () => asked.filter(entry => entry === `/repos/org/repo/git/trees/${treeAt('src/allowed')}?recursive=1`).length
-  const first = await request({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const first = await request('src/allowed')
   assert.equal(first.status, 200)
-  const again = await request.elsewhere()({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const again = await request.elsewhere()('src/allowed')
   assert.deepEqual(again.body, first.body)
-  assert.deepEqual([commits(), listings()], [1, 1], 'neither asked again by an instance that never read them')
-  assert.equal(asked.filter(entry => entry.includes('/tarball/')).length, 2, 'its files read again, with no byte storage to keep them')
+  assert.deepEqual([times(asked, COMMIT), times(asked, LISTED)], [1, 1], 'neither asked again by an instance that never read them')
+  assert.equal(tarballs(asked), 2, 'its files read again, with no byte storage to keep them')
 })
 
 test('a directory of the default branch\'s head is kept in byte storage: opened again, by the branch or its commit, on another instance, nothing of it is asked of GitHub again', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true })
+  const request = await fixture(t, { storage: true })
   const asked = github(t)
-  const access = () => asked.filter(entry => entry === '/repos/org/repo').length
-  const first = await request({ repoId: '1', ref: '', path: 'src/allowed' })
+  const first = await request('src/allowed', '')
   assert.equal(first.status, 200)
   await request.settle()
   const kept = await request.kept()
@@ -403,96 +373,90 @@ test('a directory of the default branch\'s head is kept in byte storage: opened 
   const read = asked.length
   const elsewhere = request.elsewhere()
   for (const ref of ['', 'heads/main', commit]) {
-    const again = await elsewhere({ repoId: '1', ref, path: 'src/allowed' })
+    const again = await elsewhere('src/allowed', ref)
     assert.equal(again.status, 200, ref)
     assert.deepEqual(again.headers, first.headers, ref)
     assert.deepEqual(again.bytes, first.bytes, `${ref}: as it was sent`)
   }
-  assert.deepEqual(asked.slice(read).filter(entry => entry !== '/repos/org/repo'), ['/repos/org/repo/commits/heads%2Fmain', '/repos/org/repo/commits/heads%2Fmain'],
+  assert.deepEqual(asked.slice(read).filter(entry => entry !== ACCESS), [HEAD, HEAD],
     'by the branch, its head alone: no tree, listing or tarball')
-  assert.equal(access(), 2 + 3 * 2, 'the reader\'s access asked as ever, before and after')
+  assert.equal(times(asked, ACCESS), 2 + 3 * 2, 'the reader\'s access asked as ever, before and after')
   // The reader's access gone by the time it is checked again: what is kept is not sent.
   t.mock.restoreAll()
   const later = github(t, { reads: 1 })
-  const gone = await elsewhere({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const gone = await elsewhere('src/allowed')
   assert.equal(gone.status, 404)
   assert.equal(gone.body.files, undefined)
   assert.ok(!later.some(entry => entry.includes('/git/') || entry.includes('/tarball/')), 'it was read as kept')
 })
 
 test('a kept directory takes a place among the active loads as one read from GitHub does: none left, it is refused as busy, and sent once one is', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true })
+  const request = await fixture(t, { storage: true })
   github(t)
-  assert.equal((await request({ repoId: '1', ref: '', path: 'src/allowed' })).status, 200)
+  assert.equal((await request('src/allowed', '')).status, 200)
   await request.settle()
   const elsewhere = request.elsewhere()
   // Every place taken by the largest directory there is, read from GitHub, unanswered.
   const gate = Promise.withResolvers()
   const largest = loadRepositoryCodeBody({ repoId: 2, repo: 'org/other', commit: other, path: '', tree: 'e'.repeat(40),
     listed: { files: MAX_REPOSITORY_CODE_FILES, bytes: MAX_REPOSITORY_CODE_BYTES } }, () => gate.promise)
-  const busy = await elsewhere({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const busy = await elsewhere('src/allowed')
   assert.deepEqual([busy.status, busy.body.error], [429, 'repository-busy'])
   gate.reject(new Error('gone'))
   await largest.result.catch(() => {})
   largest.release()
-  const sent = await elsewhere({ repoId: '1', ref: commit, path: 'src/allowed' })
+  const sent = await elsewhere('src/allowed')
   assert.equal(sent.status, 200)
 })
 
 test('only the default branch\'s head is kept: a read of another branch, a tag, or a commit not known as its head keeps nothing', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true })
+  const request = await fixture(t, { storage: true })
   const asked = github(t)
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src/allowed' })).status, 200)
+  assert.equal((await request('src/allowed')).status, 200)
   await request.settle()
   assert.deepEqual(await request.kept(), [], 'a commit no read of the default branch has named its head')
-  assert.equal((await request({ repoId: '1', ref: '', path: 'src/allowed' })).status, 200)
-  for (const ref of ['heads/feature', 'tags/v1', other]) assert.equal((await request({ repoId: '1', ref, path: 'src/allowed' })).body.commit, other, ref)
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src' })).status, 200)
-  await request.settle()
+  assert.equal((await request('src/allowed', '')).status, 200)
+  for (const ref of ['heads/feature', 'tags/v1', other]) assert.equal((await request('src/allowed', ref)).body.commit, other, ref)
+  assert.equal((await request('src')).status, 200)
   assert.deepEqual(await keptCommits(request), [commit, commit], 'the head\'s directories, by its branch and by its commit')
-  assert.equal(asked.filter(entry => entry.includes('/tarball/')).length, 6, 'the others read each time')
+  assert.equal(tarballs(asked), 6, 'the others read each time')
 })
 
 test('when the default branch moves, a read of it removes what was kept at the head before; one kept for that head meanwhile removes itself', async t => {
   let head = commit
   const slow = Promise.withResolvers()
-  const request = await fixture(t, { role: 'admin', storage: true })
-  const asked = github(t, { head: () => head, hold: tree => tree === treeAt('src/linked') ? slow.promise : null })
-  for (const path of ['src/allowed', 'src']) assert.equal((await request({ repoId: '1', ref: '', path })).status, 200, path)
-  await request.settle()
+  const request = await fixture(t, { storage: true })
+  const asked = github(t, { head: () => head, hold: { 'src/linked': slow.promise } })
+  for (const path of ['src/allowed', 'src']) assert.equal((await request(path, '')).status, 200, path)
   assert.deepEqual(await keptCommits(request), [commit, commit])
   head = other
-  assert.equal((await request({ repoId: '1', ref: 'heads/main', path: 'src/allowed' })).body.commit, other)
-  await request.settle()
+  assert.equal((await request('src/allowed', 'heads/main')).body.commit, other)
   assert.deepEqual(await keptCommits(request), [other])
   // The head before, by its commit, as an older route names it: read, not kept.
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src' })).status, 200)
-  await request.settle()
+  assert.equal((await request('src')).status, 200)
   assert.deepEqual(await keptCommits(request), [other])
   // A read of the head as kept, its tarball still coming as another instance
   // finds the branch moved: what it keeps goes again.
-  const reading = request.elsewhere()({ repoId: '1', ref: other, path: 'src/linked' })
-  await tarballAsked(asked, treeAt('src/linked'))
+  const reading = request.elsewhere()('src/linked', other)
+  await untilAsked(asked, tarballOf('src/linked'))
   head = commit
-  assert.equal((await request({ repoId: '1', ref: '', path: 'src/allowed' })).body.commit, commit)
+  assert.equal((await request('src/allowed', '')).body.commit, commit)
   slow.resolve()
   assert.equal((await reading).body.commit, other)
-  await request.settle()
   assert.deepEqual(await keptCommits(request), [commit])
 })
 
 test('a repository renamed has what was kept under its name before removed as a read next names its head, as is one kept under it meanwhile', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true })
+  const request = await fixture(t, { storage: true })
   const slow = Promise.withResolvers()
-  const asked = github(t, { hold: tree => tree === treeAt('src/linked') ? slow.promise : null })
-  for (const path of ['src/allowed', 'src']) assert.equal((await request({ repoId: '1', ref: '', path })).status, 200, path)
-  await request.settle()
+  const asked = github(t, { hold: { 'src/linked': slow.promise } })
+  for (const path of ['src/allowed', 'src']) assert.equal((await request(path, '')).status, 200, path)
   assert.deepEqual(await keptCommits(request), [commit, commit])
   // Another directory of its head, by its name before, its tarball coming as it is renamed.
-  const reading = request({ repoId: '1', ref: commit, path: 'src/linked' })
-  await tarballAsked(asked, treeAt('src/linked'))
+  const reading = request('src/linked')
+  await untilAsked(asked, tarballOf('src/linked'))
   await request.db.selectRepo({ ...repo, fullName: 'org/renamed' }, Date.now())
-  const read = await request({ repoId: '1', ref: '', path: 'src/allowed' })
+  const read = await request('src/allowed', '')
   assert.deepEqual([read.status, read.body.repo], [200, 'org/renamed'])
   slow.resolve()
   assert.equal((await reading).status, 409)
@@ -501,22 +465,24 @@ test('a repository renamed has what was kept under its name before removed as a 
   // before removed its commit's as it found the name moved on.
   const renamed = `cache/repository-code/1/${commit}/v1-${createHash('sha256').update(JSON.stringify(['org/renamed', 'src/allowed'])).digest('hex')}.json.br`
   assert.deepEqual((await request.kept()).filter(key => key !== renamed), [], 'none kept under its name before')
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src/allowed' })).bytes.equals(read.bytes), true, 'read by its new name')
+  assert.equal((await request('src/allowed')).bytes.equals(read.bytes), true, 'read by its new name')
   await request.settle()
 })
 
+// The repository deactivated, and removed.
+const REMOVALS = [['/api/admin/repositories/select', { repoId: 1, selected: false }],
+  ['/api/admin/repositories/remove', { repoId: 1, fullName: 'org/repo', acknowledge: true, deleteTriage: false }]]
+
 test('a repository deactivated or removed has what was kept of its code removed, as is one kept for it meanwhile', async t => {
-  for (const [path, body] of [['/api/admin/repositories/select', { repoId: 1, selected: false }],
-    ['/api/admin/repositories/remove', { repoId: 1, fullName: 'org/repo', acknowledge: true, deleteTriage: false }]]) {
-    const request = await fixture(t, { role: 'admin', storage: true })
+  for (const [path, body] of REMOVALS) {
+    const request = await fixture(t, { storage: true })
     const slow = Promise.withResolvers()
-    const asked = github(t, { hold: tree => tree === treeAt('src/linked') ? slow.promise : null })
-    for (const ref of ['', commit]) assert.equal((await request({ repoId: '1', ref, path: ref ? 'src' : 'src/allowed' })).status, 200, path)
-    await request.settle()
+    const asked = github(t, { hold: { 'src/linked': slow.promise } })
+    for (const [dir, ref] of [['src/allowed', ''], ['src', commit]]) assert.equal((await request(dir, ref)).status, 200, path)
     assert.deepEqual(await keptCommits(request), [commit, commit], path)
     // Another directory of its head, its tarball coming as the repository goes.
-    const reading = request({ repoId: '1', ref: commit, path: 'src/linked' })
-    await tarballAsked(asked, treeAt('src/linked'))
+    const reading = request('src/linked')
+    await untilAsked(asked, tarballOf('src/linked'))
     assert.equal(await request.post(path, body), 200, path)
     assert.deepEqual(await request.kept(), [], path)
     assert.equal(await codeHeadStore(request.db).read('1'), null, `${path}: nor the commit they were kept at`)
@@ -529,13 +495,12 @@ test('a repository deactivated or removed has what was kept of its code removed,
 })
 
 test('a read of the default branch whose head comes as the repository is deactivated or removed keeps nothing, nor its head', async t => {
-  for (const [path, body] of [['/api/admin/repositories/select', { repoId: 1, selected: false }],
-    ['/api/admin/repositories/remove', { repoId: 1, fullName: 'org/repo', acknowledge: true, deleteTriage: false }]]) {
-    const request = await fixture(t, { role: 'admin', storage: true })
+  for (const [path, body] of REMOVALS) {
+    const request = await fixture(t, { storage: true })
     const slow = Promise.withResolvers()
     const asked = github(t, { head: () => slow.promise.then(() => commit) })
-    const reading = request({ repoId: '1', ref: '', path: 'src/allowed' })
-    while (!asked.includes('/repos/org/repo/commits/heads%2Fmain')) await new Promise(resolve => { setImmediate(resolve) })
+    const reading = request('src/allowed', '')
+    await untilAsked(asked, HEAD)
     assert.equal(await request.post(path, body), 200, path)
     slow.resolve()
     assert.equal((await reading).status, 404, `${path}: not sent`)
@@ -547,15 +512,13 @@ test('a read of the default branch whose head comes as the repository is deactiv
 })
 
 test('a body past MAX_KEPT_CODE_BYTES is not kept, nor one kept past it read', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
   const put = [], work = []
   const storage = {
     put: (key, bytes) => { put.push(bytes.byteLength); return Promise.resolve() },
     open: () => Promise.resolve({ size: MAX_KEPT_CODE_BYTES + 1, stream: Readable.from([]) }),
     delete: () => Promise.resolve(),
   }
-  const kept = repositoryCodeKept(storage, codeHeadStore(db), () => Promise.resolve(true), job => { work.push(job) })
+  const kept = repositoryCodeKept(storage, codeHeadStore(openDb(t)), () => Promise.resolve(true), job => { work.push(job) })
   const at = { repoId: 1, repo: 'org/repo', commit, path: '' }
   assert.equal(await kept.at(at, '', 'main'), true)
   // Bodies by their sizes alone, as neither keeping one nor this storage reads more of it.
@@ -569,11 +532,10 @@ test('a body past MAX_KEPT_CODE_BYTES is not kept, nor one kept past it read', a
 })
 
 test('with storage encrypted, a kept directory is ciphertext at rest, bound to its path, and reads back', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true, key: storageTestKey })
+  const request = await fixture(t, { storage: true, key: storageTestKey })
   const asked = github(t)
-  const tarballs = () => asked.filter(entry => entry.includes('/tarball/')).length
-  const allowed = await request({ repoId: '1', ref: '', path: 'src/allowed' })
-  const src = await request({ repoId: '1', ref: '', path: 'src' })
+  const allowed = await request('src/allowed', '')
+  const src = await request('src', '')
   await request.settle()
   const kept = await request.kept()
   assert.equal(kept.length, 2)
@@ -587,12 +549,12 @@ test('with storage encrypted, a kept directory is ciphertext at rest, bound to i
     assert.ok(bytes.subarray(0, STORAGE_MAGIC.length).equals(STORAGE_MAGIC))
     for (const sent of [allowed, src]) assert.equal(bytes.indexOf(sent.bytes.subarray(0, 32)), -1, 'none of a body as sent')
   }
-  assert.deepEqual((await request.elsewhere()({ repoId: '1', ref: commit, path: 'src/allowed' })).bytes, allowed.bytes)
-  assert.equal(tarballs(), 2, 'read back as kept')
+  assert.deepEqual((await request.elsewhere()('src/allowed')).bytes, allowed.bytes)
+  assert.equal(tarballs(asked), 2, 'read back as kept')
   // One path's ciphertext in another's place reads as none kept: that
   // directory is read again, its own files sent.
   for (const [i, path] of kept.entries()) await request.raw.put(path, stored[1 - i])
-  const again = await request.elsewhere()({ repoId: '1', ref: commit, path: 'src' })
+  const again = await request.elsewhere()('src')
   assert.deepEqual(again.body, src.body)
-  assert.equal(tarballs(), 3)
+  assert.equal(tarballs(asked), 3)
 })
