@@ -9,7 +9,8 @@ import { addFindingToBucket, dropKeyFromBucket, indexFindingByVersion, isPlaceho
 import { listFiles, onFileMutated, readFile } from './storage.js'
 import { npmPackageAt } from '../common/bundle-pkg-of.js'
 import { dropForeignRepo } from '../common/finding-repo.js'
-import { findingTitle, isAppFinding, loadFindings, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
+import { reportCommit } from '../common/repo-commit.js'
+import { findingTitle, isAppFinding, loadFindings, repoDirectory, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
 
 const byHash = new Map()
 const byPackage = new Map()
@@ -247,11 +248,13 @@ async function indexOne(name) {
     if (!reportFallback) {
       try { reportFallback = loadRepoUrlFor(name) } catch {}
     }
+    // What a finding's links resolve against, as ingest stamps it.
+    const target = { _repoFallback: reportFallback, _repoDirectory: repoDirectory(data.repo), _repoCommit: reportCommit(data, reportFallback) }
     let added = false
     // A finding on an advisory may name the advised package's repository as
     // its own, which nothing reads (common/finding-repo.js).
     for (const raw of findings) {
-      const f = dropForeignRepo(raw, reportFallback)
+      const f = Object.assign(dropForeignRepo(raw, reportFallback), target)
       const key = findingDedupeKey(f)
       if (f.fileHash && indexFindingByHash(f, key, name)) added = true
       if (f.file && indexFindingByPackage(f, key, name)) added = true

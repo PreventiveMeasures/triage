@@ -41,3 +41,14 @@ test('a repository links to GitHub however its URL was typed', async () => {
     assert.deepEqual(githubLinks(drawn(renderRepositoriesView, { selectedRepository: typed, repositoryDetailsTab: 'issues' })), ['https://github.com/acme/app/blob/HEAD/src/a.js'], typed)
   }
 })
+
+test('a repository\'s files link where its report read them: its directory, at its commit', async () => {
+  const commit = '0123456789abcdef0123456789abcdef01234567'
+  const repo = { github: 'babel/babel', directory: 'packages/babel-core', commit }
+  await save('core.json', { repo, findings: [finding('core', 'src/index.js')] })
+  // One stamped with a repository of its own is on that one, at its root.
+  await save('stamped.json', { repo, findings: [finding('own', 'src/index.js', { repo: { github: 'babel/website' } })] })
+  const files = repository => githubLinks(drawn(renderRepositoriesView, { selectedRepository: repository, repositoryDetailsTab: 'issues' }))
+  assert.deepEqual(files('babel/babel'), [`https://github.com/babel/babel/blob/${commit}/packages/babel-core/src/index.js`])
+  assert.deepEqual(files('babel/website'), ['https://github.com/babel/website/blob/HEAD/src/index.js'])
+})

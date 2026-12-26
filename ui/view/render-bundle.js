@@ -69,7 +69,7 @@ import { openWhyDialog } from './lazy-dialogs.js'
 import { renderBundleCodeImporters } from './bundle-code-importers.js'
 import { bundleEntryPackages, bundleFlowEntries, bundleImportsAsMap, bundleLayerRoots, bundleOwnSourcePackages, filterBundleGraphReason } from './bundle-graph-inputs.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
-import { tabKey } from './group.js'
+import { findingRepoTarget, tabKey } from './group.js'
 import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
 import { computeTransitiveCounts, emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
@@ -1624,8 +1624,8 @@ function renderBundleIssuesList(details) {
 const LIST_TRIAGE = { fixed: 'FIXED', invalid: 'INVALID', deleted: 'DELETED', inprogress: 'In progress', ignored: 'Ignored' }
 
 // Findings grouped by file, worst first: the bundle Issues tab's, and the package and repository
-// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub at HEAD
-// (`bucketKey` its URL or slug); a package's are plain, the report chips navigating.
+// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub, where the
+// first finding under them was read; a package's are plain, the report chips navigating.
 export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = {}) {
   // The shared root shows once, in the summary line.
   const allFiles = [...findingsByFile.keys()]
