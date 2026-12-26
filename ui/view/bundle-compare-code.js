@@ -540,8 +540,9 @@ export class BundleCompareCode extends LitElement {
   render() {
     const rail = this._railState()
     const current = this._entries.has(this.path) ? this.path : rail.order[0] ?? null
-    // A file picked elsewhere shows in the tree.
-    if (current && current !== this._current) openAncestors(this._open, current, rail.prefix)
+    // A file picked elsewhere shows in the tree. The first one listed, shown where
+    // none is picked, leaves closed what is.
+    if (current && current !== this._current && current === this.path) openAncestors(this._open, current, rail.prefix)
     this._current = current
     this._order = this.extensions?.filterContent === false ? rail.allOrder : rail.order
     // The file before the rail, so its search knows how its diff drew (_noteRowless).
@@ -802,7 +803,8 @@ export class BundleCompareCode extends LitElement {
       const content = html`<li class="bundle-code-tree-dir">
         <details .open=${live(open)} @toggle=${event => {
           const expanded = event.currentTarget.open
-          if (this._open.get(child.path) === expanded) return
+          // Told of the filter opening it too, which opens all while it is set.
+          if (this._pathQuery() || this._open.get(child.path) === expanded) return
           this._open.set(child.path, expanded)
           if (this.extensions?.treePageSize) this.requestUpdate()
         }}>

@@ -3111,6 +3111,36 @@ test('shared whole-diff scrolling updates selection without a scroll feedback lo
   assert.deepEqual(selected, ['b.js'])
 })
 
+test('directories collapsed are closed again once the filter that opened them all is cleared, a file picked or not', async () => {
+  const { BundleCompareAll } = await import('../ui/view/bundle-compare-all.js')
+  // Each directory's `<details>` as drawn: its path, whether it is open, and what its toggle does.
+  const directories = value => templates(value).filter(({ strings }) => strings.some(part => part.includes('@toggle=')))
+    .map(({ values: [open, toggle, ...summary] }) => [/data-tooltip=([^\s>]+)>/u.exec(renderText(summary))[1], open.values[0], toggle])
+  for (const [Viewer, path] of [[CompareCode, null], [CompareCode, 'src/features/search.js'], [BundleCompareAll, 'src/features/search.js']]) {
+    const source = view(path, [{ 'lib/a.js': '1\n', 'other/b.js': '1\n' }, { 'lib/a.js': '2\n', 'other/b.js': '2\n' }]), viewer = new Viewer()
+    for (const key of ['base', 'other', 'files', 'path']) viewer[key] = source[key]
+    viewer.willUpdate(new Map([['files'], ['path']]))
+    // As a browser draws each `<details>`, telling of every one that opens or closes, the filter's too.
+    const drawn = new Map()
+    const draw = () => {
+      const shown = directories(viewer.render())
+      viewer._goTo = null; viewer._shownPath = viewer._current
+      const toggled = shown.filter(([dir, open]) => (drawn.get(dir) ?? false) !== open)
+      for (const [dir, open] of toggled) drawn.set(dir, open)
+      for (const [dir, , toggle] of toggled) toggle({ currentTarget: { open: drawn.get(dir) } })
+      return Object.fromEntries(shown.map(([dir, open]) => [dir, open]))
+    }
+    draw()
+    viewer._collapseAll(viewer._railState().tree)
+    const collapsed = draw()
+    assert.deepEqual([...new Set(Object.values(collapsed))], [false], Viewer.name)
+    viewer._query = 'b.js'
+    assert.deepEqual(draw(), { other: true })
+    viewer._query = ''
+    assert.deepEqual(draw(), collapsed, `${Viewer.name} at ${path}`)
+  }
+})
+
 test('collapsing the review tree clears search and stays collapsed until a new file is selected', async () => {
   const { BundleCompareAll } = await import('../ui/view/bundle-compare-all.js')
   const source = view('src/api.js'), viewer = new BundleCompareAll()
