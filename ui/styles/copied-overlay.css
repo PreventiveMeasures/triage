@@ -1,0 +1,17 @@
+/* On copy, a frosted "Copied" over the page head's file chip or repo-chip's for
+   ~1s: out of flow and `pointer-events: none`, so the chip never resizes and
+   clicks still land. */
+:is(.file-chip, .chip).copied::after {
+  content: 'Copied';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--surface);
+  backdrop-filter: var(--glass-blur);
+  border-radius: var(--ui-radius, 999px);
+  color: var(--text);
+  font-weight: 400;
+  white-space: nowrap;
+  pointer-events: none;
+}

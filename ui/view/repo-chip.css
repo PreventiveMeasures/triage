@@ -8,7 +8,7 @@
 .chip {
   display: inline-flex; align-items: center; gap: .375rem;
   cursor: default; user-select: none;
-  /* Anchor for the copied overlay. */
+  /* Anchor for the copied overlay (styles/copied-overlay.css). */
   position: relative;
   /* Readonly (no pencil) as tall as editable, as the title row's other pills. */
   min-height: 24px; box-sizing: border-box;
@@ -26,23 +26,6 @@
 .chip.empty:hover { border-color: var(--accent); }
 .chip.empty .label { color: var(--muted); font-style: italic; }
 .chip.readonly { padding-right: .5rem; }
-
-/* On copy, a frosted "Copied" overlay for ~1s, out of flow so the chip
-   keeps its size. */
-.chip.copied::after {
-  content: 'Copied';
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background: var(--surface);
-  backdrop-filter: var(--glass-blur);
-  border-radius: var(--ui-radius, 999px);
-  color: var(--text);
-  font-weight: 400;
-  white-space: nowrap;
-  pointer-events: none;
-}
 
 .edit-btn {
   width: 18px; height: 18px;

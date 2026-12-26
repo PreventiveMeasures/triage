@@ -152,22 +152,6 @@ team-dependencies,
     }
     & .file-chip { user-select: none; position: relative; }
     & .file-chip svg { flex-shrink: 0; }
-    /* Click-to-copy (data-copy-report): a frosted "Copied" overlay, out of flow
-       and `pointer-events: none` so the chip never resizes and clicks still land. */
-    & .file-chip.copied::after {
-      content: 'Copied';
-      position: absolute;
-      inset: 0;
-      display: grid;
-      place-items: center;
-      background: var(--surface);
-      backdrop-filter: var(--glass-blur);
-      border-radius: var(--ui-radius, 999px);
-      color: var(--text);
-      font-weight: 400;
-      white-space: nowrap;
-      pointer-events: none;
-    }
 
     & .meta-row {
       color: var(--muted); font-size: .75rem;

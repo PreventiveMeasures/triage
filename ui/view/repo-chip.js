@@ -3,6 +3,7 @@
 // (Enter / blur) or `repo-cancel` (Escape, with the pre-edit `detail.url`).
 import { LitElement, html, nothing, unsafeCSS } from 'lit'
 import { live } from 'lit/directives/live.js'
+import copiedCSS from '../styles/copied-overlay.css'
 import chipCSS from './repo-chip.css'
 import { Copied } from './copied.js'
 import { emit } from './emit.js'
@@ -18,7 +19,7 @@ class RepoChip extends LitElement {
     editing:  { type: Boolean, reflect: true },
   }
 
-  static styles = unsafeCSS(chipCSS)
+  static styles = [unsafeCSS(copiedCSS), unsafeCSS(chipCSS)]
 
   _copied = new Copied(this, 1000)
 
