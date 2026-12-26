@@ -15,14 +15,15 @@ const shape = (...names) => ({ ...PAINT, ...Object.fromEntries(names.map(name =>
 
 // Prism's token names, read off its grammars (never the code it colours), so a
 // token's span can't name one of the app's classes, some of which pin an
-// element over the page. No app style matches `language-…`.
+// element over the page. No app style matches `language-…`, whose name is
+// empty for a Markdown fence naming none.
 const TOKENS = new Set()
 export function allowTokenNames(names) {
   for (const name of names) TOKENS.add(name)
 }
 const tokenClass = value => {
   const [first, ...rest] = value.split(' ')
-  return first === 'token' && rest.every(word => TOKENS.has(word) || /^language-[\w-]+$/u.test(word))
+  return first === 'token' && rest.every(word => TOKENS.has(word) || /^language-[\w-]*$/u.test(word))
 }
 const SPAN_CLASS = { test: value => tokenClass(value) || /^(?:code-control|code-look-alike|evd-lineno|report-logo brand-[\w-]+)$/u.test(value) }
 
