@@ -67,16 +67,19 @@ function scriptOf([program, ...words]) {
 // The files a command runs: its program, and a shell's or an interpreter's script.
 const filesRun = ({ argv }) => [argv[0], SHELLS.test(programOf(argv[0])) ? scriptOf(argv) : argv[0] === 'source' || argv[0] === '.' ? argv[1] : null].filter(file => file && file !== '-').map(local)
 
+// What pip, pipx and uv read as a path, not a package: the project's own
+// (`.`, `.[dev]`), or a file or a directory.
+const isPythonPath = text => /^\.{1,2}(?:\[|$)/u.test(text) || (!/:\/\/|^\w+\+/u.test(text) && /\/|\.(?:whl|zip|tgz|tar\.\w+)(?:\[|$)/iu.test(text))
 const pythonPackage = text => {
-  if (/^(?:git\+|https?:|file:|\.{0,2}\/)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
+  if (isPythonPath(text)) return null
+  if (/^(?:git\+|https?:|file:)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
   const m = /^([\w.-]+)(?:\[[^\]]*\])?\s*(.*)$/u.exec(text)
   return m && { name: m[1], spec: m[2] || null, exact: /^===?\s*[\w.!+-]+$/u.test(m[2]), registry: true }
 }
 
-// The packages pip installs by name, not a requirements file's or a path.
+// The packages pip installs by name, not a requirements file's.
 const PIP_VALUED = /^(?:-r|--requirement|-c|--constraint|-e|--editable|-i|--index-url|--extra-index-url|-t|--target|--prefix|--root|-f|--find-links)$/u
-const pip = (tool, argv, from) => optionsOf(argv, from, PIP_VALUED).operands.filter(word => !/^\.{1,2}(?:\/|$)/u.test(word))
-  .flatMap(text => fetched(tool, pythonPackage(text), { ecosystem: 'pypi' }))
+const pip = (tool, argv, from) => optionsOf(argv, from, PIP_VALUED).operands.flatMap(text => fetched(tool, pythonPackage(text), { ecosystem: 'pypi' }))
 // A package named `name@version`, as Go's, crates' and Deno's are.
 const atVersion = (text, exact) => {
   const at = text.lastIndexOf('@')

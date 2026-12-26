@@ -121,6 +121,12 @@ describe('what a script runs past a pin', () => {
       [['image', 'node:20'], ['clone', 'https://github.com/x/y.git']])
   })
 
+  it('Python\'s tools given a path, the project\'s own or a file\'s, fetch nothing by it', () => {
+    assert.deepEqual(finds('pip install .[dev]\npip install ".[test]" -e ..\npip install dist/foo-1.0-py3-none-any.whl foo-1.0.tar.gz /tmp/x.whl[a]\npipx install .\nuv tool install ./tool\nuvx --from . cmd\npip install file:dist/x.whl'), [])
+    assert.deepEqual(finds('pip install .[dev] flask[async]\npip install "x @ git+https://github.com/x/y"\npip install https://x.dev/dist/x.whl git+ssh://git@github.com/x/y').map(([, tool, name]) => [tool, name]),
+      [['pip', 'flask'], ['pip', 'x'], ['pip', 'https://x.dev/dist/x.whl'], ['pip', 'git+ssh://git@github.com/x/y']])
+  })
+
   it('past settings, wrappers and comments, and in what a substitution runs', () => {
     assert.deepEqual(finds('FOO=1 sudo -u ci env A=b npx cowsay \\\n  --arg\n# npx commented\necho done # npx neither\nV=$(npx -y semver@7.5.0 -i patch 1.0.0)').map(([, tool, name, , , line]) => [tool, name, line]),
       [['npx', 'cowsay', 0], ['npx', 'semver', 4]])
