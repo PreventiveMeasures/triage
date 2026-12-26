@@ -18,6 +18,8 @@ export interface KeptStore<T> {
   // database (`first` whether they are `first`'s).
   readFirst(first: string[], then: string[]): Promise<{ first: boolean; found: Map<string, { at: number; value: T }> }>
   write(key: string, value: T, at: number): Promise<void>
+  // As many as WRITE_ROWS a write of the database.
+  writeMany(entries: [key: string, value: T][], at: number): Promise<void>
   // Removes what is kept by `key`.
   remove(key: string): Promise<void>
 }
@@ -42,6 +44,8 @@ export function pruneKept(db: UpstreamCacheStore, prefix: string, keptMs: number
   pruneOwners.get(database)?.(prune)
   return prune
 }
+
+const WRITE_ROWS = 100
 
 // Values of `type`, each read for `keptMs` after it was kept.
 function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debug: boolean): KeptStore<T> {
@@ -78,15 +82,25 @@ function keptStore<T>(db: UpstreamCacheStore, type: string, keptMs: number, debu
       // writer need wait on. Its hour is marked before it runs, so writes meanwhile start none.
       void prune(at)
     },
+    async writeMany(entries, at) {
+      // In the keys' order, so of two writing the same rows at once one waits for the other, never each for the other.
+      const rows = entries.map(([key, value]): [string, string] => [keyOf(key), JSON.stringify({ at, value })]).toSorted(([a], [b]) => a < b ? -1 : 1)
+      for (let from = 0; from < rows.length; from += WRITE_ROWS) {
+        try { await db.setUpstreamCacheEntries(rows.slice(from, from + WRITE_ROWS), at) } catch (error) { warn('write', error) }
+      }
+      if (rows.length > 0) void prune(at)
+    },
     async remove(key) {
       try { await db.deleteUpstreamCacheEntry(keyOf(key)) } catch (error) { warn('remove', error) }
     },
   }
 }
 
-// What is kept by key, one read at a time, or as many as are asked in one read of the database.
+// What is kept by key, one read at a time, or as many as are asked in one read of the database, and
+// written one at a time, or as many as are told at once.
 export interface KeptBy<T> { read(key: string): Promise<T | null>; write(key: string, value: T): Promise<void> }
 export interface KeptEach<T> { read(keys: string[]): Promise<Map<string, T>>; write(key: string, value: T): Promise<void> }
+export interface KeptMany<T> { read(keys: string[]): Promise<Map<string, T>>; writeMany(entries: [key: string, value: T][]): Promise<void> }
 
 // What `store` keeps by keys starting with `prefix`, each named without it. One of a shape
 // `valid` refuses, as another version may have kept, reads as none.
@@ -107,12 +121,13 @@ export function keptUnder<T>(store: KeptStore<T>, prefix: string, valid: (value:
       return { first: kept.first, found: told(kept.first ? first : then, kept.found) }
     },
     write: (key: string, value: T) => store.write(keyOf(key), value, Date.now()),
+    writeMany: (entries: [key: string, value: T][]) => store.writeMany(entries.map(([key, value]) => [keyOf(key), value]), Date.now()),
   }
 }
 // The same, for a reader of many at a time.
-export function keptEach<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean): KeptEach<T> {
-  const { readMany: read, write } = keptUnder(store, prefix, valid)
-  return { read, write }
+export function keptEach<T>(store: KeptStore<T>, prefix: string, valid: (value: T) => boolean): KeptEach<T> & KeptMany<T> {
+  const { readMany: read, write, writeMany } = keptUnder(store, prefix, valid)
+  return { read, write, writeMany }
 }
 
 export function npmVersionStore(db: UpstreamCacheStore, debug = false): NpmVersionStore {

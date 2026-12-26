@@ -7,7 +7,7 @@ import { AGENT_BRANCH_PREFIXES, APP_AGENTS } from './app-agents.ts'
 import { ACTOR, type GraphAccount, type GraphActor, type NamedAccount, actorOf, commitAccount, linkNoreplyUsers } from './github-accounts.ts'
 import { githubGraphql, notFound, repositoryGraphql } from './github-graphql.ts'
 import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
-import type { KeptBy, KeptEach } from './npm-kept.ts'
+import type { KeptBy, KeptMany } from './npm-kept.ts'
 import { ALL_BRANCHES, type Connection, type HistoryCommit, type HistoryPages, commitIds, commitMarks, commitsQuery, historyFrom, historyMarks, inBatches, messageMarks,
   nextCursor } from './repository-history.ts'
 import type { IssueList, KeptPull, Listed, PullList } from './repository-pulls.ts'
@@ -139,7 +139,7 @@ const keptCommit = (commit: HistoryCommit, signals: AgentSignals): AgentCommit =
   author: commit.authorLogin, authorId: commit.authorId ?? null, additions: commit.additions ?? 0, deletions: commit.deletions ?? 0, signals })
 
 // Whether a pull request brought each commit, kept by the commit.
-export type CommitPulls = KeptEach<boolean>
+export type CommitPulls = KeptMany<boolean>
 
 // Those of `shas` a pull request brought: as kept (`kept`), the rest looked
 // up, PULLED_COMMITS a query, and kept; one GitHub has none of, none.
@@ -147,12 +147,12 @@ async function pulledCommits(fullName: string, token: string, shas: string[], ke
   const known = await kept.read(shas)
   await inBatches(shas.filter(sha => !known.has(sha)), PULLED_COMMITS, PULLED_PARALLEL, async batch => {
     const repository = await repositoryGraphql<Pulled>(fullName, pulledQuery(batch.length), commitIds(batch), token, fetchImpl, notFound)
-    await Promise.all(batch.map((sha, at) => {
+    const told = batch.flatMap((sha, at): [string, boolean][] => {
       const node = repository?.[`c${at}`]
-      if (!node) return Promise.resolve()
-      known.set(sha, count(node.associatedPullRequests?.totalCount) > 0)
-      return kept.write(sha, known.get(sha)!)
-    }))
+      return node ? [[sha, count(node.associatedPullRequests?.totalCount) > 0]] : []
+    })
+    for (const [sha, pulled] of told) known.set(sha, pulled)
+    await kept.writeMany(told)
   })
   return new Set(shas.filter(sha => known.get(sha) === true))
 }
@@ -183,7 +183,7 @@ export function issue(node: IssueNode | null): AgentIssue | null {
 // message, and its author as read.
 export interface BranchTip { marks: AgentSignals | null; author: GraphActor | null }
 // The tips of branches, kept by their commits, which never change.
-export type BranchTips = KeptEach<BranchTip>
+export type BranchTips = KeptMany<BranchTip>
 
 // A branch an agent's prefix names, as the Agents tab shows it: its tip's author, and the marks an
 // agent left on it: its tip's message's, its author's account an agent's, or its name's prefix.
@@ -228,12 +228,12 @@ export async function agentBranches(fullName: string, token: string, { heads, cu
   await inBatches(shas.filter(sha => !known.has(sha)), TIPS, TIPS_PARALLEL, async batch => {
     const repository = await repositoryGraphql<Tips>(fullName, tipsQuery(batch.length), commitIds(batch), token, fetchImpl, notFound)
     await linkNoreplyUsers(batch.map((_, at) => repository?.[`c${at}`]?.author), token, fetchImpl)
-    await Promise.all(batch.map((sha, at) => {
+    const told = batch.flatMap((sha, at): [string, BranchTip][] => {
       const node = repository?.[`c${at}`]
-      if (!node) return Promise.resolve()
-      known.set(sha, { marks: messageMarks(node.message), author: node.author ?? null })
-      return tips.write(sha, known.get(sha)!)
-    }))
+      return node ? [[sha, { marks: messageMarks(node.message), author: node.author ?? null }]] : []
+    })
+    for (const [sha, tip] of told) known.set(sha, tip)
+    await tips.writeMany(told)
   })
   return shown.map(head => agentBranch(head, known.get(head.sha)))
 }

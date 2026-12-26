@@ -505,8 +505,9 @@ test('squashed pull requests asked for while another lookup of the repository ru
 test('the pull requests merged as the Pulse last read them tell which commits were squashed: none looked up of those committed while it read every one', async () => {
   const [squash, direct, unnumbered, older, p1, root] = ['5', '7', '9', '3', '8', '1'].map(char => char.repeat(40))
   const [at, DAY] = [Date.UTC(2026, 9, 10), 86_400_000]
-  const squashes = keptPages()
-  const asked = []
+  const squashes = keptPages(), { writeMany } = squashes
+  const asked = [], writes = []
+  squashes.writeMany = told => { writes.push(told.map(([sha]) => sha)); return writeMany(told) }
   const fetchImpl = (url, options) => {
     const { query, variables } = JSON.parse(options.body)
     const pull = query.includes('pullRequest(number')
@@ -522,6 +523,7 @@ test('the pull requests merged as the Pulse last read them tell which commits we
   assert.deepEqual(asked, [[unnumbered, older], [2]], 'looked up, of those committed while it read every one, the one it named no number of alone')
   assert.deepEqual(pulls.map(pull => [pull.merge, pull.number, pull.head]), [[squash, 2, p1]])
   assert.deepEqual([squashes.kept.get(direct), squashes.kept.get(older)], [null, null], 'the one pushed none\'s, kept, not looked up')
+  assert.deepEqual(writes, [[direct], [unnumbered, older], [squash]], 'those it told of kept together, then each query\'s')
 })
 
 test('all branches names the branches it didn\'t read, newest first, and reads on from the commits a later page names, each commit once', async t => {

@@ -1946,7 +1946,7 @@ function commitPulls(deps: ManagedHttpDeps, repoId: number): CommitPulls {
   const kept = keptEach(commitPullStore<{ pulled: boolean }>(deps.db, deps.config.debug), `${repoId}\0`, value => typeof value?.pulled === 'boolean')
   return {
     read: async shas => new Map([...await kept.read(shas)].map(([sha, { pulled }]) => [sha, pulled])),
-    write: (sha, pulled) => kept.write(sha, { pulled }),
+    writeMany: told => kept.writeMany(told.map(([sha, pulled]) => [sha, { pulled }])),
   }
 }
 

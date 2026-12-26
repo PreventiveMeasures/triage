@@ -115,6 +115,23 @@ test('an entry deleted isn\'t kept by a write waiting or under way; those of a p
   assert.deepEqual([...(await db.getUpstreamCacheEntries(['old/a', 'old/b', 'k/waiting', 'k/writing'])).keys()], ['old/b'])
 })
 
+test('a store writes many values at most 100 a statement, in the order of the database\'s keys, those of one that fails alone lost, and prunes once', async () => {
+  const { db, slow, asked } = slowDatabase((name, rows) => name === 'setUpstreamCacheEntries' && rows.length === 50), prunes = [], written = []
+  ownKeptPrunes(slow, prune => { prunes.push(prune) })
+  const { setUpstreamCacheEntries } = slow
+  slow.setUpstreamCacheEntries = (rows, at) => { written.push(...rows.map(([key]) => key)); return setUpstreamCacheEntries(rows, at) }
+  const now = Date.now(), store = historyTreeStore(slow)
+  await store.writeMany([], now)
+  await store.writeMany(numbered(0, 250).map(key => [key, { files: [key] }]), now)
+  await Promise.all(prunes)
+  assert.deepEqual(asked.filter(([name]) => name.startsWith('set')), [['setUpstreamCacheEntries', 100], ['setUpstreamCacheEntries', 100], ['setUpstreamCacheEntries', 50]])
+  assert.deepEqual([written.length, written], [250, written.toSorted()])
+  assert.equal(prunes.length, 1)
+  const kept = await historyTreeStore(db).readMany(numbered(0, 250))
+  assert.equal(kept.size, 200)
+  for (const [key, value] of kept) assert.deepEqual(value, { at: now, value: { files: [key] } })
+})
+
 test('a store of a batched cache prunes as its database\'s own, once an hour between them, told the database\'s owner', async () => {
   const { slow, asked } = slowDatabase(), prunes = []
   const cache = batchedCache(slow)

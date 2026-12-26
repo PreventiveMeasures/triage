@@ -3,7 +3,7 @@
 import { linkNoreplyUsers } from './github-accounts.ts'
 import { notFound, repositoryGraphql } from './github-graphql.ts'
 import { isId, isSha } from './github-values.ts'
-import type { KeptEach } from './npm-kept.ts'
+import type { KeptMany } from './npm-kept.ts'
 import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, commitIds, commitsQuery, graphCommit, inBatches, variablesOf } from './repository-history.ts'
 
 // A pull request squashed into default-branch commit `merge`: `head` is GitHub's
@@ -12,7 +12,7 @@ import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, co
 export interface SquashedPull { merge: string; number: number; head: string; commits: HistoryCommit[]; more: boolean }
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
-export type Squashes = KeptEach<SquashedPull | null>
+export type Squashes = KeptMany<SquashedPull | null>
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
 // commit (null where unknown), complete from `from` till `to`, so a commit within
@@ -85,33 +85,38 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
 }
 
 // Commits within `known`'s window take their pull request from it, the rest are
-// asked of GraphQL; each is kept as it is found.
+// asked of GraphQL; those a query tells of are kept as it answers.
 async function lookUpSquashes(fullName: string, token: string, unknown: HistoryCommit[], listed: Map<string, HistoryCommit>, squashes: Squashes,
   fetchImpl: typeof fetch, known: KnownMerges | null) {
   const merged: { commit: HistoryCommit; number: number }[] = []
   const asked: HistoryCommit[] = []
+  const none: [string, null][] = []
   for (const commit of unknown) {
     const told = known !== null && commit.committedAt !== null && commit.committedAt >= known.from + KNOWN_SKEW_MS && commit.committedAt <= known.to - KNOWN_SKEW_MS
     const number = told ? known.numbers.get(commit.sha) : null
     if (number === null) asked.push(commit)
-    else if (number === undefined) await squashes.write(commit.sha, null)
+    else if (number === undefined) none.push([commit.sha, null])
     else merged.push({ commit, number })
   }
+  await squashes.writeMany(none)
   await inBatches(asked, SQUASH_COMMITS, SQUASH_PARALLEL, async batch => {
     const repository = await repositoryGraphql<MergedPulls>(fullName, mergedPullsQuery(batch.length), commitIds(batch.map(commit => commit.sha)), token, fetchImpl, notFound)
+    const unmerged: [string, null][] = []
     for (const [at, commit] of batch.entries()) {
       const node = repository?.[`c${at}`]
       if (!node) continue
       const pull = node.associatedPullRequests?.nodes?.[0]
       const number = pull?.mergeCommit?.oid === commit.sha && isId(pull.number) ? pull.number : null
-      if (number === null) await squashes.write(commit.sha, null)
+      if (number === null) unmerged.push([commit.sha, null])
       else merged.push({ commit, number })
     }
+    await squashes.writeMany(unmerged)
   })
   await inBatches(merged, SQUASH_PULLS, SQUASH_PARALLEL, async batch => {
     const repository = await repositoryGraphql<SquashedPage>(fullName, squashedQuery(batch.length), Object.fromEntries(batch.map(({ number }, at) => [`n${at}`, number])),
       token, fetchImpl, notFound)
     await linkNoreplyUsers(Object.values(repository ?? {}).flatMap(pull => (pull?.commits?.nodes ?? []).flatMap(item => commitActors(item?.commit))), token, fetchImpl)
+    const told: [string, SquashedPull | null][] = []
     for (const [at, { commit, number }] of batch.entries()) {
       const node = repository?.[`p${at}`]
       if (!node) continue
@@ -125,7 +130,8 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
       // Copies so far, but not all listed yet: decided once they are.
       if (rebased && below.length < own.length) continue
       const squashed = head !== undefined && head !== commit.sha && own.length > 0 && !own.some(item => item.sha === commit.sha) && !rebased
-      await squashes.write(commit.sha, squashed ? { merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length } : null)
+      told.push([commit.sha, squashed ? { merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length } : null])
     }
+    await squashes.writeMany(told)
   })
 }

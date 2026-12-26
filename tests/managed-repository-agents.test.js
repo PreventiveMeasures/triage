@@ -391,6 +391,19 @@ test('the agents\' branches\' tips kept as their marks were read: one kept by ol
   assert.deepEqual(body.branches.find(branch => branch.name === 'claude/zzz-newest').signals.sessions, [])
 })
 
+test('what each query tells of branches\' tips, and of the commits a pull request brought, is kept in one write', async t => {
+  const request = await fixture(t)
+  mockGraphql(t, graphql)
+  const writes = []
+  for (const name of ['setUpstreamCacheEntry', 'setUpstreamCacheEntries']) {
+    const write = request.db[name]
+    t.mock.method(request.db, name, (...args) => { writes.push(...Array.isArray(args[0]) ? [[args[0][0][0], args[0].length]] : [[args[0], 1]]); return write.apply(request.db, args) })
+  }
+  await request({ repoId: '1' })
+  const of = type => writes.flatMap(([key, rows]) => key.startsWith(`repository/${type}/`) ? [rows] : [])
+  assert.deepEqual([of('branch-tips'), of('commit-pulls').length, of('commit-pulls')[0] > 1], [[6], 1, true])
+})
+
 test('a read of the pull requests the Pulse left not finished, those kept no longer fresh: the Agents tab reads it on as the Pulse would, never cut short', async t => {
   const request = await fixture(t)
   const now = Math.floor(Date.now() / 60_000) * 60_000
