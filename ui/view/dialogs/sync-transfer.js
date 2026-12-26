@@ -30,6 +30,9 @@ export class TransferDialog extends AppDialog {
     this._running = false
     this._errors = []
     this._done = false
+    // What it resolves, filled as the items move: what did counts though others failed.
+    this._moved = []
+    this._failed = []
   }
 
   get copy() { return this.constructor.copy }
@@ -38,13 +41,15 @@ export class TransferDialog extends AppDialog {
     this.renderRoot.querySelector(`button[data-role="${this.copy.verb.toLowerCase()}"]`)?.focus()
   }
 
+  _onClose = () => this._finish(this._moved)
+
   transferred() {}
 
   _onRun = async () => {
     if (this._running) return
     this._running = true
     this._errors = []
-    const moved = []
+    const moved = this._moved = []
     for (const item of this.items) {
       const { kind, identifier } = item
       let reason
@@ -59,7 +64,7 @@ export class TransferDialog extends AppDialog {
     this._running = false
     this._done = true
     await this.transferred(moved)
-    if (moved.length === this.items.length) this._finish(moved)
+    if (moved.length === this.items.length) this._onClose()
   }
 
   render() {
