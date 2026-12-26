@@ -147,6 +147,8 @@
   padding-bottom: .25rem;
   background: var(--bg);
 }
+/* W95 paints the page in the window's face, not --bg. */
+:host-context(body.theme-w95) .risk-results-head { background: var(--surface); }
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
 .risk-results-head .risk-tabs { margin-bottom: 0; }
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
