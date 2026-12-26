@@ -96,7 +96,6 @@ body:is(.theme-light, .theme-paper, .theme-pink) {
   --purple: #8250df;
   --bookmark-color: oklch(.52 .20 325deg);
   --high-bug: #a85a14;
-  --info: #218bff;
   /* GitHub's light syntax colors: each clears 4.5:1 on `--bg`. */
   --code-comment: #6e7781;
   --code-string: #0a3069;
@@ -139,7 +138,6 @@ body.theme-paper {
 }
 
 body.theme-paper {
-  --bg: #fff;
   --theme-bar: #fff;
   --surface: #fff;
   --surface-active: #fff;
@@ -271,7 +269,6 @@ body.theme-paper {
 }
 
 body.theme-green {
-  color-scheme: dark;
   --bg: #050a05;
   --theme-bar: #0a140a;
   --surface: rgb(15 30 15 / .78);
@@ -321,7 +318,6 @@ body.theme-pink {
   --bug: #8c5e6c;
   --surface-active: #ffd1e8;
   --action-bg: #bd0d66;
-  --action-text: #fff;
   --gradient-stop-a: rgb(255 105 180 / .14);
   --gradient-stop-b: rgb(255 20 147 / .08);
   --gradient-stop-c: rgb(255 192 203 / .06);
@@ -574,7 +570,6 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
   [role='button'],
   [tabindex]:not([tabindex='-1']),
   [draggable='true'],
-  [contenteditable],
   .mono,
   [data-select-package],
   [data-select-repository],

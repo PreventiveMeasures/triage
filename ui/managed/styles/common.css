@@ -52,7 +52,6 @@ h3,
 /* Text entry and copyable content inside labels remain selectable. */
 input:not([type=checkbox], [type=radio]),
 textarea,
-[contenteditable],
 pre,
 code,
 .mono {
