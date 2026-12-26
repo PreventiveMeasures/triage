@@ -1,7 +1,4 @@
 .toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .65rem;
   margin-bottom: .9rem;
 }
@@ -184,9 +181,6 @@
   margin: 0;
 }
 .pagination {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: .65rem;
   margin-top: 1rem;
   color: var(--muted);

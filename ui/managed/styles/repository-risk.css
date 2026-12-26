@@ -12,9 +12,6 @@
 /* Embedded as a team's or a repository's Risk tab: no column, as their other tabs. */
 .wrap.is-embedded { --page-width: 100cqw; }
 .risk-progress {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .5rem 1.25rem;
   margin: 0 0 1rem;
   color: var(--muted);
@@ -253,9 +250,6 @@ td.risk-used-half { max-width: 0; }
    common.css gives the text cursor) included. */
 table, table :is(.mono, code) { cursor: default; }
 .risk-dependabot, .risk-stasis, .risk-reports {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .25rem .5rem;
   margin: .25rem 0 .5rem;
   color: var(--muted);
@@ -335,9 +329,6 @@ table, table :is(.mono, code) { cursor: default; }
 .risk-low, .risk-notice { --sev: var(--muted); }
 .risk-info { --sev: var(--info); }
 .risk-scope-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
   gap: .75rem;
   margin: 0 0 1rem;
 }
