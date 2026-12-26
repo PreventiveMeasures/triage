@@ -137,7 +137,8 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
     const [pkg, ...facts] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
     const gone = at => Object.hasOwn(pkg.removed, at)
     const stands = oldVersion !== true || fresh(picked) || picked.etag === pkg?.etag
-    if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at))) {
+    // A pick npm has since removed is picked again.
+    if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at)) && (oldVersion !== true || given === null || !gone(given))) {
       const known = () => ({ versions: new Map(wanted.flatMap((at, i) => gone(at) ? [] : [[at, facts[i]]])), removed: new Map(wanted.filter(gone).map(at => [at, pkg.removed[at]])),
         removals: Object.keys(pkg.removed).length, deprecated: pkg.deprecated, takenDown: pkg.takenDown, oldVersion: given })
       if (fresh(pkg)) return known()

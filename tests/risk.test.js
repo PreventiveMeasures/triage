@@ -1569,6 +1569,20 @@ test('a version npm removes once a version was picked to compare it with is comp
   }
 })
 
+test('a version picked to compare with that npm then removes is no longer compared with: another is picked, its pick kept or not', async t => {
+  const versions = ['1.0.0', '1.0.1', '1.0.2', '1.0.3'].map((number, i) => version('unpicked', number, { 'package.json': '{}' }, { dependencies: {} }, ago(400 - 100 * i)))
+  const pkg = { name: 'unpicked', versions }
+  npm(t, [pkg])
+  const cache = store()
+  const against = async (number, at) => (await assessNpm('unpicked', number, { oldVersion: true, now: at, advisories: false, downloads: false, cache })).oldVersion
+  assert.equal(await against('1.0.2', NOW), '1.0.1')
+  Object.assign(pkg, { versions: versions.filter((_, i) => i !== 1), removed: { '1.0.1': ago(300) } })
+  cache.kept.delete('risk/npm/packages unpicked')
+  assert.equal(await against('1.0.3', NOW + 0.5 * HOUR), '1.0.2', 'the package\'s record read anew for another version')
+  assert.equal(await against('1.0.2', NOW + 0.6 * HOUR), '1.0.0', 'within the pick\'s hour')
+  assert.equal(await against('1.0.2', NOW + 0.7 * HOUR), '1.0.0', 'and kept')
+})
+
 test('OSV\'s records of malware npm\'s advisories haven\'t tell of it too, as the malicious packages\' of nx\'s versions do; an advisory of npm\'s one names is of malware', async t => {
   const osvRecord = (id, summary, aliases = [], cwe = []) => ({ id, summary, aliases, database_specific: { cwe_ids: cwe } })
   const listed = version('listed', '1.0.0', { 'package.json': '{}' }, { dependencies: {} }, ago(30))
