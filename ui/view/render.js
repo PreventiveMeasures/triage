@@ -23,7 +23,7 @@ import { computeFindingCountsByFile, computeTransitiveCounts, emptySeverityCount
 import { renderTreeView } from './render-files.js'
 import { automaticFixFor, cardLinkFor, managedIssueFor } from './managed-issues.js'
 import { graph2 } from './graph/state.js'
-import { attachGraphLayout, loadedGraphMod } from './graph-attach.js'
+import { attachGraphLayout } from './graph-attach.js'
 import { attachTerminal } from './terminal-attach.js'
 import { ensureBundleSources } from './bundle-load.js'
 import { bundleNeedsSources } from '../../common/bundle-metadata.js'
@@ -36,14 +36,11 @@ import { resolveWorkspaceContext, syncableMembers } from './sync-scope.js'
 import {
   buildBundleGraphData,
   countBundleTriageBuckets,
-  refreshBundleGraphSidebar,
-  refreshBundleGraphTopPkgs,
   renderBundleSourceModal,
   renderBundlesList,
   renderDroppedLockfile,
   renderNpmOpening,
   renderRepositoryCodeOpening,
-  setCurrentBundleGraphPrep,
 } from './render-bundle.js'
 import { focusCodeHistory, getFocusCode } from './focus-code.js'
 import { sourceText } from './source-text.js'
@@ -94,21 +91,6 @@ function buildGraph2Data() {
     severitySets, colorSets, fileFindings,
     ownSourceFiles: reportOwnSourceFiles(files),
   }
-}
-
-// Surgical refreshes of the open graph's panels, keeping the canvas and its
-// rAF / hover state alive across a node click. No-ops when the graph was
-// never opened this session.
-export function refreshGraph2Sidebar() {
-  const mod = loadedGraphMod()
-  const prep = mod && buildGraph2Data()
-  if (prep) mod.refreshSidebar(prep)
-}
-
-export function refreshGraph2TopPkgs() {
-  const mod = loadedGraphMod()
-  const prep = mod && buildGraph2Data()
-  if (prep) mod.refreshTopPkgs(prep)
 }
 
 // Read-only for the repo every loaded report declares; none in managed mode,
@@ -1116,7 +1098,6 @@ function renderBundleGraph(details) {
   if (!graphSlot) return
   const prep = buildBundleGraphData(state.bundleDetails)
   if (!prep) return
-  setCurrentBundleGraphPrep(prep)
   const options = {
     triageCounts: countBundleTriageBuckets(state.bundleDetails, new Set(prep.strippedToOrig.values())),
     // Per-file graph or one node per package, offered from 3 packages up.
@@ -1124,6 +1105,9 @@ function renderBundleGraph(details) {
     showBundleLayouts: true,
     // The Issues switch, where findings matched this bundle's files.
     hasIssues: prep.hasIssues,
+    // What the selection card links to.
+    isBundleContext: true,
+    findingsJump: !isManagedUiMode(),
   }
   const attached = bundleGraphAttachment
   const host = graphSlot.querySelector('graph-layout')
@@ -1133,7 +1117,7 @@ function renderBundleGraph(details) {
     return
   }
   bundleGraphAttachment = null
-  void attachGraphLayout(graphSlot, prep, options, refreshBundleGraphSidebar, refreshBundleGraphTopPkgs).then((attachedHost) => {
+  void attachGraphLayout(graphSlot, prep, options).then((attachedHost) => {
     if (attachedHost && graph2.graphState) {
       bundleGraphAttachment = { state: graph2.graphState, details, reason: graph2.bundleReason, issuesShown: prep.issuesShown }
     }
@@ -1456,7 +1440,7 @@ function renderImpl() {
     attachGraphLayout(document.querySelector('#findings-graph-slot'), g2DataForBody, {
       extraTopRow: html`<view-mode-buttons modes="kanban,focus,table,list,grouped,graph"></view-mode-buttons>`,
       triageCounts,
-    }, refreshGraph2Sidebar, refreshGraph2TopPkgs)
+    })
   }
 
   // The table moves into the static slot only when that slot was rebuilt;

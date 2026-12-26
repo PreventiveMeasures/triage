@@ -74,7 +74,6 @@ import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
 import { computeTransitiveCounts, emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
 import { graph2 } from './graph/state.js'
-import { loadedGraphMod } from './graph-attach.js'
 import { hideTooltip, showTooltip } from './tooltip.js'
 import { ensureBundleAdvisories, renderBundleAdvisoriesTab, showAdvisoriesTab } from './render-bundle-advisories.js'
 import { bundleDependencyReviewFact } from './bundle-dependency-review.js'
@@ -88,9 +87,6 @@ import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
 import { grouped, plainPlural } from './count.js'
 import { keep, memoized, readKept, remembered, trimKept } from './kept-entries.js'
-
-// The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
-let _currentBundlePrep = null
 
 const triageOf = f => sharedFindingTriage(f, state.triage.get(tabKey(f)))
 
@@ -241,19 +237,6 @@ function bundleGraphScope(full, reasons, requested) {
   })
 }
 
-// The bundle Graph tab's sidebar and top packages, drawn by lazy ui/graph.js.
-const graphMod = () => _currentBundlePrep && loadedGraphMod()
-export function refreshBundleGraphSidebar() {
-  graphMod()?.refreshSidebar(_currentBundlePrep, { isBundleContext: true, findingsJump: !isManagedUiMode() })
-}
-
-export function refreshBundleGraphTopPkgs() {
-  graphMod()?.refreshTopPkgs(_currentBundlePrep)
-}
-
-export function setCurrentBundleGraphPrep(prep) {
-  _currentBundlePrep = prep
-}
 // The Overview's Packages column: a stacked bar of each package's share of the bytes, then a row
 // each, in `pkgColor`'s hues so a package reads the same as on the graph's canvas.
 function renderBundleSizeDistribution(dist, sort, details) {

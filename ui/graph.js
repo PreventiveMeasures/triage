@@ -11,21 +11,20 @@ export { attachGraph2Interaction } from './view/graph/canvas.js'
 // The selection card and the canvas's focus overlay, which share the
 // selection state. `host` defaults to the page's one `<graph-layout>`; the
 // lockfile viewer's is in its own shadow root.
-export function refreshSidebar(prep, ctx, host = document.querySelector('graph-layout')) {
+export function refreshSidebar(host = document.querySelector('graph-layout')) {
   const root = host?.shadowRoot
   if (!root) return
-  const graph = buildGraphFromPrep(prep)
   const area = root.querySelector('#g2-selection-area')
-  if (area) litRender(renderSelectionCard(graph, ctx), area)
+  if (area) litRender(renderSelectionCard(host.graph, host.options), area)
   const focusSlot = root.querySelector('#g2-focus-overlay-slot')
-  if (focusSlot) litRender(renderFocusOverlay(graph), focusSlot)
+  if (focusSlot) litRender(renderFocusOverlay(host.graph), focusSlot)
 }
 
 // The Top-packages block alone, as its Issues / Files tab flips, so the
 // canvas's frame loop and hover survive.
-export function refreshTopPkgs(prep, host = document.querySelector('graph-layout')) {
+export function refreshTopPkgs(host = document.querySelector('graph-layout')) {
   const block = host?.shadowRoot?.querySelector('#g2-top-pkgs-block')
-  if (block) litRender(renderTopPkgsBlock(buildGraphFromPrep(prep)), block)
+  if (block) litRender(renderTopPkgsBlock(host.graph), block)
 }
 
 // Built here so data.js stays out of view.js. `strippedToOrig` (bundles)
