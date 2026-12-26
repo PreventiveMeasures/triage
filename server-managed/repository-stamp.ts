@@ -30,3 +30,7 @@ export async function repositoryStamp(fullName: string, token: string, fetchImpl
   return { stamp: JSON.stringify([repository.pushedAt ?? null, repository.defaultBranchRef?.name ?? null, heads?.totalCount, tags?.totalCount, ...latest(pullRequests),
     ...latest(issues)]) }
 }
+
+// What a stamp tells but of issues, which no branch, tag or pull request's head moves with. Its pull
+// requests stay: a merge is told by its own update too, not only by when the repository was pushed to.
+export const besideIssues = (stamp: string) => JSON.stringify((JSON.parse(stamp) as unknown[]).slice(0, 6))

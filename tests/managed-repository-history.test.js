@@ -8,8 +8,8 @@ import { HISTORY_GLUED, historyFrom, inBatches, repositoryHistory } from '../ser
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
-import { mockGithub, userTokens } from './_managed-repository.js'
-import { answerEach, askedOf } from './_managed-repository-graphql.js'
+import { config, mockGithub, userTokens } from './_managed-repository.js'
+import { answerEach, askedOf, stampAnswer } from './_managed-repository-graphql.js'
 import { appUser, repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
@@ -21,11 +21,11 @@ const restCommit = (sha, parents, message, login = 'octo') => ({
 })
 
 // What GitHub's GraphQL API answers the history: a commit; a page of one;
-// and a page of its branches and tags, `tip` its default branch's.
+// and a page of its branches and tags, `tip` its default branch's, `main`.
 const node = (oid, parents, message, more = {}) => ({ oid, message, committedDate: '2026-10-01T00:00:00Z', author: null, parents: { nodes: parents.map(parent => ({ oid: parent })) }, ...more })
 const page = (nodes, hasNextPage = false) => ({ history: { pageInfo: { hasNextPage }, nodes } })
 const branch = (name, oid, committedDate = null) => ({ name, target: { oid, committedDate } })
-const refsPage = (tip, { at = '2026-10-01T00:00:00Z', branches = [], next = null, tags = [] } = {}) => ({ defaultBranchRef: branch('main', tip, at),
+const refsPage = (tip, { main = 'main', at = '2026-10-01T00:00:00Z', branches = [], next = null, tags = [] } = {}) => ({ defaultBranchRef: branch(main, tip, at),
   branches: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes: branches }, tags: { nodes: tags } })
 // Its answer to each query, by the variables asked: `refs`, the pull requests
 // that brought commits (`brought`), one's own commits (`pull`), those `open`,
@@ -65,7 +65,8 @@ function github(t, { graphql = () => null, full = false } = {}) {
   return asked
 }
 
-const fixture = (t, options) => repositoryRoute(t, 'history', options)
+// Its reader signed in as long as the tests move on.
+const fixture = (t, options) => repositoryRoute(t, 'history', { config: { ...config, sessionTtlMs: 86_400_000 }, ...options })
 
 test('open pull heads start alongside history and their failure does not discard the history', async t => {
   const request = await fixture(t, { tokens: userTokens })
@@ -583,6 +584,61 @@ test('all branches says where branches past the fifty pages it lists are left ou
   const { body } = await request({ repoId: '1', all: 'true' })
   assert.equal(body.cut, true)
   assert.equal(queries(asked, 'refs/heads/').length, 50)
+})
+
+// GitHub with branches on commits of their own, `refs` each name's tip, listed `size` a page, and what
+// its stamp tells of `moved`; `read` counts the queries asked of each kind since last told.
+function branchesGithub(t, { refs = { main: a }, size = 100 } = {}) {
+  const state = { refs, moved: { pushedAt: '2026-10-19T00:00:00Z', main: 'main', issues: 1, pulls: 1 } }
+  const updated = at => ({ totalCount: 5, nodes: [{ updatedAt: `2026-10-19T00:00:0${at}Z` }] })
+  const answers = graphqlOf({
+    refs: ({ after }) => {
+      const listed = Object.keys(state.refs).toSorted().filter(name => after === null || name > after), shown = listed.slice(0, size), { main } = state.moved
+      return refsPage(state.refs[main], { main, branches: shown.map(name => branch(name, state.refs[name], '2026-10-01T00:00:00Z')), next: listed.length > size ? shown.at(-1) : null })
+    },
+    brought: variables => answerEach(variables, 'c', () => ({ associatedPullRequests: { nodes: [] } })),
+    history: variables => answerEach(variables, 'b', oid => page([node(oid, [], `Work ${oid[0]}`, { additions: 1, deletions: 0 })])),
+  })
+  const asked = github(t, { graphql: body => {
+    if (!body.query.includes('pushedAt')) return answers(body)
+    const { pushedAt, main, issues, pulls } = state.moved
+    return stampAnswer({ pushedAt, defaultBranchRef: { name: main }, heads: { totalCount: Object.keys(state.refs).length }, pullRequests: updated(pulls), issues: updated(issues) })
+  } })
+  const kinds = { stamp: 'pushedAt', heads: 'branches: refs', openPulls: OPEN, history: 'history(first' }
+  const read = () => {
+    const since = asked.splice(0)
+    return Object.fromEntries(Object.entries(kinds).map(([kind, part]) => [kind, queries(since, part).length]).filter(([, times]) => times > 0))
+  }
+  return { state, read }
+}
+
+test('the branches and open pull requests\' heads kept are read again where the repository was pushed to, its branches or their count moved or a pull request was updated, not where an issue was', async t => {
+  let now = Date.parse('2026-10-19T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t, { tokens: userTokens })
+  const { state, read } = branchesGithub(t)
+  const later = async minutes => {
+    t.mock.timers.setTime(now += minutes * 60_000)
+    await request({ repoId: '1', all: 'true' })
+    await request.settled()
+    return read()
+  }
+  const again = { stamp: 1, heads: 1, openPulls: 1 }
+  assert.deepEqual(await later(0), { heads: 1, openPulls: 1, history: 1 })
+  assert.deepEqual(await later(3), again, 'none\'s stamp kept with a first read')
+  state.moved.issues++
+  assert.deepEqual(await later(3), { stamp: 1 })
+  state.moved.pushedAt = '2026-10-19T01:00:00Z'
+  assert.deepEqual(await later(3), again)
+  state.moved.pulls++
+  assert.deepEqual(await later(3), again)
+  state.refs.next = a
+  assert.deepEqual(await later(3), again)
+  state.moved.main = 'next'
+  assert.deepEqual(await later(3), again)
+  state.moved.issues++
+  assert.deepEqual(await later(57), { stamp: 1 })
+  assert.deepEqual(await later(3), again, 'an hour on from when they were read whole')
 })
 
 test('a history that names no page, all branches of a directory, or reads on from what is no commit, is a bad request', async t => {

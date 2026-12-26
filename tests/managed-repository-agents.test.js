@@ -9,7 +9,7 @@ import { graphCommit, historyMarks } from '../server-managed/repository-history.
 import { pulseSince } from '../server-managed/repository-pulse.ts'
 import { ISSUES_LIST_READ_VERSION } from '../server-managed/repository-pulls.ts'
 import { config, userTokens } from './_managed-repository.js'
-import { PULLS_KEPT, PULLS_LISTED, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, signals } from './_managed-repository-graphql.js'
+import { PULLS_KEPT, PULLS_LISTED, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, signals, stampAnswer } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 
 test('the app agents are those of GITHUB_AGENTS with branches of their own, each told by its prefix and its fingerprint', () => {
@@ -547,6 +547,30 @@ test('what was kept days ago is told at once, as of when it was read, and read a
   const { body } = await request({ repoId: '1', part: 'pulls' })
   assert.deepEqual([body.pulls.map(pull => pull.number), 'stale' in body], [[5, 6, 4, 3], false], 'the pull request an agent\'s branch is named for with it')
   for (const part of parts) assert.equal('stale' in (await request({ repoId: '1', part })).body, false, part)
+})
+
+test('the default branch\'s head and agents\' branches kept are read again where a pull request was updated, not where an issue was', async t => {
+  let now = Date.parse('2026-10-16T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t)
+  const moved = { pulls: 1, issues: 1 }
+  const latest = at => ({ totalCount: 5, nodes: [{ updatedAt: `2026-10-15T00:00:0${at}Z` }] })
+  const asked = mockGraphql(t, body => body.query.includes('pushedAt') ? stampAnswer({ pullRequests: latest(moved.pulls), issues: latest(moved.issues) }) : graphql(body))
+  const later = async part => {
+    t.mock.timers.setTime(now += 3 * 60_000)
+    asked.length = 0
+    await request({ repoId: '1', part })
+    await request.settled()
+    return ['defaultBranchRef { target { oid } }', 'branches: refs', 'pushedAt'].map(name => queries(asked, name).length)
+  }
+  for (const [part, read] of [['commits', [1, 0]], ['branches', [0, 2]]]) {
+    await later(part)
+    assert.deepEqual(await later(part), [...read, 1], `${part}: no stamp kept with a first read`)
+    moved.issues++
+    assert.deepEqual(await later(part), [0, 0, 1], part)
+    moved.pulls++
+    assert.deepEqual(await later(part), [...read, 1], part)
+  }
 })
 
 test('the default branch\'s year of commits is told as far as it is read, how many so far, and read on behind each answer', async t => {

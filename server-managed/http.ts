@@ -140,7 +140,7 @@ import { PULSE_WEEKS, PULSE_YEAR_VERSION, type PulseNarrowing, type PulseStats, 
   repositoryStats, withLines, yearCommits } from './repository-pulse.ts'
 import { type AgentMerges, agentCommits, agentMerges, directCommits, sameMerges } from './agent-merges.ts'
 import { listedActivity } from './listed-activity.ts'
-import { STAMP_READ, repositoryStamp } from './repository-stamp.ts'
+import { STAMP_READ, besideIssues, repositoryStamp } from './repository-stamp.ts'
 import { ISSUES_LIST_READ_VERSION, type IssueList, type Listed, PULLS_READ_VERSION, type PullList, readIssues, readPulls } from './repository-pulls.ts'
 import { AGENT_MARKS_READ } from './app-agents.ts'
 import { releaseCommits } from './release-commits.ts'
@@ -1614,7 +1614,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
     // Open pull heads do not depend on the commit history. Start them with
     // it, handling failures immediately even if the history fails first.
     if (token && path === '' && page === 1) {
-      readingPulls = keptAnswer(deps, `${repoId}\0openPulls`, () => openPullHeads(repo, token), { fresh, stamp: fresh ? null : stampOf(deps, repoId, repo, token), view: true })
+      readingPulls = keptAnswer(deps, `${repoId}\0openPulls`, () => openPullHeads(repo, token), { fresh, stamp: fresh ? null : refsStampOf(deps, repoId, repo, token), view: true })
         .then(answer => answer.value.pulls, quiet(null))
     }
     let body: object
@@ -1623,7 +1623,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       // Heads asked for afresh but answered as kept tell the client when to
       // ask again (`retryIn`).
       const heads = starts ? null : await keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token),
-        { fresh, stamp: fresh ? null : stampOf(deps, repoId, repo, token), view: true })
+        { fresh, stamp: fresh ? null : refsStampOf(deps, repoId, repo, token), view: true })
       const retryIn = heads && fresh && heads.kept ? heads.at + REPOSITORY_READ_FLOOR_MS - Date.now() : 0
       body = starts ? { all: true, page, commits: (await historyFrom(repo, token, starts, pages)).commits, more: page < MAX_HISTORY_PAGE }
         : { all: true, ...await repositoryAllHistory(repo, token, heads!.value, pages), ...retryIn > 0 ? { retryIn } : {}, ...toldStale(heads!) }
@@ -1631,7 +1631,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       const commit = await reader.commit(ref)
       // Without a token, only GitHub's first page of branches and of tags.
       const naming = () => token
-        ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), { stamp: stampOf(deps, repoId, repo, token), view: true }).then(({ value }) => ({
+        ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), { stamp: refsStampOf(deps, repoId, repo, token), view: true }).then(({ value }) => ({
           branches: value.heads.map(({ name, sha }) => ({ name, sha })), tags: value.tags }))
         : keptAnswer(deps, `${repoId}\0refs`, () => repositoryRefTips(repo, token)).then(answer => answer.value)
       const tips = page === 1 ? naming() : null
@@ -1923,6 +1923,11 @@ const toldStale = ({ stale, at }: Pick<KeptAnswer<object>, 'stale' | 'at'>) => s
 type Stamp = () => Promise<string>
 const stampOf = (deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, also = ''): Stamp => async () =>
   `${(await keptAnswer(deps, `${repoId}\0stamp\0${STAMP_READ}`, () => repositoryStamp(fullName, token), { fresh: true })).value.stamp}${also}`
+// For what reads branches, tags and open pull requests' heads alone.
+function refsStampOf(...of: [deps: ManagedHttpDeps, repoId: number, fullName: string, token: string]): Stamp {
+  const stamp = stampOf(...of)
+  return async () => besideIssues(await stamp())
+}
 const today = () => `\0${Math.floor(Date.now() / (24 * 60 * 60_000))}`
 
 // History pages kept by their first commit. `graphql` takes only pages read
@@ -2007,7 +2012,7 @@ async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: strin
   const tip = all?.heads.find(head => head.name === all.defaultBranch)?.sha
   if (isSha(tip)) return { sha: tip, kept: true, stale: false, at: heads!.at }
   const head = async () => ({ sha: await defaultHead(fullName, token) })
-  const stamp = stampOf(deps, repoId, fullName, token)
+  const stamp = refsStampOf(deps, repoId, fullName, token)
   const read = await (current ? currentAnswer(deps, `${repoId}\0pulse-head`, head, stamp) : keptAnswer(deps, `${repoId}\0pulse-head`, head, { stamp, view: true, within }))
   return { ...read, sha: read.value.sha }
 }
@@ -2175,7 +2180,7 @@ async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName:
 
 // A part of the Agents tab from its start, as kept, however long since, while it is read again behind it.
 async function agentPartAnswer(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, part: Exclude<AgentPart, 'pulls'>) {
-  const stamp = stampOf(deps, repoId, fullName, token)
+  const stamp = (part === 'branches' ? refsStampOf : stampOf)(deps, repoId, fullName, token)
   const key = `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${part}`
   if (part === 'branches') {
     const read = await keptAnswer(deps, key, async () => {
@@ -2216,7 +2221,7 @@ const handleRepositoryAgents = wholeRead((deps, repoId, query) => {
       () => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true), commitPulls(deps, repoId), {
         pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
         head: async () => (await defaultTip(deps, repoId, fullName, token, { current: true })).sha,
-        heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stampOf(deps, repoId, fullName, token))).value,
+        heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), refsStampOf(deps, repoId, fullName, token))).value,
         tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
       }), { stamp: stampOf(deps, repoId, fullName, token) })
     if (part === null) return page()
