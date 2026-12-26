@@ -205,10 +205,11 @@ const REPOSITORY_HISTORY_ERRORS = {
 }
 
 // The History tab's commits, a `page` at a time from a revision, or across
-// the most recently updated branches (`all`), on from those `from` names.
-export function fetchRepositoryHistory(repoId, ref, path, { page = 1, all = false, fresh = false, from = null, signal, ...how } = {}) {
-  return requestRepository('history', { repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {}, ...reread(how),
-    ...from ? { from: from.join(',') } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
+// the most recently updated branches (`all`), on from those `from` names; with
+// `now`, what the server has of them, told at once, or `only` a page's 'pulls'.
+export function fetchRepositoryHistory(repoId, ref, path, { page = 1, all = false, fresh = false, now = false, only = null, from = null, signal, ...how } = {}) {
+  return requestRepository('history', { repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {}, ...now ? { now: '1' } : {}, ...reread(how),
+    ...only ? { only } : {}, ...from ? { from: from.join(',') } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
 }
 
 // What a team's Repositories tab's row shows of the default branch within `path`

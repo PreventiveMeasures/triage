@@ -94,6 +94,7 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
   if (unknown.length === 0) return { pulls: pulls(), pending: false, behind: null }
   const deadline = Date.now() + waitMs
   const settle = async (looking: Promise<void>) => {
+    if (waitMs <= 0) return
     await within(looking, Math.max(0, deadline - Date.now()))
     await take()
   }

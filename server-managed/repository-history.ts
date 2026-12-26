@@ -265,8 +265,9 @@ export const graphCommit = (node: GraphCommit | null | undefined) => historyComm
 
 // A page from each of `starts` (kept, else read and kept), listed whole, then
 // kept pages glued on at unlisted parents, or else at listed commits oldest first
-// (where each goes on furthest), until HISTORY_GLUED are listed.
-export async function historyFrom(fullName: string, token: string | null, starts: string[], pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch) {
+// (where each goes on furthest), until `most` are listed.
+export async function historyFrom(fullName: string, token: string | null, starts: string[], pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch,
+  most = HISTORY_GLUED) {
   const kept = await pages.read(starts)
   const unread = starts.filter(top => !kept.has(top))
   // Kept only as GitHub listed it from its top: none for a commit it named nothing of.
@@ -276,7 +277,7 @@ export async function historyFrom(fullName: string, token: string | null, starts
   const add = (commits: HistoryCommit[]) => { for (const commit of commits) if (!listed.has(commit.sha)) listed.set(commit.sha, commit) }
   for (const top of starts) add(kept.get(top) ?? read.get(top) ?? [])
   const looked = new Set(starts)
-  for (let round = 0; round < MAX_GLUE_ROUNDS && listed.size < HISTORY_GLUED; round++) {
+  for (let round = 0; round < MAX_GLUE_ROUNDS && listed.size < most; round++) {
     const parents = [...new Set([...listed.values()].flatMap(commit => commit.parents.filter(parent => !listed.has(parent) && !looked.has(parent))))].slice(0, GLUE_LOOKUP)
     const within = [...listed.keys()].toReversed().filter(sha => !looked.has(sha)).slice(0, GLUE_LOOKUP)
     if (parents.length === 0 && within.length === 0) break
@@ -293,7 +294,7 @@ export async function historyFrom(fullName: string, token: string | null, starts
     // Those at commits listed, unread where a parent's answered, are looked up again.
     for (const sha of asked ?? (first ? parents : [...parents, ...within])) looked.add(sha)
     for (const commit of [...glued.values()].flat()) {
-      if (listed.size >= HISTORY_GLUED) break
+      if (listed.size >= most) break
       if (!listed.has(commit.sha)) listed.set(commit.sha, commit)
     }
   }

@@ -29,8 +29,8 @@ const MAX_REFS = 3
 const LINE_KEYS = 'a[href], .history-commit'
 // The longest a read again of every branch, answered as the server kept them, waits to ask once more.
 const RETRY_FRESH_MS = 15_000
-// How long after an answer whose squashed pull requests GitHub is still
-// looking up to ask for them again, and how many times (askPulls).
+// How long at least from asking for squashed pull requests GitHub is still
+// looking up to asking again, and how many times (askPulls).
 const PULLS_MS = 3000
 const PULLS_TRIES = 10
 // Where every branch's next page reads on from, as many as the server reads
@@ -46,11 +46,14 @@ const sessionHistories = sessionKept(new Map(), allRefused)
 const { Shown, shown: shownHistories, repaint, showing } = shownElements(LitElement)
 
 // A history's first page as read, `sought` the commits shown it was read
-// again, afresh, for (refreshHistory).
+// again, afresh, for (refreshHistory). `partial`: the default branch's commits
+// alone, every branch's being read, asked for again (`stale`) till they come;
+// `failed`, why they last didn't.
 function readEntry(answer, settle, sought = new Set()) {
   const entry = { status: 'ready', until: Date.now() + KEEP_MS, page: 1, commits: answer.commits, more: answer.more === true,
     branches: answer.branches ?? [], tags: answer.tags ?? [], defaultBranch: answer.defaultBranch ?? null, unread: answer.unread, cut: answer.cut === true,
-    pulls: answer.pulls, pullsPending: answer.pullsPending === true, openPulls: answer.openPulls, loadingMore: false, moreError: null, sought }
+    pulls: answer.pulls, pullsPending: answer.pullsPending === true, openPulls: answer.openPulls, loadingMore: false, moreError: null, sought,
+    partial: answer.partial === true, failed: null }
   settle?.(entry)
   return entry
 }
@@ -58,6 +61,8 @@ function readEntry(answer, settle, sought = new Set()) {
 // A history's first page read again, those read past it kept: its branches,
 // tags and open pull requests as they are now, its commits added to those held.
 function renewed(held, answer, settle) {
+  // The server no longer keeps the branches: what is held is more.
+  if (answer.partial && !held.partial) return held
   const fresh = readEntry(answer, null, held.sought)
   if (held.page === 1 && !held.loadingMore) {
     const { loadingMore: _loadingMore, moreError: _moreError, ...first } = fresh
@@ -80,40 +85,54 @@ function addPulls(entry, pulls) {
   if (added.length > entry.pulls.length) entry.pulls = added
 }
 
-// A page whose squashed pull requests GitHub was still looking up
-// (`pullsPending`): asked again PULLS_MS later, those found added, as long
-// as GitHub still looks, PULLS_TRIES times at most. One asked for already (the
-// first page, read again meanwhile) goes on so, its tries counted anew.
-function askPulls(key, entry, ask, page, held) {
+// The pull requests squashed into a page, where its answer left them `pending`
+// as GitHub still looks them up: asked for alone, at once, the server waiting a
+// while for them, then again as long as it says so, PULLS_TRIES times at most.
+// A page's asked for already (the first, read again meanwhile) go on so, their
+// tries counted anew. `pullsTries` counts them by page, till told; Infinity
+// where given up on.
+function askPulls(key, entry, ask, page, held, pending) {
   const tries = entry.pullsTries ??= new Map()
-  const asking = tries.has(page)
-  tries.set(page, 0)
-  if (asking) return
-  const askSoon = () => setTimeout(() => {
+  const asking = tries.get(page) <= PULLS_TRIES
+  if (pending) tries.set(page, 0)
+  else if (!asking) tries.delete(page)
+  if (!pending || asking) return
+  const next = () => {
     if (sessionHistories().get(key) !== entry) return
+    const began = Date.now()
     tries.set(page, tries.get(page) + 1)
-    ask(page, held).then(answer => {
+    ask(page, held, { again: true, only: 'pulls' }).then(answer => {
       if (sessionHistories().get(key) === entry) addPulls(entry, answer.pulls)
-      return answer.pullsPending === true && tries.get(page) < PULLS_TRIES
-    }, () => false).then(looking => {
+      return answer.pullsPending === true
+    }, () => null).then(looking => {
+      const tried = tries.get(page)
       // None: said so again while this was asked.
-      if (looking || tries.get(page) === 0) askSoon()
-      else tries.delete(page)
+      if (tried === 0 || (looking && tried < PULLS_TRIES)) setTimeout(next, Math.max(0, began + PULLS_MS - Date.now()))
+      else if (looking === false) tries.delete(page)
+      else tries.set(page, Number.POSITIVE_INFINITY)
       return null
     }).finally(repaint)
-  }, PULLS_MS)
-  askSoon()
+  }
+  next()
 }
+const asksPulls = entry => [...entry.pullsTries?.values() ?? []].some(tries => tries <= PULLS_TRIES)
+
+// Whether what `entry` lacks may come without being asked for afresh: more of it is being read.
+const awaiting = entry => entry.updating || entry.partial || entry.refreshing || entry.retryAt > Date.now() || asksPulls(entry)
 
 // The history `key` names, as held, else read (keptRead): 'loading', then
 // 'ready' (readEntry), or 'error' with its `error` and `code`. A revision's
 // stays as it is, so none but `every` branch's is asked for as its reader comes back.
 function historyRead(key, ask, settle, every) {
   showing.shows(key)
-  return keptRead(sessionHistories(), key, asked => ask(1, null, asked), {
+  return keptRead(sessionHistories(), key, asked => ask(1, null, asked).catch(err => {
+    const held = sessionHistories().get(key)
+    if (held?.partial && err?.name !== 'AbortError') held.failed = err?.message || 'GitHub failed to answer.'
+    throw err
+  }), {
     ready: answer => readEntry(answer, settle),
     renew: (held, answer) => renewed(held, answer, settle),
-    settled: entry => { if (entry.pullsPending) askPulls(key, entry, ask, 1, null) },
+    settled: entry => { if (!entry.partial) askPulls(key, entry, ask, 1, null, entry.pullsPending) },
     failed: err => {
       const failed = failedRead(err, 'The history could not be read.')
       return failed && { ...failed, code: err?.code ?? null }
@@ -138,7 +157,7 @@ function refreshHistory(key, held, ask, settle, commit) {
       setTimeout(repaint, retryIn)
     }
     sessionHistories().set(key, entry)
-    if (entry.pullsPending) askPulls(key, entry, ask, 1, null)
+    askPulls(key, entry, ask, 1, null, entry.pullsPending)
     return null
   }, () => null).finally(() => {
     held.refreshing = false
@@ -179,7 +198,7 @@ function readOn(key, entry, ask, settle) {
       entry.page += 1
       entry.more = answer.more === true
       settle?.(entry)
-      if (answer.pullsPending) askPulls(key, entry, ask, entry.page, from)
+      askPulls(key, entry, ask, entry.page, from, answer.pullsPending === true)
     },
     error: 'More commits could not be read.', repaint,
   })
@@ -192,14 +211,14 @@ function checked(answer) {
   if (!Array.isArray(answer?.commits)) throw new TypeError('The server answered with no history.')
   const commits = answer.commits.filter(isCommit)
   const unread = Array.isArray(answer.unread) ? answer.unread.filter(head => typeof head?.name === 'string' && isSha(head.sha)) : []
-  // The pull requests squashed into its commits, each with its own commits,
-  // and the open ones' heads.
-  const pulls = Array.isArray(answer.pulls) ? answer.pulls.filter(pull => isSha(pull?.merge) && Number.isSafeInteger(pull.number) && isSha(pull.head)
-    && Array.isArray(pull.commits)).map(pull => ({ ...pull, commits: pull.commits.filter(isCommit) })) : []
+  // The open pull requests' heads.
   const openPulls = Array.isArray(answer.openPulls)
     ? answer.openPulls.filter(pull => Number.isSafeInteger(pull?.number) && isSha(pull.sha)) : []
-  return { ...answer, commits, unread, pulls, openPulls }
+  return { ...answer, commits, unread, pulls: squashedInto(answer), openPulls }
 }
+// The pull requests squashed into its commits, each with its own commits.
+const squashedInto = answer => Array.isArray(answer?.pulls) ? answer.pulls.filter(pull => isSha(pull?.merge) && Number.isSafeInteger(pull.number) && isSha(pull.head)
+  && Array.isArray(pull.commits)).map(pull => ({ ...pull, commits: pull.commits.filter(isCommit) })) : []
 
 // The commits the default branch's `tip` doesn't reach, as `git log --all
 // --not <tip>` lists them; only those newer than the oldest of the tip's own
@@ -350,13 +369,15 @@ function refChips(refs, color, revision, github) {
 }
 
 // The history `repository` shows in `mode`; every branch's refused for want
-// of a sign-in falls back to the revision's.
+// of a sign-in falls back to the revision's. Shown at once (`now`), its branches
+// and squashed pull requests as they come, but for Unmerged's, which are told by them.
 function readHistory(repository, mode) {
   const { repoId, commit, path } = repository
   const every = mode === 'all' || mode === 'unmerged'
   const key = every ? `all\0${repoId}` : `${repoId}\0${commit}\0${path}`
-  const ask = (page, held, asked) => fetchRepositoryHistory(repoId, every ? '' : commit, path,
-    { page, all: every, ...asked, ...mode !== 'path' && page > 1 ? { from: held.next } : {} }).then(answer => {
+  const ask = (page, held, asked) => fetchRepositoryHistory(repoId, every ? '' : commit, path, { page, all: every, ...asked,
+    ...mode === 'path' || mode === 'unmerged' || asked?.only ? {} : { now: true }, ...mode !== 'path' && page > 1 ? { from: held.next } : {} }).then(answer => {
+    if (asked?.only) return { pulls: squashedInto(answer), pullsPending: answer?.pullsPending }
     if (!every && answer?.commit !== commit) throw new Error('The server answered with another revision\'s history.')
     return checked(answer)
   })
@@ -365,7 +386,7 @@ function readHistory(repository, mode) {
   // Every branch's, as the server kept them, missing the commit shown (the
   // squashed pull requests' planted too): read again, afresh, once no answer
   // waited for may tell it.
-  if (every && entry.status === 'ready' && !entry.updating && !entry.refreshing && !entry.sought.has(commit) && !(entry.retryAt > Date.now())
+  if (every && entry.status === 'ready' && !awaiting(entry) && !entry.sought.has(commit)
     && !plantedCommits(entry.commits, entry.pulls ?? []).some(item => item.sha === commit)) {
     refreshHistory(key, entry, ask, settle, commit)
   }
@@ -386,6 +407,8 @@ export function rereadHistory(key) {
   sessionHistories().delete(key)
   repaint()
 }
+
+const readNote = text => html`<span class="activity-updating" role="status">${text}</span>`
 
 class RepositoryHistory extends Shown {
   static properties = { refs: { attribute: false } }
@@ -509,24 +532,29 @@ class RepositoryHistory extends Shown {
     if (!this.repository) return nothing
     const { mode, key, entry, more } = this.history(this.mode())
     this._mode = mode
-    const ready = entry.status === 'ready'
+    // What Unmerged lists goes by every branch, and by the squashed pull requests: said not to be told yet, or,
+    // till first asked for, waited for.
+    const looking = mode === 'unmerged' && entry.pullsTries?.size > 0
+    const ready = entry.status === 'ready' && !(mode === 'unmerged' && (entry.partial || (entry.pullsTries?.get(1) <= 1 && this._drawn?.mode !== mode)))
     const defaultBranch = mode === 'all' || mode === 'unmerged' ? entry.defaultBranch : this.refs?.status === 'ready' ? this.refs.value.defaultBranch ?? null : null
     const layout = ready ? this.layout(mode, entry, defaultBranch) : null
     // The commits listed (those not merged, the branches not merged's), and the branches naming them.
     const listed = mode === 'unmerged' ? layout?.rows.length ?? 0 : entry.commits?.length ?? 0
     const unmerged = mode === 'unmerged' && layout ? new Set(layout.rows.map(row => row.commit.sha)) : null
-    const branches = ready && mode === 'all' ? entry.branches.length : unmerged ? entry.branches.filter(branch => unmerged.has(branch.sha)).length : 0
-    const count = ready ? `${listed}${entry.more || entry.cut ? '+' : ''} commit${listed === 1 ? '' : 's'}` : ''
+    const branches = ready && mode === 'all' && !entry.partial ? entry.branches.length : unmerged ? entry.branches.filter(branch => unmerged.has(branch.sha)).length : 0
+    const count = ready && !looking ? `${listed}${entry.more || entry.cut || entry.partial ? '+' : ''} commit${listed === 1 ? '' : 's'}` : ''
     const refused = allRefused.has(this.repository.repoId)
     return html`<div class="history-bar">
         ${activityPicker('commits')}
         ${mode === 'path' ? html`<span class="history-scope">Commits touching <code>${this.repository.path}</code></span>`
           : refused ? html`<span class="history-scope">Every branch needs your GitHub sign-in.</span>`
           : modeButtons('Branches', [['all', 'All branches'], ['unmerged', 'Unmerged']], mode, picked => () => this.pick(picked), { spaced: true })}
-        ${ready ? staleNote(entry) : nothing}
-        ${ready ? html`<span class="history-summary">${count}${branches > 0 ? ` on ${branches} branch${branches === 1 ? '' : 'es'}` : ''}</span>` : nothing}
+        ${ready ? entry.partial ? readNote(entry.failed ? `The other branches could not be read. ${entry.failed}` : 'Reading the other branches…')
+          : looking ? readNote(asksPulls(entry) ? 'Looking up merged pull requests…' : 'Some may be merged.') : staleNote(entry) : nothing}
+        ${count ? html`<span class="history-summary">${count}${branches > 0 ? ` on ${branches} branch${branches === 1 ? '' : 'es'}` : ''}</span>` : nothing}
       </div>
-      ${ready ? this.renderCommits(mode, entry, more, layout, defaultBranch) : readingBody(entry, 'Reading the history…', () => rereadHistory(key))}`
+      ${ready ? this.renderCommits(mode, entry, more, layout, defaultBranch)
+        : readingBody(entry.partial && entry.failed ? { status: 'error', error: entry.failed } : entry, 'Reading the history…', () => rereadHistory(key))}`
   }
 
   renderCommits(mode, entry, more, layout, defaultBranch) {
@@ -542,7 +570,7 @@ class RepositoryHistory extends Shown {
     const focused = Math.max(0, lines.findIndex(line => line.commit.sha === shown))
     const github = githubOf(this.repo ?? this.repository.repo)
     return html`<div class="history-scroll">
-      ${mode === 'all' && !entry.updating && !entry.refreshing && !(entry.retryAt > Date.now()) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">
+      ${mode === 'all' && !awaiting(entry) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">
         <code>${shown.slice(0, 7)}</code> isn’t among these commits.</p>` : nothing}
       <div class="history-lines" style=${styleMap({ '--history-graph': `${graphWidth(layout)}px` })}>
         ${historyGraph(layout, shown, lines.length)}

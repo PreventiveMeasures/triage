@@ -3075,9 +3075,10 @@ repository-history { container: history / inline-size; }
   }
 }
 .history-scroll { flex: 1; min-height: 0; overflow: auto; padding: .3rem 0 .5rem; }
-.history-lines { position: relative; min-width: calc(var(--history-graph) + 24rem); }
 /* As commits come above, the scroll keeps its place by a line, not by what
-   spans them: the graph, or the room of those not drawn yet. */
+   spans them: the graph, or the room of those not drawn yet. The graph's width
+   changes with them, so nothing in it sizes or pads a line, which would lose the place. */
+.history-lines { position: relative; display: grid; grid-template-columns: minmax(calc(var(--history-graph) + 24rem), 1fr); }
 :is(.history-graph, .history-end) { overflow-anchor: none; }
 .history-graph {
   position: absolute; top: 0; left: 0; z-index: 1; overflow: visible; pointer-events: none;
@@ -3089,7 +3090,8 @@ repository-history { container: history / inline-size; }
 .history-list { margin: 0; padding: 0; list-style: none; }
 /* Its button's ::before covers the whole line; the links sit above it. */
 .history-row {
-  position: relative; display: flex; align-items: center; height: 24px; padding-left: calc(var(--history-graph) + .35rem);
+  position: relative; display: flex; align-items: center; height: 24px;
+  &::before { content: ''; flex: none; width: calc(var(--history-graph) + .35rem); overflow-anchor: none; }
   &:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
   &.is-shown { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 }

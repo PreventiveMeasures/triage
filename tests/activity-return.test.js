@@ -91,7 +91,7 @@ async function away(t, ms, times = 1) {
   await setImmediate()
 }
 const clocked = t => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
-const how = () => requests.map(([, , { again, renew }]) => ({ ...again && { again }, ...renew && { renew } }))
+const how = () => requests.map(([, , { again, renew, only }]) => ({ ...again && { again }, ...renew && { renew }, ...only && { only } }))
 
 for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 1], ['pulls', 60_000, 1], ['agents', 30_000, 4], ['pulse', 30_000, 1]]) {
   test(`${view}: asked for again as its page is looked at again, once, where read ${after / 1000} seconds before, what is held shown meanwhile`, async t => {
@@ -409,15 +409,17 @@ test('the squashed pull requests GitHub is still looking up are asked for one as
     }
     return how()
   }
+  const alone = { again: true, only: 'pulls' }
+  assert.deepEqual(how(), [{}, alone])
   assert.equal((await asksIn(4)).length, 4)
   t.mock.timers.tick(20_000)
   await away(t, 0)
   await setImmediate()
   assert.deepEqual(how().slice(-2), [{ renew: true }, { again: true }])
-  assert.deepEqual(await asksIn(20), Array.from({ length: 10 }, () => ({})))
+  assert.deepEqual(await asksIn(20), Array.from({ length: 10 }, () => alone))
   await away(t, 0)
   await setImmediate()
-  assert.deepEqual(how().slice(-2), [{ renew: true }, { again: true }])
+  assert.deepEqual(how().slice(-3), [{ renew: true }, alone, { again: true }])
   // One found nothing more as another answer says so.
   const landing = Promise.withResolvers()
   answer = () => landing.promise
@@ -426,7 +428,17 @@ test('the squashed pull requests GitHub is still looking up are asked for one as
   await away(t, 30_000)
   landing.resolve(history())
   await setImmediate()
-  assert.deepEqual(await asksIn(2), [{}, {}])
+  assert.deepEqual(await asksIn(2), [alone, alone])
+  // One held longer by the server is followed at once.
+  const held = Promise.withResolvers()
+  answer = () => held.promise
+  await asksIn(1)
+  answer = unanswered
+  t.mock.timers.tick(5000)
+  held.resolve(history({ pullsPending: true }))
+  await setImmediate()
+  t.mock.timers.tick(0)
+  assert.deepEqual(how(), [alone, alone])
 })
 
 test('the commits read past the first page of every branch\'s stay as it is asked for again; a directory\'s own at a revision, which stay as they are, are not asked for', async t => {

@@ -180,7 +180,7 @@ test('the tab draws the pull requests squashed into the history it reads, their 
     + 'rel="noopener noreferrer" tabindex="-1"\\s+aria-label=Pull request #2 on GitHub>[^]*<span>#2</span></a>[^]*>Started the feature</span>', 'u'))
 })
 
-test('the pull requests squashed into a page that GitHub was still looking up are asked for again a little later, of the same page, and drawn once found', async () => {
+test('the pull requests squashed into a page that GitHub was still looking up are asked for at once, alone, then a little later, of the same page, and drawn once found', async () => {
   mock.timers.enable({ apis: ['setTimeout'] })
   try {
     const [squash, other, p1, p2] = ['1', '3', '2', '4'].map(char => char.repeat(40))
@@ -198,7 +198,8 @@ test('the pull requests squashed into a page that GitHub was still looking up ar
     pending.delete(1)
     mock.timers.tick(3000)
     await setImmediate()
-    assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true }, { page: 1, all: true }])
+    const alone = { again: true, only: 'pulls' }
+    assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true, now: true }, { page: 1, all: true, ...alone }, { page: 1, all: true, ...alone }])
     assert.match(templateText(view.render()), /Started the feature/u, 'drawn once found')
     // An older page's, on from where it read on from.
     view.history('all').more()
@@ -206,13 +207,13 @@ test('the pull requests squashed into a page that GitHub was still looking up ar
     pending.delete(2)
     mock.timers.tick(3000)
     await setImmediate()
-    assert.deepEqual(requests.slice(2).map(request => request[3]), [{ page: 2, all: true, from: [other] }, { page: 2, all: true, from: [other] }])
+    assert.deepEqual(requests.slice(3).map(request => request[3]), [{ now: true }, alone, alone].map(how => ({ page: 2, all: true, ...how, from: [other] })))
     const text = templateText(view.render())
     assert.match(text, /Started the feature/u)
     assert.match(text, /Other work/u)
     mock.timers.tick(30_000)
     await setImmediate()
-    assert.equal(requests.length, 4, 'none asked for again once found')
+    assert.equal(requests.length, 6, 'none asked for again once found')
   } finally { mock.timers.reset() }
 })
 
@@ -229,7 +230,7 @@ test('the tab reads every branch at the root, marks the commit shown, and shows 
   assert.match(templateText(view.render()), /Reading the history/u)
   await setImmediate()
   const text = templateText(view.render())
-  assert.deepEqual(requests, [[7, '', '', { page: 1, all: true }]])
+  assert.deepEqual(requests, [[7, '', '', { page: 1, all: true, now: true }]])
   assert.match(text, /aria-pressed=true [^\n]*>All branches</u)
   assert.match(text, /2 commits on 1 branch</u)
   // Its short id opens it on GitHub, in a new tab, out of the lines' keys'
@@ -258,7 +259,7 @@ test('the tab reads every branch at the root, marks the commit shown, and shows 
   let text2 = templateText(older.render())
   assert.doesNotMatch(text2, /isn’t among these commits/u, 'not while every branch is read again')
   assert.match(text2, /Merge work/u)
-  assert.deepEqual(requests.at(-1), [7, '', '', { page: 1, all: true, fresh: true }])
+  assert.deepEqual(requests.at(-1), [7, '', '', { page: 1, all: true, fresh: true, now: true }])
   await setImmediate()
   text2 = templateText(older.render())
   assert.match(text2, /fffffff<\/code> isn’t among these commits\.<\/p>/u)
@@ -284,7 +285,7 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   await setImmediate()
   assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u, 'those kept shown while read again')
   await setImmediate()
-  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true }, { page: 1, all: true, fresh: true }])
+  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true, now: true }, { page: 1, all: true, fresh: true, now: true }])
   let text = templateText(view.render())
   assert.match(text, /id=history-subject-9{40}>Since<\/span>\s*<button [^>]*?aria-current=true/u, 'the commit shown, marked')
   assert.doesNotMatch(text, /isn’t among these commits/u)
@@ -366,7 +367,139 @@ test('every branch\'s history kept a while ago, missing the commit shown, is not
   waited.resolve({ ...kept, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined })
   await setImmediate()
   assert.match(templateText(view.render()), /commit a/u)
-  assert.deepEqual(requests.map(([, , , options]) => options), [{ page: 1, all: true }, { page: 1, all: true, again: true }])
+  assert.deepEqual(requests.map(([, , , options]) => options), [{ page: 1, all: true, now: true }, { page: 1, all: true, again: true, now: true }])
+})
+
+test('a commit shown that every branch\'s history misses is not read afresh for, nor said to be missed, while its squashed pull requests are looked up', async () => {
+  const found = Promise.withResolvers(), own = '8'.repeat(40)
+  answer = (repoId, ref, path, { only, fresh }) => only ? found.promise : Promise.resolve({ ...allAnswer, ...fresh ? {} : { pullsPending: true } })
+  const view = shownAt(own)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
+  assert.equal(requests.some(([, , , { fresh }]) => fresh), false)
+  found.resolve({ pulls: [{ number: 5, merge: a, head: c, commits: [commit(c, [b], 15, 'Squashed work')] }] })
+  await setImmediate()
+  view.render()
+  await setImmediate()
+  assert.deepEqual(requests.at(-1)[3], { page: 1, all: true, fresh: true, now: true }, 'once told, and of another commit')
+  assert.match(templateText(view.render()), /8888888<\/code> isn’t among these commits/u)
+})
+
+// The default branch's page alone, as told while every branch's is read; then every branch's.
+const partial = more => ({ ...allAnswer, partial: true, stale: Date.now(), ...more })
+const [side, sideWork] = ['2', '3'].map(char => char.repeat(40))
+const everyBranch = more => ({ ...allAnswer, commits: [commit(side, [b], 30, 'Side work'), ...allAnswer.commits], branches: [...allAnswer.branches, { name: 'side', sha: side }],
+  more: true, unread: [{ name: 'old', sha: d, at: 1 }], ...more })
+
+test('the default branch\'s commits show alone, said to, while every branch\'s is read, asked for at once and drawn in their place', async () => {
+  const whole = Promise.withResolvers()
+  answer = (repoId, ref, path, { again }) => again ? whole.promise : Promise.resolve(partial({ pullsPending: true }))
+  const view = shownAt(sideWork)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  let text = templateText(view.render())
+  assert.match(text, /role="status">Reading the other branches…<[^]*>2\+ commits<\/span>[^]*Merge work/u)
+  assert.doesNotMatch(text, /isn’t among|Older commits|on 1 branch/u)
+  await setImmediate()
+  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true, now: true }, { page: 1, all: true, again: true, now: true }], 'no squashed pull requests, or anything afresh')
+  whole.resolve(everyBranch())
+  await setImmediate()
+  text = templateText(view.render())
+  assert.match(text, />3\+ commits on 2 branches<[^]*Side work[^]*Merge work[^]*Older commits/u)
+  assert.doesNotMatch(text, /Reading the other branches/u)
+  view.history('all').more()
+  assert.deepEqual(requests.at(-1)[3], { page: 2, all: true, now: true, from: [d] })
+})
+
+test('every branch\'s failing to be read, the default branch\'s commits stay, said to be alone, and it is asked for again a second later', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  let error = new DOMException('Left', 'AbortError')
+  answer = (repoId, ref, path, { again }) => again ? Promise.reject(error) : Promise.resolve(partial())
+  const view = shownAt(a)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  view.render()
+  await setImmediate()
+  error = new Error('GitHub took too long to answer.')
+  assert.match(templateText(view.render()), /Reading the other branches…/u, 'one let go of is no failure')
+  await setImmediate()
+  assert.match(templateText(view.render()), /The other branches could not be read\. GitHub took too long to answer\.<[^]*>2\+ commits<[^]*Merge work/u)
+  view.pick('unmerged')
+  assert.match(templateText(view.render()), /role="alert">GitHub took too long to answer\.[^]*>Retry</u)
+  view.pick('all')
+  assert.equal(requests.length, 3)
+  answer = () => Promise.resolve(everyBranch())
+  t.mock.timers.tick(1100)
+  view.render()
+  await setImmediate()
+  assert.equal(requests.length, 4)
+  assert.match(templateText(view.render()), />3\+ commits on 2 branches<[^]*Side work/u)
+  // Told alone again, as by a server that keeps the branches no more, every branch's stay.
+  answer = (repoId, ref, path, { again }) => again ? new Promise(() => {}) : Promise.resolve(partial())
+  t.mock.timers.tick(6 * 60_000)
+  view.render()
+  await setImmediate()
+  assert.match(templateText(view.render()), />3\+ commits on 2 branches<[^]*Side work/u)
+  assert.equal(requests.at(-1)[3].again, true)
+})
+
+test('a commit shown that the default branch\'s commits alone miss is not read afresh for, nor said to be missed, however long every branch\'s can\'t be read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  answer = (repoId, ref, path, { again }) => again ? Promise.reject(new Error('GitHub is down.')) : Promise.resolve(partial())
+  const view = shownAt(sideWork)
+  view.pick('all')
+  for (let time = 0; time < 12; time++) {
+    assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
+    await setImmediate()
+    t.mock.timers.tick(40_000)
+  }
+  assert.ok(requests.length > 6)
+  assert.equal(requests.some(([, , , { fresh }]) => fresh), false)
+})
+
+test('Unmerged waits for every branch and a first look for their squashed pull requests, then says others are still looked up, or were not found, and counts none till they are', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  const pulls = [{ merge: a, number: 2, head: side, commits: [commit(side, [b], 30, 'Side work')] }], whole = Promise.withResolvers()
+  const looks = []
+  const look = () => { looks.push(Promise.withResolvers()); return looks.at(-1).promise }
+  answer = (repoId, ref, path, { again, only }) => only ? look() : again ? whole.promise : Promise.resolve(partial())
+  const view = shownAt(a)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  view.pick('unmerged')
+  const reads = async () => { view.render(); await setImmediate(); return templateText(view.render()) }
+  // Whether it lists the side's work, and what its bar notes and counts.
+  const listing = async () => {
+    const text = await reads()
+    return [/Side work/u.test(text), ...['activity-updating" role="status', 'history-summary'].map(kind => text.split(`class="${kind}">`)[1]?.split('<')[0] ?? null)]
+  }
+  assert.match(await reads(), /Reading the history…/u)
+  whole.resolve(everyBranch({ pullsPending: true, more: false, unread: [] }))
+  await setImmediate()
+  assert.match(await reads(), /Reading the history…/u)
+  looks[0].resolve({ pullsPending: true })
+  await setImmediate()
+  t.mock.timers.tick(3000)
+  assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
+  looks[1].reject(new Error('GitHub is down.'))
+  assert.deepEqual(await listing(), [true, 'Some may be merged.', null])
+  // Read again, not as they are now, what shows stays, till none it lists is merged.
+  requests.length = 0
+  for (const [pending, told] of [[false, [true, null, '1 commit on 1 branch']], [true, [true, 'Looking up merged pull requests…', null]]]) {
+    answer = (repoId, ref, path, { only }) => only ? look() : Promise.resolve(everyBranch({ pullsPending: pending, more: false, unread: [] }))
+    t.mock.timers.tick(6 * 60_000)
+    assert.deepEqual(await listing(), told)
+  }
+  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true }, { page: 1, all: true }, { page: 1, all: true, again: true, only: 'pulls' }])
+  looks[2].resolve({ pulls })
+  await setImmediate()
+  assert.match(await reads(), /Every branch read is merged\./u)
+  view.pick('all')
 })
 
 test('this revision\'s history reads a page at a time, from the commit shown; every branch, where it needs a sign-in, falls back to it', async () => {
@@ -379,7 +512,7 @@ test('this revision\'s history reads a page at a time, from the commit shown; ev
   let text = templateText(view.render())
   await setImmediate()
   text = templateText(view.render())
-  assert.deepEqual(requests.map(request => [request[1], request[3]]), [['', { page: 1, all: true }], [a, { page: 1, all: false }]])
+  assert.deepEqual(requests.map(request => [request[1], request[3]]), [['', { page: 1, all: true, now: true }], [a, { page: 1, all: false, now: true }]])
   assert.doesNotMatch(text, /history-modes/u, 'nothing to pick: the revision\'s alone')
   assert.match(text, /Every branch needs your GitHub sign-in/u)
   assert.match(text, /1\+ commit</u)
@@ -391,7 +524,7 @@ test('this revision\'s history reads a page at a time, from the commit shown; ev
   view.render()
   await setImmediate()
   text = templateText(view.render())
-  assert.deepEqual(requests.slice(2), [[7, a, '', { page: 2, all: false, from: [b] }]])
+  assert.deepEqual(requests.slice(2), [[7, a, '', { page: 2, all: false, now: true, from: [b] }]])
   assert.match(text, /2 commits</u)
   assert.doesNotMatch(text, /Older commits/u, 'the last page read')
 })
@@ -411,14 +544,14 @@ test('every branch\'s older commits read on from where those listed stop and fro
   view.history('all').more()
   await setImmediate()
   text = templateText(view.render())
-  assert.deepEqual(requests.slice(1), [[7, '', '', { page: 2, all: true, from: [c, e] }]])
+  assert.deepEqual(requests.slice(1), [[7, '', '', { page: 2, all: true, now: true, from: [c, e] }]])
   assert.match(text, /5\+ commits on 2 branches</u, 'old, its tip read, among them')
   assert.match(text, /<span>old<\/span>/u)
   // On from d's parent, x, which reads nothing: nothing is left to read.
   view.history('all').more()
   await setImmediate()
   text = templateText(view.render())
-  assert.deepEqual(requests.at(-1), [7, '', '', { page: 3, all: true, from: [x] }])
+  assert.deepEqual(requests.at(-1), [7, '', '', { page: 3, all: true, now: true, from: [x] }])
   assert.match(text, /5 commits on 2 branches</u)
   assert.doesNotMatch(text, /Older commits/u)
   assert.doesNotMatch(text, /first 5,000 branches/u)
@@ -434,7 +567,7 @@ test('every branch\'s history kept a while ago is asked for again at once, then 
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
-  assert.deepEqual(requests.at(-1)[3], { page: 1, all: true, again: true }, 'the server to wait for what is new')
+  assert.deepEqual(requests.at(-1)[3], { page: 1, all: true, again: true, now: true }, 'the server to wait for what is new')
   await setImmediate()
   first = { ...first, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined }
   t.mock.timers.tick(1100)
@@ -663,6 +796,9 @@ test('a line is as tall as its styles say, skipped off screen but in print, and 
   assert.match(css, /\.history-row \{[^{}]*\bheight: 24px;/u)
   assert.match(css, /@media not print \{ \.history-row \{ content-visibility: auto; \} \}/u)
   assert.match(css, /:is\(\.history-graph, \.history-end\) \{ overflow-anchor: none; \}/u)
+  assert.match(css, /\.history-row \{[^{}]*&::before \{[^{}]*--history-graph[^{}]*overflow-anchor: none;/u)
+  // A line, or what holds it, sized or padded as the graph widens would lose the place.
+  for (const [, rule] of css.matchAll(/\.history-(?:scroll|lines|list|row) \{([^{}]*)/gu)) assert.doesNotMatch(rule, /(?:padding|margin|width|height|inset|left)[^;]*--history-graph/u)
 })
 
 test('a directory\'s history lists the commits touching it, in a line, and says why where it can\'t', async () => {

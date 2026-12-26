@@ -163,9 +163,12 @@ Clicking a line opens that commit.
 - **Older commits** loads more, and loads on its own as the scroll nears the end.
   Lines are drawn two hundred at a time as the scroll nears them, so the browser's find reaches only those drawn; the End key and printing draw all that are loaded.
 - A pull request squashed into a listed commit is drawn as the merge it was, with its own commits on a lane.
-  The commits are sent without waiting more than a second and a half for GitHub to look these up; the lookup goes on behind, and the tab asks again every 3 seconds to draw those found.
+  The commits are sent without waiting for GitHub to look these up; the lookup goes on behind, and the tab asks for these alone, every 3 seconds at most and ten times in all, to draw those found.
+  **Unmerged** waits for the first of these asks, then lists its commits without counting them until all are looked up.
 - A directory below the root lists only the commits that touch it, without a graph.
 - Repositories with more than 5,000 branches leave the rest out, and the tab says so.
+- Where the server keeps no branches yet, the default branch's newest commits show first, the bar says **Reading the other branches…**, and the rest are drawn in once read.
+  Where they can't be read, those shown stay and the bar says why.
 
 Each page of history is read from GitHub once and kept, five branches or starting points to a query.
 A query GitHub stops at its ten-second limit is retried in halves, down to one page, then that page shorter (50, 20, 5 and 1 commits, since their lines are what GitHub takes long on), and each page is kept as its query answers, so a read that fails still leaves less for the next.
