@@ -80,6 +80,17 @@ test('a connected repository\'s row shows its team by icon and name, or its team
   assert.doesNotMatch(row([team('a', 'Security fixtures')]), /repo-teams/u, 'a repository to add is in none')
 })
 
+test('repositories found are counted out of all listed, deactivated ones too; the active alone counted where none are searched', () => {
+  const page = createPage(Repositories)
+  page._data = { repositories: ['acme/a', 'acme/b', 'acme/c', 'other/d'].map((fullName, id) => ({ id, fullName, active: id > 1 })), connectedCount: 2 }
+  const count = () => templateText(page.render()).match(/class="result-count" role="status">([^<]*)</u)[1]
+  assert.equal(count(), '2 connected')
+  page._query = 'acme'
+  assert.equal(count(), '3 repositories out of 4 connected')
+  Object.assign(page, { _query: '', _organization: 'other' })
+  assert.equal(count(), '1 repository out of 4 connected')
+})
+
 test('repository removal requires valid impact and confirmation, including after a failed load', async (t) => {
   const page = createPage(Repositories)
   let response = new Response('unavailable', { status: 503 })

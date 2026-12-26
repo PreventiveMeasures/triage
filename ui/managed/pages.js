@@ -487,7 +487,7 @@ class ManagedAdminRepos extends ManagedPage {
       <div class="toolbar">
         <label class="search"><input type="search" aria-label=${connected ? 'Search connected repositories' : `Search ${this._scope} repositories`} placeholder="Search by repository or owner…" .value=${this._query} @input=${(e) => this._search(e.target.value)}></label>
         ${this._scope === 'installed' ? html`<label class="show-all"><input type="checkbox" role="switch" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label><label class="show-all-paper"><input type="checkbox" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label>` : nothing}
-        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${plainPlural(choices.count, 'repository', 'repositories')} out of ` : ''}${this._data?.connectedCount ?? '…'} connected</span>`
+        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${plainPlural(choices.count, 'repository', 'repositories')} out of ${choices.total}` : this._data?.connectedCount ?? '…'} connected</span>`
           : html`<button type="button" class="btn" ?disabled=${this._loading} @click=${() => { void this._load(true) }}>Refresh</button>`}
       </div>
       ${connected && this._publicRepoOpen && this._role === 'admin' && this._data?.canAddAnyPublicRepository ? this._publicRepositoryForm() : nothing}
