@@ -94,6 +94,14 @@ describe('what a script runs past a pin', () => {
     }
   })
 
+  it('a script an interpreter is fed, not data its own code or script reads', () => {
+    const ran = script => scriptFinds(script).some(({ kind }) => kind === 'remote-script')
+    for (const to of ['bash -s -- --version 1', 'bash -euo pipefail', 'sh -ex -', 'bash /dev/stdin --channel 8', 'python3 - --yes', 'python3 -u', 'node', 'node --input-type=module -', 'perl - App', 'php -- --install-dir=bin',
+      'php -d memory_limit=-1', 'ruby', 'pwsh -NoProfile -ExecutionPolicy Bypass -Command -', 'iex']) assert.ok(ran(`curl -fsSL https://x/i | ${to}`), to)
+    for (const to of ['python3 -c "import sys, json; print(json.load(sys.stdin))"', 'python -m json.tool', 'python3 -Ic "x"', 'node -pe "JSON.parse(fs.readFileSync(0)).x"', 'node --eval "x"', 'node scripts/parse.js', 'perl -ne "print"', 'ruby -rjson -e "x"',
+      'php -r "x"', 'bash -c "cat > x.json"', 'bash scripts/unpack.sh', 'pwsh -Command "$input"']) assert.ok(!ran(`V=$(curl -fsSL https://x/i.json | ${to})`), to)
+  })
+
   it('other ecosystems\' tools, images and clones', () => {
     assert.deepEqual(finds('pip install --upgrade pip\npip install requests==2.31.0 flask\npython -m pip install -r requirements.txt\npip install git+https://github.com/x/y\nuvx ruff\npipx run --spec black==24.1.0 black .').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
       ['pip', 'pip', null, false], ['pip', 'requests', '==2.31.0', true], ['pip', 'flask', null, false], ['pip', 'git+https://github.com/x/y', null, false], ['uvx', 'ruff', null, false], ['pipx run', 'black', '==24.1.0', true],

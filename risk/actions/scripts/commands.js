@@ -39,6 +39,31 @@ function savedTo(program, argv) {
 // read as an escape) taken off.
 const local = path => path.replace(/^\.\/?/u, '')
 
+// Each interpreter's options naming the code or the module it runs (`code`),
+// and those taking a value; a shell's by default.
+const INTERPRETERS = [
+  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm]/u, valued: /^-[WX]$/u },
+  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print)(?:=.*)?)$/u, valued: /^(?:-[rC]|--(?:require|import|conditions|loader|experimental-loader))$/u },
+  { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE]/u, valued: /^-I$/u },
+  { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, valued: /^-[CIr]$/u },
+  { program: /^php$/u, code: /^-[rBR]/u, valued: /^-[cdz]$/u, fed: /^--$/u },
+  { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|v|version|w|windowstyle|wd|workingdirectory)$/iu },
+  { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, valued: /^(?:[-+][a-zA-Z]*[oO]|--(?:rcfile|init-file))$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
+]
+
+// The script a shell or an interpreter runs: its file, `-` for what it is
+// fed, or null for code or a module its options name.
+function scriptOf([program, ...words]) {
+  const { code, valued, fed } = INTERPRETERS.find(each => each.program.test(programOf(program)))
+  for (let at = 0; at < words.length; at++) {
+    if (code.test(words[at])) return words[at + 1] === '-' ? '-' : null
+    if (fed?.test(words[at]) || /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u.test(words[at])) return '-'
+    if (valued.test(words[at])) at++
+    else if (!/^[-+]/u.test(words[at])) return words[at]
+  }
+  return '-'
+}
+
 // The files a command runs: its program, and a shell's script.
 const filesRun = ({ argv }) => [argv[0], ...SHELLS.test(programOf(argv[0])) || argv[0] === 'source' || argv[0] === '.' ? argv.slice(1) : []].map(local)
 
@@ -163,8 +188,8 @@ export function scriptFinds(script) {
     if (FETCHED_AND_RUN.some(pattern => pattern.test(code))) found.push({ kind: 'remote-script', line, command: excerptOf(line) })
   }
   const commands = scriptCommands(script)
-  // The line each file was saved on, and the last shell of each pipeline.
-  const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0]))).map(({ pipeline, order }) => [pipeline, order]))
+  // The line each file was saved on, and the last shell each pipeline feeds.
+  const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0])) && scriptOf(argv) === '-').map(({ pipeline, order }) => [pipeline, order]))
   for (const command of commands) {
     const program = programOf(command.argv[0])
     const fetches = FETCHERS.test(program)

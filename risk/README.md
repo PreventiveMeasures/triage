@@ -443,6 +443,7 @@ A finding in a resolved reference's own code also has the `file` it is in.
     In another repository's action, an install that ran before is enough.
   - `unlocked-install`: an install resolving anew (`npm install`, `pnpm install --no-frozen-lockfile`), yellow; low for Yarn's and Bun's.
   - `remote-script`: a script fetched and run (`curl … | sh`, `bash <(curl …)`, `iex (irm …)`, or saved and then run), orange.
+    Data piped to an interpreter's own code or script (`curl … | python -c '…'`) is not one.
   - `unpinned-image`: an image by a tag (`docker://`, `container:`, `services:`, `docker run`, a Dockerfile's `FROM`), yellow; orange with no tag or `latest`.
   - `clone`: low.
 - What else runs code no one expected:
