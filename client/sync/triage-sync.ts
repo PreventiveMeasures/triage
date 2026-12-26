@@ -1511,6 +1511,8 @@ onSyncHostInstalled((host) => {
 // such id whose triage never reached state.*.
 function refreshAndPropagate(session: Session): void {
   const url = serverUrl
+  // What the dialog shows: a save while it is open replaces the session's.
+  const { baseState } = session
   const { conflicts, hydrated } = refreshSessionIds(session)
   ;(async () => {
     if (conflicts.length === 0) {
@@ -1521,14 +1523,14 @@ function refreshAndPropagate(session: Session): void {
     let decisions: { [key: string]: 'local' | 'imported' } | null | undefined = null
     if (hydrationConflictResolver) {
       try {
-        decisions = await hydrationConflictResolver(conflicts, session.baseState, 'attach')
+        decisions = await hydrationConflictResolver(conflicts, baseState, 'attach')
       } catch (err) {
         console.warn('Triage sync: hydration conflict resolver failed:', err)
       }
     }
     // Not `generation`: the choice outlives a reconnect while the dialog is open.
     if (!sessionIsLive(session) || serverUrl !== url) return
-    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, session.baseState)
+    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, baseState)
     await saveTriage()
   })().catch((err) => { console.warn('Triage sync: refreshAndPropagate failed:', err) })
 }

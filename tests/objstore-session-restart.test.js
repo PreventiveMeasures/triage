@@ -241,8 +241,6 @@ describe('objstore _rawPut session-restart retry', () => {
   })
 })
 
-// A reply can outlive its request's timeout while the socket stays up. It must
-// not answer the next request on the same name.
 describe('objstore frames are signed for the challenge they go out under', () => {
   const ops = [
     ['objstore-put-begin', verifyObjstorePutSig, (session) => session.put({ fileName: 'signed.json', content: Buffer.from('{}'), prev: null })],
@@ -289,6 +287,8 @@ describe('objstore frames are signed for the challenge they go out under', () =>
   })
 })
 
+// A reply can outlive its request's timeout while the socket stays up. It must
+// not answer the next request on the same name.
 describe('objstore replies arriving after their request timed out', () => {
   let putTokens, realFetch
   beforeEach(() => {

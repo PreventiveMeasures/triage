@@ -637,6 +637,31 @@ it('choosing the chain in the report-attach conflict dialog takes its report ign
   assert.deepEqual({ ...state.triage.get('C') }, peer)
 })
 
+it('the report-attach conflict dialog applies the chain it showed, though an edit saved meanwhile replaced it', async () => {
+  const f = await fixture()
+  const peer = { triage: 'ignored', ignoredReports: ['x.md'] }
+  const remote = await f.revision(null, { C: peer })
+  f.send({ type: 'workspace-state', revisions: [remote] })
+  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
+  patchEntry(state.triage, 'C', { triage: 'fixed' })
+  state.reports[0].groups[0].push({ id: 'C' })
+  let resolveDialog
+  setHydrationConflictResolver(() => new Promise((resolve) => { resolveDialog = resolve }))
+  triageSync.refreshSession(f.workspaceId)
+  await waitFor(() => resolveDialog != null, 'attach dialog open')
+  patchEntry(state.triage, 'A', { color: 'red' })
+  triageSync.notify()
+  await waitFor(() => f.messages.some((m) => m.type === 'workspace-save'), 'edit saved')
+  const save = f.messages.find((m) => m.type === 'workspace-save')
+  assert.equal((await f.decryptSave(save)).C.triage, 'fixed')
+  const id = await cryptoMod.computeRevisionId({ publicKeyB64: save.workspaceTag, base: save.base, keyframe: save.keyframe === true, nonceB64: save.nonce, ciphertextB64: save.ciphertext })
+  f.send({ type: 'workspace-save-ack', base: save.base, id })
+  await waitFor(() => f.info().baseRevision === id, 'edit acknowledged')
+  resolveDialog({ 'C:triage': 'imported' })
+  await waitFor(() => state.triage.get('C')?.triage === 'ignored', 'the chosen value applied')
+  assert.deepEqual({ ...state.triage.get('C') }, peer)
+})
+
 it('choosing the chain in a chain conflict dialog keeps a peer\'s report ignores, and local ones they can join', async () => {
   const f = await fixture()
   const root = await f.revision(null, { A: { triage: 'invalid' }, B: { triage: 'inprogress' } })
