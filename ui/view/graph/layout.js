@@ -1,5 +1,6 @@
 import { optimizeSunflowerOrder } from './sunflower-order.js'
 import { optimizePackageRings } from './package-order.js'
+import { keep } from '../kept-entries.js'
 
 // The overview's spiral layout: each package a disk in a Vogel sunflower, the
 // most coupled nearest the pinned entry package. (Force-directed, radial and
@@ -50,9 +51,7 @@ function diskGrid(cellSize) {
   const cell = (x, y) => [Math.floor(x / cellSize), Math.floor(y / cellSize)]
   return {
     add(x, y, r) {
-      const key = cell(x, y).join(':')
-      if (!cells.has(key)) cells.set(key, [])
-      cells.get(key).push({ x, y, r })
+      keep(cells, cell(x, y).join(':'), () => []).push({ x, y, r })
     },
     fits(x, y, r) {
       const [cx, cy] = cell(x, y)

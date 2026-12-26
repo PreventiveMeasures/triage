@@ -1,6 +1,7 @@
 // Long lists' heavy items render an empty shell until a screen away (building every card cost
 // seconds). The observer root must be the container that scrolls: `rootMargin` extends the
 // ROOT's box, and a nested scroller clips before the margin applies.
+import { keep } from './kept-entries.js'
 
 const MARGIN = '100% 0px'
 
@@ -14,10 +15,7 @@ let batchQueued = false
 // render. Never invalidated: a stale answer costs the lookahead margin only.
 const scrollerCache = new WeakMap()
 
-function isScroller(el) {
-  if (!scrollerCache.has(el)) scrollerCache.set(el, ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY))
-  return scrollerCache.get(el)
-}
+const isScroller = el => keep(scrollerCache, el, () => ['auto', 'scroll', 'overlay'].includes(getComputedStyle(el).overflowY))
 
 // The nearest vertically scrolling ancestor, crossing shadow boundaries;
 // `null` for the viewport.
@@ -39,11 +37,8 @@ function onEntries(entries) {
   for (const entry of entries) watched.get(entry.target)?.cb(entry.isIntersecting)
 }
 
-function observerFor(root) {
-  const key = root ?? document
-  if (!observers.has(key)) observers.set(key, new IntersectionObserver(onEntries, { root, rootMargin: MARGIN, threshold: 0 }))
-  return observers.get(key)
-}
+const observerFor = root => keep(observers, root ?? document,
+  () => new IntersectionObserver(onEntries, { root, rootMargin: MARGIN, threshold: 0 }))
 
 // Calls `cb(near)` for `target` on every crossing of the margin. The root is
 // resolved in a microtask batch: registration runs mid-insert, where each

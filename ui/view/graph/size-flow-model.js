@@ -8,6 +8,7 @@ import { MAX_FILE_EDGES, MAX_PACKAGE_EDGES, crowdedPackages } from './crowded-pa
 import { batchedReachability } from './size-flow-reachability.js'
 import { fileLabelOf } from './file-label.js'
 import { flowBend } from './size-flow-hit.js'
+import { keep } from '../kept-entries.js'
 
 const bytes = n => Number.isFinite(n) && n >= 0 ? n : 0
 
@@ -102,8 +103,7 @@ function packageInstances(ids, files) {
     const file = files.get(id), info = file.packageInfo
     if (!info || info.directory === undefined && info.version === undefined) continue
     const directory = info.directory ?? id
-    if (!installs.has(directory)) installs.set(directory, { ...info, directory, size: 0, missing: 0 })
-    const install = installs.get(directory)
+    const install = keep(installs, directory, () => ({ ...info, directory, size: 0, missing: 0 }))
     install.size += bytes(file.size)
     if (!file.virtual && file.size == null) install.missing++
   }
@@ -128,10 +128,9 @@ export function buildSizeFlow(graph, { packages = false, metric = 'size' } = {})
     const id = idOf(file), n = files.get(file)
     // A file bar names a dependency's file by its package (fileLabelOf);
     // `path` keeps where it is installed, for search and the details panel.
-    if (!byId.has(id)) {byId.set(id, { id, pkg: n.pkg, label: packages ? pkgLabel(n.pkg) : fileLabelOf(n),
+    const row = keep(byId, id, () => ({ id, pkg: n.pkg, label: packages ? pkgLabel(n.pkg) : fileLabelOf(n),
       path: packages ? undefined : n.origFile ?? file,
-      version: packages ? undefined : n.packageInfo?.version, files: [], own: 0, virtual: true, incoming: [], outgoing: [] })}
-    const row = byId.get(id)
+      version: packages ? undefined : n.packageInfo?.version, files: [], own: 0, virtual: true, incoming: [], outgoing: [] }))
     row.files.push(file); row.own += bytes(n.size); row.virtual &&= !!n.virtual
   }
   const pairs = new Map()
@@ -139,8 +138,7 @@ export function buildSizeFlow(graph, { packages = false, metric = 'size' } = {})
     const a = idOf(from), b = idOf(to)
     if (packages && a === b) continue
     const id = JSON.stringify([a, b])
-    if (!pairs.has(id)) pairs.set(id, { id, from: a, to: b, targets: new Set(), count: 0 })
-    const edge = pairs.get(id)
+    const edge = keep(pairs, id, () => ({ id, from: a, to: b, targets: new Set(), count: 0 }))
     edge.targets.add(to); edge.count++
   }}
   const edges = [...pairs.values()]
@@ -225,8 +223,7 @@ function untangleBands(bands, edges, byId) {
     const from = byId.get(edge.from), to = byId.get(edge.to)
     if (from.level === to.level) continue
     const [above, below] = from.level < to.level ? [from, to] : [to, from]
-    if (!upstream.has(below)) upstream.set(below, [])
-    upstream.get(below).push(above)
+    keep(upstream, below, () => []).push(above)
   }
   let budget = 1_000_000
   for (const band of bands.values()) {

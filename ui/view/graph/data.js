@@ -2,16 +2,15 @@ import { packageOf } from './utils.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
 import { totalFindings } from '../file-counts.js'
 import { SEVERITIES } from '../format.js'
+import { keep } from '../kept-entries.js'
 
 // Node id → indices of its edges, for neighbor lookups.
 function buildAdj(edges) {
   const adj = new Map()
   for (let i = 0; i < edges.length; i++) {
     const e = edges[i]
-    if (!adj.has(e.a)) adj.set(e.a, [])
-    if (!adj.has(e.b)) adj.set(e.b, [])
-    adj.get(e.a).push(i)
-    adj.get(e.b).push(i)
+    keep(adj, e.a, () => []).push(i)
+    keep(adj, e.b, () => []).push(i)
   }
   return adj
 }
@@ -49,10 +48,7 @@ export function buildGraph(treeData, files, ownCounts, transitiveCounts, severit
   for (const f of files) {
     const imps = (treeData[f].imports ?? []).filter((i) => fileSet.has(i))
     importsOf.set(f, imps)
-    for (const imp of imps) {
-      if (!importedBy.has(imp)) importedBy.set(imp, [])
-      importedBy.get(imp).push(f)
-    }
+    for (const imp of imps) keep(importedBy, imp, () => []).push(f)
   }
 
   const nodes = files.map((file) => {
