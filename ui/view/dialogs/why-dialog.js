@@ -1,7 +1,7 @@
 import { html, nothing, svg, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
 import { repeat } from 'lit/directives/repeat.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ScopedDialog } from './scoped-dialog.js'
 import { bundleWhy, layoutWhy, traceWhy } from '../bundle-why.js'
 import { pkgLabel } from '../../../common/bundle-pkg-of.js'
@@ -166,8 +166,5 @@ class WhyDialog extends ScopedDialog {
     </dialog>`
   }
 }
-customElements.define('why-dialog', WhyDialog)
 
-export function openWhyDialog(props) {
-  return openAppDialog('why-dialog', props)
-}
+export const openWhyDialog = defineDialog('why-dialog', WhyDialog)

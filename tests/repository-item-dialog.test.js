@@ -11,7 +11,7 @@ class TestDialog {
 }
 const asked = []
 let answer = null
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog() {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
 const dependencyAsked = []
 const dependencyOptions = []
 let dependencies = () => new Promise(() => {})

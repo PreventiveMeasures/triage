@@ -2,7 +2,7 @@
 // A native dialog also stacks correctly above the Kanban finding dialog.
 import { html, unsafeCSS } from 'lit'
 import { appMarkup } from '../markup.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { fetchReportSources, readReportSources } from '../client-managed.js'
 import { lineRange } from '../format.js'
 import { highlight, langForPath } from '../prism-highlight.js'
@@ -86,8 +86,4 @@ class FindingSourceDialog extends AppDialog {
   }
 }
 
-customElements.define('finding-source-dialog', FindingSourceDialog)
-
-export function openFindingSourceDialog({ reportId, file, line }) {
-  return openAppDialog('finding-source-dialog', { reportId, file, line })
-}
+export const openFindingSourceDialog = defineDialog('finding-source-dialog', FindingSourceDialog)

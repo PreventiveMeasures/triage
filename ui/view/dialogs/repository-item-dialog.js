@@ -5,7 +5,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { autorun } from '@rray/frontend/state-management'
 import { state as clientState } from '#client/index.js'
 import { styleMap } from '../style-map.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { fetchRepositoryItem } from '../client-managed.js'
 import { flowText } from '../format.js'
 import { renderHighlighted } from '../render-finding.js'
@@ -301,10 +301,7 @@ class RepositoryItemDialog extends AppDialog {
     return [heading, body, links]
   }
 }
-customElements.define('repository-item-dialog', RepositoryItemDialog)
 
 // Opens `target` of `repository` (`{ repoId, repo }`): an issue or pull
 // request (`{ number, preview }`) or an agent's session (`{ session }`).
-export function openRepositoryItemDialog(props) {
-  return openAppDialog('repository-item-dialog', props)
-}
+export const openRepositoryItemDialog = defineDialog('repository-item-dialog', RepositoryItemDialog)

@@ -1,7 +1,7 @@
 // Says that this build has moved to `target`, with how to take local data along,
 // and offers to go there or keep editing here (view/origin-check.js).
 import { html, unsafeCSS } from 'lit'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
 import originMigrationCSS from './dialog-origin-migration.css'
 
@@ -56,9 +56,5 @@ class OriginMigrationDialog extends ConfirmationDialog {
   }
 }
 
-customElements.define('origin-migration-dialog', OriginMigrationDialog)
-
 // Resolves `{ confirmed }`: to go to `target`. `supportsSync` tailors the text.
-export function openOriginMigrationDialog({ target, supportsSync }) {
-  return openAppDialog('origin-migration-dialog', { target, supportsSync })
-}
+export const openOriginMigrationDialog = defineDialog('origin-migration-dialog', OriginMigrationDialog)

@@ -3,7 +3,7 @@
 // Firefox remembers a dismissed prompt; WebKit exempts only installed apps.
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { requestPersistentStorage } from '#client/index.js'
 import { persistGrantFlavor } from '../storage-status.js'
 import storagePersistCSS from './dialog-storage-persist.css'
@@ -109,10 +109,6 @@ class StoragePersistDialog extends AppDialog {
   }
 }
 
-customElements.define('storage-persist-dialog', StoragePersistDialog)
-
 // Resolves 'granted' when Try again succeeded, else null. Opened from a click,
 // so it stacks over another modal; one that can't show resolves null.
-export function openStoragePersistDialog() {
-  return openAppDialog('storage-persist-dialog', {}, { conflict: () => null })
-}
+export const openStoragePersistDialog = defineDialog('storage-persist-dialog', StoragePersistDialog, { conflict: () => null })

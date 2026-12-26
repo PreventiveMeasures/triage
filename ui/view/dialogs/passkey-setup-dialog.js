@@ -4,7 +4,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { enableEncryption, hasOrphanedUserId, isEncryptionEnabled, isPasskeyEnvironmentSupported, migrateOpfsBundlesEncrypt, migrateOpfsFilesEncrypt, migrateSecureStorageToEncrypted, migrateTriageToEncrypted, onVaultStateChange, wipeAllVaultData } from '#client/index.js'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { AttemptDialog } from './shared.js'
 import { field } from './workspace-dialog.js'
 import shareCSS from './dialog-share.css'
@@ -260,8 +260,4 @@ class PasskeySetupDialog extends AttemptDialog {
   }
 }
 
-customElements.define('passkey-setup-dialog', PasskeySetupDialog)
-
-export function openPasskeySetupDialog() {
-  return openAppDialog('passkey-setup-dialog')
-}
+export const openPasskeySetupDialog = defineDialog('passkey-setup-dialog', PasskeySetupDialog)

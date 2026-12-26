@@ -3,7 +3,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { unlockEncryption } from '#client/index.js'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { AttemptDialog } from './shared.js'
 import shareCSS from './dialog-share.css'
 
@@ -33,9 +33,5 @@ class PasskeyUnlockDialog extends AttemptDialog {
   }
 }
 
-customElements.define('passkey-unlock-dialog', PasskeyUnlockDialog)
-
 // Resolves whether it unlocked.
-export function openPasskeyUnlockDialog() {
-  return openAppDialog('passkey-unlock-dialog')
-}
+export const openPasskeyUnlockDialog = defineDialog('passkey-unlock-dialog', PasskeyUnlockDialog)

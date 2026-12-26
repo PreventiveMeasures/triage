@@ -10,7 +10,7 @@ import {
 import { downloadBlob } from '../dom.js'
 import { triageReadOnly } from '../group.js'
 import { render as renderApp } from '../render.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import triageExportCSS from './dialog-triage-export.css'
 
 class TriageExportDialog extends AppDialog {
@@ -157,9 +157,5 @@ class TriageExportDialog extends AppDialog {
   }
 }
 
-customElements.define('triage-export-dialog', TriageExportDialog)
-
 // Resolves on close; the dialog itself re-renders the app and reports what it did.
-export function openTriageExportDialog() {
-  return openAppDialog('triage-export-dialog')
-}
+export const openTriageExportDialog = defineDialog('triage-export-dialog', TriageExportDialog)

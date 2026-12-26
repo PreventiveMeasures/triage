@@ -1,6 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { requestGithubIssue } from '../../../client/managed/issues.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { createIssueDraft, editIssueDraft, toggleIssueDraftSection } from '../issue-draft.js'
 import { toggled } from '../toggled.js'
 import quoteCSS from '../../styles/md-quote.css'
@@ -165,5 +165,4 @@ class ManagedIssueDialog extends AppDialog {
     </dialog>`
   }
 }
-customElements.define('managed-issue-dialog', ManagedIssueDialog)
-export function openManagedIssueDialog(props) { return openAppDialog('managed-issue-dialog', props) }
+export const openManagedIssueDialog = defineDialog('managed-issue-dialog', ManagedIssueDialog)

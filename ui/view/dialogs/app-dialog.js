@@ -96,5 +96,11 @@ export function openAppDialog(tagName, props = {}, { exclusive = false, conflict
   })
 }
 
+// Registers `dialog` as `tagName`; what it returns opens one with its `props`.
+export function defineDialog(tagName, dialog, options) {
+  customElements.define(tagName, dialog)
+  return (props) => openAppDialog(tagName, props, options)
+}
+
 // `conflict` for callers that surface why the dialog didn't open.
 export const rejectStacked = (cause) => { throw makeStackedModalError(cause) }
