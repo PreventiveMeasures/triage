@@ -1,3 +1,4 @@
+import { html } from 'lit'
 import { showToast } from './toast.js'
 
 // The file each entry is under in this build, by its path (build.js); unbuilt, its own.
@@ -25,7 +26,8 @@ async function importEntry(path, failures) {
 }
 
 // A bundle loaded on first use; a runtime path leaves the import to the browser, beside the
-// bundle. That the app was updated is said in a toast, unless `quiet`.
+// bundle. That the app was updated is said in a toast each time it is asked for, unless `quiet`:
+// one a repaint asks for, or whose place says it.
 export function lazyEntry(path, { quiet = false } = {}) {
   let promise = null
   let failures = 0
@@ -44,6 +46,12 @@ export function lazyEntry(path, { quiet = false } = {}) {
   return entry
 }
 
+const reload = () => location.reload()
 export function tellAppUpdated() {
-  showToast('The app was updated.', { kind: 'warning', duration: 10_000, action: { label: 'Reload', run: () => location.reload() } })
+  showToast('The app was updated.', { kind: 'warning', duration: 10_000, action: { label: 'Reload', run: reload } })
 }
+// The same in the place of what didn't load.
+export const appUpdated = html`<div class="bundles-slide-placeholder">The app was updated. <button type="button" @click=${reload}>Reload</button></div>`
+
+// What the slot of `name` says where its entry failed with `err`.
+export const loadFailure = (name, err) => isAppUpdated(err) ? appUpdated : `${name} failed to load: ${err instanceof Error ? err.message : String(err)}`

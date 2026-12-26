@@ -1,12 +1,15 @@
 // Lazy loader for the bundle terminal, kept out of view.js. Its slot is rebuilt
 // as tabs switch, so the `<bundle-terminal>` element, which holds the shell
 // session, is cached by bundle integrity and moved into each new slot.
+import { render as litRender } from 'lit'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { stripCommonPathPrefix } from './format.js'
-import { lazyEntry } from './lazy-entry.js'
+import { lazyEntry, loadFailure } from './lazy-entry.js'
 
-const terminal = lazyEntry('./terminal.js')
+const terminal = lazyEntry('./terminal.js', { quiet: true })
 let cached = null
+// What the slot says where it didn't load: one element too, so a repaint leaves its button be.
+let failure = null
 
 export function resetBundleTerminal() { cached = null }
 
@@ -42,8 +45,9 @@ export async function attachTerminal(host, details) {
     return el
   } catch (err) {
     cached = null
-    const msg = err instanceof Error ? err.message : String(err)
-    host.textContent = `Terminal failed to load: ${msg}`
+    failure ??= document.createElement('div')
+    litRender(loadFailure('Terminal', err), failure)
+    if (!host.contains(failure)) host.replaceChildren(failure)
     return null
   }
 }

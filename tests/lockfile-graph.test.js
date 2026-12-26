@@ -3,8 +3,12 @@
 // a member of its package, as a bundle's files are, and `packagesOnly` keeps
 // every layout at packages, counting dependents and versions, never files.
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { describe, it, mock } from 'node:test'
+import * as lit from 'lit'
 import './_polyfills.js'
+
+// What is mounted in a slot, the slot's own to record.
+mock.module('lit', { exports: { ...lit, render(value, slot) { slot.mounts.push(value) } } })
 
 const { lockfileGraphPrep } = await import('../ui/view/lockfile-graph-inputs.js')
 const { LOCKFILE_LAYOUTS } = await import('../ui/view/lockfile-graph.js')
@@ -226,7 +230,7 @@ describe('<lockfile-graph>', () => {
       el.lockfile = pnpm
       el.willUpdate(new Map([['lockfile', undefined]]))
       // No graph module to load here: the slot says so, as on a failed load.
-      const slot = {}
+      const slot = { mounts: [] }
       el.renderRoot = { querySelector: selector => selector === '.slot' ? slot : null }
       Object.defineProperty(el, 'isConnected', { value: true })
       return { el, slot }
@@ -238,7 +242,7 @@ describe('<lockfile-graph>', () => {
     const { el, slot } = opened()
     assert.deepEqual([graph2.solo, graph2.selected, graph2.focusedPkg], [null, null, null])
     await el._attach()
-    assert.match(slot.textContent, /^Graph failed to load/u)
+    assert.match(slot.mounts.at(-1), /^Graph failed to load/u)
     assert.equal(graph2.bundleLayout, 'dependencies', 'Dependencies first, the third of its layouts')
     await el._attach()
     el._detach()
@@ -256,9 +260,9 @@ describe('<lockfile-graph>', () => {
     const el = new (customElements.get('lockfile-graph'))()
     el.lockfile = pnpm
     el.willUpdate(new Map([['lockfile', undefined]]))
-    // Each mount, here a failed one (no graph module to load), writes the slot.
+    // Each mount, here a failed one (no graph module to load), draws into the slot.
     const mounts = []
-    const slot = { get textContent() { return mounts.at(-1) }, set textContent(message) { mounts.push(message) } }
+    const slot = { mounts }
     el.renderRoot = { querySelector: selector => selector === '.slot' ? slot : null }
     let connected = true
     Object.defineProperty(el, 'isConnected', { get: () => connected })

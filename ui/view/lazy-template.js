@@ -1,5 +1,5 @@
 import { html } from 'lit'
-import { isAppUpdated, lazyEntry } from './lazy-entry.js'
+import { appUpdated, isAppUpdated, lazyEntry } from './lazy-entry.js'
 import { render } from './render.js'
 
 // The caller's template once the bundle is here; until then a placeholder,
@@ -18,9 +18,7 @@ export function lazyTemplate(path) {
   }
   const shown = template => {
     if (entry.module) return template()
-    if (isAppUpdated(error)) {
-      return html`<div class="bundles-slide-placeholder">The app was updated. <button type="button" @click=${() => location.reload()}>Reload</button></div>`
-    }
+    if (isAppUpdated(error)) return appUpdated
     if (error) {
       return html`<div class="bundles-slide-placeholder is-error">Couldn’t load: ${String(error.message ?? error)} <button type="button" @click=${() => { error = null; render() }}>Retry</button></div>`
     }
