@@ -80,6 +80,8 @@ describe('what a script runs past a pin', () => {
       ['unlocked-install', 'npm install', 1], ['unlocked-install', 'pnpm i --no-frozen-lockfile', 3], ['unlocked-install', 'yarn', 4], ['unlocked-install', 'bun install', 7], ['unlocked-install', 'npm update', 8],
     ])
     assert.deepEqual(finds('npm install --save-dev left-pad ./local file:../x'), [['package', 'npm install', 'left-pad', null, false, 0]])
+    assert.deepEqual(finds('npm install -g $(npm pack | tail -1)\nnpx left-pad@$(cat .version)\nV=$(npm view left-pad version) npx left-pad@$V').map(([, tool, name, spec]) => [tool, name, spec]),
+      [['npx', 'left-pad', '$(cat .version)'], ['npx', 'left-pad', '$V']], 'a substitution\'s words no packages')
     assert.deepEqual(finds('npm i -g dist/x-1.0.0.tgz /tmp/y.tar.gz\nyarn global add ./x\ngem install pkg/x-1.0.gem ./y.gem\nnpm i https://x.dev/z.tgz').map(([, tool, name]) => [tool, name]), [['npm i', 'https://x.dev/z.tgz']], 'a file it holds no package fetched')
   })
 
@@ -142,7 +144,8 @@ describe('what a script runs past a pin', () => {
   it('the image docker runs, past every option and its value', () => {
     const image = script => scriptFinds(script).map(({ text }) => text)
     for (const run of ['docker run -dp 5432:5432', 'docker run --net host', 'docker run --cap-drop ALL --security-opt x', 'docker run -itv $PWD:/w -w /w', 'docker run -itp8080:80 -eA=1', 'docker run -d --health-cmd "x y" --init --rm --privileged --read-only -P',
-      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id', 'docker run --']) {
+      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id',
+      'docker run -e SHA=$(git rev-parse HEAD) --name "x-$(date "+%s %N")" -v $(pwd):/w', 'docker run --']) {
       assert.deepEqual(image(`${run} node:20 npm test`), ['node:20'], run)
     }
   })

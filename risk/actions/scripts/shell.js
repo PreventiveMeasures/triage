@@ -86,14 +86,18 @@ function argvOf(words) {
   }
 }
 
-// A command's words, quotes taken off, redirections dropped, and the file
-// its output is written to (`> file`, `>> file`), or null.
+// A command's words, quotes taken off, a `$(…)` kept whole, redirections
+// dropped, and the file its output is written to (`> file`, `>> file`), or null.
 function wordsOf(text) {
   const words = []
   let quote = null, word = null
   for (let at = 0; at <= text.length; at++) {
     const char = text[at]
-    if (quote) {
+    if (char === '$' && text[at + 1] === '(' && quote !== "'") {
+      const close = Math.min(closing(text, at + 1), text.length - 1)
+      word = (word ?? '') + text.slice(at, close + 1)
+      at = close
+    } else if (quote) {
       if (char === quote) quote = null
       else if (char === undefined) break
       else word += quote === '"' && char === '\\' && /["\\$`]/u.test(text[at + 1] ?? '') ? text[++at] : char
