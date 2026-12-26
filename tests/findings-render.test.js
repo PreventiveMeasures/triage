@@ -38,7 +38,7 @@ globalThis.document = Object.assign(page, { createElement: () => new Slot(), bod
 globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/'), matchMedia: () => new EventTarget() })
 
 const { state } = await import('../client/state.ts')
-await import('../ui/view/ingest.js')
+const { deleteCurrentBundle } = await import('../ui/view/ingest.js')
 const { render } = await import('../ui/view/render.js')
 const { canTriageFinding } = await import('../ui/view/group.js')
 
@@ -56,6 +56,7 @@ beforeEach(() => {
   state.currentView = 'findings'
   state.viewMode = 'kanban'
   state.shownTriage = null
+  state.currentWorkspace = null
 })
 
 test('a report without a tree opened from the graph draws the whole board', async () => {
@@ -79,4 +80,22 @@ test('App view keeps dependency findings from triage once a later report brings 
   await load('judged.json', [{ id: 'p1', file: 'src/p.js', isApp: true, revalidate: 'confirmed' },
     { id: 'd2', file: 'node_modules/pkg/c.js', isApp: false, revalidate: 'confirmed' }])
   assert.deepEqual(triageable(), { d1: false, p1: true, d2: false })
+})
+
+test('deleting the last bundle leaves its page where no report is open', async () => {
+  const shown = async () => {
+    state.bundles = [{ integrity: 'sha512-x', name: 'x.js.map' }]
+    state.selectedBundle = 'sha512-x'
+    state.currentView = 'bundles'
+    render()
+    assert.equal(report.firstElementChild.id, 'bundles-slot')
+    await deleteCurrentBundle()
+    assert.deepEqual(state.bundles, [])
+    return report.children.map(slot => slot.id)
+  }
+  assert.deepEqual(await shown(), [], 'the landing page')
+  state.currentWorkspace = 'w'
+  assert.deepEqual(await shown(), ['empty-workspace-slot'], 'the workspace it was opened from')
+  await load('a.json', [{ id: 'a1', file: 'src/a.js' }])
+  assert.equal((await shown())[0], 'header-slot', 'the report open under it')
 })
