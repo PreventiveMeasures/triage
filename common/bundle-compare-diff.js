@@ -137,7 +137,7 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
   const pkgs = new Map()
   const pkgAcc = (path) => {
     const key = pkgOf(path)
-    if (!pkgs.has(key)) pkgs.set(key, { baseBytes: 0, otherBytes: 0, onlyBaseFiles: 0, onlyOtherFiles: 0, changedFiles: 0 })
+    if (!pkgs.has(key)) pkgs.set(key, { baseBytes: 0, otherBytes: 0, onlyBaseFiles: 0, onlyOtherFiles: 0, changedFiles: 0, sharedFiles: 0 })
     return pkgs.get(key)
   }
 
@@ -147,6 +147,7 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
     const inOther = other.has(path)
     const acc = pkgAcc(path)
     if (inBase && inOther) {
+      acc.sharedFiles++
       const bC = base.get(path)
       const oC = other.get(path)
       const same = sameContent(bC, oC)
@@ -199,9 +200,10 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
   const pkgChanged = []
   const pkgUnchanged = []
   for (const [pkg, acc] of pkgs) {
-    // A changed file alone makes a package present on both sides.
-    const onBase = acc.baseBytes > 0 || acc.onlyBaseFiles > 0 || acc.changedFiles > 0
-    const onOther = acc.otherBytes > 0 || acc.onlyOtherFiles > 0 || acc.changedFiles > 0
+    // A file both sides hold, an empty one too, alone makes a package present on both.
+    const onBoth = acc.sharedFiles > 0 || acc.changedFiles > 0
+    const onBase = onBoth || acc.baseBytes > 0 || acc.onlyBaseFiles > 0
+    const onOther = onBoth || acc.otherBytes > 0 || acc.onlyOtherFiles > 0
     const movedFiles = acc.onlyBaseFiles + acc.onlyOtherFiles + acc.changedFiles
     if (onBase && !onOther) {
       pkgOnlyBase.push({ pkg, bytes: acc.baseBytes })
