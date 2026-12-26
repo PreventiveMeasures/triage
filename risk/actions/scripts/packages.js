@@ -55,13 +55,23 @@ const positional = (argv, from) => optionsOf(argv, from).operands
 // The values of `names`' options, in their order.
 export const valuesOf = ({ values }, ...names) => names.flatMap(name => values.get(name) ?? [])
 
+// An exec's own words, to the name of the command it runs: `npm exec` reads
+// options past that too, to a `--`, where the others leave them to the command.
+function execWords(tool, argv, from) {
+  let at = from
+  if (tool.startsWith('npm ')) at = argv.includes('--', from) ? argv.indexOf('--', from) : argv.length
+  else while (argv[at]?.startsWith('-') && argv[at] !== '--') at += VALUED.test(argv[at]) ? 2 : 1
+  return argv.slice(0, argv[at] === '--' ? at + 2 : at + 1)
+}
+
 // What an exec (npx, `npm exec`, bunx, dlx) fetches: its `--package`s, else
 // its command's; none with `--no`, `--offline`, or a command line (`-c`).
 function execPackages(tool, argv, from, localFirst) {
-  if (argv.some(word => /^(?:--no|--no-install|--offline)$/u.test(word))) return []
-  const named = valuesOf(optionsOf(argv, 1), '-p', '--package').filter(Boolean)
-  if (named.length === 0 && argv.some(word => word === '-c' || word === '--call')) return []
-  return (named.length > 0 ? named : positional(argv, from).slice(0, 1)).flatMap(text => fetched(tool, npmSpec(text), { localFirst }))
+  const own = execWords(tool, argv, from)
+  if (own.some(word => /^(?:--no|--no-install|--offline)$/u.test(word))) return []
+  const named = valuesOf(optionsOf(own, 1), '-p', '--package').filter(Boolean)
+  if (named.length === 0 && own.some(word => word === '-c' || word === '--call')) return []
+  return (named.length > 0 ? named : positional(own, from).slice(0, 1)).flatMap(text => fetched(tool, npmSpec(text), { localFirst }))
 }
 
 // The directory an install names for its project (`--prefix`, `-C`, `--dir`,
