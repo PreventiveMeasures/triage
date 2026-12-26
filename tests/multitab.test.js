@@ -35,12 +35,13 @@ if (globalThis.localStorage === undefined) {
 await import('./_polyfills.js')
 
 const { state } = await import('../client/state.ts')
-const { saveTriage, reloadTriageFromStorage, setTriageReloadNotifier } = await import('../client/triage.js')
+const { readTriageBlob, saveTriage, reloadTriageFromStorage, setTriageReloadNotifier } = await import('../client/triage.js')
 const { triageSync } = await import('../client/sync/triage-sync.ts')
 const { patchEntry, setReportIgnored, isReportIgnored } = await import('../client/triage-entry.ts')
 
 const FINDING_A = '00000000-0000-4000-8000-00000000000a'
 const FINDING_B = '00000000-0000-4000-8000-00000000000b'
+const FINDING_C = '00000000-0000-4000-8000-00000000000c'
 
 function clearState() {
   state.triage.clear()
@@ -384,6 +385,87 @@ describe('reloadTriageFromStorage (cross-tab triage)', () => {
     assert.equal(state.triage.get(FINDING_B)?.color, 'blue',
       'sibling\'s entry from compressed blob still present')
   })
+
+  // Holds the next read of the stored triage until `letRead`.
+  function holdNextRead(t) {
+    const { promise: held, resolve: letRead } = Promise.withResolvers()
+    const { promise: reading, resolve: started } = Promise.withResolvers()
+    const mocked = t.mock.method(Response.prototype, 'arrayBuffer', async function arrayBuffer() {
+      mocked.mock.restore()
+      started()
+      await held
+      return this.arrayBuffer()
+    })
+    return { reading, letRead }
+  }
+
+  it("a sibling tab's later save, read while the one before still is, wins", async (t) => {
+    const stored = []
+    for (const comment of ['first', 'second']) {
+      patchEntry(state.triage, FINDING_A, { comment })
+      await saveTriage()
+      stored.push(globalThis.localStorage.getItem('deepview.triage'))
+    }
+    state.triage.clear()
+    const { reading, letRead } = holdNextRead(t)
+    globalThis.localStorage.setItem('deepview.triage', stored[0])
+    const first = reloadTriageFromStorage()
+    await reading
+    globalThis.localStorage.setItem('deepview.triage', stored[1])
+    const second = reloadTriageFromStorage()
+    letRead()
+    await Promise.all([first, second])
+    assert.deepEqual(Object.fromEntries(state.triage), { [FINDING_A]: { comment: 'second' } })
+    assert.equal(globalThis.localStorage.getItem('deepview.triage'), stored[1])
+  })
+
+  it('a view cleared while the stored triage is read is filled again', async (t) => {
+    patchEntry(state.triage, FINDING_A, { color: 'red' })
+    await saveTriage()
+    const stored = globalThis.localStorage.getItem('deepview.triage')
+    const { reading, letRead } = holdNextRead(t)
+    const reloaded = reloadTriageFromStorage()
+    await reading
+    state.triage.clear()
+    letRead()
+    await reloaded
+    assert.deepEqual(Object.fromEntries(state.triage), { [FINDING_A]: { color: 'red' } })
+    assert.equal(globalThis.localStorage.getItem('deepview.triage'), stored)
+  })
+
+  for (const [when, settle] of [['still being saved', () => {}], ['saved by then', (saved) => saved]]) {
+    it(`an edit made while a sibling tab's save is read outlives it, ${when}`, async (t) => {
+      const base = { color: 'red', comment: 'old', fix: 'patch' }
+      // The sibling's save: another colour for A, and an entry of its own.
+      patchEntry(state.triage, FINDING_A, { ...base, color: 'green' })
+      patchEntry(state.triage, FINDING_B, { comment: 'theirs' })
+      await saveTriage()
+      const theirs = globalThis.localStorage.getItem('deepview.triage')
+      state.triage.clear()
+      patchEntry(state.triage, FINDING_A, base)
+      await saveTriage()
+      globalThis.localStorage.setItem('deepview.triage', theirs)
+
+      const { reading, letRead } = holdNextRead(t)
+      const reloaded = reloadTriageFromStorage()
+      await reading
+      patchEntry(state.triage, FINDING_A, { comment: 'mine', fix: undefined })
+      patchEntry(state.triage, FINDING_C, { triage: 'fixed' })
+      const saved = saveTriage()
+      await settle(saved)
+      letRead()
+      await reloaded
+      await saved
+
+      const expected = {
+        [FINDING_A]: { color: 'green', comment: 'mine' },
+        [FINDING_B]: { comment: 'theirs' },
+        [FINDING_C]: { triage: 'fixed' },
+      }
+      assert.deepEqual(Object.fromEntries(state.triage), expected)
+      assert.deepEqual(await readTriageBlob(), expected, 'stored with what the sibling saved')
+    })
+  }
 
   it('replace-mode without pending key still wipes stale local entries', async () => {
     // Sanity: when no in-flight saveTriage is pending (no pending
