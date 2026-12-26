@@ -1265,24 +1265,53 @@ describe('socket-transport: auth flow', () => {
   })
 
   it('resetCachedReplayGuard re-arms the cached replay on the current socket', async () => {
-    await setCachedSyncPassword('cached-pw')
+    await setCachedSyncPassword('stale-pw')
     const t = makeTransport({ authResolver: () => Promise.resolve(null) })
     t.acquire()
     FakeWebSocket.last.handshake('n0')
-    // First replay: succeeds via cached path.
+    // First replay: refused, and the prompt cancelled.
     const p1 = t.runAuthFlow()
     await delay(0)
-    FakeWebSocket.last.simulateMessage({ type: 'authenticated' })
-    await p1
+    FakeWebSocket.last.simulateMessage({ type: 'unauthorized', kind: 'auth-failed' })
+    assert.equal(await p1, false)
     const framesAfterFirst = FakeWebSocket.last.frames.length
-    // Re-arm + run again — should fire another cached-replay
-    // authenticate frame.
+    // A password lands in the cache (e.g. typed in another tab). Re-arm +
+    // run again — should fire another cached-replay authenticate frame.
+    await setCachedSyncPassword('cached-pw')
     t.resetCachedReplayGuard()
     const p2 = t.runAuthFlow()
     await delay(0)
     assert.ok(FakeWebSocket.last.frames.length > framesAfterFirst, 'second cached-replay fired')
     FakeWebSocket.last.simulateMessage({ type: 'authenticated' })
-    await p2
+    assert.equal(await p2, true)
+    t.close()
+  })
+
+  it('an authenticated session answers true at once; a new challenge starts over', async () => {
+    await setCachedSyncPassword('cached-pw')
+    let resolverCount = 0
+    const t = makeTransport({ authResolver: () => {
+      resolverCount += 1
+      return Promise.resolve(null)
+    } })
+    t.acquire()
+    const ws = FakeWebSocket.last
+    ws.handshake('n0')
+    const p1 = t.runAuthFlow()
+    await delay(0)
+    ws.simulateMessage({ type: 'authenticated' })
+    assert.equal(await p1, true)
+    // The server gives no answer to a second `authenticate`.
+    t.resetCachedReplayGuard()
+    assert.equal(await t.runAuthFlow(), true)
+    assert.equal(ws.frames.length, 1)
+    ws.simulateMessage({ type: 'challenge', nonce: 'n1' })
+    const p2 = t.runAuthFlow()
+    await delay(0)
+    assert.equal(ws.frames.length, 2)
+    ws.simulateMessage({ type: 'authenticated' })
+    assert.equal(await p2, true)
+    assert.equal(resolverCount, 0)
     t.close()
   })
 

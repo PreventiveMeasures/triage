@@ -88,8 +88,8 @@ type Session = {
   consecutiveFailures: number
   error: string | null
   keyDerivationGen?: number
-  // Retries a save shed with `busy`: an idle client would otherwise never
-  // flush the re-armed `pendingSave`.
+  // Retries a save shed with `busy` or a late `gated`: an idle client would
+  // otherwise never flush the re-armed `pendingSave`.
   busyRetryTimer: ReturnType<typeof setTimeout> | null
   // `ensureSubscription` callers awaiting the objstore inventory of the NEXT
   // `workspace-subscribed` ack (always fresh: a peer may have changed it).
@@ -957,11 +957,15 @@ async function handleMessage(wire: WireMessage): Promise<void> {
   if (wire.type === 'unauthorized') {
     if (wire.kind === 'gated') {
       // objstore handles gating with a resourceTag; the auth flow runs anyway.
-      if (typeof wire.workspaceTag === 'string') {
-        const session = getSessionByTag(wire.workspaceTag)
-        if (session && typeof wire.resourceTag !== 'string') handleUnauthorizedForSave(session, wire)
-      }
-      transport.runAuthFlow().catch((err) => { console.warn('Triage sync: auth flow failed:', err) })
+      const session = typeof wire.workspaceTag === 'string' && typeof wire.resourceTag !== 'string'
+        ? getSessionByTag(wire.workspaceTag)
+        : null
+      if (session) handleUnauthorizedForSave(session, wire)
+      transport.runAuthFlow().then((ok) => {
+        // `authenticated` resends the save, unless it came before this refusal.
+        if (ok && session) armBusyRetry(session)
+        return null
+      }).catch((err) => { console.warn('Triage sync: auth flow failed:', err) })
     }
     return
   }

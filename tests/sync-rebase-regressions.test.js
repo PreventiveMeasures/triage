@@ -8,7 +8,8 @@ import { createHub } from '../server-e2e/hub.ts'
 import { createBusReceiver } from '../server-e2e/bus-receiver.ts'
 import { getSharedTransport } from '../client/sync/sync-transport.ts'
 
-const { triageSync, setHydrationConflictResolver, setRedraw } = await import('../client/sync/triage-sync.ts')
+const { triageSync, setAuthenticationResolver, setBusyRetryDelay, setHydrationConflictResolver, setRedraw } = await import('../client/sync/triage-sync.ts')
+const { setCachedSyncPassword } = await import('../client/sync/sync-auth-cache.ts')
 const { state } = await import('../client/state.ts')
 const { upsertWorkspace, deleteWorkspace } = await import('../client/workspaces.js')
 const { patchEntry } = await import('../client/triage-entry.ts')
@@ -659,6 +660,28 @@ it('setting the server after a session opened fills in peer triage of a report t
   await waitFor(() => !f.info().encrypting, 'nothing left to encrypt')
   await new Promise((resolve) => { setTimeout(resolve, 75) })
   assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [], 'the absence is not sent as a deletion')
+})
+
+it('a save refused by a `gated` reply that arrives after `authenticated` is sent again, without a prompt', async () => {
+  setBusyRetryDelay(20)
+  cleanups.push(() => setBusyRetryDelay(2_000))
+  await setCachedSyncPassword('operator password')
+  cleanups.push(() => setCachedSyncPassword(null))
+  setAuthenticationResolver(() => assert.fail('no prompt: the socket is authenticated'))
+  cleanups.push(() => setAuthenticationResolver(null))
+  const f = await fixture()
+  const sent = (type) => f.messages.filter((m) => m.type === type)
+  // Another request was gated first, so the socket authenticates while the save is in flight.
+  f.send({ type: 'unauthorized', kind: 'gated', resourceTag: 'resource' })
+  await waitFor(() => sent('authenticate').length === 1, 'cached password replayed')
+  patchEntry(state.triage, 'A', { color: 'red' })
+  triageSync.notify()
+  await waitFor(() => sent('workspace-save').length === 1, 'first save')
+  f.send({ type: 'authenticated' })
+  f.send({ type: 'unauthorized', kind: 'gated', base: null })
+  await waitFor(() => sent('workspace-save').length === 2, 'the save goes out again')
+  assert.deepEqual(await f.decryptSave(sent('workspace-save')[1]), { A: { color: 'red' } })
+  assert.equal(sent('authenticate').length, 1)
 })
 
 for (const confirmation of ['ack', 'echo']) {

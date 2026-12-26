@@ -48,7 +48,8 @@ export type SocketTransport = {
   // around its replica-hop fragility (objstore mints tokens over REST).
   isSse(): boolean
   // One flow at a time; concurrent callers coalesce, over a reconnect while it
-  // prompts too. False on cancel, no resolver, or a socket lost mid-flow.
+  // prompts too. True at once when the session is already authenticated. False
+  // on cancel, no resolver, or a socket lost mid-flow.
   runAuthFlow(): Promise<boolean>
   // Idempotent. Acquire handles held across `close()` become no-ops.
   close(): void
@@ -90,6 +91,9 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   let pongTimeoutId: ReturnType<typeof setTimeout> | null = null
 
   let authFlowInFlight: Promise<boolean> | null = null
+  // The current server session said `authenticated`. It answers no further
+  // `authenticate`, but may still send `gated` for a request made before.
+  let authenticated = false
   // Silent replay once per socket, so a wrong cached password doesn't
   // ping-pong `unauthorized` ↔ `authenticate`.
   let cachedPasswordTriedOnThisSocket = false
@@ -193,11 +197,13 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
         notifyDisconnected(SESSION_RESTART_REASON)
       }
       connectionNonce = msg['nonce']
+      authenticated = false
       notifyConnected(connectionNonce)
       return
     }
     // `authenticated` also reaches consumers (triage-sync's "kick deferred sends").
     if (msg.type === 'authenticated') {
+      authenticated = true
       settleAuthResponse(true)
       dispatchMessage(msg)
       return
@@ -241,6 +247,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   function runAuthFlow(): Promise<boolean> {
     if (authFlowInFlight) return authFlowInFlight
     if (!socket || socket.readyState !== socket.OPEN) return Promise.resolve(false)
+    if (authenticated) return Promise.resolve(true)
     // Outside the prompt, a socket swap mid-flow bails false.
     let startSocket = socket
     const startUrl = serverUrl
@@ -297,6 +304,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     clearStableConnection()
     socket = null
     connectionNonce = null
+    authenticated = false
     cachedPasswordTriedOnThisSocket = false
     settleAuthResponse(false)
     stopHeartbeat()
