@@ -12,3 +12,11 @@ export function npmRisk(npm, otherVersion = null, signal) {
     () => fetchNpmRisk(npm.name, npm.version, otherVersion, { signal }), npmRiskOf)
   return data.status === 'ready' ? data : null
 }
+
+// The version risk is asked of `npm` against where a view compares it with `base` (its
+// details, none of `npm` for no package): null, the one risk picks, for another package's,
+// as risk compares a package's own and may have another by that number.
+export function npmRiskBase(npm, base) {
+  if (!base?.npm) return '(empty)'
+  return base.npm.name === npm.name ? base.npm.version : null
+}

@@ -22,7 +22,7 @@ import { overviewColumn } from './bundle-overview-column.js'
 import { encodePath } from './bundle-origin-links.js'
 import { compact, npmLastMonth, npmMonthSaid, npmTierName } from './npm-downloads-chart.js'
 import { READABILITY, npmFileFlagTags, npmFileReadabilityOf, npmLabelMark, npmListedReadabilityTag, npmObfuscationFound, npmReadabilityLabels } from './file-readability.js'
-import { npmRisk } from './npm-risk.js'
+import { npmRisk, npmRiskBase } from './npm-risk.js'
 import { fileRiskOf, npmFilesRisk } from './file-risk.js'
 import { npmCredentialsSaid, npmFileRunsCode, npmRunsCodeKinds, npmRunsCodeSaid, npmRunsCodeTags } from './file-runs-code.js'
 import { npmExfiltrationNames, npmExfiltrationSaid, npmExfiltrationTag, npmFileExfiltration } from './file-hosts.js'
@@ -115,7 +115,7 @@ export const npmSocketFileTags = (alerts = []) => alerts.map(alert => {
 })
 
 export function npmReviewLimit(entry, base) {
-  return npmReviewVerdictLimit(entry.npm, npmPackageAdvisories(entry.npm.name), npmSocketReport(entry), npmRisk(entry.npm, base ? base.npm?.version ?? '(empty)' : null))
+  return npmReviewVerdictLimit(entry.npm, npmPackageAdvisories(entry.npm.name), npmSocketReport(entry), npmRisk(entry.npm, base ? npmRiskBase(entry.npm, base) : null))
 }
 
 // Socket's alerts say nothing more of npm's taken-down placeholder (no files
@@ -390,10 +390,12 @@ export function npmFileFlags(details, path, alerts = [], base = undefined) {
 }
 
 // The pair's `new-hosts` finding by path, `[{ host, line, was }]` each; null
-// until it arrives. Kept per risk read, so Compare gets the same map.
+// until it arrives, and against another package's version, which risk compares none
+// with. Kept per risk read, so Compare gets the same map.
 const newHostsRead = new WeakMap()
 function npmNewHosts(base, other) {
-  const risk = base && other?.npm ? npmRisk(other.npm, base.npm?.version ?? '(empty)') : null
+  const against = base && other?.npm ? npmRiskBase(other.npm, base) : null
+  const risk = against && npmRisk(other.npm, against)
   if (!risk) return null
   return keep(newHostsRead, risk, () => {
     const byPath = new Map()
@@ -466,6 +468,8 @@ const RISK_BADGES = { malware: malwareBadge, deprecated: deprecatedBadge, publis
 const riskChips = (sides, found) => [...Object.entries(RISK_BADGES).map(([id, badge]) => found.has(id) ? badge(sides, found.get(id)) : nothing),
   ...dependencyBadges(sides, found),
   ...fileBadges(sides, found), hostsBadge(found.get('new-hosts')), recentBadge(found.get('too-new'))]
+// The sides of a risk asked of `npm` alone: the version risk picked, where it did, first.
+const pickedSides = (npm, risk) => risk?.oldVersion ? [{ name: npm.name, version: risk.oldVersion }, npm] : [npm]
 const findingsOf = risk => new Map((risk?.findings ?? []).map(finding => [finding.id, finding]))
 
 export function npmCompareBadges(base, other) {
@@ -474,9 +478,10 @@ export function npmCompareBadges(base, other) {
   // advisories or Socket report; never request an invented version upstream.
   const sides = [base.npm ?? { name: other.npm.name, version: 'Empty package', private: true }, other.npm]
   const affecting = advisoriesAffecting(sides)
-  const risk = npmRisk(other.npm, base.npm?.version ?? '(empty)')
+  const against = npmRiskBase(other.npm, base)
+  const risk = npmRisk(other.npm, against)
   const found = findingsOf(risk)
-  const chips = [scoreBadge(risk), ...riskChips(sides, found), advisoriesBadge(sides, affecting), ...socketBadges(sides, affecting, found.get('malware')),
+  const chips = [scoreBadge(risk), ...riskChips(against === null ? pickedSides(other.npm, risk) : sides, found), advisoriesBadge(sides, affecting), ...socketBadges(sides, affecting, found.get('malware')),
     popularityBadge(other.npm.name, found.get('popularity'))].filter(chip => chip !== nothing)
   return chips.length === 0 ? nothing : html`<ul class="npm-extensions npm-compare-badges" aria-label="Versions at a glance">${chips}</ul>`
 }
@@ -488,8 +493,7 @@ export function npmOverviewBadges(entry) {
   const affecting = advisoriesAffecting([npm])
   const risk = npmRisk(npm)
   const found = findingsOf(risk)
-  const sides = risk?.oldVersion ? [{ name: npm.name, version: risk.oldVersion }, npm] : [npm]
-  const chips = [scoreBadge(risk), ...riskChips(sides, found), advisoriesBadge([npm], affecting), ...socketBadges([npm], affecting, found.get('malware'))].filter(chip => chip !== nothing)
+  const chips = [scoreBadge(risk), ...riskChips(pickedSides(npm, risk), found), advisoriesBadge([npm], affecting), ...socketBadges([npm], affecting, found.get('malware'))].filter(chip => chip !== nothing)
   return chips.length === 0 ? nothing : html`<ul class="npm-extensions npm-overview-badges" aria-label="Version at a glance">${chips}</ul>`
 }
 
@@ -509,11 +513,12 @@ const hostBadges = found => [...HOST_TAGS.keys()].map(tag => {
     npmExfiltrationNames(rows.map(row => row.found)))
 })
 
-// Per side: none where they couldn't be had, null until they arrive.
+// Per side, each its own package's: none where they couldn't be had, null until they arrive.
 function advisoriesAffecting(sides) {
-  const data = npmPackageAdvisories(sides.at(-1).name)
-  if (data.status === 'loading') return null
-  return sides.map(({ version }) => {
+  const told = sides.map(({ name }) => npmPackageAdvisories(name))
+  if (told.some(data => data.status === 'loading')) return null
+  return sides.map(({ version }, i) => {
+    const data = told[i]
     const at = data.status === 'ready' ? data.versions.indexOf(version) : -1
     return at === -1 ? [] : data.advisories.filter(advisory => advisory.affected.includes(at))
   })
@@ -522,6 +527,8 @@ function advisoriesAffecting(sides) {
 // `2 → 0`, or one number where both sides have it; `–` for a side that has none.
 const fromTo = (was, now) => was === now ? `${now ?? '–'}` : `${was ?? '–'} → ${now ?? '–'}`
 
+// `list`'s advisories that `other` has none of, by id, as two packages may share one.
+const notAmong = (list, other) => list.filter(({ id }) => !other.some(advisory => advisory.id === id))
 const worstOf = advisories => SEVERITY_ORDER.find(severity => advisories.some(advisory => severityOf(advisory) === severity))
 
 function malwareBadge(_sides, finding) {
@@ -728,7 +735,7 @@ function advisoriesBadge(sides, affecting) {
   const now = affecting.at(-1), was = sides.length > 1 ? affecting[0] : now
   if (was.length === 0 && now.length === 0) return nothing
   const tint = now.length === 0 ? 'is-cleared' : `sev-${worstOf(now)}`
-  const brought = now.filter(advisory => !was.includes(advisory)).length, fixed = was.filter(advisory => !now.includes(advisory)).length
+  const brought = notAmong(now, was).length, fixed = notAmong(was, now).length
   const tooltip = compareTip('Advisories affecting', sides, affecting.map(list => list.length === 0 ? html`<span class="compare-tip-none">none</span>`
     : html`<span class="compare-tip-count">${list.length}</span><span class="compare-tip-severities">${SEVERITY_ORDER
       .map(severity => [severity, list.filter(advisory => severityOf(advisory) === severity).length]).filter(([, count]) => count > 0)
@@ -752,13 +759,13 @@ const tipFiles = rows => html`<div class="compare-tip-rows is-files">${rows.map(
 const compareTip = (head, sides, said, note = null) => tipBox(head, html`<div class="compare-tip-rows">${sides.map(({ version }, i) => html`<span class="compare-tip-version">${version}</span><span class="compare-tip-said">${said[i]}</span>`)}</div>`, note)
 
 function openCompareAdvisories([from, to], [was, now]) {
-  const isCurrent = sessionCheck()
+  const brought = notAmong(now, was), isCurrent = sessionCheck()
   const groups = [
-    ['new', `New in ${to.version}`, now.filter(advisory => !was.includes(advisory))],
-    ['kept', `Still affecting ${to.version}`, now.filter(advisory => was.includes(advisory))],
-    ['fixed', `Fixed in ${to.version}`, was.filter(advisory => !now.includes(advisory))],
+    ['new', `New in ${to.version}`, brought],
+    ['kept', `Still affecting ${to.version}`, now.filter(advisory => !brought.includes(advisory))],
+    ['fixed', `Fixed in ${to.version}`, notAmong(was, now)],
   ].filter(([, , list]) => list.length > 0).map(([status, heading, list]) => ({ status, heading, rows: list.map(advisory => npmAdvisoryRow(advisory, isCurrent)) }))
-  void openNpmCompareAdvisoriesDialog({ heading: `Advisories · ${from.name} ${from.version} → ${to.version}`, groups, isCurrent })
+  void openNpmCompareAdvisoriesDialog({ heading: `Advisories · ${from.name} ${from.version} → ${to.name === from.name ? '' : `${to.name} `}${to.version}`, groups, isCurrent })
 }
 
 // Socket scores under 85 for a high advisory, and 25, its floor, for a
