@@ -51,34 +51,16 @@ class RepoChip extends LitElement {
         @keydown=${this._onKeydown}
         @blur=${this._onBlur}>`
     }
-    if (this.editable) {
-      // Empty, the whole pill opens the input (`Set repo` IS the
-      // affordance); with a URL only the pencil does, the slug copying.
-      const cls = hasUrl ? (this._copied.state === 'done' ? 'chip copied' : 'chip') : 'chip empty'
-      return html`<span class=${cls} @click=${hasUrl ? null : this._onEdit}>
-        ${GITHUB_ICON}
-        ${hasUrl ? this._slugLabel(label) : html`<span class="label">${label}</span>`}
-        <button
-          type="button"
-          class="edit-btn"
-          aria-label="Edit repo URL"
-          @click=${this._onEdit}
-        >${PENCIL_ICON}</button>
-      </span>`
-    }
-    if (!hasUrl) return nothing
-    return html`<span class=${this._copied.state === 'done' ? 'chip readonly copied' : 'chip readonly'}>
-        ${GITHUB_ICON}
-        ${this._slugLabel(label)}
-      </span>`
-  }
-
-  // The click-to-copy slug; the "Copied" overlay rides on `.chip.copied`.
-  _slugLabel(text) {
-    return html`<span
-      class="label"
-      @click=${this._onCopyLabel}
-    >${text}</span>`
+    if (!this.editable && !hasUrl) return nothing
+    // Empty, the whole pill opens the input (`Set repo` IS the affordance);
+    // with a URL only the pencil does, the slug copying. The "Copied" overlay
+    // rides on `.chip.copied`.
+    const cls = ['chip', !this.editable && 'readonly', !hasUrl && 'empty', hasUrl && this._copied.state === 'done' && 'copied'].filter(Boolean).join(' ')
+    return html`<span class=${cls} @click=${hasUrl ? null : this._onEdit}>
+      ${GITHUB_ICON}
+      <span class="label" @click=${hasUrl ? this._onCopyLabel : null}>${label}</span>
+      ${this.editable ? html`<button type="button" class="edit-btn" aria-label="Edit repo URL" @click=${this._onEdit}>${PENCIL_ICON}</button>` : nothing}
+    </span>`
   }
 
   // Focused here, as autofocus only fires on the page's first load;
