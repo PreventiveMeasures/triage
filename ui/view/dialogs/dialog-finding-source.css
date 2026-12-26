@@ -36,7 +36,9 @@ header {
   & aside {
     position: sticky; left: 0; align-self: stretch;
     flex: 0 0 auto; padding: .75rem 0;
-    background: var(--surface); color: var(--muted);
+    /* Code scrolls sideways under it, so the translucent surface is painted
+       over an opaque page color. */
+    background: linear-gradient(var(--surface), var(--surface)) var(--bg); color: var(--muted);
     border-right: 1px solid var(--border);
     text-align: right; user-select: none;
     & div { padding: 0 .75rem; }
