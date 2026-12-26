@@ -355,6 +355,51 @@ test('a transient failure is retried with the next flush; a landed batch is not 
   assert.deepEqual(pushes().at(-1), push('B', { w: null }), 'clearing pushes a clear; y already landed')
 })
 
+test('an edit undone before it is sent, or while it is, ends on the server as it is shown', async () => {
+  serverEntries = { B: { y: { color: 'blue' } } }
+  await open('B', ['n', 'y'])
+  await edit('n', { triage: 'fixed' })
+  await edit('n', { triage: undefined })
+  await edit('y', { color: 'red' })
+  await edit('y', { color: 'blue' })
+  await drain()
+  const stored = () => Object.assign({}, ...pushes().map(({ entries }) => entries))
+  assert.deepEqual(stored(), { n: null, y: { color: 'blue' } })
+
+  const answer = Promise.withResolvers()
+  pushStatus = () => answer.promise
+  await edit('n', { triage: 'fixed' })
+  await drain()
+  assert.deepEqual(pushes().at(-1).entries, { n: { triage: 'fixed' } })
+  await edit('n', { triage: undefined })
+  answer.resolve(200)
+  await drain()
+  assert.deepEqual(stored(), { n: null, y: { color: 'blue' } })
+  const sent = pushes().length
+  await saveTriage()
+  await drain()
+  assert.equal(pushes().length, sent, 'settled, it is not sent again')
+})
+
+test('a failed edit is not sent again over a newer one made in another report carrying the finding', async () => {
+  const [a, b] = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: 'x' }]] }))
+  state.managedReports = [{ id: 'A' }, { id: 'B' }]
+  state.reports = [a, b]
+  await hydrateManagedReportTriage('A')
+  await hydrateManagedReportTriage('B')
+  const answer = Promise.withResolvers()
+  pushStatus = () => answer.promise
+  await edit('x', { color: 'red' })
+  await drain()
+  state.reports = [b]
+  await edit('x', { color: 'green' })
+  answer.resolve(503)
+  await settle()
+  pushStatus = 200
+  await drain()
+  assert.deepEqual(pushes(), [push('A', { x: { color: 'red' } }), push('B', { x: { color: 'green' } })])
+})
+
 test('a batch the server refuses as sent does not wedge later pushes; an over-cap entry stays local', async () => {
   await open('B', ['y', 'w', 'v'])
   pushStatus = 400
