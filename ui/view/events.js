@@ -1359,7 +1359,8 @@ document.addEventListener('keydown', (e) => {
   const inKanban = state.viewMode === 'kanban' && state.kanbanPopoverGid !== null
   if (!inFocus && !inKanban) return
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-  if (focusNavBlocked(e)) return
+  // The source viewer popup over them scrolls its code.
+  if (bundleSourceModalShown() || focusNavBlocked(e)) return
   let direction = 0
   if (e.key === 'ArrowRight') direction = 1
   else if (e.key === 'ArrowLeft') direction = -1

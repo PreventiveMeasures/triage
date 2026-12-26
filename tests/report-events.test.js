@@ -31,6 +31,7 @@ globalThis.document = Object.assign(page, {
   body: { classList: { contains: name => bodyClasses.has(name), add: name => bodyClasses.add(name), remove: name => bodyClasses.delete(name) } },
 })
 globalThis.window = globalThis
+globalThis.CSS = { escape: String }
 globalThis.requestAnimationFrame = callback => setTimeout(callback, 0)
 
 let navigates = true
@@ -125,3 +126,17 @@ for (const [mode, target] of [['table', '.tree-table-row.selected'], ['list', `#
     assert.deepEqual(callsOf('scrolled'), [[target, mode === 'table' ? 'nearest' : 'start']])
   })
 }
+
+test('the arrow keys leave the findings behind an open source viewer popup as they are', () => {
+  const arrow = () => {
+    const event = { key: 'ArrowRight', target: null, defaultPrevented: false, composedPath: () => [], preventDefault() { event.defaultPrevented = true } }
+    page.fire('keydown', event)
+    return event.defaultPrevented
+  }
+  for (const view of [{ viewMode: 'kanban', kanbanPopoverGid: 'open' }, { viewMode: 'focus' }]) {
+    Object.assign(state, { currentView: 'findings', bundleDetailsTab: 'overview', bundleSourceFile: 'package.json', ...view })
+    assert.equal(arrow(), false, `${view.viewMode}: the popup scrolls its code`)
+    state.bundleSourceFile = null
+    assert.equal(arrow(), true, `${view.viewMode}: closed, they step through the findings`)
+  }
+})
