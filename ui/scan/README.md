@@ -30,6 +30,7 @@ The selected option describes its contents to the left.
 The run option says “Bundler and Node.js CLI” alongside metro, or “Node.js CLI” without it.
 Custom scopes keep the dropdown.
 Source filter starts collapsed and keeps the included file and package counts, size, and LoC visible in its summary.
+An excluded package leaves out all its files, whose own checkboxes are then disabled.
 Byte sizes use binary units (KiB, MiB, GiB).
 Bundle pickers share the searchable selector and use the landing page's sourcemap and Stasis icons.
 
