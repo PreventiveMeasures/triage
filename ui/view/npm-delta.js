@@ -7,6 +7,7 @@ import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 import { sessionKept } from './activity-reads.js'
 import { changedLines } from './repository-tiles.js'
 import { limiter } from './server-asks.js'
+import { subscribers, whileConnected } from './while-connected.js'
 
 const ASKED_TOGETHER = 50
 // The most of its address a request's versions take, lest it be refused as too long.
@@ -17,10 +18,9 @@ const held = new Map()
 // Asked within this frame, by key; then in requests, two at once.
 const asking = new Map()
 const inTurn = limiter(2)
-const listeners = new Set()
 let framed = false
-// No key where all may have changed.
-const changed = key => { for (const notify of listeners) notify(key) }
+// Told a delta's key as it is read.
+const { tell: changed, subscribe } = subscribers()
 // Forgotten as another session or role reads.
 const sessionHeld = sessionKept(held, asking)
 
@@ -137,27 +137,31 @@ function deltaSection(entry, against) {
     ${entry.binary ? html`<div class="compare-tip-note">Binary files changed too, which no line counts</div>` : nothing}`
 }
 
-// `<npm-delta-tip>`: a delta's lines in a row's own tooltip, drawn on the spot
-// so the tooltip measures them, and re-placing the tooltip as they are read.
-class NpmDeltaTipElement extends LitElement {
-  static properties = { of: { attribute: false } }
+// Drawn again as the delta it is `of` (null for none yet) is read, while connected.
+class DeltaElement extends LitElement {
+  constructor() {
+    super()
+    whileConnected(this, () => {
+      this._watch()
+      return () => { this._unwatch() }
+    })
+  }
 
   createRenderRoot() { return this }
 
-  constructor() {
-    super()
-    this._notify = key => { if (this.of && (!key || key === deltaKey(deltaOf(this.of)))) this.requestUpdate() }
-  }
+  _watch() { this._unsubscribe = subscribe(key => { if (this.of && key === deltaKey(deltaOf(this.of))) this.requestUpdate() }) }
+
+  _unwatch() { this._unsubscribe() }
+}
+
+// `<npm-delta-tip>`: a delta's lines in a row's own tooltip, drawn on the spot
+// so the tooltip measures them, and re-placing the tooltip as they are read.
+class NpmDeltaTipElement extends DeltaElement {
+  static properties = { of: { attribute: false } }
 
   connectedCallback() {
     super.connectedCallback()
-    listeners.add(this._notify)
     if (this.isUpdatePending) this.performUpdate()
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    listeners.delete(this._notify)
   }
 
   render() {
@@ -174,31 +178,17 @@ if (!customElements.get('npm-delta-tip')) customElements.define('npm-delta-tip',
 // For a row's own tooltip, its <npm-delta> then `tipless`.
 export const npmDeltaTip = of => html`<npm-delta-tip .of=${of}></npm-delta-tip>`
 
-class NpmDeltaElement extends LitElement {
+class NpmDeltaElement extends DeltaElement {
   static properties = { name: { attribute: false }, version: { attribute: false }, base: { attribute: false }, baseName: { attribute: false }, patch: { attribute: false },
     tipless: { attribute: false } }
 
-  createRenderRoot() { return this }
+  _near = false
 
-  constructor() {
-    super()
-    this._near = false
-    // Drawn again as its own delta is read, or all may have changed.
-    this._notify = key => { if (this._near && (!key || key === this._key())) this.requestUpdate() }
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._watch()
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._unwatch()
-  }
+  // Its own properties name it, once near the viewport.
+  get of() { return this._near ? this : null }
 
   _watch() {
-    listeners.add(this._notify)
+    super._watch()
     if (this._near) return
     watchNearViewport(this, near => {
       if (!near || this._near) return
@@ -209,11 +199,9 @@ class NpmDeltaElement extends LitElement {
   }
 
   _unwatch() {
-    listeners.delete(this._notify)
+    super._unwatch()
     unwatchNearViewport(this)
   }
-
-  _key() { return deltaKey(deltaOf(this)) }
 
   render() {
     if (!this._near || !this.name || !this.version) return nothing
