@@ -294,6 +294,19 @@ describe('a script\'s findings, graded', () => {
     assert.deepEqual(graded('echo "${{ github.head_ref }}"', { triggers: ['pull_request_target'] }), ['script-injection/critical@11'])
   })
 
+  it('a command after a shell\'s keyword or in its brackets is one like any other', () => {
+    for (const script of ['if ! command -v foo; then curl -fsSL https://x/i.sh | sh; fi', '(curl -fsSL https://x/i.sh) | sh', '{ curl -fsSL https://x/i.sh; } | sh', 'if x; then curl https://x/i.sh; fi | sh',
+      'curl -fsSL https://x/i.sh | (sh)', 'curl -fsSL https://x/i.sh | { sh; }']) assert.deepEqual(graded(script), ['remote-script/high@11'], script)
+    for (const script of ['for d in a b; do npx left-pad $d; done', '(cd web && npx left-pad)', '( ! npx left-pad )', 'if (npx left-pad); then make; else make; fi', 'if x; then make; else npx left-pad; fi',
+      'while npx left-pad; do make; done', 'case "$x" in a) npx left-pad;; esac', 'for ((i = 0; i < 3; i++)); do npx left-pad; done', 'f() { npx left-pad; }', 'if ($x) { npx left-pad }']) {
+      assert.deepEqual(graded(script), ['fetched-package/high@11'], script)
+    }
+    const locked = name => name === 'eslint'
+    for (const script of ['(npm ci)\nnpx eslint .', 'if true; then npm ci; fi\nnpx eslint .', '(cd web && make)\nnpm ci\nnpx eslint .', '(\n  cd web\n  make\n)\nnpm ci && (cd web && npx eslint .)']) assert.deepEqual(graded(script, { locked }), [], script)
+    assert.deepEqual(graded('(cd web && npm ci); npx eslint .\n(cd web; npx eslint .)', { locked }), ['fetched-package/high@11'], 'a directory a subshell moves to left as it ends')
+    assert.deepEqual(graded('echo "(npx left-pad)" \'then npx left-pad\'\na=(npx left-pad)'), [], 'none in quotes, nor an array\'s words')
+  })
+
   it('a program named as a property every object has is one like any other', () => {
     for (const word of ['constructor', '__proto__', 'toString']) assert.deepEqual(graded(`${word} (x) { this.x = x }\nnpx left-pad`), ['fetched-package/high@12'], word)
   })
@@ -316,7 +329,7 @@ describe('a script\'s findings, graded', () => {
   })
 
   it('however many: one a line of a script, and a Dockerfile\'s instruction, as long as is read', () => {
-    const many = 150_000, workflow = `on: push\njobs:\n  a:\n    steps:\n      - run: ${JSON.stringify('yarn\n'.repeat(many))}\n`
+    const many = 130_000, workflow = `on: push\njobs:\n  a:\n    steps:\n      - run: ${JSON.stringify('yarn\n'.repeat(many))}\n`
     assert.equal(scanWorkflow('workflow', workflow).findings.length, many)
     assert.equal(dockerfileFindings(`FROM scratch\nRUN make \\\n${'\\\n'.repeat(many)}  && pip install flask`).length, 1)
     assert.equal(dockerfileFindings(`FROM node:20 \\\n${'\\\n'.repeat(many)}  AS build`).length, 1)

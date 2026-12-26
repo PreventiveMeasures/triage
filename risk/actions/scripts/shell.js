@@ -63,11 +63,18 @@ const WRAPPERS = new Set(['sudo', 'env', 'time', 'nohup', 'exec', 'command', 'ni
 // A wrapper's options taking a value, as `sudo -u user`, `timeout 10m` do.
 const WRAPPER_VALUES = new Map([['sudo', /^-[ugCDhpRrTU]$/u], ['env', /^-[uC]$/u], ['nice', /^-n$/u], ['timeout', /^-[sk]$/u]])
 
-// What a command runs (`argv`): its words past settings, kept (`env`), and
-// wrappers, a wrapper's options and their values, and `timeout`'s duration.
+// A shell's words before a command, or in place of one, and a function's name.
+const KEYWORDS = String.raw`(?:if|then|elif|else|fi|while|until|do|done|esac|!|\{|\}|[\w-]+\(\))`
+const KEYWORD = new RegExp(`^${KEYWORDS}$`, 'u')
+const KEYWORDS_ALONE = new RegExp(String.raw`^\s*(?:${KEYWORDS}\s+)*$`, 'u')
+
+// What a command runs (`argv`): its words past keywords, settings, kept
+// (`env`), and wrappers, a wrapper's options and their values, and
+// `timeout`'s duration.
 function argvOf(words) {
   const env = {}
   let at = 0
+  while (KEYWORD.test(words[at] ?? '')) at++
   for (;;) {
     for (; at < words.length && /^[A-Za-z_]\w*=/u.test(words[at]); at++) env[words[at].slice(0, words[at].indexOf('='))] = words[at].slice(words[at].indexOf('=') + 1)
     const wrapper = words[at]?.replace(/^.*\//u, '')
@@ -123,10 +130,12 @@ function closing(text, from) {
 
 // A line's commands, each `{ argv, env, piped, out, nested }`: `piped` where a
 // pipe feeds it, `out` the file it writes to, `nested` its command substitutions'
-// text to read as lines of their own; and those of no command (`nested`).
+// text to read as lines of their own; and those of no command (`nested`). A
+// subshell's `(` and `)`, whose `cd`s are its own, are among them (`subshell`).
 function commandsOf(text) {
-  const commands = []
-  let nested = [], piped = false, quote = null, start = 0
+  const brackets = [], commands = []
+  // `worded`: the start of a command known to have words before a bracket.
+  let nested = [], piped = false, quote = null, start = 0, worded = -1
   const end = (at, next) => {
     const { words, out } = wordsOf(text.slice(start, at))
     const { argv, env } = argvOf(words)
@@ -143,6 +152,12 @@ function commandsOf(text) {
       at = close
     } else if (quote === '"') { if (char === '"') quote = null }
     else if (char === '"' || char === "'") quote = char
+    else if (char === '(') {
+      if (worded !== start && !KEYWORDS_ALONE.test(text.slice(start, at))) worded = start
+      brackets.push(worded !== start)
+      if (worded !== start) { commands.push({ subshell: true }); start = at + 1 }
+    // One no `(` of its line opens ends a `case`'s pattern, or a subshell of lines.
+    } else if (char === ')') { if (brackets.pop() ?? true) { end(at, false); commands.push({ subshell: false }); start = at + 1 } }
     else if (char === '#' && (at === 0 || /\s/u.test(text[at - 1]))) { end(at, false); start = text.length; break }
     else if ((char === '&' || char === '|') && text[at + 1] === char) { end(at, false); start = ++at + 1 }
     else if (char === ';' || (char === '&' && !/[<>]/u.test(text[at - 1] ?? '') && text[at + 1] !== '>')) { end(at, false); start = at + 1 }
@@ -173,14 +188,19 @@ const MAX_PATH = 500
 // first (`pipeline`). A substitution's commands come before its command's, a
 // shell's command line's (`sh -c`) after.
 export function scriptCommands(script) {
-  const found = []
+  const dirs = [], found = []
   let dir = '', read = 0
   // A substitution's or a shell's command line (`apart`) moves no `cd` of its caller's.
   const readLine = (text, line, apart = false) => {
     if (read++ >= 64) return
     const outer = dir, { commands, nested } = commandsOf(text)
     let pipeline = null
-    for (const { nested: substituted, ...command } of commands) {
+    for (const { nested: substituted, subshell, ...command } of commands) {
+      if (subshell !== undefined) {
+        if (subshell) dirs.push(dir)
+        else dir = dirs.pop() ?? dir
+        continue
+      }
       for (const each of substituted) readLine(each, line, true)
       if (!command.piped) pipeline = found.length
       found.push({ ...command, line, dir, order: found.length, pipeline })
