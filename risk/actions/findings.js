@@ -3,6 +3,7 @@ import { YamlError } from '@preventive/lockfile/yaml.js'
 import { readWorkflow } from './workflow.js'
 import { installsOf } from './scripts/commands.js'
 import { dotted, imageFinding, lockedName, namesPullHead, scriptFindings, scriptInjections, within } from './scripts/grade.js'
+import { EXPRESSION } from './scripts/shell.js'
 import { ownerKind, usesKey } from './uses.js'
 import { resolved } from '../npm/files.js'
 
@@ -58,8 +59,8 @@ function lockedIn(lockfiles, directory, name) {
   return locking.length > 0 && (locking.every(({ dev }) => dev && lockedName(dev, name)) ? 'dev' : true)
 }
 
-// The inputs a text names (`${{ inputs.title }}`).
-const inputsIn = text => typeof text === 'string' ? [...dotted(text).matchAll(/\$\{\{[^}]*?\binputs\s*\.\s*([\w-]+)/gu)].map(match => match[1]) : []
+// The inputs a text's expressions name (`${{ inputs.title }}`).
+const inputsIn = text => typeof text === 'string' ? [...text.matchAll(EXPRESSION)].flatMap(({ 1: inner }) => [...dotted(inner).matchAll(/\binputs\s*\.\s*([\w-]+)/gu)].map(match => match[1])) : []
 
 // The inputs a step's action, or a job's reusable workflow, writes into a
 // script: github-script's `script`; those the repository's own names in its

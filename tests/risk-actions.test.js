@@ -215,6 +215,9 @@ describe('a script\'s findings, graded', () => {
     const outer = 'runs:\n  using: composite\n  steps:\n    - uses: ./inner\n      with:\n        text: ${{ inputs.title }}\n    - uses: ./.github/actions/greet\n'
     assert.deepEqual(scan(new Map([['.github/actions/greet', outer], ['inner', 'runs:\n  using: composite\n  steps:\n    - run: echo "${{ inputs.text }}"\n      shell: bash\n']])),
       ['script-injection/critical@7'], 'one it hands to such an input of another of its own, however they use each other')
+    const written = expression => scan(new Map([['.github/actions/greet', `runs:\n  using: composite\n  steps:\n    - run: echo "\${{ ${expression} }}"\n      shell: bash\n`]]))
+    assert.deepEqual([written('inputs.prefix || inputs.title'), written('format(\'{0} {1}\', inputs.title, inputs[\'branch\'])')], [['script-injection/critical@7'], ['script-injection/critical@7', 'script-injection/critical@9']],
+      'each an expression names, past braces in its strings')
   })
 
   it('an image a job runs in named by an expression anyone can write', () => {
