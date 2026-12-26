@@ -364,7 +364,11 @@ export class ScanPage extends LitElement {
     if (mode !== 'report' && (!bundle || files.length === 0)) return
     const scan = { id: `scan-${Date.now()}`, mode, bundleId: mode === 'report' ? (this._reportMode === 'merge' ? reportInput.source.id : null) : bundle?.id ?? null, bundleName: mode === 'report' ? reportInput.source.label : bundle.filename, reason: mode === 'report' ? this._reportMode === 'merge' ? 'Merge scan results' : 'Link saved reports' : this._reasonData?.label ?? 'All files', status: 'running', createdAt: 'Just now', duration: '', files: mode === 'report' ? reports.length : files.length, reportSaved: false, cached: this._options.cached, isolate: mode === 'code' && this._options.isolate, model: this._options.model, effort: this._options.effort }
     if (mode !== 'report') { scan.repoId = this._selectedRepoId; scan.scopeId = this._reason }
-    if (mode === 'code') scan.analyzer = this._options.analyzer
+    if (mode === 'code') {
+      scan.analyzer = this._options.analyzer
+      scan.excluded = [...this._excluded]
+      scan.excludedModules = [...this._excludedModules]
+    }
     if (advanced) {
       scan.regimes = this._regimes.map(regime => ({ ...regime }))
       scan.appModel = this._appModel ? { ...this._appModel } : null
@@ -428,6 +432,8 @@ export class ScanPage extends LitElement {
       this._regimesReady = false
     }
     this._reason = scan.scopeId ?? bundle.reasons.find((reason) => reason.label === scan.reason)?.id ?? bundle.reasons[0]?.id ?? ''
+    this._excluded = new Set(scan.excluded)
+    this._excludedModules = new Set(scan.excludedModules)
     this._tab = 'new'
     this._notice = 'New scan settings restored from the stopped run.'
   }

@@ -88,6 +88,29 @@ describe('Scan scopes', () => {
     assert.equal(page._excludedModules.size, 0, 'chosen again, it starts over')
   })
 
+  test('restarting a stopped scan restores its scope and source filter', async t => {
+    const page = new ScanPage()
+    t.after(() => page.disconnectedCallback())
+    page.source = { bundles: cloneScanFixtures(), scans: [] }
+    page.willUpdate(new Map([['source', null]]))
+    page._changeReason('app')
+    page._toggleModule('@acme/auth')
+    page._toggleFile({ path: 'src/config/env.ts' }, false)
+    const { included } = page._scanFiles()
+    page._runScan()
+    const [scan] = page._scans
+    page._stopScan(scan)
+    page._selectBundleById('bundle-checkout')
+    assert.notEqual(page._scanFiles().included.length, included.length)
+    page._restartScan(scan)
+    // Its bundle read again, where its details are fetched.
+    await page._loadSelectedBundle()
+    assert.equal(page._reason, 'app')
+    assert.deepEqual(page._scanFiles().included, included)
+    page._toggleFile({ path: 'src/config/env.ts' }, true)
+    assert.deepEqual(scan.excluded, ['src/config/env.ts'], 'the stopped scan keeps its own')
+  })
+
   test('a file of an excluded package cannot be ticked, as it stays out with it', () => {
     const page = new ScanPage()
     page.source = { bundles: [{ id: 'bundle', repoId: 'repo', filename: 'app.stasis', files: [
