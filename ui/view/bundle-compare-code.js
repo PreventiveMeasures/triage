@@ -13,7 +13,7 @@ import { comparisonEntries, fileContents, pairedFrom, resolutionChange } from '.
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
 import { bundleFileByteLength, bundleFilesAsMap, bundleSourceLines, symlinkTarget } from '../../common/bundle-sources.js'
-import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedComparisonFiles, orderedEntries, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
+import { buildBundleSourceTree, bundleSourceTreePrefix, closeDirectories, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, openAncestors, orderedComparisonFiles, orderedEntries, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon, stasisFormat } from './source-file-icon.js'
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
 import { LONG_LINE, sourceText } from './source-text.js'
@@ -444,12 +444,6 @@ export class BundleCompareCode extends LitElement {
     emit(this, 'compare-code-select', { path })
   }
 
-  // Open every directory above a file picked elsewhere.
-  _reveal(path, prefix) {
-    const parts = withoutPrefix(path, prefix).split('/')
-    for (let i = 1; i < parts.length; i++) this._open.set(parts.slice(0, i).join('/'), true)
-  }
-
   // Files mode's query, without the spaces a copy can bring; Code mode searches it as typed.
   _pathQuery() {
     return this._query.trim()
@@ -546,7 +540,8 @@ export class BundleCompareCode extends LitElement {
   render() {
     const rail = this._railState()
     const current = this._entries.has(this.path) ? this.path : rail.order[0] ?? null
-    if (current && current !== this._current) this._reveal(current, rail.prefix)
+    // A file picked elsewhere shows in the tree.
+    if (current && current !== this._current) openAncestors(this._open, current, rail.prefix)
     this._current = current
     this._order = this.extensions?.filterContent === false ? rail.allOrder : rail.order
     // The file before the rail, so its search knows how its diff drew (_noteRowless).
@@ -566,10 +561,7 @@ export class BundleCompareCode extends LitElement {
   _collapseAll(tree) {
     if (this.extensions?.collapseClearsSearch) this._query = ''
     this._treeLimit = this.extensions?.treePageSize ?? Infinity
-    const walk = node => {
-      for (const child of node.dirs.values()) { this._open.set(child.path, false); walk(child) }
-    }
-    walk(tree)
+    closeDirectories(this._open, tree)
     this.requestUpdate()
   }
 
