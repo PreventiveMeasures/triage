@@ -14,7 +14,7 @@ import { MAX_TAR_BYTES, loadNpmFiles, loadNpmPackageBody, loadNpmTarball, setNpm
 import { npmAdvisories, npmCommitTags, npmGithubStats, npmKnown } from '../server-managed/npm-insights.ts'
 import { npmKeptRepositories, npmReadyScanDownload, npmReadyScanDownloads, npmRisk, npmRiskAsKept, npmRiskCache, npmRiskRemoved } from '../server-managed/npm-risk.ts'
 import { NpmRiskError } from '../risk/index.js'
-import { isNpmPackageName, isNpmPackageSpec, normalizeNpmScope, npmPackageScope } from '../common/managed/npm-packages.js'
+import { MAX_TEAM_NPM_SCOPES, isNpmPackageName, isNpmPackageSpec, normalizeNpmScope, npmPackageScope } from '../common/managed/npm-packages.js'
 import { checkTeamNpmScopes } from './_managed-team-npm-scopes.js'
 import { ADVISORIES, OSV, REGISTRY, intercept, packageOf, registry, tar, withEnv, withToken } from './_managed-npm.js'
 import { askDecoded } from './_managed-npm-server.js'
@@ -1911,6 +1911,17 @@ test('team npm scopes are admin-only, normalized, listed with teams and recorded
     "changed team Team's npm scopes: added @new; removed @tools",
     "changed team Team's npm scopes: added @acme, @tools",
   ])
+})
+
+test('as many npm scopes as a team may list, as long as npm\'s names may be, are saved, one removed too', async t => {
+  const h = await setup(t)
+  const save = scopes => h.send('/api/admin/teams/set-npm-scopes', 'admin', { method: 'POST', body: { teamId: 'team', scopes } })
+  const scopes = Array.from({ length: MAX_TEAM_NPM_SCOPES }, (_, n) => `@${'a'.repeat(209)}-${String(n).padStart(3, '0')}`)
+  for (const list of [scopes, scopes.slice(1)]) {
+    const res = await save(list)
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.json().scopes, list)
+  }
 })
 
 test('SQLite team npm scopes normalize, follow membership and hidden teams, and need an admin', async t => {

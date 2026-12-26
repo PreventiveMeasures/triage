@@ -409,6 +409,8 @@ async function serveGithubAvatar(req: IncomingMessage, res: ServerResponse, avat
 const USER_AVATAR = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 
 const MAX_JSON_BODY_BYTES = 4096
+// Room for 100 lockfile paths (lockfile-scope.ts), or 100 npm scopes.
+const MAX_LIST_BODY_BYTES = 128 * 1024
 
 // Throws 'too-large' as soon as the body exceeds `maxBytes`, bounding memory.
 async function readBodyBytes(req: IncomingMessage, maxBytes: number): Promise<Buffer> {
@@ -491,8 +493,8 @@ async function handleUploadPart({ req, res, deps, cookie, path, s }: DataAsked):
   sendJson(res, 200, { ok: true })
 }
 
-// `maxBytes` overrides the small default for the one endpoint whose JSON body
-// legitimately grows (triage entry batches).
+// `maxBytes` overrides the small default for the endpoints whose JSON body
+// legitimately grows (triage entry batches, lists).
 async function readJsonBody(req: IncomingMessage, maxBytes = MAX_JSON_BODY_BYTES): Promise<unknown> {
   const buf = await readBodyBytes(req, maxBytes)
   return JSON.parse(buf.toString('utf8') || 'null')
@@ -649,11 +651,11 @@ async function answerRoute<A extends Asked>(route: Route<A>, asked: A): Promise<
   else send405(asked.res, Object.keys(route).join(', '))
 }
 
-// A mutation of a small JSON body: `s` is its session, `body` its fields.
-const posts = (role: Role, handle: Handle<Posted>): Route<Asked & { s?: UserSession }> => ({ POST: async asked => {
+// A mutation of a small JSON body, or one of up to `maxBytes`: `s` is its session, `body` its fields.
+const posts = (role: Role, handle: Handle<Posted>, maxBytes?: number): Route<Asked & { s?: UserSession }> => ({ POST: async asked => {
   const { req, res, deps, cookie } = asked
   const s = asked.s ?? await sessionAs('none', res, deps, cookie)
-  const body = s && mayMutate(req, res, s, role) && await readBodyFields(req, res)
+  const body = s && mayMutate(req, res, s, role) && await readBodyFields(req, res, maxBytes)
   if (body) await handle({ ...asked, s, body })
 } })
 // The other handlers for users of at least `role`: of reads, and of mutations.
@@ -5576,7 +5578,7 @@ const DATA_ROUTES = new Map<string, Route<DataAsked>>([
   ['/api/admin/repositories/refs', { GET: handleRepositoryBrowser }],
   ['/api/admin/repositories/contents', { GET: handleRepositoryBrowser }],
   ['/api/admin/repositories/select', posts('admin', handleSelectRepository)],
-  ['/api/admin/repositories/dependency-review', posts('admin', handleRepositoryDependencyReview)],
+  ['/api/admin/repositories/dependency-review', posts('admin', handleRepositoryDependencyReview, MAX_LIST_BODY_BYTES)],
   ['/api/admin/repositories/add-public', { POST: writeAs('admin', handleAddPublicRepository) }],
   ['/api/admin/repositories/connect-app', posts('admin', handleConnectRepositoryApp)],
   ['/api/admin/reports', { GET: handleListReports, POST: writeAs('manage', handleUploadReport) }],
@@ -5601,7 +5603,7 @@ const DATA_ROUTES = new Map<string, Route<DataAsked>>([
   ['/api/admin/teams/set-member', posts('admin', handleSetTeamMember)],
   ['/api/admin/teams/remove-member', posts('admin', handleRemoveTeamMember)],
   ['/api/admin/teams/set-dependency-review', posts('admin', handleSetTeamDependencyReview)],
-  ['/api/admin/teams/set-npm-scopes', posts('admin', handleSetTeamNpmScopes)],
+  ['/api/admin/teams/set-npm-scopes', posts('admin', handleSetTeamNpmScopes, MAX_LIST_BODY_BYTES)],
   ['/api/admin/teams/icons', { GET: handleTeamIcons }],
   ['/api/admin/teams/set-icon', posts('admin', handleSetTeamIcon)],
   ['/api/npm/reviews', handleNpmReviews],

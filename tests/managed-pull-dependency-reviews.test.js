@@ -649,6 +649,12 @@ test('an admin sets a repository\'s review: whether it is enabled, how many revi
   }
   assert.equal((await send(SETTING, { body: { ...setting, repoId: 999 } })).status, 404)
   assert.equal((await send(SETTING, { who: 'alice', body: setting })).status, 403)
+  // As many paths as long as may be named, none of them ASCII.
+  const most = excluding(...Array.from({ length: 100 }, (_, n) => `${String(n).padStart(3, '0')}/${'\u4E2D'.repeat(281)}/pnpm-lock.yaml`))
+  assert.equal(most.paths[0].length, 300)
+  const saved = await send(SETTING, { body: { ...setting, lockfiles: most } })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(saved.body.dependencyReview.lockfiles, most)
   assert.deepEqual((await send(SETTING, { body: { repoId: 1, enabled: false, required: 1, lockfiles: excluding() } })).body.dependencyReview,
     { enabled: false, required: 1, since: null, lockfiles: excluding() })
 })
