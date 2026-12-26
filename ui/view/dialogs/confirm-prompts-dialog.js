@@ -21,20 +21,21 @@ const quoted = (name) => html`<strong>"${name}"</strong>`
 
 // Fronts the sidebar's "Delete current" for a bundle. No delete-locally-only
 // choice: see delete-report-dialog.js. `inRemote`: an owning workspace's
-// objstore holds a copy, so the delete reaches it too.
-export function openDeleteBundleDialog({ name, inRemote } = {}) {
+// objstore holds a copy, so the delete reaches it too, unless `remoteKept`.
+export function openDeleteBundleDialog({ name, inRemote, remoteKept } = {}) {
   return confirm({
     title: 'Delete bundle', action: 'Delete',
     body: html`Delete ${quoted(name)}?`,
-    notes: inRemote ? remoteNote('bundle') : nothing,
+    notes: inRemote ? remoteNote('bundle', { kept: remoteKept }) : nothing,
   })
 }
 
 // Front dragging a report or bundle out of a workspace whose remote inventory
 // holds it (sidebar.js onSidebarDrop): the drag drops the remote tag too, or a
-// fresh open of the workspace would download it straight back.
-const detach = (kind) => ({ name, workspaceName } = {}) => confirm({
-  title: `Detach ${kind}`, action: 'Detach', notes: remoteNote(kind, true),
+// fresh open of the workspace would download it straight back, as it will
+// where the tag is `remoteKept`.
+const detach = (kind) => ({ name, workspaceName, remoteKept } = {}) => confirm({
+  title: `Detach ${kind}`, action: 'Detach', notes: remoteNote(kind, { kept: remoteKept, detach: true }),
   body: html`Detach ${quoted(name)} from workspace ${quoted(workspaceName)}?`,
 })
 export const openDetachBundleDialog = detach('bundle')

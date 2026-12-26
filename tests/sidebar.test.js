@@ -15,7 +15,7 @@ function host() {
   return {
     dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
     addEventListener: (type, listener) => { listeners.set(type, [...listeners.get(type) ?? [], listener]) },
-    fire: (type, event) => { for (const listener of listeners.get(type) ?? []) listener(event) },
+    fire: (type, event) => Promise.all((listeners.get(type) ?? []).map(listener => listener(event))),
     querySelector: selector => found.get(selector) ?? found.set(selector, host()).get(selector),
     querySelectorAll: () => [], setAttribute() {}, removeAttribute() {}, toggleAttribute() {},
   }
@@ -36,8 +36,13 @@ mock.module('../ui/view/client-managed.js', { exports: { ...await import('../ui/
 mock.module('../ui/view/managed-feed.js', { exports: none('managedTeamFeedLive setManagedTeamFeedRefresh startManagedTeamFeed stopManagedTeamFeed') })
 mock.module('../ui/view/dom.js', { exports: { report: host(), dropZone: null, sidebar: null, ...none('downloadBlob makeStackedModalError replaceReport reportSlot showReport') } })
 mock.module('../ui/view/render.js', { exports: none('configureReportRevalidation refreshGraph2Sidebar refreshGraph2TopPkgs render renderEmptyWorkspace renderTriageLoading') })
-mock.module('../ui/view/ingest.js', { exports: { BUNDLE_TABS,
-  ...none('beginViewNavigation bundleKind currentViewGeneration deleteCurrent deleteCurrentBundle goHome leaveWorkspace persistLastBundle resetForClientModeTransition switchToFile switchToManagedDeduplication switchToManagedTeam switchToWorkspace switchToWorkspaceContent') } })
+// Each local delete with the workspaces whose remote copy goes too, each remote
+// delete of a drag out, and each prompt, which is confirmed.
+const deleted = [], prompts = []
+const localDelete = what => ({ deleteFromRemoteWorkspaceIds }) => { deleted.push([what, ...deleteFromRemoteWorkspaceIds]) }
+const confirmed = prompt => { prompts.push(prompt); return Promise.resolve({ confirmed: true }) }
+mock.module('../ui/view/ingest.js', { exports: { BUNDLE_TABS, deleteCurrent: localDelete('report'), deleteCurrentBundle: localDelete('bundle'),
+  ...none('beginViewNavigation bundleKind currentViewGeneration goHome leaveWorkspace closeView persistLastBundle switchToFile switchToManagedDeduplication switchToManagedTeam switchToWorkspace switchToWorkspaceContent') } })
 // The sync's latches, and the dialog each opens, which stays till it is answered.
 const latches = {
   persistenceDegraded: { on: 'onPersistenceDegraded', answers: [] },
@@ -49,10 +54,15 @@ for (const [name, latch] of Object.entries(latches)) {
   triageSync[name] = false
   triageSync[latch.on] = listener => { latch.turn = to => { triageSync[name] = to; listener(to) } }
 }
-mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), triageSync } })
-mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'), openPersistenceDegradedDialog: latches.persistenceDegraded.open } })
+let remoteInReach = true
+const remoteDelete = what => (workspaceId, id) => { deleted.push([what, workspaceId, id]) }
+mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), triageSync,
+  canDeleteFromRemote: () => remoteInReach, deleteFromRemote: remoteDelete('report'), deleteBundleFromRemote: remoteDelete('bundle') } })
+mock.module('../ui/view/lazy-dialogs.js', { exports: { ...await import('../ui/view/lazy-dialogs.js'), openPersistenceDegradedDialog: latches.persistenceDegraded.open,
+  openDeleteReportDialog: confirmed, openDeleteBundleDialog: confirmed, openDetachReportDialog: confirmed, openDetachBundleDialog: confirmed } })
 mock.module('../ui/view/dialogs/proxy-auth-dialog.js', { exports: { openProxyAuthDialog: latches.proxyAuthRequired.open } })
-const { state, writeCachedServerInfo } = await import('../client/index.js')
+const { createWorkspace, setBundleWorkspace, setReportWorkspace, state, writeCachedServerInfo } = await import('../client/index.js')
+const { presenceCacheKey } = await import('../client/sync/presence-cache.js')
 writeCachedServerInfo({ mode: 'managed', managed: null })
 const { renderSidebar } = await import('../ui/view/sidebar.js')
 
@@ -93,6 +103,37 @@ test('a report opened from its team stays the current row, and its team the rail
     const [row] = /<li class=[^>]*team-report-item[^>]*>/u.exec(text('#file-list'))
     assert.equal(row.includes('current'), current, currentView)
     assert.equal(text('#sidebar-rail').includes('aria-current=true'), current, `${currentView}: the rail`)
+  }
+})
+
+test('a delete or a drag out takes the remote copy along where its prompt says so, and only there', async () => {
+  const { id } = await createWorkspace('Remote')
+  await setReportWorkspace('r.json', id)
+  await setBundleWorkspace('sha512-b', id)
+  localStorage.setItem(presenceCacheKey(id), JSON.stringify({ names: { t1: 'r.json' }, bundles: { t2: 'sha512-b' } }))
+  const button = { target: { closest: selector => selector === 'sidebar-delete-current' ? {} : null } }
+  const dragged = (type, item) => {
+    const data = { [`application/x-deepview-${type}`]: item, 'application/x-deepview-source-ws': id }
+    return { ...none('preventDefault stopPropagation'), target: { closest: () => null }, dataTransfer: { types: Object.keys(data), getData: name => data[name] } }
+  }
+  // What is deleted with the remote in reach, and out of it.
+  const actions = [
+    ['click', button, { currentView: 'findings', currentFile: 'r.json' }, [['report', id]], [['report']]],
+    ['click', button, { currentView: 'bundles', selectedBundle: 'sha512-b' }, [['bundle', id]], [['bundle']]],
+    ['drop', dragged('report', 'r.json'), {}, [['report', id, 'r.json']], []],
+    ['drop', dragged('bundle', 'sha512-b'), {}, [['bundle', id, 'sha512-b']], []],
+  ]
+  for (const [event, payload, view, reached, kept] of actions) {
+    for (remoteInReach of [true, false]) {
+      deleted.length = 0
+      prompts.length = 0
+      await setReportWorkspace('r.json', id)
+      await setBundleWorkspace('sha512-b', id)
+      Object.assign(state, shown, { currentWorkspace: null }, view)
+      await root.fire(event, payload)
+      assert.deepEqual(prompts.map(prompt => prompt.remoteKept), [!remoteInReach])
+      assert.deepEqual(deleted, remoteInReach ? reached : kept)
+    }
   }
 })
 

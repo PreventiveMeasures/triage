@@ -4,7 +4,7 @@ import { LitElement, html, render as litRender, nothing, svg, unsafeCSS } from '
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
 import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, workspaceById, writeCachedServerInfo } from '#client/index.js'
-import { deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
+import { canDeleteFromRemote, deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
 import { clearPreviewRole, fetchManagedBundleCatalog, getPreviewRole, loadManagedBundle, logout as managedLogout, probeSession as managedProbeSession, probeTeams as managedProbeTeams, resetManagedAppState, setManagedAppSession, setManagedReportCatalog, stopViewing } from './client-managed.js'
 import { resetManagedFixes } from './managed-pull-requests.js'
 import { showToast } from './toast.js'
@@ -527,6 +527,8 @@ async function leaveWorkspaceRow(el) {
 // survive a view switch), else the open report, once confirmed, and only while
 // the selection confirmed is still the one shown.
 async function deleteCurrentArtifact() {
+  // What the prompt says is what happens, whatever sync does while it is open.
+  const remoteKept = !canDeleteFromRemote()
   if (state.currentView === 'bundles' && state.selectedBundle) {
     const integrity = state.selectedBundle
     const friendly = bundleName(integrity)
@@ -534,6 +536,7 @@ async function deleteCurrentArtifact() {
     const { confirmed } = await openDeleteBundleDialog({
       name: friendly,
       inRemote: remoteWorkspaceIds.length > 0,
+      remoteKept,
     })
     if (!confirmed) return
     if (state.selectedBundle !== integrity) {
@@ -541,7 +544,7 @@ async function deleteCurrentArtifact() {
       return
     }
     try {
-      await deleteCurrentBundle({ deleteFromRemoteWorkspaceIds: remoteWorkspaceIds })
+      await deleteCurrentBundle({ deleteFromRemoteWorkspaceIds: remoteKept ? [] : remoteWorkspaceIds })
     } catch (err) { alert(`Failed to delete bundle: ${err.message}`) }
     return
   }
@@ -552,13 +555,13 @@ async function deleteCurrentArtifact() {
   const remoteWorkspaceIds = remoteHolders('reports', name, isInRemoteOrCached)
   // A links file isn't a report: the prompt mustn't claim findings will be lost.
   const kindLabel = isLinksFile(name) ? 'links file' : 'report'
-  const { confirmed, triage } = await openDeleteReportDialog({ name, kindLabel, triageImpact, inRemote: remoteWorkspaceIds.length > 0 })
+  const { confirmed, triage } = await openDeleteReportDialog({ name, kindLabel, triageImpact, inRemote: remoteWorkspaceIds.length > 0, remoteKept })
   if (!confirmed) return
   if (state.currentFile !== name) {
     alert(`Active file changed during confirmation; aborting delete of "${name}".`)
     return
   }
-  try { await deleteCurrent({ triage, deleteFromRemoteWorkspaceIds: remoteWorkspaceIds }) }
+  try { await deleteCurrent({ triage, deleteFromRemoteWorkspaceIds: remoteKept ? [] : remoteWorkspaceIds }) }
   catch (err) { alert(`Failed to delete ${kindLabel}: ${err.message}`) }
 }
 
@@ -1008,7 +1011,8 @@ function onSidebarDragleave(e) {
 
 // Move a dragged report or bundle from its source workspace to the target (a
 // member of two stays in the other). Where the source's remote holds it, a
-// dialog confirms dropping that copy first, lest the source download it back.
+// dialog confirms dropping that copy first, lest the source download it back,
+// or says that it stays where the remote is out of reach.
 const MOVES = {
   [BUNDLE_DT]: { name: bundleName, inRemote: isBundleInRemoteOrCached, confirmDetach: openDetachBundleDialog, deleteRemoteCopy: deleteBundleFromRemote,
     add: addBundleToWorkspace, remove: removeBundleFromWorkspace },
@@ -1019,9 +1023,10 @@ const MOVES = {
 async function moveDragged(id, sourceWsId, targetId, { name, inRemote, confirmDetach, deleteRemoteCopy, add, remove }) {
   if (sourceWsId && sourceWsId !== targetId && inRemote(sourceWsId, id)) {
     const sourceWs = workspaceById(sourceWsId)
-    const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '' })
+    const remoteKept = !canDeleteFromRemote()
+    const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '', remoteKept })
     if (!confirmed) return false
-    try { await deleteRemoteCopy(sourceWsId, id) }
+    try { if (!remoteKept) await deleteRemoteCopy(sourceWsId, id) }
     catch (err) { console.warn(`Failed to remove '${name}' from source workspace ${sourceWsId} remote:`, err) }
   }
   if (targetId) await add(id, targetId)
