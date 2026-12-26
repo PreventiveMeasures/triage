@@ -3,6 +3,7 @@
 // written in the report; missing ids are counted and excluded explicitly.
 import { effectiveSeverity, readReport, reportEntries, revalidateKindOf } from '@preventive/report'
 import { parseLinkedFindings } from '../../client/linked-findings.js'
+import { keep } from './kept-entries.js'
 
 export function parseComparisonReport(content) {
   // A direct file or an uncached saved file can bypass the picker's kind
@@ -29,8 +30,7 @@ export function parseComparisonReport(content) {
       if (!finding || typeof finding !== 'object' || Array.isArray(finding)) continue
       if (typeof finding.id !== 'string' || !finding.id) { missingIds++; continue }
       ids.add(finding.id)
-      if (!byId.has(finding.id)) byId.set(finding.id, [])
-      byId.get(finding.id).push(finding)
+      keep(byId, finding.id, () => []).push(finding)
     }
     rows.push([...ids].toSorted())
   }
@@ -67,8 +67,7 @@ export function reportClusters(pairs) {
   const groups = new Map()
   for (const id of [...roots.keys()].toSorted()) {
     const root = find(id)
-    if (!groups.has(root)) groups.set(root, [])
-    groups.get(root).push(id)
+    keep(groups, root, () => []).push(id)
   }
   return [...groups.values()].toSorted((a, b) => a[0].localeCompare(b[0]))
 }

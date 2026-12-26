@@ -17,6 +17,7 @@ import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
 import { renderIssuesGroupedByFile } from './render-bundle.js'
 import { plainPlural } from './count.js'
+import { keep } from './kept-entries.js'
 
 // Each view's words and the stems of its event-delegate attributes (events.js), which a
 // template can only vary as static parts.
@@ -29,10 +30,7 @@ const KINDS = {
 const TRIAGE_STATES = Object.keys(TRIAGE_LABELS)
 
 const triageOf = (f) => sharedFindingTriage(f, state.triage.get(tabKey(f))) ?? null
-const pushTo = (map, key, value) => {
-  if (!map.has(key)) map.set(key, [])
-  map.get(key).push(value)
-}
+const pushTo = (map, key, value) => { keep(map, key, () => []).push(value) }
 
 export const newTriageCounts = () => Object.fromEntries(TRIAGE_STATES.map(t => [t, 0]))
 

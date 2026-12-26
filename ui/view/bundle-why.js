@@ -4,6 +4,7 @@ import { bundleImportsAsMap, bundleLayerRoots } from './bundle-graph-inputs.js'
 import { bundleScopes } from '../../common/bundle-reasons.js'
 import { condense } from './graph/strong-components.js'
 import { countsTowardsCycles } from './graph/cycle-imports.js'
+import { keep } from './kept-entries.js'
 import { WHY_DIALOG_GUTTER, layoutWhyGroup, layoutWhyRow, routeWhyEdges } from './why-layout.js'
 import { routesTo } from './lockfile-why.js'
 
@@ -38,10 +39,8 @@ export function bundleWhy(details, { packageKey, packageGroup, version, scope = 
   }
   const link = (from, to) => {
     if (from === to) return
-    if (!imports.has(from)) imports.set(from, new Set())
-    if (!importedBy.has(to)) importedBy.set(to, new Set())
-    imports.get(from).add(to)
-    importedBy.get(to).add(from)
+    keep(imports, from, () => new Set()).add(to)
+    keep(importedBy, to, () => new Set()).add(from)
   }
   for (const [parent, targets] of bundleImportsAsMap(details)) {
     if (!paths.has(parent)) continue
@@ -140,8 +139,7 @@ export function traceWhy(layout, active) {
     const links = new Map(), queue = [active], seen = new Set([active])
     for (const edge of layout.edges) {
       const from = reverse ? edge.to : edge.from, to = reverse ? edge.from : edge.to
-      if (!links.has(from)) links.set(from, [])
-      links.get(from).push(to)
+      keep(links, from, () => []).push(to)
     }
     for (let i = 0; i < queue.length; i++) {
       for (const to of links.get(queue[i]) ?? []) {
