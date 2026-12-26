@@ -141,16 +141,19 @@ function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOrigi
     // Node took its own listeners off: a client that resets a rejected upgrade
     // would otherwise raise an uncaught error. `ws` listens on an accepted one.
     socket.on('error', () => {})
+    // Closed once the response is sent: these sockets have no timeout, and one
+    // whose client keeps its side open would hold up a shutdown.
+    const reject = (response: string): void => { socket.end(response, () => { socket.destroy() }) }
     // Combined deployments must not let a managed share capability enter the
     // unscoped sync transport, which bypasses the normal HTTP router.
     if (req.headers['x-deepview-share'] !== undefined) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+      reject('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
       return
     }
     // Reject with a normal HTTP response so a misconfigured client sees the
-    // body instead of ECONNRESET. `socket.end(body)` flushes before FIN.
+    // body instead of ECONNRESET.
     if (pathOf(req.url) !== WS_UPGRADE_PATH) {
-      socket.end(
+      reject(
         'HTTP/1.1 404 Not Found\r\n' +
         'Content-Type: application/json\r\n' +
         `Content-Length: ${Buffer.byteLength(NOT_FOUND_BODY)}\r\n` +
@@ -163,7 +166,7 @@ function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOrigi
     // tab from opening a session to a 127.0.0.1 relay. Non-browser clients
     // omit it and are allowed (the network is their trust boundary).
     if (!isOriginAllowed(req)) {
-      socket.end(
+      reject(
         'HTTP/1.1 403 Forbidden\r\n' +
         'Content-Type: application/json\r\n' +
         'Content-Length: 26\r\n' +

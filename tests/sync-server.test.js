@@ -12,9 +12,10 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import path from 'node:path'
 import { Duplex } from 'node:stream'
-import { setImmediate } from 'node:timers/promises'
+import { setTimeout as delay, setImmediate } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { createHttpServer } from '../server-e2e/http.ts'
@@ -1259,6 +1260,30 @@ describe('triage-sync server: rejected WS upgrades', () => {
       await setImmediate()
       assert.equal(socket.errored?.code, 'ECONNRESET')
     }
+  })
+
+  it('a client that keeps its side open gets the whole response, and its socket is closed', async () => {
+    const { default: net } = await import('node:net')
+    const server = createServer()
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    const clients = []
+    try {
+      for (const { url, headers } of rejected) {
+        const tcp = net.connect({ host: '127.0.0.1', port: server.address().port, allowHalfOpen: true })
+        clients.push(tcp)
+        tcp.on('error', () => {})
+        let response = ''
+        tcp.on('data', (chunk) => { response += chunk })
+        tcp.write([`GET ${url} HTTP/1.1`, 'Host: relay', 'Upgrade: websocket', 'Connection: Upgrade',
+          ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'))
+        await once(tcp, 'end')
+        const [, length, body] = /^HTTP\/1\.1 40[34] [^]*\r\nContent-Length: (\d+)\r\n[^]*?\r\n\r\n([^]*)$/u.exec(response)
+        assert.equal(body.length, Number(length))
+      }
+      const closed = new Promise((resolve) => { server.close(() => resolve(true)) })
+      assert.equal(await Promise.race([closed, delay(2_000, false)]), true, 'no rejected socket holds the server open')
+    } finally { for (const tcp of clients) tcp.destroy() }
   })
 })
 
