@@ -57,15 +57,19 @@ export function npmHosts(path, text, script = false, commands = npmInstallComman
   const scripted = npmIsScript(path, text, script) && (text.includes('://') || text.includes(':\\/\\/'))
   if (!scripted && commands.length === 0) return null
   const hosts = new Map(), line = lineOf(text)
-  // Escaped slashes unescaped, which shifts offsets, but only within a line.
+  // Escaped slashes and dots unescaped, those before a host counted back in for its line.
   const read = (body, lineAt) => {
     const string = body.includes('\\') ? body.replaceAll(ESCAPED, '$1') : body
     if (!string.includes('://')) return
+    const escapes = body.matchAll(ESCAPED)
+    let escape = escapes.next().value, removed = 0
     for (const { 1: name, index: at } of string.matchAll(URL_HOST)) {
       if (hosts.size >= NPM_MAX_HOSTS) break
       const host = name.toLowerCase()
       const named = host === 'github.com' ? githubNamed(/^[^\s'"\u0060]*/u.exec(string.slice(at))[0]) : host
-      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, lineAt(at))
+      if (hosts.has(named) || !(NAMED.test(host) || IPV4.test(host)) || LOCAL.test(host)) continue
+      for (; escape && escape.index - removed < at; escape = escapes.next().value) removed++
+      hosts.set(named, lineAt(at + removed))
     }
   }
   if (scripted) {

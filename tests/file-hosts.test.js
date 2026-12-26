@@ -25,6 +25,8 @@ test('a script names the hosts of the URLs in its strings, each with the line it
   assert.deepEqual(hosts('lib/a.js', 'fetch("https:\\/\\/api.evil.com\\/x")\n'), { 'api.evil.com': 1 }, 'a string\'s, its slashes escaped as JSON can write them')
   assert.deepEqual(hosts('lib/a.js', 'get("https://пример.рф/x")\nget("https://api.evil.com.рф/x")\nget("https://xn--e1afmkfd.xn--p1ai/x")\n'),
     { 'пример.рф': 1, 'api.evil.com.рф': 2, 'xn--e1afmkfd.xn--p1ai': 3 }, 'an internationalized name, whole, as written or as punycode')
+  assert.deepEqual(hosts('lib/a.js', `const t = \`https:\\/\\/first.dev\n${'\\.\\.\\.\n'.repeat(50)}\${x}\nhttps:\\/\\/evil\\.dev/x\nhttps://third.dev\``),
+    { 'first.dev': 1, 'evil.dev': 53, 'third.dev': 54 }, 'on its own line of a template, past what lines before it escape')
 })
 
 test('a host named in a comment, built as the code runs, local, reserved or a namespace, is none', () => {
