@@ -40,35 +40,26 @@
   gap: .75rem;
 }
 .page-icon {
+  /* A page's own color, with how much of it is in the border and the fill. */
+  --tint: var(--accent);
+  --edge: 16%;
+  --wash: 7%;
+
   display: grid;
   place-items: center;
   flex-shrink: 0;
   width: 2.5rem;
   height: 2.5rem;
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--tint) var(--edge), var(--border));
   border-radius: var(--ui-radius, 9px);
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-  color: var(--accent);
+  background: color-mix(in srgb, var(--tint) var(--wash), var(--panel));
+  color: var(--tint);
 }
-.page-bundle .page-icon {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 18%, var(--border));
-  background: color-mix(in srgb, var(--green) 6%, var(--panel));
-}
-.page-scan .page-icon {
-  color: var(--scan-icon-color, var(--yellow));
-  border-color: color-mix(in srgb, var(--scan-icon-color, var(--yellow)) 18%, var(--border));
-  background: color-mix(in srgb, var(--scan-icon-color, var(--yellow)) 6%, var(--panel));
-}
-:host-context(body.theme-light) .page-scan .page-icon {
-  --scan-icon-color: #bf8700;
-}
+.page-bundle .page-icon { --tint: var(--green); --edge: 18%; --wash: 6%; }
+.page-scan .page-icon { --tint: var(--yellow); --edge: 18%; --wash: 6%; }
+:host-context(body.theme-light) .page-scan .page-icon { --tint: #bf8700; }
 :host-context(body.theme-green) :is(.page-bundle, .page-scan) .page-icon,
-:host-context(body.theme-pink) :is(.page-bundle, .page-scan) .page-icon {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 16%, var(--border));
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-}
+:host-context(body.theme-pink) :is(.page-bundle, .page-scan) .page-icon { --tint: var(--accent); --edge: 16%; --wash: 7%; }
 .page-icon svg {
   width: 1.2rem;
   height: 1.2rem;
@@ -107,12 +98,15 @@
 .workspace-pages .page {
   padding: 1.2rem 1.35rem;
 }
-.workspace-pages .page-icon {
-  width: 2rem;
-  height: 2rem;
+.workspace-pages .page-icon,
+.history-link > .page-icon {
   color: var(--muted);
   background: transparent;
   border-color: var(--border);
+}
+.workspace-pages .page-icon {
+  width: 2rem;
+  height: 2rem;
 }
 .workspace-pages .page-title {
   font-size: .9rem;
@@ -131,11 +125,6 @@
   text-align: left;
   color: var(--text);
   background: transparent;
-}
-.history-link > .page-icon {
-  color: var(--muted);
-  background: transparent;
-  border-color: var(--border);
 }
 .history-link .page-copy strong {
   font-size: .85rem;

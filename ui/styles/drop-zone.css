@@ -382,43 +382,30 @@
 .managed-content-icon {
   --panel: color-mix(in srgb, var(--bg) 50%, var(--surface));
 
+  /* A page's own color, with how much of it is in the border and the fill. */
+  --tint: var(--accent); --edge: 16%; --wash: 7%;
+
   display: grid; place-items: center; flex-shrink: 0;
   width: 28px; height: 28px;
-  color: var(--accent); background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--border)); border-radius: var(--ui-radius, 6px);
+  color: var(--tint); background: color-mix(in srgb, var(--tint) var(--wash), var(--panel));
+  border: 1px solid color-mix(in srgb, var(--tint) var(--edge), var(--border)); border-radius: var(--ui-radius, 6px);
 
   & svg { width: 18px; height: 18px; }
 }
 
-.managed-content-card[data-managed-page='manage-bundles'] .managed-content-icon {
-  color: var(--green);
-  border-color: color-mix(in srgb, var(--green) 18%, var(--border));
-  background: color-mix(in srgb, var(--green) 6%, var(--panel));
-}
+.managed-content-card[data-managed-page='manage-bundles'] .managed-content-icon { --tint: var(--green); --edge: 18%; --wash: 6%; }
 
-.managed-content-card[data-managed-page='manage-scans'] .managed-content-icon {
-  color: var(--scan-icon-color, var(--yellow));
-  border-color: color-mix(in srgb, var(--scan-icon-color, var(--yellow)) 18%, var(--border));
-  background: color-mix(in srgb, var(--scan-icon-color, var(--yellow)) 6%, var(--panel));
-}
+.managed-content-card[data-managed-page='manage-scans'] .managed-content-icon { --tint: var(--yellow); --edge: 18%; --wash: 6%; }
 
 .managed-content-card[data-managed-page='npm'] .managed-content-icon {
-  color: var(--critical);
-  border-color: color-mix(in srgb, var(--critical) 18%, var(--border));
-  background: color-mix(in srgb, var(--critical) 6%, var(--panel));
+  --tint: var(--critical); --edge: 18%; --wash: 6%;
 
   & svg { width: 16px; height: 16px; }
 }
 
-body.theme-light .managed-content-card[data-managed-page='manage-scans'] .managed-content-icon {
-  --scan-icon-color: #bf8700;
-}
+body.theme-light .managed-content-card[data-managed-page='manage-scans'] .managed-content-icon { --tint: #bf8700; }
 
-body:is(.theme-green, .theme-pink) .managed-content-card .managed-content-icon {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 16%, var(--border));
-  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
-}
+body:is(.theme-green, .theme-pink) .managed-content-card .managed-content-icon { --tint: var(--accent); --edge: 16%; --wash: 7%; }
 
 @container (width < 420px) {
   .managed-content-links { grid-template-columns: 1fr; }
