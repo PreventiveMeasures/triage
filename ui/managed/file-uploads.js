@@ -7,35 +7,6 @@ export function pickFiles(onFiles, accept = '') {
   input.click()
 }
 
-// `onFiles(File[])` on a drop, `onState(active)` as a file drag enters or
-// leaves. Enter/leave are counted so moving over child nodes doesn't flicker
-// the overlay; drags carrying no files (text, a link) are ignored.
-export function installFileDropZone(host, onFiles, onState) {
-  let depth = 0
-  const hasFiles = (e) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-  const onEnter = (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth += 1; onState(true) }
-  const onOver = (e) => { if (hasFiles(e)) e.preventDefault() } // preventDefault marks us a drop target
-  const onLeave = (e) => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (depth === 0) onState(false) }
-  const onDrop = (e) => {
-    if (!hasFiles(e)) return
-    e.preventDefault()
-    e.stopPropagation() // this page owns the drop — don't let the app's global drop handler also see it
-    depth = 0
-    onState(false)
-    onFiles([...e.dataTransfer.files])
-  }
-  host.addEventListener('dragenter', onEnter)
-  host.addEventListener('dragover', onOver)
-  host.addEventListener('dragleave', onLeave)
-  host.addEventListener('drop', onDrop)
-  return () => {
-    host.removeEventListener('dragenter', onEnter)
-    host.removeEventListener('dragover', onOver)
-    host.removeEventListener('dragleave', onLeave)
-    host.removeEventListener('drop', onDrop)
-  }
-}
-
 // A failed upload can still have stored part of its file (a product of a split
 // Markdown import) or committed before its response was lost, so its
 // collections are refreshed as after a success. A session change reset them.
