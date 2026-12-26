@@ -18,12 +18,6 @@ export class HoverPreviewElement extends StateElement {
     :host-context(body.theme-w95) * { overscroll-behavior: none; }
   `
 
-  constructor() {
-    super()
-    this.showTimer = null
-    this.hideTimer = null
-  }
-
   connectedCallback() {
     super.connectedCallback()
     installShadowTooltipListener(this.renderRoot)

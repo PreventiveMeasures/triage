@@ -16,14 +16,6 @@ class ConfFilter extends ToolbarControl {
     _dragged: { state: true },
   }
 
-  constructor() {
-    super()
-    this.rangeDisabled = false
-    this.revalidateOptions = []
-    this.hasPartial = false
-    this._dragged = null
-  }
-
   render() {
     const low = state.filterConfMin
     const high = state.filterConfMax

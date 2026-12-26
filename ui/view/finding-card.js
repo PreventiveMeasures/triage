@@ -29,13 +29,6 @@ class FindingCard extends NearViewport(StateElement) {
 
   static styles = [unsafeCSS(severityCSS), unsafeCSS(fileIconsCSS), unsafeCSS(reportButtonCSS), unsafeCSS(marksCSS), unsafeCSS(proseCSS), unsafeCSS(cardCSS), unsafeCSS(quoteCSS), unsafeCSS(actionsCSS), unsafeCSS(tabsCSS), unsafeCSS(codeTokensCSS), unsafeCSS(managedCommentCSS)]
 
-  constructor() {
-    super()
-    this.group = null
-    this.context = null
-    this.lazy = false
-  }
-
   render() {
     if (!this.group) return html``
     // Stamped in render(), so StateElement tracks the state these read.

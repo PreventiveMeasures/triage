@@ -8,13 +8,6 @@ class FindingsSort extends ToolbarControl {
     showPriority:   { type: Boolean, attribute: 'show-priority' },
   }
 
-  constructor() {
-    super()
-    this.showFile = false
-    this.showConfidence = false
-    this.showPriority = false
-  }
-
   render() {
     return boundSelect('sort-select', 'Sort findings', state.sortBy, [
       ['severity', 'Severity ↓'],

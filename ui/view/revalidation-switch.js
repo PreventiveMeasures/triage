@@ -35,14 +35,6 @@ class RevalidationSwitch extends ToolbarControl {
 
   groupLabel = 'Revalidation layer'
 
-  constructor() {
-    super()
-    this.canDrop = false
-    this.canDetail = false
-    this.canUpstream = false
-    this.upstreamDisabled = false
-  }
-
   render() {
     const conflicts = state.revalidateConflicts.size
     const conflictButton = conflicts > 0 ? html`<button type="button"

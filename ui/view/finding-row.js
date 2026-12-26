@@ -28,12 +28,6 @@ class FindingRow extends NearViewport(StateElement) {
 
   lazy = true
 
-  constructor() {
-    super()
-    this.group = null
-    this.selected = false
-  }
-
   render() {
     if (!this.group) return html``
     // Host stamping inside render(), so StateElement tracks its state reads
@@ -43,7 +37,7 @@ class FindingRow extends NearViewport(StateElement) {
       // The shell keeps the selection outline (a deep link can select an
       // unbuilt row), not the group's classes: reading its triage would
       // subscribe every unbuilt row.
-      this.classList.toggle('selected', this.selected)
+      this.classList.toggle('selected', Boolean(this.selected))
       return html`<div class="row row-pending" aria-busy="true"></div>`
     }
     const next = new Set(tableRowClasses(this.group))
@@ -58,15 +52,11 @@ class FindingRow extends NearViewport(StateElement) {
     super.connectedCallback()
     // The document-level tooltip listener can't see into this root.
     installShadowTooltipListener(this.renderRoot)
+    // Its own, so never removed; one listener however often it connects.
     this.addEventListener('click', this._onClick)
     // Every connect: a re-sort or view-mode switch re-inserts rows, perhaps
     // far from view.
     this._watchNear(this)
-  }
-
-  disconnectedCallback() {
-    this.removeEventListener('click', this._onClick)
-    super.disconnectedCallback()
   }
 
   _onClick = (e) => {

@@ -15,12 +15,6 @@ class ColorMarker extends LitElement {
 
   static styles = unsafeCSS(markerCSS)
 
-  constructor() {
-    super()
-    this.selected = null
-    this.disabled = false
-  }
-
   render() {
     return html`${COLORS.map((color) => html`<button type="button"
       class=${`color-${color}${this.selected === color ? ' active' : ''}`}
