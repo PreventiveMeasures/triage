@@ -314,6 +314,7 @@ test('a stylesheet\'s average told in time as its length, whatever repeats in it
   const lines = repeated => `${repeated.repeat(Math.floor(900 / repeated.length))}\n`.repeat(500)
   assert.equal(npmFileReadability('dist/a.css', `${minified}${lines('\\/*')}`).category, 'minified', 'a comment never closed is one to its end')
   assert.equal(npmFileReadability('dist/a.css', `${minified}"${'\\"\\\n'.repeat(1e6)}\n`).category, 'minified', 'a string never closed one to its line\'s, past those a `\\` joins to it')
+  assert.equal(npmFileReadability('dist/a.css', `${minified}"${`${'\\"'.repeat(100)}\\\n`.repeat(5000)}\\`).category, 'minified', 'to the text\'s where a `\\` is its last')
   assert.equal(npmFileReadability('dist/a.css', `${minified}${`.a${' '.repeat(900)}.b\n`.repeat(4500)}`).category, 'minified', 'blanks a selector needs')
   for (const repeated of ['.a + .b ', '--a + ', '--a:1 + ']) assert.equal(npmFileReadability('src/a.css', `${minified}${lines(repeated)}`).category, repeated.includes(':') ? 'minified' : 'ascii', repeated)
 })

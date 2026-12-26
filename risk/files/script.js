@@ -1,7 +1,7 @@
 // Reading scripts for risk's file readers: JavaScript's and CSS's strings,
 // regexes and comments set apart from code, minification, which files node
 // runs, and offsets' lines.
-import { stretched } from './characters.js'
+import { TEXT_ENDS, stretched } from './characters.js'
 
 // Code minified into lines shorter than NPM_LONG_LINE: outside strings and
 // comments, lines average more than anyone writes and next to no spaces are
@@ -11,10 +11,10 @@ const MINIFIED_SPACES = .01
 // Stands in for a regex's body once set aside.
 const REGEX = '\uE000'
 // A template's text up to its end or the next `${`.
-const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?!\{)`)}(?:\x60|\$\{|(?![\s\S]))`
+const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?!\{)`)}(?:\x60|\$\{|${TEXT_ENDS})`
 // A string to its quote or line end; a regex's character, escape or class,
 // which ends only one way.
-const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$)`
+const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$|${TEXT_ENDS})`
 const REGEX_PART = () => String.raw`[^/\\[\n]|\\.|\[${stretched(String.raw`[^\]\\\n]|\\.`)}(?:\]|(?![^\\\n]|\\.))`
 // Strings, templates (to a `${`) and regexes (the first group, where `context`
 // says one starts), comments (with the blanks around them, those between two
@@ -89,7 +89,7 @@ function startsLine(text, at) {
 // Past an ambiguous `/` after an EITHER `}`, each reading may hide code from
 // the other: yield every possible literal, the reader's own matches, and the
 // rest whole, out of order. Linear, as literals of a kind never overlap.
-const ANY_LITERAL = new RegExp(String.raw`(?<!\\)(${STRING('"')}|${STRING("'")}|\u0060${stretched(String.raw`[^\u0060\\]|\\[\s\S]`)}(?:\u0060|(?![\s\S])))`, 'gmu')
+const ANY_LITERAL = new RegExp(String.raw`(?<!\\)(${STRING('"')}|${STRING("'")}|\u0060${stretched(String.raw`[^\u0060\\]|\\[\s\S]`)}(?:\u0060|${TEXT_ENDS}))`, 'gmu')
 const REST = new RegExp(`(${stretched(String.raw`[\s\S]`)})`, 'uy')
 function* readAny(text, own, from) {
   const next = (pattern, at) => {

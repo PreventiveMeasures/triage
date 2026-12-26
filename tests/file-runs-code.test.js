@@ -436,6 +436,9 @@ test('a text reads in time as its length, what is left open read to its end', { 
     [`${'[/'.repeat(5e5)}\neval(1)\n`, { eval: [2] }],
     [`"${'\\"'.repeat(5e5)}\neval(1)\n`, { eval: [2] }],
     [`\`${'\\`'.repeat(5e5)}\neval(1)\n`, null],
+    // Left open to the text's end, its last character a `\` that escapes nothing.
+    ...[['"'], ["'"], ['`'], ['`${x}', '`'], ['`${`', '`'], ['function f() {} / 1; `', '`']]
+      .map(([open, quote = open]) => [`eval(1)\n${open}${`\\${quote}`.repeat(5e5)}\\`, { eval: [1] }]),
   ]) assert.deepEqual(found('a.js', text), runs)
   for (const [text, runs] of [
     [`${"'npm', 'publish', ".repeat(1e5)}\n`, { publish: [1] }],
