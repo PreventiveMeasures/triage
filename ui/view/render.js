@@ -43,6 +43,7 @@ import {
   renderRepositoryCodeOpening,
 } from './render-bundle.js'
 import { focusCodeHistory, getFocusCode } from './focus-code.js'
+import { resetFocusSplit, startFocusSplitDrag } from './focus-splitter.js'
 import { sourceText } from './source-text.js'
 import { createSyncSuggester } from './sync-suggest.js'
 import { findingDetailGroup, managedFindingSelectionRoute } from './finding-selection.js'
@@ -585,6 +586,8 @@ function focusMainTemplate(group, corner = nothing, popup = false) {
         aria-valuemax=${FOCUS_SPLIT_MAX}
         aria-valuenow=${Math.round(state.focusSplit)}
         data-tooltip="Drag to resize · double-click to reset"
+        @pointerdown=${startFocusSplitDrag}
+        @dblclick=${resetFocusSplit}
       ></div>
       <div class="focus-pane focus-pane-code" data-focus-code-file=${code.file ?? nothing} data-focus-code-integrity=${code.integrity ?? nothing}>
         ${code.loading
