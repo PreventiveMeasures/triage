@@ -9,7 +9,7 @@ import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
 import { config, mockGithub, userTokens } from './_managed-repository.js'
-import { answerEach, askedOf, stampAnswer } from './_managed-repository-graphql.js'
+import { TIMED_OUT, answerEach, askedOf, stampAnswer } from './_managed-repository-graphql.js'
 import { appUser, repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
@@ -44,9 +44,6 @@ const graphqlOf = ({ refs, brought, pull, open = () => ({ pullRequests: { nodes:
 
 // A pull request of `commits`, its head the last.
 const pullOf = commits => ({ headRefOid: commits.at(-1).oid, commits: { totalCount: commits.length, nodes: commits.map(commit => ({ commit })) } })
-
-// Its answer to a query it stops past its time.
-const TIMED_OUT = { errors: [{ message: 'Something went wrong while executing your query. This may be the result of a timeout.' }] }
 
 const queries = (asked, part) => asked.filter(entry => entry.path === '/graphql' && entry.body.query.includes(part))
 // The GraphQL queries reading the history itself, not the pull requests

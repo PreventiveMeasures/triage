@@ -5,8 +5,10 @@ import { type AgentIssue, type AgentPull, labelAgents } from '../common/managed/
 import { GITHUB_AGENTS, agentOperated } from '../common/managed/github-agents.ts'
 import { AGENT_BRANCH_PREFIXES } from './app-agents.ts'
 import { AGENT_ISSUE_FIELDS, AGENT_PULL_FIELDS, type IssueNode, type PullNode, issue, pull } from './repository-agents.ts'
+import { GithubApiError, refusedRead } from './github-errors.ts'
 import { repositoryGraphql } from './github-graphql.ts'
 import { count, isSha, timeOf } from './github-values.ts'
+import { inHalves } from './list-pages.ts'
 import { type Connection, nextCursor } from './repository-history.ts'
 import { ISSUE_REASONS, type IssueReason } from './repository-issues.ts'
 
@@ -104,10 +106,14 @@ export const readPulls = (fullName: string, token: string, since: number, kept: 
 export const readIssues = (fullName: string, token: string, since: number, kept: IssueList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since, topped = false) =>
   readList(ISSUES, fullName, token, since, kept, fetchImpl, need, topped)
 
+const failed = (err: unknown) => err instanceof GithubApiError && !refusedRead(err)
+
 // Reads on from `kept`, newest first (merging or closing updates one), until one
 // updated before `stop`, LIST_QUERIES an answer, or until all since `need` are
 // read; a list kept short of a further `need` is read on from where it stopped,
 // those updated since read first, or, where it kept no cursor, from the newest.
+// Once a page is read, one GitHub fails, but not refuses, ends the answer: the
+// next goes on from there.
 async function readList<Node extends { updatedAt?: unknown }, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
   fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
   // On from where it stopped, once those updated since are read (`topped`).
@@ -115,7 +121,11 @@ async function readList<Node extends { updatedAt?: unknown }, Row extends { numb
     const list = topped ? kept : await readList(spec, fullName, token, since, kept, fetchImpl, kept.reach)
     if (list.next || list.below === undefined || list.reach === undefined) return list
     const next = { after: list.below, from: list.through!, stop: since, read: list.rows.length, to: list.reach }
-    return readList(spec, fullName, token, since, { rows: list.rows, since, through: list.through, next }, fetchImpl, need)
+    const on = { rows: list.rows, since, through: list.through, next }
+    try { return await readList(spec, fullName, token, since, on, fetchImpl, need) } catch (err) {
+      if (topped || !failed(err)) throw err
+      return on
+    }
   }
   const rows = new Map((kept?.rows ?? []).filter(item => (item.updatedAt ?? 0) >= since).map(item => [item.number, item]))
   // Every one read, as long as none was forgotten, the year begun since.
@@ -128,9 +138,14 @@ async function readList<Node extends { updatedAt?: unknown }, Row extends { numb
   // A read of those updated since the newest read alone.
   const topping = !kept?.next && !further && kept?.through !== null && kept?.through !== undefined
   let { after = null, from = null, read = 0, to = null }: { after?: string | null; from?: number | null; read?: number; to?: number | null } = kept?.next ?? {}
+  const ask = async (start: string | null, first: number) =>
+    (await repositoryGraphql<Record<string, Connection<Node> | null>>(fullName, spec.query, { after: start, first }, token, fetchImpl))?.[spec.connection]
   for (let queries = 0; queries < LIST_QUERIES; queries++) {
-    const first = topping && queries === 0 ? TOP_UP_PAGE : LIST_PAGE
-    const page = (await repositoryGraphql<Record<string, Connection<Node> | null>>(fullName, spec.query, { after, first }, token, fetchImpl))?.[spec.connection]
+    let page: Connection<Node> | null | undefined
+    try { page = await inHalves(ask, after, topping && queries === 0 ? TOP_UP_PAGE : LIST_PAGE) } catch (err) {
+      if (queries === 0 || !failed(err)) throw err
+      break
+    }
     const cursor = nextCursor(page?.pageInfo), end = cursor === null
     let crossed = false
     for (const node of page?.nodes ?? []) {

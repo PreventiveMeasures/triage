@@ -17,6 +17,9 @@ export function mockGraphql(t, graphql) {
   return asked
 }
 
+// GitHub's answer to a query it stops past its time.
+export const TIMED_OUT = { data: null, errors: [{ message: 'Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.' }] }
+
 // GitHub's answers to the GraphQL queries asked from now on, but for a
 // repository's stamp, held till what this returns is called.
 export function holdGraphql(t) {

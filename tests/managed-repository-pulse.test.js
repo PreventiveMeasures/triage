@@ -704,6 +704,32 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
   assert.equal((await store.read('1\0pulse-year-last')).at, recounted, 'read again, nothing changed, not counted again')
 })
 
+test('the merged pull requests read again only in part, GitHub failing a page of them: the next to ask reads on, the year counted again by all of them', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const request = await fixture(t)
+  const commits = chain(50, Date.now())
+  const at = Date.now()
+  const pull = (merge, updated, headRefName = 'fix/x') => mergedPull(merge, { updatedAt: new Date(at + updated).toISOString(), mergedAt: new Date(at).toISOString(), headRefName })
+  const pulls = [pull(3, 0)]
+  let failing = false
+  github(t, { commits, graphql: body => failing && body.variables.after ? { errors: [{ type: 'RATE_LIMITED' }] } : mergedPulls(pulls)(body) })
+  const agents = async () => {
+    const { body } = await request({ repoId: '1' })
+    await request.settled()
+    return [yearTotal(body, 'agentDays'), 'stale' in body]
+  }
+  assert.deepEqual(await agents(), [0, false])
+  // Twenty updated since, an agent's the last of them, no longer fresh.
+  pulls.unshift(...Array.from({ length: 20 }, (_, index) => pull(100 + index, 2000 - index)), pull(4, 1000, 'codex/fix'))
+  await age(repositoryViewStore(request.db), MERGES_KEPT)
+  await age(pullListStore(request.db), PULLS_KEPT)
+  failing = true
+  assert.deepEqual(await agents(), [0, true])
+  failing = false
+  assert.deepEqual(await agents(), [0, true], 'the year as kept, those left read on behind it')
+  assert.deepEqual(await agents(), [1, false])
+})
+
 test('two reads of the pull requests merged bring the same commits, the agents\' and every one\'s, whatever order each read them in', () => {
   const read = (merges, rebases = [], pulls = merges, pullRebases = rebases) => ({ merges, rebases, through: 1, next: null, pulls, pullRebases })
   assert.ok(sameMerges(read([['a', 1], ['b', 2]], [['c', 3, ['x', 'y']]]), read([['b', 2], ['a', 1]], [['c', 3, ['x', 'y']]])))

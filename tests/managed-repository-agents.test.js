@@ -429,6 +429,30 @@ test('a read of the pull requests the Pulse left not finished, those kept no lon
   assert.deepEqual([value.next?.after, value.next?.read, 'reach' in value], ['600', 600, false], 'five pages on, the year still read whole')
 })
 
+test('the pull requests kept, once GitHub refuses a page of those updated since, are kept no longer, though it answered one before it', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const request = await fixture(t)
+  const now = Math.floor(Date.now() / 60_000) * 60_000
+  const pulls = Array.from({ length: 150 }, (_, at) => pullNode(150 - at, { updatedAt: new Date(now - at * 60_000).toISOString() }))
+  const listing = pullPages(pulls, graphql)
+  let refused = null
+  mockGraphql(t, body => refused && body.query.includes(PULLS_LISTED) && body.variables.after ? { errors: [{ type: refused }] } : listing(body))
+  const store = pullListStore(request.db)
+  const kept = { rows: [], since: pulseSince(52, now), through: now - 100 * 60_000, next: null }
+  await keepPulls(request, kept, Date.now() - 3 * 60_000)
+  refused = 'RATE_LIMITED'
+  assert.equal((await request({ repoId: '1', part: 'pulls' })).status, 200)
+  await request.settled()
+  const { value, at } = await store.read(PULLS_KEPT)
+  assert.deepEqual([value.rows.length, value.next.after], [10, '10'], 'failed, those read before it kept')
+  await store.remove(PULLS_KEPT)
+  await keepPulls(request, kept, at - 3 * 60_000)
+  refused = 'FORBIDDEN'
+  assert.equal((await request({ repoId: '1', part: 'pulls' })).status, 200)
+  await request.settled()
+  assert.equal(await store.read(PULLS_KEPT), null)
+})
+
 test('a commit\'s message\'s marks kept with the history as it is read; Claude\'s address, an agent\'s account told of it as it is answered; none where none is', () => {
   const ada = { name: 'Ada', email: 'ada@example.com', user: { login: 'ada', databaseId: 7 } }
   const node = (message, author = ada) => ({ oid: a, message, committedDate: '2026-10-15T00:00:00Z', additions: 1, deletions: 0, author, authors: { nodes: [author] },

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { config, userTokens } from './_managed-repository.js'
-import { answerEach, mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
+import { TIMED_OUT, answerEach, mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 import { signIn } from './_managed-server.js'
 
@@ -152,7 +152,7 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
   const request = await fixture(t)
   assert.deepEqual(await request({ repoId: '1', kind: 'pulls' }), { status: 502, body: { error: 'github-malformed' } })
   assert.match(warned.mock.calls[0].arguments.join(' '), /No such type EnterpriseTeam/u)
-  answer = { data: null, errors: [{ message: 'Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.' }] }
+  answer = TIMED_OUT
   assert.deepEqual(await request({ repoId: '1', kind: 'issues' }), { status: 502, body: { error: 'github-timeout' } })
   assert.equal(warned.mock.callCount(), 2)
   // A field a token lacks the scope for, refused as a field a GitHub App
@@ -165,6 +165,45 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
   answer = { ...page([]), errors: [{ type: 'FORBIDDEN', path: ['repository', 'page', 'nodes', 0, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup'] }] }
   assert.equal((await request({ repoId: '1', kind: 'pulls', state: 'closed' })).status, 200)
   assert.equal(warned.mock.callCount(), 3)
+})
+
+test('a page of pull requests GitHub is too slow for asks for fewer, as do its next reads and the pages after it, all again once a day has passed; issues as many as ever', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const nodes = Array.from({ length: 90 }, (_, at) => ({ number: 90 - at, title: `Pull ${90 - at}`, state: 'OPEN', isDraft: false, labels: labels(), commits: { nodes: [] } }))
+  let most = 20
+  const asked = []
+  mockGraphql(t, ({ query, variables: { after } }) => {
+    if (query.includes('pushedAt')) return { data: { repository: null } }
+    const first = Number(/page: \w+\(states: \[OPEN\], first: (\d+)/u.exec(query)[1]), from = Number(after ?? 0)
+    asked.push(first)
+    return first > most ? TIMED_OUT : page(nodes.slice(from, from + first), { hasNextPage: from + first < nodes.length, endCursor: String(from + first) })
+  })
+  const request = await fixture(t)
+  const pulls = { repoId: '1', kind: 'pulls' }
+  const { status, body } = await request(pulls)
+  assert.deepEqual([status, body.items.length, body.items.at(-1).number, body.more, body.after, 'size' in body], [200, 20, 71, true, '20', false])
+  assert.deepEqual(asked.splice(0), [50, 20])
+  assert.deepEqual((await request({ ...pulls, after: body.after })).body.items.map(item => item.number), nodes.slice(20, 40).map(item => item.number))
+  assert.deepEqual(asked.splice(0), [20])
+  let now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = async (ms, query = pulls) => {
+    t.mock.timers.setTime(now += ms)
+    await request(query)
+    await request.settled()
+    return asked.splice(0)
+  }
+  const [minutes, day] = [3 * 60_000, 24 * 60 * 60_000]
+  assert.deepEqual([await later(minutes), await later(minutes)], [[20], [20]], 'read again behind each')
+  most = 5
+  assert.deepEqual([await later(minutes), await later(minutes)], [[20, 5], [5]])
+  most = 50
+  assert.deepEqual([await later(minutes), await later(day), await later(minutes)], [[5], [50], [50]])
+  most = 1
+  assert.deepEqual(await request({ ...pulls, state: 'open', after: '90' }), { status: 502, body: { error: 'github-timeout' } })
+  assert.deepEqual(asked.splice(0), [50, 20, 5])
+  assert.equal((await request({ repoId: '1', kind: 'issues' })).status, 502)
+  assert.deepEqual(asked, [50])
 })
 
 test('a list that names no kind or state, or a cursor that isn\'t one, is a bad request', async t => {

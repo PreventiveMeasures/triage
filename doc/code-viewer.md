@@ -174,6 +174,7 @@ Answers name them, never their addresses.
 Closed is at `issues/closed` or `pulls/closed`.
 A **Filter** matches every typed word against number, title, author, labels and branch.
 Items load fifty at a time, and more load as the scroll nears the end.
+Where GitHub takes too long over fifty pull requests, they load twenty or five at a time, and fifty are tried again a day later.
 
 A tile shows the title, number, author, age, labels and comment count, and for a pull request its branches, lines changed, review state and checks.
 An open pull request's tile also shows its reviews:
@@ -260,6 +261,7 @@ Month is the default, and the others are at `pulse/week`, `pulse/quarter` and `p
 Merge commits are left out.
 While the year's commits are still being read, the tab shows its progress and keeps asking until they are, more slowly while nothing new arrives; there is nothing to press.
 The server reads on by itself, and a read cut short picks up where it stopped: what each read found is kept, so a branch that has moved on reads only its new commits.
+A page of pull requests or issues GitHub stops at its ten-second limit is retried in halves, and one that still fails leaves those read before it kept.
 A year of more than 10,000 commits is counted from GitHub's weekly statistics instead, so a week or a month then shows no lines and a day's contributors are its week's.
 GitHub counts no lines at all for a repository of 10,000 commits or more.
 While GitHub is still computing them, the tab says so and asks again until they are ready.

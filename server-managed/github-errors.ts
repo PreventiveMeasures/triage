@@ -18,6 +18,15 @@ export class GithubApiError extends Error {
   }
 }
 
+// GitHub refused rather than failed (credential or permission withdrawn, or the
+// repository gone): what was kept of the read goes too.
+export const refusedRead = (err: unknown) => err instanceof GithubApiError
+  && (err.status === 401 || err.status === 403 || err.status === 404 || err.message === 'github-status-403')
+
+// GitHub not answering a query in its time: its gateway's 502 or 504, the
+// timeout it tells of itself, or ours of it. Fewer asked for may be answered.
+export const TOO_SLOW: ReadonlySet<string> = new Set(['github-status-502', 'github-status-504', 'github-timeout', 'github-unreachable'])
+
 // Details what failed (a timeout, a connection closed, an answer too large) and
 // after how long, for an admin's page: only the errors' names, codes and
 // messages, never GitHub's text nor a request's headers.

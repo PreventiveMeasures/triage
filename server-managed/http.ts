@@ -56,7 +56,7 @@ import { collectRepos, fetchPublicRepository, installUrl, publicRepositoryName, 
 import { type TaggedRead, type TaggedStore, keepTaggedReadsIn, withTaggedReadsIn } from './github-requests.ts'
 import { SHA, isId, isSha, timeOf } from './github-values.ts'
 import { ORGANIZATION_AVATAR, isOrganizationLogin, teamOrganizations } from './team-icons.ts'
-import { GithubApiError, upstreamGithub } from './github-errors.ts'
+import { GithubApiError, refusedRead, upstreamGithub } from './github-errors.ts'
 import { STASIS_CONFIG } from './stasis-config.ts'
 import { createClient } from '@preventive/upstream/github.js'
 import type { ConnectedRepo } from './github-app.ts'
@@ -1833,10 +1833,6 @@ const REPOSITORY_READ_FLOOR_MS = 10_000
 const SQUASH_WAIT_MS = 1500
 // One read of a key at a time; those asking meanwhile share it.
 const repositoryRereads = new Map<string, Promise<unknown>>()
-// GitHub refused rather than failed (credential or permission withdrawn, or the
-// repository gone): what was kept of the read goes too.
-const refusedRead = (err: unknown) => err instanceof GithubApiError
-  && (err.status === 401 || err.status === 403 || err.status === 404 || err.message === 'github-status-403')
 
 // With `stamp`, a reread is skipped while the repository's change stamp hasn't
 // moved, for at most STAMP_TRUSTED_MS since the last whole read.
@@ -2162,13 +2158,25 @@ const handleRepositoryIssues = wholeRead((deps, repoId, query) => {
   return async (fullName, token) => {
     // A pull request's tile shows its checks, which move without its update
     // time, so only issues trust the change stamp.
-    const read = await keptAnswer(deps, issuesKey(repoId, kind, state, after), async () => ({ kind, state, ...await repositoryIssues(fullName, token, kind, state, after) }),
-      { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null })
-    const { commits: _commits, ...page } = read.value
+    const read = await keptAnswer(deps, issuesKey(repoId, kind, state, after), async () => {
+      const size = kind === 'pulls' ? await pullsAnswered(deps, repoId, state, after) : undefined
+      return { kind, state, ...await repositoryIssues(fullName, token, kind, state, after, size) }
+    }, { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null })
+    const { commits: _commits, size: _size, ...page } = read.value
     return { value: { ...page, readAt: read.at, ...after === null ? toldStale(read) : {} }, kept: read.kept }
   }
 })
 const issuesKey = (repoId: number, kind: string, state: string, after: string | null) => `${repoId}\0issues\0${ISSUES_READ_VERSION}\0${kind}\0${state}\0${after ?? ''}`
+// How many pull requests GitHub last answered in its time of this page, else of
+// the first: no more are asked for within a day, each try too slow taking it ten
+// seconds.
+const PULLS_ANSWERED_MS = 24 * 60 * 60_000
+async function pullsAnswered(deps: ManagedHttpDeps, repoId: number, state: string, after: string | null) {
+  const kept = (after === null ? null : await repositoryReadStore(deps.db, deps.config.debug).read(issuesKey(repoId, 'pulls', state, after)))
+    ?? await repositoryViewStore(deps.db, deps.config.debug).read(issuesKey(repoId, 'pulls', state, null))
+  const size = (kept?.value as { size?: unknown } | undefined)?.size
+  return kept && Date.now() - kept.at < PULLS_ANSWERED_MS && typeof size === 'number' ? size : undefined
+}
 // A team's Dependencies keeps its own, smaller pages of open pull requests.
 const openPullsKey = (repoId: number, after: string | null, label: string | null) =>
   `${repoId}\0open-pulls\0${OPEN_PULLS_READ}\0${after ?? ''}${label === null ? '' : `\0label\0${label}`}`
@@ -3018,7 +3026,7 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
       const year = await walkTo(whole)
       if (year.complete) recounted.stats = await count(year, read, whole)
       return read
-    }, { keepThrough: () => true, stamp: stampOf(deps, repoId, fullName, token, today()), view: true })
+    }, { keepThrough: () => true, stamp: stampOf(deps, repoId, fullName, token, today()), view: true, unfinished: read => pullsReadTo(read) >= whole })
       .catch((err: unknown) => { console.warn('managed: pulse attribution read failed:', err); return null })
     return { stats: recounted.stats ?? stats, stale: headStale ?? (told?.stale ? told.at : null) }
   }
