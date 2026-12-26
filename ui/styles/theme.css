@@ -614,10 +614,11 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
   }
 
   /* No title bar above the viewport, so no top divider. Its own stacking
-     context lifts the report above the body::after halo. */
+     context, as a flex item's z-index makes one, lifts the report above the
+     body::after halo. Not positioned, or text hidden absolutely in a list
+     scrolling within it would lengthen it, and scroll the report away. */
   #main-content {
     border-top: 0;
-    position: relative;
     z-index: 1;
   }
 
