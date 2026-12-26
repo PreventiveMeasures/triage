@@ -109,7 +109,8 @@ describe('Schedule lockfiles', () => {
     assert.doesNotMatch(text, /org\/r4/u, 'a repository without one is counted, not shown')
     assert.match(text, /4 repositories have no stasis\.lock\.json/u)
     assert.match(text, /Couldn’t list org\/r3: HTTP 502/u)
-    assert.match(text, /Suggested entries/u)
+    assert.equal(text.match(/>No stasis\.config\.json</gu)?.length, 1)
+    assert.match(text, /lists entries to build: each run skips it/u, 'as the runner does')
   })
 
   test('chooses lockfiles one at a time or a repository’s all, keeping one no longer listed', () => {
