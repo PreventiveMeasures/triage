@@ -15,7 +15,7 @@ export const EXPRESSION = /\$\{\{((?:[^'}]|'[^']*(?:'|$)|\}(?!\}))*)(\}\}|$)/gu
 
 // A line's text to its comment, a `#` out of quotes that starts a word, and
 // the quote left open, as `quote` was before it.
-function uncommented(text, quote = null) {
+export function uncommented(text, quote = null) {
   for (let at = 0; at < text.length; at++) {
     const char = text[at]
     if (quote === "'") { if (char === "'") quote = null }

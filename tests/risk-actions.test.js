@@ -81,7 +81,8 @@ describe('what a script runs past a pin', () => {
       'curl -sSLo i.sh https://x/i.sh\nchmod +x i.sh\n./i.sh', 'wget -qO- https://x/a.sh > a.sh; bash a.sh', 'curl -O https://x/setup.sh && sh setup.sh']) {
       assert.ok(scriptFinds(script).some(({ kind }) => kind === 'remote-script'), script)
     }
-    for (const script of ['curl -fsSL https://api.github.com/repos/x/y | jq .name', 'curl -o out.json https://x\ncat out.json', 'echo "curl x | sh"']) {
+    for (const script of ['curl -fsSL https://api.github.com/repos/x/y | jq .name', 'curl -o out.json https://x\ncat out.json', 'echo "curl x | sh"',
+      '# bash <(curl -s https://codecov.io/bash)', 'make # iex (irm https://x)']) {
       assert.ok(!scriptFinds(script).some(({ kind }) => kind === 'remote-script'), script)
     }
   })

@@ -1,7 +1,7 @@
 // What a `run:` script fetches and runs past what a lockfile or a digest pins,
 // command by command (shell.js), each with its line in the script from 0.
 import { NPM_INSTALLS, fetched, npmToolFinds, optionsOf, projectOf, valuesOf } from './packages.js'
-import { pathFrom, scriptCommands, scriptLines } from './shell.js'
+import { pathFrom, scriptCommands, scriptLines, uncommented } from './shell.js'
 import { SHELLS as SHELL_NAMES } from '../../files/runs-code.js'
 import { readImage } from '../uses.js'
 
@@ -159,7 +159,8 @@ export function scriptFinds(script) {
   const lines = new Map(scriptLines(script).map(({ text, line }) => [line, text]))
   const excerptOf = line => { if (!excerpts.has(line)) excerpts.set(line, excerpt(lines.get(line) ?? '')); return excerpts.get(line) }
   for (const [line, text] of lines) {
-    if (FETCHED_AND_RUN.some(pattern => pattern.test(text))) found.push({ kind: 'remote-script', line, command: excerptOf(line) })
+    const { code } = uncommented(text)
+    if (FETCHED_AND_RUN.some(pattern => pattern.test(code))) found.push({ kind: 'remote-script', line, command: excerptOf(line) })
   }
   const commands = scriptCommands(script)
   // The line each file was saved on, and the last shell of each pipeline.
