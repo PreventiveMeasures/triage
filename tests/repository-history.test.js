@@ -387,6 +387,37 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   assert.match(text, /9999999<\/code> isn’t among these commits/u)
 })
 
+test('every branch\'s history read on, then missing the commit shown, keeps the pages read past its first as it is read afresh for it, and as that is asked once more', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const [older, since] = ['9', '7'].map(char => char.repeat(40))
+  const main = { ...allAnswer, commits: [commit(a, [b], 20), commit(b, [older], 10)], more: true }
+  let head = main
+  answer = (repoId, ref, path, { page, fresh }) => Promise.resolve(page === 2 ? { ...main, commits: [commit(older, [], 5)], more: false }
+    : fresh ? head : main)
+  const view = shownAt(a)
+  const listed = () => view.history('all').entry.commits.map(({ sha }) => sha)
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  view.history('all').more()
+  await setImmediate()
+  const held = [a, b, older]
+  assert.deepEqual(listed(), held)
+  head = { ...main, retryIn: 5000 }
+  view.repository = { ...view.repository, commit: since }
+  view.render()
+  await setImmediate()
+  assert.deepEqual(listed(), held)
+  view.render()
+  assert.equal(requests.length, 3)
+  head = { ...main, commits: [commit(since, [a], 50), ...main.commits], branches: [{ name: 'main', sha: since }] }
+  t.mock.timers.tick(5000)
+  view.render()
+  await setImmediate()
+  assert.deepEqual(listed(), [since, ...held])
+  assert.deepEqual(requests.map(([, , , { page, fresh = false }]) => [page, fresh]), [[1, false], [2, false], [1, true], [1, true]])
+})
+
 test('every branch\'s history kept a while ago, missing the commit shown, is not read afresh, nor said to miss it, while what is new is waited for', async () => {
   const kept = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: Date.now() - 5 * 60_000 }
   const waited = Promise.withResolvers()

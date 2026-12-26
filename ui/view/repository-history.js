@@ -148,9 +148,9 @@ function historyRead(key, ask, settle, every) {
   })
 }
 
-// Every branch's history read again afresh for the commit shown, the one held
-// shown meanwhile and kept where that read fails; once per commit shown, and
-// once more where the server answered as it kept them (`retryIn`).
+// Every branch's history read again afresh for the commit shown, added to the
+// one held, shown meanwhile and kept where that read fails; once per commit
+// shown, and once more where the server answered as it kept them (`retryIn`).
 function refreshHistory(key, held, ask, settle, commit) {
   const sought = held.sought
   held.sought = new Set(sought).add(commit)
@@ -158,13 +158,13 @@ function refreshHistory(key, held, ask, settle, commit) {
   ask(1, null, { fresh: true }).then(answer => {
     if (sessionHistories().get(key) !== held) return null
     const retryIn = held.retried === commit ? 0 : Math.min(Number(answer.retryIn) || 0, RETRY_FRESH_MS)
-    const entry = Object.assign(readEntry(answer, settle, retryIn > 0 ? sought : held.sought), { landed: Date.now() })
+    const now = Date.now()
+    Object.assign(renewed(held, answer, settle), { landed: now, until: now + KEEP_MS, stale: null })
     if (retryIn > 0) {
-      Object.assign(entry, { retried: commit, retryAt: Date.now() + retryIn })
+      Object.assign(held, { sought, retried: commit, retryAt: now + retryIn })
       setTimeout(repaint, retryIn)
     }
-    sessionHistories().set(key, entry)
-    askPulls(key, entry, ask, 1, null, entry.pullsPending)
+    askPulls(key, held, ask, 1, null, held.pullsPending)
     return null
   }, () => null).finally(() => {
     held.refreshing = false
