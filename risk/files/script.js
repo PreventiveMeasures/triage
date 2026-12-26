@@ -302,11 +302,13 @@ const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|comman
 export const npmNamesShell = path => SHELL_SCRIPT.test(path)
 // Places reported per finding, keeping memory bounded on huge files.
 export const NPM_MAX_FOUND = 100
-// lineOf keeps every LINE_MARKth line break and counts on from the nearest.
+// lineOf keeps every LINE_MARKth line break and counts on from the nearest, and
+// the last line told, as many offsets may be on one of a megabyte.
 const LINE_MARK = 1024
 export function lineOf(text) {
-  let marks = null
+  let last = { from: 0, to: -1, line: 1 }, marks = null
   return offset => {
+    if (offset > last.from && offset <= last.to) return last.line
     if (!marks) {
       marks = []
       for (let at = text.indexOf('\n'), count = 0; at !== -1; at = text.indexOf('\n', at + 1), count++) if (count % LINE_MARK === 0) marks.push(at)
@@ -318,9 +320,13 @@ export function lineOf(text) {
       else high = middle
     }
     if (low === 0) return 1
-    let breaks = (low - 1) * LINE_MARK + 1
-    for (let at = text.indexOf('\n', marks[low - 1] + 1); at !== -1 && at < offset; at = text.indexOf('\n', at + 1)) breaks++
-    return breaks + 1
+    let breaks = (low - 1) * LINE_MARK + 1, from = marks[low - 1], to = text.indexOf('\n', from + 1)
+    for (; to !== -1 && to < offset; to = text.indexOf('\n', to + 1)) {
+      breaks++
+      from = to
+    }
+    last = { from, to: to === -1 ? text.length : to, line: breaks + 1 }
+    return last.line
   }
 }
 
