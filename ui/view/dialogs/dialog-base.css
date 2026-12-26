@@ -31,7 +31,6 @@ header h3,
 }
 input:not([type=checkbox], [type=radio]),
 textarea,
-[contenteditable],
 pre,
 code,
 .mono {
