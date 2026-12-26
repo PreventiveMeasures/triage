@@ -624,6 +624,10 @@ test('the files a command only names, where it prints or copies them, told from 
   assert.deepEqual([run('function f { . ./env; }; f'), run('function f { cd lib; node x; }; f'), run('function node { sh env; }; node')], [['sh ./env'], ['node lib/x'], ['sh env']], 'a function\'s body its own command, whatever its name')
   assert.deepEqual(['node x>/dev/null', 'node x>/dev/null 2>&1', 'node 2>/dev/null x', '2>&1 node x', 'node >log x', 'node x &>log', "sh <<< 'node x'", 'sh <<EOF\nnode x\nEOF'].map(run), Array.from({ length: 8 }, () => ['node x']), 'where its output goes no part of its name')
   assert.deepEqual([run('>/dev/null . ./env'), run('cd lib>/dev/null && node x'), run('echo hi >&2 node x')], [['sh ./env'], ['node lib/x'], []])
+  assert.deepEqual(['command -p . ./env', 'time -p . ./env', 'builtin -- . ./env', 'PATH+=:bin . ./env', 'coproc P { . ./env; }', 'echo -n . ./env | sh'].map(run), Array.from({ length: 6 }, () => ['sh ./env']), 'a name past a wrapper\'s options')
+  assert.deepEqual(['command -- cd lib && node x', 'cd -- lib && node x', 'cd -P lib; node x'].map(run), Array.from({ length: 3 }, () => ['node lib/x']))
+  assert.deepEqual(['cp -r . dist | cat', 'grep node package.json | wc -l', 'ls . lib > log'].flatMap(run), [], 'what prints none of its words, its output handed on or not')
+  assert.deepEqual(run('printf "node x\\n" | sh'), ['node x'])
   assert.deepEqual(['echo $(date) node x', 'echo "built $(date); node x (node y)"', '(echo node x)', 'bash <(curl -s https://x.example) x'].flatMap(run), [], 'not the words beside it')
 })
 

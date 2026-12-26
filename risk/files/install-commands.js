@@ -191,11 +191,12 @@ const SHELL = /^(?:.*[/\\])?(?:ba|z|da|k|a)?sh(?:\.exe)?$/iu
 // A shell's own, so by a command's name alone: `.` elsewhere is a directory.
 const SOURCE = /^(?:\.|source)$/u
 // What a command's name can follow: a shell's keywords, variables set for it,
-// and commands that run the one named next.
-const BEFORE_NAME = /^(?:!|\{|if|then|elif|else|do|while|until|time|exec|command|builtin|coproc|eval|env|cross-env(?:-shell)?|nohup|sudo|[a-z_]\w*=[\s\S]*)$/iu
+// and commands that run the one named next, with their options.
+const BEFORE_NAME = /^(?:!|\{|if|then|elif|else|do|while|until|time|exec|command|builtin|coproc|eval|env|cross-env(?:-shell)?|nohup|sudo|-[\s\S]*|[a-z_]\w*(?:\[[^\]]*\])?\+?=[\s\S]*)$/iu
 // Commands that print the words after them, or take them as text or paths,
 // running none. Any other's are read on, as a wrapper runs a command (`xvfb-run node x`).
-const RUNS_NONE = /^(?:echo|printf|cat|cp|mv|rm|mkdir|touch|chmod|ln|ls|grep|test|\[|which|type)$/u
+const PRINTS = /^(?:echo|printf)$/u
+const RUNS_NONE = /^(?:cat|cp|mv|rm|mkdir|touch|chmod|ln|ls|grep|test|\[|which|type)$/u
 // A pipe, or a file written, which may run what is printed all the same (`| sh`),
 // where no quote or `\` has it read as text.
 const AS_TEXT = new RegExp(String.raw`'${stretched(String.raw`[^']`)}(?:'|(?![\s\S]))|"${stretched(String.raw`[^"\\]|\\[\s\S]`)}(?:"|${TEXT_ENDS})|\\[\s\S]`, 'gu')
@@ -208,7 +209,7 @@ const CD = /^cd$/u
 const FUNCTION = /^function$/u
 
 // What takes the words after a command's name `word`, neither node nor a shell.
-const namedBy = (word, handed) => SOURCE.test(word) ? SHELL : [CD, FUNCTION].find(of => of.test(word)) ?? (RUNS_NONE.test(word) && !handed ? RUNS_NONE : null)
+const namedBy = (word, handed) => SOURCE.test(word) ? SHELL : [CD, FUNCTION].find(of => of.test(word)) ?? (RUNS_NONE.test(word) || (PRINTS.test(word) && !handed) ? RUNS_NONE : null)
 
 // A command's next piece, outside double quotes and within them: `opens` starts
 // a substitution (`$(…)`, `<(…)`), and `ticked` is one in backticks, which end
@@ -239,6 +240,8 @@ function take(word, state, add, within) {
   const { before, handed, naming, runs } = state
   if (runs === RUNS_NONE) return
   if (runs === CD) {
+    // `cd -P lib`, `cd -- lib`.
+    if (word.startsWith('-')) return
     state.dir = `${state.dir}${word}/`
     state.runs = RUNS_NONE
   } else if (runs === FUNCTION) [state.naming, state.runs] = [true, null]
@@ -247,11 +250,11 @@ function take(word, state, add, within) {
     state.runs = null
   } else if (runs === null) {
     // Quoted, as one printed for a shell is (`echo "node x" | sh`).
-    if (handed && /[\s\u0060]|\$\(/u.test(word)) within(word, true)
+    if (handed && /[\s\u0060]|\$\(/u.test(word)) within(word.replaceAll(String.raw`\n`, '\n'), true)
     state.handed ||= naming && word === 'eval'
     state.runs = [NODE, SHELL].find(of => of.test(word)) ?? (naming ? namedBy(word, handed) : null)
     // What is printed to be run starts a command too (`echo . ./env | sh`).
-    state.naming &&= BEFORE_NAME.test(word) || RUNS_NONE.test(word)
+    state.naming = word === '{' || (naming && (BEFORE_NAME.test(word) || PRINTS.test(word)))
   } else if (word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
   else {
     add(word, runs === SHELL)
