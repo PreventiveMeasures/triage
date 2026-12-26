@@ -63,7 +63,8 @@ const INTERPRETERS = [
   // Its options are those of any cmdlet, which name no code: what it is fed
   // runs, else its words, a file they read (`(Get-Content x)`) too.
   { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu, all: /(?:)/u },
-  { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, loads: /^--(?:rcfile|init-file)$/u, valued: /^[-+][a-zA-Z]*[oO][euvx]*$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u },
+  // A `-` ends its options (`ends`), and a script may follow.
+  { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, loads: /^--(?:rcfile|init-file)$/u, valued: /^[-+][a-zA-Z]*[oO][efuvxET]*$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u, ends: /^-$/u },
 ]
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u
 
@@ -71,7 +72,7 @@ const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u
 // script (`files`), or what it is fed (`fed`) where it has no script, nor code
 // or a module its options name.
 function runBy([program, ...words]) {
-  const { code, loads, valued, fed, all } = INTERPRETERS.find(each => each.program.test(programOf(program)))
+  const { code, loads, valued, fed, all, ends } = INTERPRETERS.find(each => each.program.test(programOf(program)))
   const files = []
   let at = 0, coded = false, every = false
   for (; at < words.length; at++) {
@@ -82,7 +83,7 @@ function runBy([program, ...words]) {
     else if (named) {
       coded = true
       if (named[1] === undefined && words[++at] === '-') return { files, fed: true }
-    } else if (!coded && (fed?.test(word) || STDIN.test(word))) return { files, fed: true }
+    } else if (!coded && (fed?.test(word) || STDIN.test(word))) return { files: ends?.test(word) ? [...files, words[at + 1]] : files, fed: true }
     else if (valued.test(word)) at++
     else if (!/^[-+]/u.test(word)) break
   }
