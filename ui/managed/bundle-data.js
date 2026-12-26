@@ -118,7 +118,8 @@ const abortable = (promise, signal) => new Promise((resolve, reject) => {
 })
 
 // A read that a session change aborts, its failures named by `errors` (by
-// error code, else status, else as `failed`); a prefetched answer is taken for a GET.
+// error code, else status, else as `failed`, a text or what tells one of the
+// status); a prefetched answer is taken for a GET.
 export async function request(url, errors, read, signal, init = {}) {
   signal = sessionSignal(signal)
   const generation = managedAppState.generation
@@ -130,8 +131,9 @@ export async function request(url, errors, read, signal, init = {}) {
   if (!response.ok) {
     const body = await response.json().catch(() => null)
     const code = body?.error ?? null
+    const failed = typeof errors.failed === 'function' ? errors.failed(response.status) : `${errors.failed ?? 'Request failed'} (${response.status})`
     // A failure naming the commit it was read at (a directory too large) keeps it.
-    throw Object.assign(new Error(errors[code] ?? errors[response.status] ?? `${errors.failed ?? 'Request failed'} (${response.status})`), { status: response.status, code,
+    throw Object.assign(new Error(errors[code] ?? errors[response.status] ?? failed), { status: response.status, code,
       ...typeof body?.commit === 'string' ? { commit: body.commit } : {} })
   }
   const data = await read(response)
