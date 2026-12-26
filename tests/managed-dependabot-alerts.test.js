@@ -125,4 +125,6 @@ test('an alert\'s versions are those of its package its lockfile locks that its 
   assert.deepEqual(alertVersions({ name: 'minimist', range: '>= 1.0.0, < 1.2.6' }, undefined), [], 'of no lockfile read')
   assert.deepEqual(alertVersions({ name: 'minimist' }, packages), [], 'of no range')
   assert.deepEqual(alertVersions({ name: 'minimist', range: 'not a range' }, packages), [])
+  const prereleases = ['1.2.0-beta.1', '1.2.6-rc.1', '1.2.6', '1.3.0-beta.1'].map(version => ({ name: 'minimist', version, source: 'registry' }))
+  assert.deepEqual(alertVersions({ name: 'minimist', range: '>= 1.0.0, < 1.2.6' }, prereleases), ['1.2.0-beta.1', '1.2.6-rc.1'], 'a prerelease the range is around, as npm audit has it')
 })

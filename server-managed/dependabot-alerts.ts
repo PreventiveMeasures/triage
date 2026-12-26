@@ -166,10 +166,11 @@ export async function dependabotAlerts(fullName: string, token: string, fetchImp
 }
 
 // The locked versions of the alert's package its range covers, GitHub's range
-// read by npm's semver (`>= 1.0.0, < 1.2.6` as `>= 1.0.0 < 1.2.6`).
+// read by npm's semver (`>= 1.0.0, < 1.2.6` as `>= 1.0.0 < 1.2.6`), a prerelease
+// in it too, as `npm audit` and npm's advisories have it.
 export function alertVersions(alert: Pick<DependabotAlert, 'name' | 'range'>, packages: readonly LockedPackage[] | undefined): string[] {
   const range = alert.range === undefined ? null : validRange(alert.range.replaceAll(',', ' '))
   if (!packages || range === null) return []
   return [...new Set(packages.flatMap(({ name, version, source }) => name === alert.name && (source === 'registry' || source === 'mirror')
-    && isExactVersion(version) && satisfies(version, range) ? [version] : []))]
+    && isExactVersion(version) && satisfies(version, range, { includePrerelease: true, loose: true }) ? [version] : []))]
 }
