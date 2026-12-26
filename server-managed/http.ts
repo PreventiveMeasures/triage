@@ -115,7 +115,7 @@ import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, cha
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, HISTORY_GLUED, HISTORY_PAGE, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, allListed, allStarts, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
-import { type KeptSquash, type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
+import { type KeptSquash, type KnownMerges, SQUASHES_READ, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
 import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, authoredCommits, latestIssues, namedAgents, pullsReadTo,
   repositoryAgents } from './repository-agents.ts'
 import { AGENT_PARTS, type AgentPart, agentCommitsPart, agentPullsPart } from './agent-parts.ts'
@@ -2163,7 +2163,7 @@ async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<Known
 // commits' co-authors were read is read again.
 function historySquashes(deps: ManagedHttpDeps, repoId: number): Squashes {
   const named = (pull: SquashedPull | undefined) => Array.isArray(pull?.commits) && pull.commits.every(commit => Array.isArray(commit.named))
-  return keptEach(historySquashStore<KeptSquash>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
+  return keptEach(historySquashStore<KeptSquash>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}.${SQUASHES_READ}\0`,
     pull => pull === null || named('undecided' in pull ? pull.undecided : pull))
 }
 

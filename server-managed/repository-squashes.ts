@@ -18,6 +18,8 @@ const undecided = (pull: KeptSquash): pull is Undecided => pull !== null && 'und
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
 export type Squashes = KeptMany<KeptSquash>
+// Bump when what squashedPulls tells of a commit changes: each kept is looked up again.
+export const SQUASHES_READ = 1
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
 // commit (null where unknown), complete from `from` till `to`, so a commit well

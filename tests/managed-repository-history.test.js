@@ -6,7 +6,7 @@ import { GithubApiError } from '../server-managed/github-errors.ts'
 import { historyPageStore, historySquashStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
 import { HISTORY_GLUED, historyFrom, inBatches, repositoryAllHeads, repositoryHistory } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
-import { squashedPulls } from '../server-managed/repository-squashes.ts'
+import { SQUASHES_READ, squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
 import { mockGithub, userTokens } from './_managed-repository.js'
 import { BRANCHES, HEAD, STAMP, TIMED_OUT, answerEach, answerInstead, askedOf, holdQueries, stampAnswer, turns } from './_managed-repository-graphql.js'
@@ -326,9 +326,15 @@ test('the pull requests squashed into the history come with it, each with its ow
   // Asked again: each commit's pull request kept, none looked up again.
   assert.deepEqual((await request({ repoId: '1', all: 'true' })).body, body)
   assert.equal(pullQueries(asked).length, looked)
+  // Kept as told by rules since changed: looked up again.
+  const older = await fixture(t, { tokens: userTokens })
+  for (const read of [`${COAUTHORS_READ}`, `${COAUTHORS_READ}.${SQUASHES_READ - 1}`]) await historySquashStore(older.db).write(`1\0${read}\0${squash}`, null, Date.now())
+  assert.deepEqual((await older({ repoId: '1', all: 'true' })).body.pulls, body.pulls)
+  assert.ok(pullQueries(asked).length > looked)
   // A directory's history is drawn in a line: none looked up.
+  const before = pullQueries(asked).length
   await request({ repoId: '1', ref: 'heads/main', path: 'src/allowed' })
-  assert.equal(pullQueries(asked).length, looked)
+  assert.equal(pullQueries(asked).length, before)
 })
 
 test('a rebase whose commits go on past those listed is told, and kept, once they are listed', async t => {
