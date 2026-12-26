@@ -14,7 +14,7 @@ import { ISSUES_LIST_READ_VERSION, readPulls } from '../server-managed/repositor
 import { releaseChanges, releaseCommits } from '../server-managed/release-commits.ts'
 import { keptPages, keptRows } from './_managed-kept.js'
 import { config, mockGithub, userTokens } from './_managed-repository.js'
-import { PULLS_KEPT, PULLS_LISTED, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages } from './_managed-repository-graphql.js'
+import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 
 const HOUR = 3_600_000
@@ -102,7 +102,9 @@ const statistics = asked => asked.filter(item => typeof item === 'string' && !it
 const graphQueries = asked => queries(asked, 'history(first:').filter(item => !item.query.includes('since: $s0')).length
 // The windows of time read (history-windows.ts readWindows), each a page.
 const windowPages = asked => queries(asked, 'since: $s0').flatMap(item => askedOf(item.variables, 'u')).length
-const mergedQueries = asked => queries(asked, PULLS_LISTED).length
+// The pages of pull requests read, but for the queries of where each starts.
+const pullPagesRead = asked => queries(asked, PULLS_LISTED).filter(({ query }) => !query.includes(STARTS))
+const mergedQueries = asked => pullPagesRead(asked).length
 
 // The default branch's year since `since`, read of GitHub from `head`, on
 // from the pages kept and what an earlier walk found (`known`).
@@ -134,9 +136,9 @@ const mergedCount = count => () => ({ data: { merged: { issueCount: count, nodes
 
 // The pull requests read on from those `kept` (repository-pulls.ts
 // readPulls), as far back as `need`, and what those merged since `since`
-// brought (agentMerges).
-const readMerges = async (since, kept = null, need = since) => {
-  const list = await readPulls('org/repo', 'token', since, kept?.list ?? null, globalThis.fetch, need)
+// brought (agentMerges); those updated since read just before, where `topped`.
+const readMerges = async (since, kept = null, need = since, topped = false) => {
+  const list = await readPulls('org/repo', 'token', since, kept?.list ?? null, globalThis.fetch, need, topped)
   return { ...agentMerges(list, since), list }
 }
 
@@ -327,7 +329,7 @@ test('the agents\' pull requests merged in the year: by their branches, the most
   assert.equal(mergedQueries(asked), 5)
   assert.deepEqual([read.through, read.next], [null, { after: '500', from: since + 600 * 12 * HOUR, stop: since, read: 500, to: since + 101 * 12 * HOUR }],
     'five pages, the rest left, how far back they are read')
-  const whole = await readMerges(since, read)
+  const whole = await readMerges(since, read, since, true)
   assert.equal(mergedQueries(asked), 7, 'on till one updated before the year')
   assert.deepEqual([whole.through, whole.next], [since + 600 * 12 * HOUR, null])
   const agents = Array.from({ length: 600 }, (_, at) => at).filter(at => at % 4 !== 1)
@@ -374,7 +376,7 @@ test('a read of the pull requests short of the year goes on, once further back i
   // One an hour, the newest first.
   const pulls = Array.from({ length: 900 }, (_, at) => pull(900 - at, now - at * HOUR))
   const asked = github(t, { graphql: mergedPulls(pulls) })
-  const pagesAsked = () => queries(asked.splice(0), PULLS_LISTED).map(item => Number(item.variables.after ?? 0))
+  const pagesAsked = () => pullPagesRead(asked.splice(0)).map(item => Number(item.variables.after ?? 0))
   const recent = await readPulls('org/repo', 'token', since, null, globalThis.fetch, now - 250 * HOUR)
   assert.deepEqual(pagesAsked(), [0, 100, 200])
   assert.deepEqual([recent.rows.length, pullsReadTo(recent) > since], [300, true])
@@ -882,7 +884,7 @@ test('the pulse counts the year from the default branch\'s commits as Commits ke
   assert.equal(asked.length, reads, 'kept by its head')
   const month = await request({ repoId: '1' })
   assert.equal(month.body.stats.weeks.length, 52, 'the year kept by its head, for every period')
-  assert.deepEqual(asked.slice(reads).map(item => /search\(|\bissues\(/u.exec(item.query)?.[0]), ['issues('],
+  assert.deepEqual(asked.slice(reads).filter(({ query }) => !query.includes(STARTS)).map(item => /search\(|\bissues\(/u.exec(item.query)?.[0]), ['issues('],
     'the month\'s pull requests told of those kept, read for the year, its issues read as they are kept, none searched for')
   // When each period's commits are made, its own, the others' not sent.
   const punched = body => body.stats.punch.flat().reduce((sum, count) => sum + count, 0)

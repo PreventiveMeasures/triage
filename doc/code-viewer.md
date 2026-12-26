@@ -241,7 +241,7 @@ Privacy and spoofing rules:
 - The server serves avatars only for the known agents' own GitHub Apps and accounts, which the browser keeps a day.
 
 Pull requests, commits, branches and issues are read apart, and sessions show as each arrives.
-The last year loads by itself, with nothing to press: the first time a repository's agents are opened its pull requests are read a hundred at a time, and the ring in the bar fills as they are.
+The last year loads by itself, with nothing to press: the first time a repository's agents are opened its pull requests are read a hundred first, then up to five hundred at a time, and the ring in the bar fills as they are.
 They are the ones [Pulse](#pulse) reads, kept for both.
 Older work loads as the scroll nears the end, and stops after ten pages in a row that add no session; **Read older** then goes on.
 If one of the four cannot be read, the rest still show, and **Retry** asks for that one alone.

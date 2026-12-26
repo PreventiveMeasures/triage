@@ -423,7 +423,8 @@ test('a read of the pull requests the Pulse left not finished, those kept no lon
   mockGraphql(t, pullPages(pulls, graphql))
   // Its first page read a minute ago, by the Pulse, for the year.
   const since = pulseSince(52, now)
-  await keepPulls(request, { rows: [], since, through: null, next: { after: '100', from: now, stop: since, read: 100, to: now - 99 * 60_000 } }, Date.now() - 60_000)
+  await keepPulls(request, { rows: Array.from({ length: 100 }, (_, at) => keptPull(1000 - at, now - at * 60_000)), since, through: null,
+    next: { after: '100', from: now, stop: since, read: 100, to: now - 99 * 60_000 } }, Date.now() - 60_000)
   await request({ repoId: '1' })
   const { value } = await pullListStore(request.db).read(PULLS_KEPT)
   assert.deepEqual([value.next?.after, value.next?.read, 'reach' in value], ['600', 600, false], 'five pages on, the year still read whole')
@@ -532,7 +533,7 @@ test('each part is asked for apart, reading what it tells alone, all together wh
   assert.equal(asked.length, 0)
 })
 
-test('a year of pull requests is told as it is read, a page an answer, agents\' alone; past it, every one GitHub\'s search finds, how many said', async t => {
+test('a year of pull requests is told as it is read, a page first, then a few an answer, agents\' alone; past it, every one GitHub\'s search finds, how many said', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
   const request = await fixture(t)
   const at = number => new Date(Date.now() - (1500 - number) * 3_600_000 * 7).toISOString()
@@ -541,14 +542,16 @@ test('a year of pull requests is told as it is read, a page an answer, agents\' 
   const asked = mockGraphql(t, pullPages(pulls, body => body.query.includes(SEARCH) ? { data: { search: { nodes: pulls.slice(1300, 1310) } } } : graphql(body)))
   const told = []
   let body = null
-  let answers = 0
+  const answers = []
   do {
     const before = asked.length
     body = (await request({ repoId: '1', part: 'pulls', ...body ? { pulls: body.after } : {} })).body
-    assert.equal(asked.length - before, 1, 'a page an answer')
+    answers.push([queries(asked.slice(before), 'mergedAt').length, body.read])
     told.push(...body.pulls.map(pull => pull.number))
     assert.equal(body.highest, 1500)
-  } while (body.reading && ++answers < 20)
+  } while (body.reading && answers.length < 20)
+  assert.deepEqual(answers.slice(0, -1), [[1, 100], [5, 600], [5, 1100]])
+  assert.equal(asked[1].variables.after, '100', 'nothing but a page asked for the first')
   assert.equal(body.reading, false)
   assert.ok(body.read >= 1240 && body.read < 1500, `${body.read} read of the year`)
   assert.deepEqual(told, Array.from({ length: 25 + 1 }, (_, index) => 1500 - index * 50).filter(number => number >= 1500 - body.read + 1))
@@ -559,6 +562,18 @@ test('a year of pull requests is told as it is read, a page an answer, agents\' 
   assert.equal(queries(asked, PULLS_LISTED).length, listed)
   const past = (await request({ repoId: '1', part: 'pulls', pulls: again.after })).body
   assert.deepEqual([past.pulls.length, past.past, past.reading, past.after], [10, 10, false, null], 'told whole, for who it is on the same branch as is not known')
+})
+
+test('two readers asking for more of the year at once are both answered by one read of it', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const request = await fixture(t)
+  const pulls = Array.from({ length: 1000 }, (_, at) => pullNode(1000 - at, { updatedAt: new Date(Date.now() - at * 3_600_000).toISOString(), headRefName: 'codex/work' }))
+  const asked = mockGraphql(t, pullPages(pulls, graphql))
+  const more = { repoId: '1', part: 'pulls', pulls: (await request({ repoId: '1', part: 'pulls' })).body.after }
+  asked.length = 0
+  const answers = await Promise.all([request(more), request(more)])
+  assert.deepEqual(answers.map(({ body }) => [body.pulls.length, body.read, body.reading]), [[500, 600, true], [500, 600, true]])
+  assert.equal(queries(asked, 'mergedAt').length, 5)
 })
 
 test('what was kept days ago is told at once, as of when it was read, and read again behind it, the next answer as it is now', async t => {

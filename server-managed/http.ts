@@ -1962,10 +1962,12 @@ const LIST_FRESH_MS = 30_000
 const listReads = new Map<string, Promise<unknown>>()
 
 // Read on when stale or not read as far back as `need` (null: as far as read
-// before, for the Agents tab). With `further` false a list is never read further
-// back, only updated.
+// before, else a page, for the Agents tab). With `further` false a list is never
+// read further back, only updated; with 'year', one short of `need` is read on as
+// far as an answer reads.
+type Further = boolean | 'year'
 function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, read: (since: number, kept: L | null, need: number, topped: boolean) => Promise<L>,
-  need: number | null, further = true): Promise<L | null> {
+  need: number | null, further: Further = true): Promise<L | null> {
   const reading = (listReads.get(key) ?? Promise.resolve()).catch(() => {}).then(async () => {
     const kept = await store.read(key)
     const list = kept?.value ?? null
@@ -1973,7 +1975,8 @@ function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, r
     if (topped && (need === null || pullsReadTo(list) <= need)) return list
     if (!further && need !== null && (!list || list.next || pullsReadTo(list) > need)) return list
     const since = pulseSince(52, Date.now())
-    const listed = await read(since, list, need ?? (list ? list.next ? since : list.reach ?? since : Date.now()), topped)
+    const asked = further === 'year' ? since : need ?? (list ? list.next ? since : list.reach ?? since : Number.POSITIVE_INFINITY)
+    const listed = await read(since, list, asked, topped)
     await store.write(key, listed, Date.now())
     return listed
   })
@@ -1983,9 +1986,9 @@ function keptList<L extends Listed<unknown>>(store: KeptStore<L>, key: string, r
 }
 const pullLists = (deps: ManagedHttpDeps) => pullListStore<PullList>(deps.db, deps.config.debug)
 const pullListKey = (repoId: number) => `${repoId}\0${PULLS_READ_VERSION}\0${AGENTS_READ_VERSION}\0${PULSE_YEAR_VERSION}`
-function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null): Promise<PullList>
+function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null, further?: 'year'): Promise<PullList>
 function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number, further: false): Promise<PullList | null>
-function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null, further = true) {
+function keptPulls(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, need: number | null, further: Further = true) {
   return keptList(pullLists(deps), pullListKey(repoId),
     (since, kept, asked, topped) => readPulls(fullName, token, since, kept, globalThis.fetch, asked, topped), need, further)
 }
@@ -2187,7 +2190,7 @@ async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName:
   const stored = await pullLists(deps).read(pullListKey(repoId))
   const stale = stored !== null && cursor === null && Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS
   if (stale) {
-    // A read not finished goes on by a page alone, for the client's own next to find its turn soon.
+    // Those updated since alone, or a page of them, for the client's own next to find its turn soon.
     const to = pullsReadTo(stored.value)
     trackBehind(deps, keptPulls(deps, repoId, fullName, token, Number.isFinite(to) ? to : null).catch(async (err: unknown) => {
       if (refusedRead(err)) await pullLists(deps).remove(pullListKey(repoId))
@@ -2197,7 +2200,7 @@ async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName:
   let kept = stored !== null
   const { after, past, ...part } = await agentPullsPart(fullName, token, cursor, stored?.value ?? await keptPulls(deps, repoId, fullName, token, null), need => {
     kept = false
-    return keptPulls(deps, repoId, fullName, token, need)
+    return keptPulls(deps, repoId, fullName, token, need, 'year')
   })
   return { value: { ...part, ...past === undefined ? {} : { past }, more: after !== null, after, ...toldStale({ stale, at: stored?.at ?? 0 }) }, kept: kept && past === undefined }
 }

@@ -51,6 +51,10 @@ export const pullPages = (pulls, other) => body => {
   return { data: { repository: { pullRequests: { pageInfo: { hasNextPage: from + size < pulls.length, endCursor: String(from + size) }, nodes: pulls.slice(from, from + size) } } } }
 }
 
+// What a query of where a page starts alone reads, asked ahead of that page
+// (list-pages.ts).
+export const STARTS = 'nodes { number updatedAt }'
+
 // What marks agents' work, none of it but what `more` says.
 export const signals = (more = {}) => ({ sessions: [], tasks: [], claude: false, codex: false, agents: [], ...more })
 

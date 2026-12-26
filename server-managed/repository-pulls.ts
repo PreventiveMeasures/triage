@@ -8,8 +8,8 @@ import { AGENT_ISSUE_FIELDS, AGENT_PULL_FIELDS, type IssueNode, type PullNode, i
 import { GithubApiError, refusedRead } from './github-errors.ts'
 import { repositoryGraphql } from './github-graphql.ts'
 import { count, isSha, timeOf } from './github-values.ts'
-import { inHalves } from './list-pages.ts'
-import { type Connection, nextCursor } from './repository-history.ts'
+import { type Updated, listPages } from './list-pages.ts'
+import type { Connection } from './repository-history.ts'
 import { ISSUE_REASONS, type IssueReason } from './repository-issues.ts'
 
 // Bump when what a page reads, or how a row is told, changes: kept lists are
@@ -21,6 +21,11 @@ export const ISSUES_LIST_READ_VERSION = 1
 const LIST_PAGE = 100
 const TOP_UP_PAGE = 10
 const LIST_QUERIES = 5
+// Pages read at once, fewer once LIST_LONG are read: a long read stays within the
+// minute of its own time GitHub gives an account each minute.
+const LIST_PARALLEL = 5
+const LIST_LONG = 1500
+const LIST_LONG_PARALLEL = 2
 const MERGED_COMMITS = 100
 const LABEL_AGENTS = Object.keys(GITHUB_AGENTS)
 
@@ -40,26 +45,20 @@ export interface Listed<Row> { rows: Row[]; since: number; through: number | nul
 export type PullList = Listed<KeptPull>
 export type IssueList = Listed<KeptIssue>
 
-const PULLS_QUERY = `query($owner: String!, $name: String!, $after: String, $first: Int!) {
+const listQuery = (connection: 'pullRequests' | 'issues', fields: string) => `query($owner: String!, $name: String!, $after: String, $first: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequests(first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    ${connection}(first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
-      nodes { ${AGENT_PULL_FIELDS} mergedAt mergeCommit { oid parents { totalCount } }
-        commits(last: ${MERGED_COMMITS}) { totalCount nodes { commit { oid messageHeadline changedFilesIfAvailable } } } }
+      nodes { ${fields} }
     }
   }
 }`
+const PULLS_QUERY = listQuery('pullRequests', `${AGENT_PULL_FIELDS} mergedAt mergeCommit { oid parents { totalCount } }
+        commits(last: ${MERGED_COMMITS}) { totalCount nodes { commit { oid messageHeadline changedFilesIfAvailable } } }`)
 type MergedNode = PullNode & { mergedAt?: unknown; mergeCommit?: { oid?: unknown; message?: unknown; parents?: { totalCount?: unknown } | null } | null
   author?: PullNode['author'] & { __typename?: unknown }
   commits?: { totalCount?: unknown; nodes?: ({ commit?: { oid?: unknown; messageHeadline?: unknown; changedFilesIfAvailable?: unknown } | null } | null)[] } | null }
-const ISSUES_QUERY = `query($owner: String!, $name: String!, $after: String, $first: Int!) {
-  repository(owner: $owner, name: $name) {
-    issues(first: $first, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
-      pageInfo { hasNextPage endCursor }
-      nodes { ${AGENT_ISSUE_FIELDS} stateReason closedAt }
-    }
-  }
-}`
+const ISSUES_QUERY = listQuery('issues', `${AGENT_ISSUE_FIELDS} stateReason closedAt`)
 type ClosedNode = IssueNode & { stateReason?: unknown; closedAt?: unknown; author?: IssueNode['author'] & { __typename?: unknown } }
 const botOf = (author: { __typename?: unknown } | null | undefined) => author?.__typename === 'Bot' ? { bot: true as const } : {}
 
@@ -93,13 +92,15 @@ function closedOf(node: ClosedNode): KeptIssue | null {
 const newestFirst = (a: { number: number; updatedAt: number | null }, b: { number: number; updatedAt: number | null }) =>
   (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || b.number - a.number
 
-interface ListSpec<Node, Row> { query: string; connection: 'pullRequests' | 'issues'; row(node: Node): Row | null }
-const PULLS: ListSpec<MergedNode, KeptPull> = { query: PULLS_QUERY, connection: 'pullRequests', row: node => {
+// `starts`: where each page starts, by the last before it.
+interface ListSpec<Node, Row> { query: string; starts: string; connection: 'pullRequests' | 'issues'; row(node: Node): Row | null }
+const STARTS = 'number updatedAt'
+const PULLS: ListSpec<MergedNode, KeptPull> = { query: PULLS_QUERY, starts: listQuery('pullRequests', STARTS), connection: 'pullRequests', row: node => {
   const row = pull(node)
   const merged = mergedOf(node)
   return row ? { ...row, ...botOf(node.author), ...merged ? { merged } : {} } : null
 } }
-const ISSUES: ListSpec<ClosedNode, KeptIssue> = { query: ISSUES_QUERY, connection: 'issues', row: closedOf }
+const ISSUES: ListSpec<ClosedNode, KeptIssue> = { query: ISSUES_QUERY, starts: listQuery('issues', STARTS), connection: 'issues', row: closedOf }
 
 export const readPulls = (fullName: string, token: string, since: number, kept: PullList | null, fetchImpl: typeof fetch = globalThis.fetch, need = since, topped = false) =>
   readList(PULLS, fullName, token, since, kept, fetchImpl, need, topped)
@@ -108,21 +109,29 @@ export const readIssues = (fullName: string, token: string, since: number, kept:
 
 const failed = (err: unknown) => err instanceof GithubApiError && !refusedRead(err)
 
+// One left unfinished on its way to the year's start, as one read as far back as
+// it got.
+function stopped<L extends Listed<unknown>>(list: L): L {
+  const { next, since } = list
+  return next?.to === undefined || next.stop > since ? list : { ...list, through: next.from, reach: next.to, below: next.after, next: null }
+}
+
 // Reads on from `kept`, newest first (merging or closing updates one), until one
 // updated before `stop`, LIST_QUERIES an answer, or until all since `need` are
 // read; a list kept short of a further `need` is read on from where it stopped,
 // those updated since read first, or, where it kept no cursor, from the newest.
 // Once a page is read, one GitHub fails, but not refuses, ends the answer: the
 // next goes on from there.
-async function readList<Node extends { updatedAt?: unknown }, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
-  fullName: string, token: string, since: number, kept: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
+async function readList<Node extends Updated, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
+  fullName: string, token: string, since: number, given: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
+  const kept = given && !topped ? stopped(given) : given
   // On from where it stopped, once those updated since are read (`topped`).
   if (kept?.below !== undefined && !kept.next && kept.through !== null && kept.reach !== undefined && kept.reach > need) {
     const list = topped ? kept : await readList(spec, fullName, token, since, kept, fetchImpl, kept.reach)
     if (list.next || list.below === undefined || list.reach === undefined) return list
     const next = { after: list.below, from: list.through!, stop: since, read: list.rows.length, to: list.reach }
     const on = { rows: list.rows, since, through: list.through, next }
-    try { return await readList(spec, fullName, token, since, on, fetchImpl, need) } catch (err) {
+    try { return await readList(spec, fullName, token, since, on, fetchImpl, need, true) } catch (err) {
       if (topped || !failed(err)) throw err
       return on
     }
@@ -138,34 +147,37 @@ async function readList<Node extends { updatedAt?: unknown }, Row extends { numb
   // A read of those updated since the newest read alone.
   const topping = !kept?.next && !further && kept?.through !== null && kept?.through !== undefined
   let { after = null, from = null, read = 0, to = null }: { after?: string | null; from?: number | null; read?: number; to?: number | null } = kept?.next ?? {}
-  const ask = async (start: string | null, first: number) =>
-    (await repositoryGraphql<Record<string, Connection<Node> | null>>(fullName, spec.query, { after: start, first }, token, fetchImpl))?.[spec.connection]
-  for (let queries = 0; queries < LIST_QUERIES; queries++) {
-    let page: Connection<Node> | null | undefined
-    try { page = await inHalves(ask, after, topping && queries === 0 ? TOP_UP_PAGE : LIST_PAGE) } catch (err) {
-      if (queries === 0 || !failed(err)) throw err
-      break
+  const start = after
+  const asking = <T>(query: string) => async (cursor: string | null, first: number) =>
+    (await repositoryGraphql<Record<string, Connection<T> | null>>(fullName, query, { after: cursor, first }, token, fetchImpl))?.[spec.connection]
+  // Where a page is all that is wanted, none is read ahead.
+  const pages = listPages(asking<Node>(spec.query), need < (to ?? Number.POSITIVE_INFINITY) ? asking<Updated>(spec.starts) : null, { after, pages: LIST_QUERIES,
+    size: LIST_PAGE, first: topping ? TOP_UP_PAGE : LIST_PAGE, until: Math.max(stop, need), parallel: read < LIST_LONG ? LIST_PARALLEL : LIST_LONG_PARALLEL })
+  try {
+    for await (const { nodes, cursor } of pages) {
+      const end = cursor === null
+      let crossed = false
+      for (const node of nodes) {
+        const updated = timeOf(node?.updatedAt)
+        if (!node || updated === null) continue
+        if (updated < stop) { crossed = true; break }
+        from ??= updated
+        to = updated
+        read++
+        const row = spec.row(node)
+        if (row) rows.set(row.number, row)
+      }
+      // Read as far back as it reads to: the year's start, every one since
+      // read; else as far as those read before reached. Read to the last
+      // the repository has, every one of them.
+      if (crossed || end) return result(from ?? stop, null, stop > since ? kept?.reach : undefined, (end && !crossed) || (whole && stop > since))
+      after = cursor
+      // Read as far back as `need`: finished, so far back, those updated
+      // since read by the next as ever.
+      if (need > since && to !== null && to < need) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
     }
-    const cursor = nextCursor(page?.pageInfo), end = cursor === null
-    let crossed = false
-    for (const node of page?.nodes ?? []) {
-      const updated = timeOf(node?.updatedAt)
-      if (!node || updated === null) continue
-      if (updated < stop) { crossed = true; break }
-      from ??= updated
-      to = updated
-      read++
-      const row = spec.row(node)
-      if (row) rows.set(row.number, row)
-    }
-    // Read as far back as it reads to: the year's start, every one since
-    // read; else as far as those read before reached. Read to the last
-    // the repository has, every one of them.
-    if (crossed || end) return result(from ?? stop, null, stop > since ? kept?.reach : undefined, (end && !crossed) || (whole && stop > since))
-    after = cursor
-    // Read as far back as `need`: finished, so far back, those updated
-    // since read by the next as ever.
-    if (need > since && to !== null && to < need) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
+  } catch (err) {
+    if (after === start || !failed(err)) throw err
   }
   return result(kept?.through ?? null, { after: after!, from: from ?? stop, stop, read, ...to === null ? {} : { to } }, kept?.reach)
 }
