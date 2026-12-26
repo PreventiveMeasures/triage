@@ -373,6 +373,40 @@ test('an item in neither of a list\'s first two pages stays where it was, the fi
   assert.deepEqual(shows()[0], [4, 1, 2, 5, 6])
 })
 
+test('the squashed pull requests GitHub is still looking up are asked for one ask at a time, each three seconds, however many answers say so, till ten after the last that did', async t => {
+  clocked(t)
+  tells({ pullsPending: true })
+  await opened(t, 'commits')
+  const stale = Date.now()
+  answer = (view, what, { renew }) => Promise.resolve(history({ pullsPending: true, ...renew && { stale } }))
+  const asksIn = async times => {
+    requests.length = 0
+    for (let time = 0; time < times; time++) {
+      t.mock.timers.tick(3000)
+      await setImmediate()
+    }
+    return how()
+  }
+  assert.equal((await asksIn(4)).length, 4)
+  t.mock.timers.tick(20_000)
+  await away(t, 0)
+  await setImmediate()
+  assert.deepEqual(how().slice(-2), [{ renew: true }, { again: true }])
+  assert.deepEqual(await asksIn(20), Array.from({ length: 10 }, () => ({})))
+  await away(t, 0)
+  await setImmediate()
+  assert.deepEqual(how().slice(-2), [{ renew: true }, { again: true }])
+  // One found nothing more as another answer says so.
+  const landing = Promise.withResolvers()
+  answer = () => landing.promise
+  await asksIn(1)
+  answer = () => Promise.resolve(history({ pullsPending: true }))
+  await away(t, 30_000)
+  landing.resolve(history())
+  await setImmediate()
+  assert.deepEqual(await asksIn(2), [{}, {}])
+})
+
 test('the commits read past the first page of every branch\'s stay as it is asked for again; a directory\'s own at a revision, which stay as they are, are not asked for', async t => {
   clocked(t)
   answer = (view, ref, { page: number }) => Promise.resolve(history(number > 1 ? { commits: [commit(OLDER, ['c'.repeat(40)])], branches: [] } : { commit: SHA }))

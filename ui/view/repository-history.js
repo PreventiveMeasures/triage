@@ -82,17 +82,27 @@ function addPulls(entry, pulls) {
 
 // A page whose squashed pull requests GitHub was still looking up
 // (`pullsPending`): asked again PULLS_MS later, those found added, as long
-// as GitHub still looks, PULLS_TRIES times at most.
-function askPulls(key, entry, ask, page, held, tries = 1) {
-  setTimeout(() => {
+// as GitHub still looks, PULLS_TRIES times at most. One asked for already (the
+// first page, read again meanwhile) goes on so, its tries counted anew.
+function askPulls(key, entry, ask, page, held) {
+  const tries = entry.pullsTries ??= new Map()
+  const asking = tries.has(page)
+  tries.set(page, 0)
+  if (asking) return
+  const askSoon = () => setTimeout(() => {
     if (sessionHistories().get(key) !== entry) return
+    tries.set(page, tries.get(page) + 1)
     ask(page, held).then(answer => {
-      if (sessionHistories().get(key) !== entry) return null
-      addPulls(entry, answer.pulls)
-      if (answer.pullsPending && tries < PULLS_TRIES) askPulls(key, entry, ask, page, held, tries + 1)
+      if (sessionHistories().get(key) === entry) addPulls(entry, answer.pulls)
+      return answer.pullsPending === true && tries.get(page) < PULLS_TRIES
+    }, () => false).then(looking => {
+      // None: said so again while this was asked.
+      if (looking || tries.get(page) === 0) askSoon()
+      else tries.delete(page)
       return null
-    }, () => null).finally(repaint)
+    }).finally(repaint)
   }, PULLS_MS)
+  askSoon()
 }
 
 // The history `key` names, as held, else read (keptRead): 'loading', then
