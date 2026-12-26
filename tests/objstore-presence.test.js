@@ -12,6 +12,7 @@ import { after, before, describe, it } from 'node:test'
 
 import { deriveObjstoreKeys } from '../client/sync/objstore.ts'
 import { computeContentHash } from '../client/sync/objstore-crypto.ts'
+import { loadPresenceCache } from '../client/sync/presence-cache.js'
 import { SESSION_RESTART_REASON } from '../client/sync/socket-transport.ts'
 import { createObjstoreSession } from './_objstore-session.js'
 import { gunzipBytes, gzipBytes } from '../common/gzip.js'
@@ -339,10 +340,10 @@ describe('client/sync/objstore-presence', () => {
   })
 
   const DELETED_BUNDLE = 'sha512-deleted-from-closed'
-  for (const [what, put, remove] of [
-    ['report', (peer) => peer.put({ fileName: 'gone.json', content: Buffer.from('payload'), prev: null }),
+  for (const [what, claim, put, remove] of [
+    ['report', (id) => setReportWorkspace('gone.json', id), (peer) => peer.put({ fileName: 'gone.json', content: Buffer.from('payload'), prev: null }),
       (id) => deleteFromRemote(id, 'gone.json')],
-    ['bundle', (peer) => peer.putBundle({ integrity: DELETED_BUNDLE, name: 'b.js', content: Buffer.from('payload'), prev: null }),
+    ['bundle', (id) => setBundleWorkspace(DELETED_BUNDLE, id), (peer) => peer.putBundle({ integrity: DELETED_BUNDLE, name: 'b.js', content: Buffer.from('payload'), prev: null }),
       (id) => deleteBundleFromRemote(id, DELETED_BUNDLE)],
   ]) {
     it(`a ${what} deleted while sync is switched off leaves the remote at once, and sync stays off`, async () => {
@@ -362,6 +363,34 @@ describe('client/sync/objstore-presence', () => {
         const verify = await openPeerSession(ws)
         assert.deepEqual(await verify.list(), [])
         verify.close()
+      } finally {
+        peer.close()
+        triageSync.setEnabled(true)
+        closeWorkspace(ws.id)
+        await deleteWorkspace(ws.id)
+      }
+    })
+
+    it(`a ${what} deleted from a workspace that isn't open leaves its cache, which keeps the rest`, async () => {
+      const ws = await createWorkspace(`presence-cached-${what}`)
+      const peer = await openPeerSession(ws)
+      const cached = () => {
+        const { names = {}, bundles = {} } = loadPresenceCache(ws.id) ?? {}
+        return [...Object.values(names), ...Object.values(bundles)]
+      }
+      try {
+        assert.equal((await peer.put({ fileName: 'kept.json', content: Buffer.from('payload'), prev: null })).ok, true)
+        await setReportWorkspace('kept.json', ws.id)
+        await claim(ws.id)
+        for (const enabled of [true, false]) {
+          assert.equal((await put(peer)).ok, true)
+          openWorkspace(ws.id)
+          await awaitPresence(() => cached().length === 2, 'both cached')
+          closeWorkspace(ws.id)
+          triageSync.setEnabled(enabled)
+          assert.equal((await remove(ws.id)).ok, true)
+          assert.deepEqual(cached(), ['kept.json'])
+        }
       } finally {
         peer.close()
         triageSync.setEnabled(true)

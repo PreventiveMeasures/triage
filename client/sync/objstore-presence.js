@@ -65,6 +65,18 @@ function savePresenceCache(workspaceId, entry) {
 function clearPresenceCache(workspaceId) {
   try { localStorage.removeItem(presenceCacheKey(workspaceId)) } catch {}
 }
+// Our own delete's part of it. A session open for that alone never gets the
+// inventory a whole save needs, nor hears of the delete.
+function dropFromPresenceCache(workspaceId, tag) {
+  try {
+    const payload = JSON.parse(localStorage.getItem(presenceCacheKey(workspaceId)))
+    if (!payload) return
+    for (const field of ['names', 'bundles', 'baselines', 'localVersions']) delete payload[field]?.[tag]
+    localStorage.setItem(presenceCacheKey(workspaceId), JSON.stringify(payload))
+  } catch (err) {
+    console.warn(`objstore-presence: cache update failed for ${workspaceId}:`, err)
+  }
+}
 
 // One objstore client per page, on the shared transport. The REST origin is
 // captured on first use; a console `setServerUrl` to another host would
@@ -1187,6 +1199,7 @@ export async function deleteFromRemote(workspaceId, fileName) {
         // Unlike a peer's delete, ours drops the baseline: the report is
         // leaving this workspace.
         entry.baselines.delete(tag)
+        dropFromPresenceCache(workspaceId, tag)
         notify()
       }
       return result
@@ -1240,6 +1253,7 @@ export async function deleteBundleFromRemote(workspaceId, integrity) {
     if (result.ok) {
       entry.remoteTags.delete(tag)
       entry.remoteBundleByTag.delete(tag)
+      dropFromPresenceCache(workspaceId, tag)
       notify()
     }
     return result
