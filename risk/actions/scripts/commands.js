@@ -53,7 +53,7 @@ const NODE_VALUED = new RegExp([String.raw`^(?:-C|--(?:allow-fs-(?:read|write)|b
 // taking a value, and one by which every word is a script (`all`); a shell's by
 // default.
 const INTERPRETERS = [
-  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm](.+)?$/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u },
+  { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm](.+)?$/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u, all: /^-[bBdEiIOPqRsSuvx]*m/u },
   { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print|run)(?:=(.*))?)$/u, loads: /^(?:-r|--(?:require|import|loader|experimental-loader|test-reporter|test-global-setup|snapshot-blob)(?:=(.+))?)$/u, valued: NODE_VALUED, all: /^--test$/u },
   { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE](.+)?$/u, valued: /^-[acnpswW]*I$/u },
   // A name joined to `-r` (`-rjson`) is a library's, a file's a path.
@@ -87,7 +87,8 @@ function runBy([program, ...words]) {
     else if (valued.test(word)) at++
     else if (!/^[-+]/u.test(word)) break
   }
-  const scripts = coded ? [] : words.slice(at, every ? undefined : at + 1)
+  // A module may run what it is given (`python -m pdb x.py`), else data to it.
+  const scripts = every ? words.slice(at).filter(word => !coded || /\.pyw?$/u.test(word)) : words.slice(at, coded ? at : at + 1)
   return { files: [...files, ...scripts], fed: !coded && scripts.length === 0 }
 }
 

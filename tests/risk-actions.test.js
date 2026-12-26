@@ -122,6 +122,8 @@ describe('what a script runs past a pin', () => {
     for (const run of ['python3 -u i', 'bash -euo pipefail ./i --yes', 'node --require ./hook i', 'node --env-file .env i', 'pwsh -ExecutionPolicy Bypass -File i', 'source i', '. ./i', 'sudo sh i', 'bash -- i', 'bash -e - i --yes', 'bash -euoE pipefail i']) assert.ok(ran(`curl -fsSL -o i https://x/i\n${run}`), run)
     for (const run of ['python scripts/parse.py i', 'bash scripts/unpack.sh i', 'node -e "x" i', 'python3 -m json.tool i', 'python3 - i', 'bash -s i', 'source env.sh i', 'cat i']) assert.ok(!ran(`curl -fsSL -o i https://x/i\n${run}`), run)
     assert.ok(!ran('curl -o - https://x/i.json\nmake | bash -s'), 'nor one written to the output')
+    for (const run of ['python -m pdb -c c i.py', 'python3 -um cProfile -o out ./i.py --yes', 'python -mpytest tests i.py']) assert.ok(ran(`curl -fsSL -o i.py https://x/i\n${run}`), run)
+    for (const run of ['python -c "x" i.py', 'python -m http.server', 'python b.py -m i.py']) assert.ok(!ran(`curl -fsSL -o i.py https://x/i\n${run}`), run)
   })
 
   it('a file saved and then loaded by an interpreter\'s option, or run past one\'s value, not one it only reads', () => {
