@@ -827,13 +827,13 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   // must land.
   function pickNode(sx, sy) {
     if (dependenciesOn()) {
+      // In world units: 14px on screen, less below 10% zoom, of which the
+      // picker adds 6.
       const [x, y] = screenToWorld(sx, sy)
-      let best = null, bestD = Infinity
-      for (const [id, p] of dependencyLayout.nodes) {
-        const d = (p.x - x) ** 2 + (p.y - y) ** 2
-        if (d < bestD && d < (14 / Math.max(viewport.k, 0.1)) ** 2) { bestD = d; best = getDependencyGraph().nodeByFile.get(id) }
-      }
-      return best
+      const radius = 14 / Math.max(viewport.k, 0.1) - 6
+      nodePicker ??= createNodePicker([...dependencyLayout.nodes.values()])
+      const hit = nodePicker(x, y, { k: 1, tx: 0, ty: 0 }, radius, () => radius)
+      return hit && getDependencyGraph().nodeByFile.get(hit.id)
     }
     if (layersOn()) {
       const [x, y] = screenToWorld(sx, sy)
@@ -841,20 +841,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       return rect ? getPkgGraph().byPkg.get(rect.id) : null
     }
     const G = activeGraph()
-    if (G.nodes.length > 50) {
-      nodePicker ??= createNodePicker(G.nodes)
-      return nodePicker(sx, sy, viewport, nodeRadius({ isHub: true }), nodeRadius)
-    }
-    const radius = pkgViewOn() ? pkgNodeRadius : nodeRadius
-    let best = null, bestD = Infinity
-    for (const n of G.nodes) {
-      const [nx, ny] = worldToScreen(n.x, n.y)
-      const dx = nx - sx, dy = ny - sy
-      const d = dx * dx + dy * dy
-      const r = radius(n) + 6
-      if (d < r * r && d < bestD) { bestD = d; best = n }
-    }
-    return best
+    nodePicker ??= createNodePicker(G.nodes)
+    const radius = pkgViewOn() && G.nodes.length <= 50 ? pkgNodeRadius : nodeRadius
+    return nodePicker(sx, sy, viewport, radius({ isHub: true, fileCount: Infinity }), radius)
   }
 
   const showTooltip = (n, cx, cy) => drawTooltip(n, cx, cy, { title: pkgRelative(n.file, n.pkg), subject: pkgLabel(n.pkg) })
