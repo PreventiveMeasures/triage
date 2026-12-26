@@ -171,43 +171,19 @@
   font-size: .85rem;
   text-align: center;
 }
-/* Tooltip as the graph's .g2-tooltip; bundle-treemap.js owns its position
-   (no CSS transform, or its left / top would be off). */
+/* What it shares with the graph's tooltip is in tree-count-chip.css. */
 .bundle-treemap-tooltip {
-  position: absolute;
   left: 0;
   top: 0;
-  z-index: 10;
   min-width: 150px;
   max-width: 340px;
   padding: 8px 10px;
-  background: var(--surface);
   /* A tighter blur than --glass-blur: it re-blurs every frame as it follows
      the cursor. */
   backdrop-filter: blur(5px);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 7px);
-  box-shadow: var(--shadow-glass);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity .12s;
-
-  &.show { opacity: 1; }
 }
-.bundle-treemap-tt-path {
-  font: 500 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--text);
-  word-break: break-all;
-  margin-bottom: 4px;
-}
-.bundle-treemap-tt-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.bundle-treemap-tt-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
-.bundle-treemap-tt-pkg { font-size: 10px; color: var(--muted); word-break: break-all; }
+.bundle-treemap-tt-path { font: 500 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.bundle-treemap-tt-head { margin-bottom: 4px; }
 .bundle-treemap-tt-meta {
   font-size: 10px;
   color: var(--muted);
