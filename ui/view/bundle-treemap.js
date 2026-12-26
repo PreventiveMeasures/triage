@@ -7,6 +7,7 @@ import { keyed } from 'lit/directives/keyed.js'
 import { bundleFileKinds, bundleFileSizes, bundlePackageDirs } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
+import { placeAtPointer } from './place-popover.js'
 import { mixedColor, paletteColor, pkgColor } from './graph/utils.js'
 import { bundlePkgOf, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { treemapGroups } from './treemap-groups.js'
@@ -282,21 +283,7 @@ class BundleTreemap extends LitElement {
         <div class="bundle-treemap-tt-meta">${d.ttMeta}</div>
       `, this._tooltip)
     }
-    this._positionTooltip(e.clientX, e.clientY)
-  }
-
-  // 12px down-right of the cursor, flipped where it would overflow the plot
-  // and clamped inside it.
-  _positionTooltip(cx, cy) {
-    const tt = this._tooltip
-    if (!tt || !this._plot) return
-    tt.classList.add('show')
-    const rect = this._plot.getBoundingClientRect()
-    const place = (at, size, room) => Math.max(4, at + 12 + size > room - 4 ? at - size - 12 : at + 12)
-    const left = place(cx - rect.left, tt.offsetWidth, rect.width)
-    const top = place(cy - rect.top, tt.offsetHeight, rect.height)
-    tt.style.left = `${left}px`
-    tt.style.top = `${top}px`
+    placeAtPointer(this._tooltip, this._plot, e.clientX, e.clientY)
   }
 
   _hideTooltip() {
