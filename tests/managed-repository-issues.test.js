@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { config, userTokens } from './_managed-repository.js'
-import { mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
+import { answerEach, mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 import { signIn } from './_managed-server.js'
 
@@ -323,6 +323,52 @@ test('a page read whole by another instance as this one refreshes it is neither 
   late.resolve()
   await reading
   assert.equal(await titled(), 'Changed again')
+})
+
+test('branches another instance asked afresh for before a push, told it after this one read those pushed, are read again', async t => {
+  const [kept, pushed] = ['a', 'b'].map(char => char.repeat(40))
+  let tip = kept
+  // GitHub's answer to the next read of the branches, told late where `slow` is.
+  let slow = null
+  const asked = mockGraphql(t, ({ query, variables }) => {
+    const none = { totalCount: 0, nodes: [] }, target = { oid: tip, committedDate: '2026-10-19T00:00:00Z' }
+    if (query.includes('pushedAt')) return stampAnswer({ pushedAt: tip })
+    if (query.includes('history(first')) {
+      return { data: { repository: answerEach(variables, 'b', oid => ({ history: { nodes: [{ oid, message: 'Work', additions: 1, deletions: 0, parents: { nodes: [] } }] } })) } }
+    }
+    const told = { data: { repository: { defaultBranchRef: { name: 'main', target }, branches: { nodes: [{ name: 'main', target }] }, tags: none, pullRequests: none } } }
+    const late = query.includes('branches: refs') ? slow : null
+    if (!late) return told
+    slow = null
+    return late.promise.then(() => told)
+  })
+  const request = await fixture(t)
+  const other = await another(request)
+  let now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = minutes => { t.mock.timers.setTime(now += minutes * 60_000) }
+  const told = async (options, query = {}) => { const { body } = await request({ repoId: '1', all: 'true', ...query }, { path: 'history', ...options }); return body.branches[0].sha }
+  const refreshed = async () => { await told(); await request.settled() }
+  const { createManagedRequestHandler: create } = await import('../server-managed/http.ts?another-instance')
+  await refreshed()
+  later(3)
+  await refreshed()
+  later(3)
+  const before = asked.length, late = slow = Promise.withResolvers()
+  const reading = told({ by: request.instance(create), as: other }, { fresh: 'true' })
+  while (!asked.slice(before).some(({ query }) => query.includes('branches: refs'))) await setImmediate()
+  // The request itself, tracked too, waited for apart.
+  const settled = request.settled()
+  tip = pushed
+  await refreshed()
+  assert.equal(await told(), pushed)
+  later(0.1)
+  late.resolve()
+  assert.equal(await reading, kept)
+  await settled
+  later(3)
+  await refreshed()
+  assert.equal(await told(), pushed)
 })
 
 test('a page none kept asked for by several readers at once is read once, with the first one\'s token, each answered by that read; once it is, the next asks again', async t => {

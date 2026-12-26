@@ -1866,14 +1866,14 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   const stored = await store.read(key)
   const held = stored && Date.now() - stored.at < within ? stored : null
   const stampKey = `${key}\0stamp`
-  // `began` is the stamp read before reading, kept with the value.
+  // `began` is the stamp read before reading, kept with the value: in one write, at one time.
   const readKept = async (began: string | null = null): Promise<KeptAnswer<T>> => {
     try {
       const value = await read(held?.value as T | undefined ?? null)
       const stale = unfinished(value)
       const at = stale ? Date.now() - REPOSITORY_READ_FRESH_MS : Date.now()
-      await store.write(key, value, at)
-      if (began !== null && !stale) await store.write(stampKey, { stamp: began, read: at }, at)
+      if (began === null || stale) await store.write(key, value, at)
+      else await store.writeMany([[key, value], [stampKey, { stamp: began, read: at }]], at)
       return { value, at, kept: false, stale }
     } catch (err) {
       if (refusedRead(err)) await store.remove(key)
@@ -1882,14 +1882,14 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   }
   const refresh = async (): Promise<KeptAnswer<T>> => {
     if (held && stamp) {
-      // Another instance may read it whole meanwhile: a stamp read since tells nothing of what is
-      // held, which, kept as of now, is written over nothing newer.
+      // A stamp kept at another time than what is held tells nothing of it: another instance read it whole
+      // meanwhile, or with no stamp (`fresh`). What is held, kept as of now, is written over nothing newer.
       const at = Date.now()
       const [told, current] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
-      const was = told?.value as { stamp?: unknown; read?: unknown } | undefined
-      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number' && was.read <= held.at
+      const was = told?.at === held.at ? told.value as { stamp?: unknown; read?: unknown } : null
+      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number'
         && Date.now() - was.read < STAMP_TRUSTED_MS) {
-        await store.write(key, held.value, at)
+        await store.writeMany([[key, held.value], [stampKey, was]], at)
         return { value: held.value as T, at, kept: true, stale: false }
       }
       return readKept(current)

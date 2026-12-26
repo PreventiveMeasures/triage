@@ -672,6 +672,7 @@ test('the branches and open pull requests\' heads kept are read again where the 
   assert.deepEqual(await later(3), again, 'none\'s stamp kept with a first read')
   state.moved.issues++
   assert.deepEqual(await later(3), { stamp: 1 })
+  assert.deepEqual(await later(3), { stamp: 1 }, 'nor once kept again')
   state.moved.pushedAt = '2026-10-19T01:00:00Z'
   assert.deepEqual(await later(3), again)
   state.moved.pulls++
