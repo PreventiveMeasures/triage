@@ -1,6 +1,6 @@
 import type { State } from '../state.ts'
 import { type SyncHostWorkspace, onSyncHostInstalled } from './host.ts'
-import { RECOVERABLE_SAVE_ERROR_REASONS } from '../../common/save-error-reason.ts'
+import { MAX_CIPHERTEXT_LEN, RECOVERABLE_SAVE_ERROR_REASONS } from '../../common/save-error-reason.ts'
 import { applyChangeset, changesetEmpty, collectChainConflicts, computeChangeset, rebaseLocalState, statesEqual } from './triage-changeset.ts'
 import type { Changeset, Conflict, TriageStateMap } from './triage-changeset.ts'
 import { applyHydrationDecisions, applyToReactiveState, effectiveLocalState, hydrateStateFromBaseState } from './triage-state-projection.ts'
@@ -628,6 +628,12 @@ function trySendSave(session: Session): void {
       }
       session.pending = { base: sentBase, id: revisionId, changeset, keyframe: isKeyframe }
       session.pendingSave = false
+      // As the server would answer, if the frame didn't close the socket every
+      // open workspace shares.
+      if (ciphertext.length > MAX_CIPHERTEXT_LEN) {
+        handleSaveError(session, { base: sentBase, reason: 'too-large' })
+        return
+      }
       const wireMsg: { [k: string]: unknown } = {
         type: 'workspace-save',
         workspaceTag,

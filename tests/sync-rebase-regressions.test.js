@@ -1,5 +1,6 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import { afterEach, it } from 'node:test'
 import { WebSocketServer } from 'ws'
 import { awaitListening, bootServer, closeWebSocketServer } from './_helpers.js'
@@ -716,6 +717,20 @@ it('a save refused by a `gated` reply that arrives after `authenticated` is sent
   await waitFor(() => sent('workspace-save').length === 2, 'the save goes out again')
   assert.deepEqual(await f.decryptSave(sent('workspace-save')[1]), { A: { color: 'red' } })
   assert.equal(sent('authenticate').length, 1)
+})
+
+it('a save over the ciphertext limit is an error at once, never a frame that could close the shared socket', async () => {
+  const f = await fixture()
+  const remote = await f.revision(null, { A: { color: 'red' } })
+  f.send({ type: 'workspace-state', revisions: [remote] })
+  await waitFor(() => f.info().baseRevision === remote.id, 'base applied')
+  patchEntry(state.triage, 'A', { comment: randomBytes(3 * 1024 * 1024).toString('base64') })
+  triageSync.notify()
+  await waitFor(() => f.info().error != null || f.messages.some((m) => m.type === 'workspace-save'), 'the save settled')
+  assert.equal(f.info().error, 'server rejected save: too-large')
+  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [])
+  assert.equal(triageSync.status, 'error')
+  assert.equal(f.info().pending, null)
 })
 
 for (const confirmation of ['ack', 'echo']) {
