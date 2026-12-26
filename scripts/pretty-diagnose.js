@@ -17,7 +17,7 @@ import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { parseArgs } from 'node:util'
 
-const PRIVATE = ['parsed', 'respelled', 'comments', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'CSS_OPTIONS', 'SCRIPTS']
+const PRIVATE = ['parsed', 'respelled', 'sameTree', 'chain', 'fields', 'typed', 'asLiterals', 'asWritten', 'breakAfterComments', 'droppedBraces', 'PRETTY_OPTIONS', 'CSS_OPTIONS', 'SCRIPTS']
 const prettyEntry = import.meta.resolve('@preventive/compare/pretty.js')
 const prettyModule = new URL('./src/pretty.js', prettyEntry).href
 registerHooks({
@@ -31,11 +31,12 @@ registerHooks({
 })
 
 const internals = await import(prettyModule)
-const { format, parsed, respelled, comments, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, CSS_OPTIONS = PRETTY_OPTIONS, SCRIPTS } = internals
+const { format, parsed, respelled, sameTree, chain, fields, typed, asLiterals, asWritten, breakAfterComments, PRETTY_OPTIONS, CSS_OPTIONS = PRETTY_OPTIONS, SCRIPTS } = internals
 // The empty braces after an import's default the file's form sets aside where the copy drops them: none before 1.2.15.
 const droppedBraces = internals.droppedBraces ?? (() => [])
 const { loadCssTree, loadFormatter } = await import(new URL('./src/peers.js', prettyEntry).href)
 const { scriptForm } = await import(new URL('./src/form.js', prettyEntry).href)
+const { comments, empty, emptyComments } = await import(new URL('./src/comments.js', prettyEntry).href)
 const { getOxc } = await import(new URL('./src/oxc.node.js', prettyEntry).href)
 const { MAX_PRETTY_BYTES, prettyExtension, printableSize } = await import('../common/pretty-print.js')
 const { npmFileReadability } = await import('../risk/files/readability.js')
@@ -184,7 +185,8 @@ function checks(text, tree, code, csstree) {
   const types = typed(extension)
   const reads = { booleans: !types && /![01]/u.test(text), templates: !types && text.includes('`') }
   const results = [{ name: 'the copy parses', pass: true }]
-  const [spelledA, spelledB] = [respelled(text, tree.program, types, reads, droppedBraces(text, code, tree.program, copyTree.program)), respelled(code, copyTree.program, types, reads)]
+  const dropped = [...droppedBraces(text, code, tree.program, copyTree.program), ...emptyComments(text, tree)]
+  const [spelledA, spelledB] = [respelled(text, tree.program, types, reads, dropped), respelled(code, copyTree.program, types, reads, emptyComments(code, copyTree))]
   const [formA, formB] = [scriptForm(spelledA), scriptForm(spelledB)]
   if (formA === formB) results.push({ name: `text form alike (${FORM_NOTE})`, pass: true })
   else {
@@ -201,7 +203,7 @@ function checks(text, tree, code, csstree) {
   const commentsApart = listA.length !== listB.length || firstComment !== -1
   if (commentsApart) {
     const i = firstComment === -1 ? Math.min(listA.length, listB.length) : firstComment
-    const [was, now] = [tree.comments[i], copyTree.comments[i]]
+    const [was, now] = [tree, copyTree].map(parsedTree => parsedTree.comments.filter(comment => !empty(comment))[i])
     results.push({ name: `comments alike, in order (${listA.length} in the file, ${listB.length} in the copy)`, pass: false,
       detail: `comment ${i} first apart:\n  file  ${was ? `${at(text, was.start).where} ${quoted(text.slice(was.start, was.end))}` : '(none)'}\n  copy  ${now ? `${at(code, now.start).where} ${quoted(code.slice(now.start, now.end))}` : '(none)'}` })
   } else results.push({ name: `comments alike, in order (${listA.length})`, pass: true })
@@ -259,8 +261,8 @@ async function diagnose({ name, label, text }) {
       console.log(`  ${no} oxc-parser finds errors in the file:\n${indent(errors.map(error => error.codeframe ?? error.message).join('\n'))}`)
     }
   }
-  const input = SCRIPTS.has(extension) ? asLiterals(text, typed(extension) ? null : tree) : text
-  if (input !== text) console.log('  `!0`/`!1` and plain templates written as the literals they read as, before oxfmt (asLiterals)')
+  const input = SCRIPTS.has(extension) ? asLiterals(text, typed(extension) ? null : tree, tree === null ? [] : emptyComments(text, tree)) : text
+  if (input !== text) console.log('  `!0`/`!1` and plain templates written as the literals they read as, and an empty `//` dropped, before oxfmt (asLiterals)')
   const result = await oxfmt(`pretty.${extension}`, input, extension === 'css' ? CSS_OPTIONS : PRETTY_OPTIONS).catch(err => ({ thrown: err }))
   if (result.thrown || result.errors.length > 0) {
     console.log(`  ${no} oxfmt couldn't format it (unformattable):\n${indent(result.thrown ? String(result.thrown?.stack ?? result.thrown) : result.errors.map(error => error.codeframe ?? error.message).join('\n'))}`)
