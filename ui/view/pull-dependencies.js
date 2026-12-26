@@ -8,6 +8,7 @@ import { reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { isRepositoryPath } from '../../common/managed/npm-packages.js'
 import { KEEP_MS, RETRY_MS, sessionKept } from './activity-reads.js'
 import { grouped } from './count.js'
+import { keep, remembered } from './kept-entries.js'
 import { subscribers } from './while-connected.js'
 
 const PENDING_MS = 30_000
@@ -239,15 +240,7 @@ export function heldPullDependencies(repoId, number, review = false) {
 
 // `work` of an answer's lockfiles and review, worked out once, as they never change.
 const worked = new WeakMap()
-function once(name, answer, work) {
-  const { lockfiles, review } = answer
-  const of = worked.get(lockfiles) ?? worked.set(lockfiles, new Map()).get(lockfiles)
-  const known = of.get(name)
-  if (known && known.review === review) return known.value
-  const value = work(answer)
-  of.set(name, { review, value })
-  return value
-}
+const once = (name, answer, work) => remembered(keep(worked, answer.lockfiles, () => new Map()), name, [answer.review], () => work(answer))
 
 // Each version an answer adds, once across its directories, new packages (`fresh`) first.
 // One new in one directory and an update in another is an update, its review the less
