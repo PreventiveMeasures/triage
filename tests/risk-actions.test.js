@@ -131,6 +131,14 @@ describe('what a script runs past a pin', () => {
       [['image', 'node:20'], ['clone', 'https://github.com/x/y.git']])
   })
 
+  it('the image docker runs, past every option and its value', () => {
+    const image = script => scriptFinds(script).map(({ text }) => text)
+    for (const run of ['docker run -dp 5432:5432', 'docker run --net host', 'docker run --cap-drop ALL --security-opt x', 'docker run -itv $PWD:/w -w /w', 'docker run -itp8080:80 -eA=1', 'docker run -d --health-cmd "x y" --init --rm --privileged --read-only -P',
+      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id', 'docker run --']) {
+      assert.deepEqual(image(`${run} node:20 npm test`), ['node:20'], run)
+    }
+  })
+
   it('Python\'s tools given a path, the project\'s own or a file\'s, fetch nothing by it', () => {
     assert.deepEqual(finds('pip install .[dev]\npip install ".[test]" -e ..\npip install dist/foo-1.0-py3-none-any.whl foo-1.0.tar.gz /tmp/x.whl[a]\npipx install .\nuv tool install ./tool\nuvx --from . cmd\npip install file:dist/x.whl'), [])
     assert.deepEqual(finds('pip install .[dev] flask[async]\npip install "x @ git+https://github.com/x/y"\npip install https://x.dev/dist/x.whl git+ssh://git@github.com/x/y').map(([, tool, name]) => [tool, name]),

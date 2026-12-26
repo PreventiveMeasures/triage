@@ -142,12 +142,16 @@ function others(program, argv) {
   return program === 'deno' && /^(?:run|install|x|compile)$/u.test(argv[1] ?? '') ? deno(argv) : []
 }
 
+// An option of docker's or podman's that takes the next word: a letter's, others
+// before it or not (`-itv`), and any long one but those that take none.
+const DOCKER_VALUED = /^(?:-[ditqP]*[cehlmpuvw]|--(?!(?:detach|interactive|tty|init|rm|rmi|privileged|publish-all|read-only|no-healthcheck|oom-kill-disable|sig-proxy|disable-content-trust|quiet|all-tags|help|replace|tls-verify|http-proxy|env-host|no-hosts|no-hostname|read-only-tmpfs|passwd|unsetenv-all)$)[a-z\d-]+)$/u
+
 // What a command fetches or runs unpinned, but a script fetched and run.
 function commandFinds(command) {
   const { argv } = command
   const program = programOf(argv[0])
   if (/^(?:docker|podman)$/u.test(program) && /^(?:run|pull|create)$/u.test(argv[1] ?? '')) {
-    const image = argv.slice(2).find((word, at, words) => !word.startsWith('-') && !/^(?:-[evpwulhm]|--(?:env|volume|publish|workdir|user|label|hostname|memory|name|network|entrypoint|platform|mount|env-file|cpus|add-host|cap-add|device|dns|gpus|ipc|pid|restart|runtime|pull|security-opt|shm-size|tmpfs|ulimit|volumes-from|log-driver))$/u.test(words[at - 1] ?? ''))
+    const image = argv.slice(2).find((word, at, words) => !word.startsWith('-') && !DOCKER_VALUED.test(words[at - 1] ?? '') && (argv[1] === 'pull' || words[at - 1] !== '-a'))
     return image ? [{ kind: 'image', text: image, read: readImage(image) }] : []
   }
   if (program === 'git' && argv[1] === 'clone') return [{ kind: 'clone', url: argv.slice(2).find(word => /^(?:https?:|git@|git:|ssh:)/u.test(word)) ?? null }]
