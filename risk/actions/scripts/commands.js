@@ -11,10 +11,11 @@ const programOf = word => (word ?? '').split(/[/\\]/u).at(-1).toLowerCase().repl
 const SHELLS = new RegExp(String.raw`^(?:${SHELL_NAMES}|python[\d.]*|node|perl|ruby|php|iex|invoke-expression)$`, 'u')
 const FETCHERS = /^(?:curl|wget|irm|iwr|invoke-restmethod|invoke-webrequest)$/u
 // A script fetched and run on one line: `<(curl …)`, `-c "$(curl …)"`, `iex (irm …)`.
+// Each gap is bounded, as a line may start one of these at every word.
 const FETCHED_AND_RUN = [
-  /\b(?:(?:ba|z|da|k)?sh|source|\.)\s+(?:-\S+\s+)*<\(\s*(?:curl|wget)\b/iu,
-  /\b(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby)\s+(?:-\S+\s+)*-c\s+["']?\$\(\s*(?:curl|wget)\b/iu,
-  /\b(?:iex|invoke-expression)\b[^|;]*\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/iu,
+  /\b(?:(?:ba|z|da|k)?sh|source|\.)\s+(?:-\S+\s+){0,20}<\(\s*(?:curl|wget)\b/iu,
+  /\b(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby)\s+(?:-\S+\s+){0,20}-c\s+["']?\$\(\s*(?:curl|wget)\b/iu,
+  /\b(?:iex|invoke-expression)\b[^|;]{0,200}\b(?:irm|iwr|invoke-restmethod|invoke-webrequest|downloadstring)\b/iu,
 ]
 
 // The file curl or wget saves to (`-o f`, `-of`, `--output f`, curl's `-O`,
@@ -38,11 +39,8 @@ function savedTo(program, argv) {
 // read as an escape) taken off.
 const local = path => path.replace(/^\.\/?/u, '')
 
-// Whether a command runs `file`, as a program or a shell's script.
-function runsFile({ argv }, file) {
-  if (local(argv[0]) === local(file) || argv[0] === file) return true
-  return (SHELLS.test(programOf(argv[0])) || argv[0] === 'source' || argv[0] === '.') && argv.slice(1).some(word => local(word) === local(file))
-}
+// The files a command runs: its program, and a shell's script.
+const filesRun = ({ argv }) => [argv[0], ...SHELLS.test(programOf(argv[0])) || argv[0] === 'source' || argv[0] === '.' ? argv.slice(1) : []].map(local)
 
 const pythonPackage = text => {
   if (/^(?:git\+|https?:|file:|\.{0,2}\/)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
@@ -91,8 +89,8 @@ function cargo(argv) {
   if (argv.includes('--path')) return []
   const options = optionsOf(argv, 2, /^--(?:version|git|branch|rev|tag|root|features|registry|index|bin|example|target|profile|jobs)$|^-[jF]$/u)
   const [git = null] = valuesOf(options, '--git'), [version = null] = valuesOf(options, '--version'), [ref = null] = valuesOf(options, '--rev', '--tag', '--branch')
-  const specs = git ? [{ name: git, spec: ref, exact: /^[\da-f]{40}$/u.test(valuesOf(options, '--rev')[0] ?? ''), registry: false }] : options.operands.map(crate => atVersion(crate, EXACT_SEMVER))
-  return specs.flatMap(spec => fetched(`cargo ${argv[1]}`, { ...spec, spec: spec.spec ?? version, exact: spec.exact || (!git && EXACT_SEMVER(version ?? '')), locked: argv.includes('--locked') }, { ecosystem: 'crates' }))
+  const locked = argv.includes('--locked'), specs = git ? [{ name: git, spec: ref, exact: /^[\da-f]{40}$/u.test(valuesOf(options, '--rev')[0] ?? ''), registry: false }] : options.operands.map(crate => atVersion(crate, EXACT_SEMVER))
+  return specs.flatMap(spec => fetched(`cargo ${argv[1]}`, { ...spec, spec: spec.spec ?? version, exact: spec.exact || (!git && EXACT_SEMVER(version ?? '')), locked }, { ecosystem: 'crates' }))
 }
 
 // `gem install x [-v 1.2.3]`.
@@ -157,20 +155,24 @@ const excerpt = text => { const trimmed = text.trim().replaceAll(/\s+/gu, ' '); 
 
 // Everything a script fetches and runs past a pin, in its order.
 export function scriptFinds(script) {
-  const found = []
+  const excerpts = new Map(), found = []
   const lines = new Map(scriptLines(script).map(({ text, line }) => [line, text]))
+  const excerptOf = line => { if (!excerpts.has(line)) excerpts.set(line, excerpt(lines.get(line) ?? '')); return excerpts.get(line) }
   for (const [line, text] of lines) {
-    if (FETCHED_AND_RUN.some(pattern => pattern.test(text))) found.push({ kind: 'remote-script', line, command: excerpt(text) })
+    if (FETCHED_AND_RUN.some(pattern => pattern.test(text))) found.push({ kind: 'remote-script', line, command: excerptOf(line) })
   }
-  const saved = new Map()
-  for (const command of scriptCommands(script)) {
+  const commands = scriptCommands(script)
+  // The line each file was saved on, and the last shell of each pipeline.
+  const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0]))).map(({ pipeline, order }) => [pipeline, order]))
+  for (const command of commands) {
     const program = programOf(command.argv[0])
-    if (FETCHERS.test(program) && command.pipedTo.some(each => SHELLS.test(programOf(each.argv[0])))) found.push({ kind: 'remote-script', line: command.line, command: excerpt(lines.get(command.line) ?? '') })
-    const file = FETCHERS.test(program) ? savedTo(program, command.argv) ?? command.out : null
-    if (file) saved.set(file, command.line)
-    for (const [name, at] of saved) {
-      if (FETCHERS.test(program) || !runsFile(command, name)) continue
-      found.push({ kind: 'remote-script', line: command.line, command: excerpt(lines.get(at) ?? '') })
+    const fetches = FETCHERS.test(program)
+    if (fetches && shells.get(command.pipeline) > command.order) found.push({ kind: 'remote-script', line: command.line, command: excerptOf(command.line) })
+    const file = fetches ? savedTo(program, command.argv) ?? command.out : null
+    if (file) saved.set(local(file), command.line)
+    for (const name of fetches ? [] : filesRun(command)) {
+      if (!saved.has(name)) continue
+      found.push({ kind: 'remote-script', line: command.line, command: excerptOf(saved.get(name)) })
       saved.delete(name)
     }
     for (const each of commandFinds(command)) found.push({ ...each, line: command.line, order: command.order, dir: command.dir })

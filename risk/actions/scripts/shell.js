@@ -8,23 +8,33 @@ import { resolved } from '../../npm/files.js'
 // runs-code.js SHELLS).
 const SHELL = new RegExp(String.raw`^(?:.*[\/\\])?${SHELLS}(?:\.exe)?$`, 'iu')
 
+// An expression GitHub substitutes, by what it holds and its `}}`: one in a
+// string isn't its end. One never closed goes on to the text's end, so that
+// its text isn't read again from each `${{` in it.
+export const EXPRESSION = /\$\{\{((?:[^'}]|'[^']*(?:'|$)|\}(?!\}))*)(\}\}|$)/gu
+
 // A line of a script, its continuations joined (an escaped line's end, or a
 // pipe, `&&` or `||` the next line goes on from), and the line it starts
 // on, counting from 0.
 export function scriptLines(script) {
   // GitHub substitutes `${{ … }}` before the shell reads the script: read it
-  // as a variable, its lines continuing its first; a `}}` in a string isn't its end.
-  const lines = script.replaceAll(/\$\{\{(?:'[^']*'|[^'])*?\}\}/gu, expression => `$EXPRESSION${' \\\n'.repeat(expression.split('\n').length - 1)}`).split('\n')
+  // as a variable, its lines continuing its first.
+  const lines = script.replaceAll(EXPRESSION, (expression, _inner, end) => end ? `$EXPRESSION${' \\\n'.repeat(expression.split('\n').length - 1)}` : expression).split('\n')
   const joined = []
   for (let at = 0; at < lines.length; at++) {
-    const start = at
-    let text = lines[at].replace(/\r$/u, '')
-    for (;;) {
-      const escaped = /(?:^|[^\\])(?:\\\\)*[\\`^]$/u.test(text), piped = /(?:\||&&)\s*$/u.test(text) && !/(?:^|\s)#/u.test(text)
-      if (!(escaped || piped) || at + 1 === lines.length) break
-      text = `${escaped ? text.slice(0, -1) : text} ${lines[++at].replace(/\r$/u, '')}`
+    const parts = [], start = at
+    // Each line is looked at alone, as the lines joined may be many.
+    for (let commented = false, piped = false; ; at++) {
+      const last = at + 1 === lines.length, line = lines[at].replace(/\r$/u, '')
+      const escaped = !last && /(?:^|[^\\])(?:\\\\)*[\\`^]$/u.test(line)
+      const text = escaped ? line.slice(0, -1) : line
+      parts.push(text)
+      commented ||= /(?:^|\s)#/u.test(line)
+      // A blank line leaves a pipe before it open.
+      if (/\S/u.test(text)) piped = /(?:\||&&)\s*$/u.test(text)
+      if (last || !(escaped || (piped && !commented))) break
     }
-    joined.push({ text, line: start })
+    joined.push({ text: parts.join(' '), line: start })
   }
   return joined
 }
@@ -64,7 +74,7 @@ function wordsOf(text) {
       word = null
     } else if (char === '"' || char === "'") { quote = char; word ??= '' }
     // A redirection joined to a word before it (`url>file`) starts its own.
-    else if ((char === '>' || char === '<') && word !== null && !/^\d*&?$|[<>]$/u.test(word)) { words.push(word); word = char }
+    else if ((char === '>' || char === '<') && word !== null && !/[<>]/u.test(text[at - 1]) && !/^\d*&?$/u.test(word)) { words.push(word); word = char }
     else word = (word ?? '') + (char === '\\' && at + 1 < text.length ? text[++at] : char)
   }
   const kept = []
@@ -135,9 +145,13 @@ function shellLine([program, ...words]) {
 // written where a variable, `~`, `-` or an absolute path names it.
 export const pathFrom = (dir, to) => /^[$~/-]/u.test(to) ? to : resolved(dir ? dir.split('/') : [], to)?.join('/') ?? [dir, to].filter(Boolean).join('/')
 
+// A directory of a longer path isn't followed, as each `cd` may add to it.
+const MAX_PATH = 500
+
 // Each command of a script in the order they run (`order`), with its `line`,
-// the directory earlier `cd`s moved to (`dir`), and `pipedTo`. A substitution's
-// commands come before its command's, a shell's command line's (`sh -c`) after.
+// the directory earlier `cd`s moved to (`dir`), and the order of its pipeline's
+// first (`pipeline`). A substitution's commands come before its command's, a
+// shell's command line's (`sh -c`) after.
 export function scriptCommands(script) {
   const found = []
   let dir = '', read = 0
@@ -145,14 +159,18 @@ export function scriptCommands(script) {
   const readLine = (text, line, apart = false) => {
     if (read++ >= 64) return
     const outer = dir, { commands, nested } = commandsOf(text)
-    commands.forEach(({ nested: substituted, ...command }, at) => {
+    let pipeline = null
+    for (const { nested: substituted, ...command } of commands) {
       for (const each of substituted) readLine(each, line, true)
-      const end = commands.findIndex((each, after) => after > at && !each.piped)
-      found.push({ ...command, line, dir, order: found.length, pipedTo: commands.slice(at + 1, end === -1 ? undefined : end) })
-      if (command.argv[0] === 'cd') dir = pathFrom(dir, command.argv.slice(1).find(word => !/^-[LPe@]+$/u.test(word)) ?? '~')
+      if (!command.piped) pipeline = found.length
+      found.push({ ...command, line, dir, order: found.length, pipeline })
+      if (command.argv[0] === 'cd') {
+        const to = pathFrom(dir, command.argv.slice(1).find(word => !/^-[LPe@]+$/u.test(word)) ?? '~')
+        if (to.length <= MAX_PATH) dir = to
+      }
       const shell = shellLine(command.argv)
       if (shell) readLine(shell, line, true)
-    })
+    }
     for (const each of nested) readLine(each, line, true)
     if (apart) dir = outer
   }

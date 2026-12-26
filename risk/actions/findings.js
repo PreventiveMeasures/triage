@@ -112,7 +112,7 @@ function jobFindings(job, triggers, { owner, lockfiles, external, actions }) {
     if (step.run) {
       const directory = dir => directoryOf(step.run.workingDirectory, dir)
       const locked = (name, dir) => !external && lockedIn(lockfiles, directory(dir), name)
-      const before = (dev, dir) => installed.some(({ at, prod }) => within(at, directory(dir)) && !(prod && dev))
+      const before = (dev, dir) => { const from = directory(dir); return installed.some(({ at, prod }) => within(at, from) && !(prod && dev)) }
       found.push(...scriptFindings(step.run, { locked, installed: before, external, triggers }))
     }
     found.push(...stepFindings(step, triggers, actions))

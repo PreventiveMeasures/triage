@@ -275,6 +275,14 @@ describe('a script\'s findings, graded', () => {
     for (const word of ['constructor', '__proto__', 'toString']) assert.deepEqual(graded(`${word} (x) { this.x = x }\nnpx left-pad`), ['fetched-package/high@12'], word)
   })
 
+  it('in one pass of the script, whatever it says over and over', () => {
+    for (const text of ['${{ ', '${{ \'', 'iex ', '-sh ', 'a|', 'curl x|sh;', 'npx -p ', '>', 'a \\\n', 'cd a;', '${{ github.event.commits[ ']) {
+      const started = performance.now()
+      graded(text.repeat(100_000 / text.length))
+      assert.ok(performance.now() - started < 2000, text)
+    }
+  })
+
   it('on its own lines where it is a `|` block scalar, else on its key\'s', () => {
     assert.deepEqual(ids(scriptFindings({ script: 'a\nb\ncurl x | sh', line: 4, start: null }, { locked: () => false, installed: () => false, external: false, triggers: [] })), ['remote-script/high@4'])
   })
