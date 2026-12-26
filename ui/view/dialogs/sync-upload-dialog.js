@@ -1,5 +1,5 @@
 // The sync badge's "M local" prompt: uploads reports and bundles to the
-// workspace's remote inventory. Resolves `{ uploaded, failed }`.
+// workspace's remote inventory.
 import { html } from 'lit'
 import { readFileBytes } from '#client/index.js'
 import { putBundleToRemote, putFile } from '../client-sync.js'
@@ -10,7 +10,6 @@ class SyncUploadDialog extends TransferDialog {
   static copy = {
     verb: 'Upload',
     heading: 'Upload to remote',
-    key: 'uploaded',
     one: (label) => html`Upload <strong>"${label}"</strong> to the workspace's remote inventory?`,
     many: (count, kinds) => html`Upload <strong>${count}</strong> local ${kinds} to the workspace's remote inventory?`,
     note: html`<p class="nwd-note ui-hint">

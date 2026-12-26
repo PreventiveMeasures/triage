@@ -1,6 +1,6 @@
 // Re-checks the workspace's remote objstore from the sync badge's "N cloud"
 // (`recheckRemoteStorage`). Where neither copy is provably newer the row
-// "differs" and the user keeps one. Resolves null if closed before any re-check.
+// "differs" and the user keeps one.
 import { html, nothing, unsafeCSS } from 'lit'
 import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js'
 import { actions, button } from './actions.js'
@@ -25,13 +25,6 @@ const STATUS = {
   failed: { label: 'failed', hint: 'Couldn\'t bring this back in line. Re-check again to retry.', summary: (n) => `${n} failed` },
   'check-failed': { label: 'check failed', hint: 'Couldn\'t download the cloud copy to check it, so its state is unknown. Re-check again to retry.', summary: (n) => `${n} check failed` },
   missing: { label: 'missing', hint: 'The cloud copy\'s data is gone, and there\'s no matching copy here to restore it from.', summary: (n) => `${n} missing` },
-}
-const COUNTED = Object.keys(STATUS).filter((status) => STATUS[status].summary)
-
-function statusCounts(rows) {
-  const counts = Object.fromEntries(COUNTED.map((status) => [status, 0]))
-  for (const r of rows) if (r.status in counts) counts[r.status] += 1
-  return counts
 }
 
 class ObjstoreRecoveryDialog extends AppDialog {
@@ -62,8 +55,6 @@ class ObjstoreRecoveryDialog extends AppDialog {
     this.renderRoot.querySelector('button[data-role="recheck"]')?.focus()
     if (this.autoRun) this._onRecheck()
   }
-
-  _onClose = () => this._finish(this._ran ? { items: this._rows, counts: statusCounts(this._rows) } : null)
 
   _differingRows() { return this._rows.filter((r) => r.status === 'differs') }
 
@@ -163,8 +154,10 @@ class ObjstoreRecoveryDialog extends AppDialog {
   // A live region: the per-row updates aren't, so this announces the outcome.
   _summarySection() {
     if (!this._ran || this._rows.length === 0) return nothing
-    const counts = statusCounts(this._rows)
-    const parts = COUNTED.filter((status) => counts[status]).map((status) => STATUS[status].summary(counts[status]))
+    const parts = Object.entries(STATUS).flatMap(([status, { summary }]) => {
+      const n = this._rows.filter((r) => r.status === status).length
+      return summary && n > 0 ? [summary(n)] : []
+    })
     return parts.length > 0 ? html`<p class="rec-summary" role="status" aria-live="polite">${parts.join(' · ')}</p>` : nothing
   }
 
