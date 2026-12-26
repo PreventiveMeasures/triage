@@ -84,10 +84,9 @@ export function npmReadabilityFlags(readability, marks = null) {
 export function npmListedReadabilityTag(readability) {
   if (!readability) return nothing
   const category = npmTaggedCategory(readability)
-  return category === 'ascii' || category === 'map' ? npmReadabilityFlags(readability) : npmReadabilityTag(readability)
+  const flags = npmReadabilityFlags(readability)
+  return category === 'ascii' || category === 'map' ? flags : html`${flags}${npmEncodingTag(readability)}`
 }
-
-const npmReadabilityTag = readability => readability ? html`${npmReadabilityFlags(readability)}${npmEncodingTag(readability)}` : nothing
 
 // Large (a notice: it says little alone) and Obfuscated (a warning).
 // `withLarge` false is for a list tagging Large only where a file has no other tag.
