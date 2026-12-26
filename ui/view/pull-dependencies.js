@@ -6,11 +6,10 @@ import { fetchPullDependencies, fetchPullDependenciesOf } from './client-managed
 import { knowGithubUsers } from './github-users.js'
 import { reviewBase, seedNpmDeltas } from './npm-delta.js'
 import { isRepositoryPath } from '../../common/managed/npm-packages.js'
-import { sessionKept } from './activity-reads.js'
+import { KEEP_MS, RETRY_MS, sessionKept } from './activity-reads.js'
 import { grouped } from './count.js'
+import { subscribers } from './while-connected.js'
 
-const KEEP_MS = 5 * 60_000
-const RETRY_MS = 30_000
 const PENDING_MS = 30_000
 const READ_AT_ONCE = 2
 const SHOWN_TOGETHER = 5
@@ -21,16 +20,12 @@ const held = new Map()
 const waiting = []
 const behind = []
 const queued = new Map()
-const listeners = new Set()
 let reading = 0
 
 // Calls `notify` with the pull request (`{ repoId, number }`, none where all may have) whose
 // answer changed, till the returned function is called.
-export function subscribePullDependencies(notify) {
-  listeners.add(notify)
-  return () => listeners.delete(notify)
-}
-const changed = pull => { for (const notify of listeners) notify(pull) }
+const { tell: changed, subscribe } = subscribers()
+export { subscribe as subscribePullDependencies }
 
 // What is held and waiting, forgotten as another session or role reads.
 const queues = { clear: () => { waiting.length = 0; behind.length = 0 } }
