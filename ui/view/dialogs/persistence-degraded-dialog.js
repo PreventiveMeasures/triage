@@ -3,7 +3,7 @@
 // producer only warns of in the console.
 import { html } from 'lit'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 
 class PersistenceDegradedDialog extends AppDialog {
   _onClose = () => this._finish({ shown: true })
@@ -33,10 +33,6 @@ class PersistenceDegradedDialog extends AppDialog {
   }
 }
 
-customElements.define('persistence-degraded-dialog', PersistenceDegradedDialog)
-
 // Opens unprompted, so never over another modal: `{ shown: false }` then, for
 // the caller to retry while still degraded.
-export function openPersistenceDegradedDialog() {
-  return openAppDialog('persistence-degraded-dialog', {}, { exclusive: true, conflict: () => ({ shown: false }) })
-}
+export const openPersistenceDegradedDialog = defineDialog('persistence-degraded-dialog', PersistenceDegradedDialog, { exclusive: true, conflict: () => ({ shown: false }) })

@@ -102,7 +102,7 @@ class TestDialog {
 mock.module('../ui/view/code-highlight.js', { namedExports: { highlightedCode: (code, tag) => (langForTag(tag) && code ? prism.highlight(code, langForTag(tag)) : null) } })
 mock.module('../ui/view/render.js', { namedExports: { render() {} } })
 mock.module('../ui/view/dom.js', { namedExports: { report: null } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog() {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
 // The rest of each module stays real for the modules that import them.
 const clientManaged = await import('../ui/view/client-managed.js')
 const pullRequests = await import('../ui/view/managed-pull-requests.js')

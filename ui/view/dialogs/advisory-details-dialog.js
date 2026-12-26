@@ -1,5 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ScopedDialog } from './scoped-dialog.js'
 import { severityBadge } from './shared.js'
 import { flowText } from '../format.js'
@@ -27,8 +27,5 @@ class AdvisoryDetailsDialog extends ScopedDialog {
     </dialog>`
   }
 }
-customElements.define('advisory-details-dialog', AdvisoryDetailsDialog)
 
-export function openAdvisoryDetailsDialog(props) {
-  return openAppDialog('advisory-details-dialog', props)
-}
+export const openAdvisoryDetailsDialog = defineDialog('advisory-details-dialog', AdvisoryDetailsDialog)

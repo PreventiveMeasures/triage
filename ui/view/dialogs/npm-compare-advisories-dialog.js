@@ -2,7 +2,7 @@
 // npmCompareBadges), `groups` of `{ status, heading, rows }`. Discarded if the
 // session they were read in changes while it is open (`isCurrent`).
 import { html, nothing, unsafeCSS } from 'lit'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ScopedDialog } from './scoped-dialog.js'
 import advisoryRowsCSS from '../../styles/advisory-rows.css'
 import detailsCSS from './dialog-advisory-details.css'
@@ -25,8 +25,5 @@ class NpmCompareAdvisoriesDialog extends ScopedDialog {
     </dialog>`
   }
 }
-customElements.define('npm-compare-advisories-dialog', NpmCompareAdvisoriesDialog)
 
-export function openNpmCompareAdvisoriesDialog(props) {
-  return openAppDialog('npm-compare-advisories-dialog', props)
-}
+export const openNpmCompareAdvisoriesDialog = defineDialog('npm-compare-advisories-dialog', NpmCompareAdvisoriesDialog)

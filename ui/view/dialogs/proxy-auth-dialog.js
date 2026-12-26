@@ -3,7 +3,7 @@
 // does: only a reload, which is the caller's, re-runs its login.
 import { html } from 'lit'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 
 class ProxyAuthDialog extends AppDialog {
   _onClose = () => this._finish({ shown: true, reload: false })
@@ -28,10 +28,6 @@ class ProxyAuthDialog extends AppDialog {
   }
 }
 
-customElements.define('proxy-auth-dialog', ProxyAuthDialog)
-
 // Opens unprompted, so never over another modal: `{ shown: false }` then, for
 // the caller to retry while still blocked.
-export function openProxyAuthDialog() {
-  return openAppDialog('proxy-auth-dialog', {}, { exclusive: true, conflict: () => ({ shown: false, reload: false }) })
-}
+export const openProxyAuthDialog = defineDialog('proxy-auth-dialog', ProxyAuthDialog, { exclusive: true, conflict: () => ({ shown: false, reload: false }) })

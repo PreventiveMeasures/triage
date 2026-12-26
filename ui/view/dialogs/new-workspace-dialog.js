@@ -2,7 +2,7 @@
 // end-to-end encrypted while unattached reports stay local.
 import { html } from 'lit'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { FieldDialog, onEnter } from './shared.js'
 import { workspaceNameInput } from './workspace-dialog.js'
 
@@ -32,9 +32,5 @@ class NewWorkspaceDialog extends FieldDialog {
   }
 }
 
-customElements.define('new-workspace-dialog', NewWorkspaceDialog)
-
 // Resolves the trimmed name, or null on cancel.
-export function openNewWorkspaceDialog() {
-  return openAppDialog('new-workspace-dialog')
-}
+export const openNewWorkspaceDialog = defineDialog('new-workspace-dialog', NewWorkspaceDialog)

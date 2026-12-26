@@ -1,7 +1,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { TRIAGE_LABELS } from '@preventive/report'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
 import comparisonCSS from './dialog-triage-comparison.css'
 
@@ -59,5 +59,4 @@ class TriageComparisonDialog extends ConfirmationDialog {
   }
 }
 
-customElements.define('triage-comparison-dialog', TriageComparisonDialog)
-export const openTriageComparisonDialog = props => openAppDialog('triage-comparison-dialog', props)
+export const openTriageComparisonDialog = defineDialog('triage-comparison-dialog', TriageComparisonDialog)

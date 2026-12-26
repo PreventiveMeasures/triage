@@ -16,7 +16,7 @@ class TestDialog {
   _onClose = () => this._finish(null)
   disconnectedCallback() {}
 }
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog: () => {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
 mock.module('../ui/view/client-managed.js', { namedExports: { fetchReportSources, readReportSources } })
 mock.module('../ui/view/format.js', { namedExports: { lineRange: () => ({ start: 80, end: 85 }) } })
 let highlighting

@@ -1,5 +1,5 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
 import { toggled } from '../toggled.js'
 import contentImportCSS from './dialog-content-import.css'
@@ -58,8 +58,4 @@ class LocalContentImportDialog extends ConfirmationDialog {
   }
 }
 
-customElements.define('local-content-import-dialog', LocalContentImportDialog)
-
-export function openLocalContentImportDialog(props) {
-  return openAppDialog('local-content-import-dialog', props)
-}
+export const openLocalContentImportDialog = defineDialog('local-content-import-dialog', LocalContentImportDialog)
