@@ -20,7 +20,7 @@ import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promi
 await import('./_polyfills.js')
 
 const { createSocketTransport } = await import('../client/sync/socket-transport.ts')
-const { setCachedSyncPassword } = await import('../client/sync/sync-auth-cache.ts')
+const { getCachedSyncPassword, setCachedSyncPassword } = await import('../client/sync/sync-auth-cache.ts')
 const { setSseDownstreamTimeoutMs } = await import('../client/sync/sse-transport.ts')
 
 // ─────────── fake WebSocket ───────────
@@ -1333,6 +1333,49 @@ describe('socket-transport: auth flow', () => {
     resolverResolve('would-have-worked')
     const r = await p
     assert.equal(r, false, 'flow bails on socket swap')
+    t.close()
+  })
+
+  it('a password typed while the socket was replaced authenticates the new one', async ctx => {
+    const advance = mockTime(ctx)
+    const prompts = []
+    const t = makeTransport({ authResolver: () => new Promise((resolve) => { prompts.push(resolve) }) })
+    t.acquire()
+    FakeWebSocket.last.handshake('n0')
+    const p = t.runAuthFlow()
+    await advance(0)
+    assert.equal(prompts.length, 1)
+    FakeWebSocket.last.simulateClose()
+    await advance(1000)
+    assert.equal(FakeWebSocket.instances.length, 2)
+    const wsB = FakeWebSocket.last
+    wsB.handshake('n1')
+    // The gated reply on the new socket joins the open prompt.
+    const pB = t.runAuthFlow()
+    prompts[0]('typed-pw')
+    await advance(0)
+    assert.deepEqual(wsB.frames.map(JSON.parse), [{ type: 'authenticate', password: 'typed-pw' }])
+    wsB.simulateMessage({ type: 'authenticated' })
+    assert.deepEqual(await Promise.all([p, pB]), [true, true])
+    assert.equal(prompts.length, 1)
+    assert.equal(getCachedSyncPassword(), 'typed-pw')
+    t.close()
+  })
+
+  it('a password typed for one server is not sent to another', async () => {
+    let resolvePrompt
+    const t = makeTransport({ authResolver: () => new Promise((resolve) => { resolvePrompt = resolve }) })
+    t.acquire()
+    FakeWebSocket.last.handshake('n0')
+    const p = t.runAuthFlow()
+    await delay(0)
+    t.setServerUrl('ws://other.invalid/api/sync')
+    FakeWebSocket.last.handshake('n1')
+    resolvePrompt('typed-pw')
+    assert.equal(await p, false)
+    assert.equal(FakeWebSocket.last.url, 'ws://other.invalid/api/sync')
+    assert.deepEqual(FakeWebSocket.last.frames, [])
+    assert.equal(getCachedSyncPassword(), null)
     t.close()
   })
 

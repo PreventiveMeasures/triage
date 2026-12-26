@@ -47,8 +47,8 @@ export type SocketTransport = {
   // True while the live socket is the SSE fallback, so consumers can route
   // around its replica-hop fragility (objstore mints tokens over REST).
   isSse(): boolean
-  // Singleton per socket; concurrent callers coalesce. False on cancel,
-  // no resolver, or a socket swap mid-flow.
+  // One flow at a time; concurrent callers coalesce, over a reconnect while it
+  // prompts too. False on cancel, no resolver, or a socket lost mid-flow.
   runAuthFlow(): Promise<boolean>
   // Idempotent. Acquire handles held across `close()` become no-ops.
   close(): void
@@ -241,8 +241,9 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   function runAuthFlow(): Promise<boolean> {
     if (authFlowInFlight) return authFlowInFlight
     if (!socket || socket.readyState !== socket.OPEN) return Promise.resolve(false)
-    // A socket swap mid-flow bails false; the caller re-enters on the new socket.
-    const startSocket = socket
+    // Outside the prompt, a socket swap mid-flow bails false.
+    let startSocket = socket
+    const startUrl = serverUrl
     const promise = (async (): Promise<boolean> => {
       // Yield so `authFlowInFlight = promise` below lands before `finally`
       // can run; otherwise a synchronous bail would leave this settled
@@ -270,9 +271,12 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
             console.warn('socket-transport: authentication resolver threw:', err)
             return false
           }
-          if (socket !== startSocket) return false
           firstAttempt = false
           if (password == null || password === '') return false
+          // The prompt can outlast its socket: callers on the new one have joined
+          // this flow, so the password goes there, but never to another server.
+          if (serverUrl !== startUrl || !socket || socket.readyState !== socket.OPEN) return false
+          startSocket = socket
           const ok = await attemptAuthenticate(password)
           if (socket !== startSocket) return false
           if (ok) {
