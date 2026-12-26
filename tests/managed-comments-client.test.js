@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
 
-const state = { serverMode: 'managed', localMode: false, managedSession: null, managedReports: [], reports: [], managedComments: new Map() }
+const state = { serverMode: 'managed', localMode: false, managedSession: null, currentManagedTeam: 'team', managedReports: [], reports: [], managedComments: new Map() }
 let deleteResult, deletes, fetchResult, saveResult, writes
 mock.module('../client/index.js', { namedExports: {
   state, isManagedUiMode: () => state.serverMode === 'managed' && !state.localMode,
@@ -58,7 +58,7 @@ test('deletion removes only the owned comment after server confirmation', async 
   assert.equal(managedCommentsFor(finding).length, 3)
   deleteResult = 204
   assert.equal(await deleteManagedComment(finding, comment), 204)
-  assert.deepEqual(deletes[1], ['r', 'c', 1, 'token'])
+  assert.deepEqual(deletes[1], ['r', 'c', 1, 'token', 'team'])
   assert.deepEqual(managedCommentsFor(finding), [other, anonymous])
 })
 
@@ -83,7 +83,7 @@ test('admins can delete unattributed comments but cannot edit them or delete oth
   assert.deepEqual(managedCommentsFor(finding), [anonymous, other])
   deleteResult = 204
   assert.equal(await deleteManagedComment(finding, anonymous), 204)
-  assert.deepEqual(deletes[1], ['r', 'anonymous', 1, 'token'])
+  assert.deepEqual(deletes[1], ['r', 'anonymous', 1, 'token', 'team'])
   assert.deepEqual(managedCommentsFor(finding), [other])
   state.localMode = true
   assert.equal(canDeleteManagedComment(anonymous), false)
@@ -115,7 +115,7 @@ test('posting and editing use separate requests and preserve other authors comme
   state.managedComments.set('f', [other])
   assert.equal((await writeManagedComment(finding, 'Note')).status, 201)
   assert.equal(managedCommentsFor(finding).length, 2)
-  assert.deepEqual(writes[0], ['r', { findingId: 'f', body: 'Note', commentId: undefined, version: undefined }, 'token'])
+  assert.deepEqual(writes[0], ['r', { findingId: 'f', body: 'Note', commentId: undefined, version: undefined }, 'token', 'team'])
   saveResult = { status: 200, comment: { ...comment, body: 'Edited', version: 2, updatedAt: 20 } }
   await writeManagedComment(finding, 'Edited', comment)
   assert.equal(writes[1][1].commentId, 'c')
