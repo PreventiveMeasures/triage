@@ -10,7 +10,7 @@ import { graphCommit, historyMarks } from '../server-managed/repository-history.
 import { pulseSince } from '../server-managed/repository-pulse.ts'
 import { ISSUES_LIST_READ_VERSION } from '../server-managed/repository-pulls.ts'
 import { config, userTokens } from './_managed-repository.js'
-import { PULLS_KEPT, PULLS_LISTED, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, signals, stampAnswer } from './_managed-repository-graphql.js'
+import { PULLS_KEPT, PULLS_LISTED, TIMED_OUT, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, signals, stampAnswer } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 
 test('the app agents are those of GITHUB_AGENTS with branches of their own, each told by its prefix and its fingerprint', () => {
@@ -342,6 +342,26 @@ test('the latest issues as kept for the Pulse too, where they hold as many, or a
   await store.write(key, { rows: [], since: pulseSince(52, now), through: null, all: true, next: null }, Date.now())
   assert.deepEqual((await request({ repoId: '1' })).body.issues, [])
   assert.equal(queries(asked, 'issues(first: 100, orderBy').length, 1)
+})
+
+test('the latest issues, GitHub failing a page of those updated since they were kept: read as ever, not told as they were', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const request = await fixture(t)
+  const listed = (number, at) => ({ number, title: `Issue ${number}`, state: 'OPEN', createdAt: null, updatedAt: new Date(Date.now() - at * 1000).toISOString(), author: null })
+  let issues = Array.from({ length: 150 }, (_, at) => listed(150 - at, at))
+  mockGraphql(t, ({ query, variables: { after = null, first = 100 } }) => {
+    if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 150, nodes: issues.slice(0, 1) } })
+    const from = Number(after ?? 0)
+    return from > 0 ? TIMED_OUT : { data: { repository: { issues: { pageInfo: { hasNextPage: true, endCursor: String(first) }, nodes: issues.slice(0, first) } } } }
+  })
+  const told = async () => { const { body } = await request({ repoId: '1', part: 'issues' }); await request.settled(); return body.issues.map(({ number }) => number) }
+  const latest = () => issues.slice(0, 100).map(({ number }) => number)
+  assert.deepEqual(await told(), latest())
+  // Thirty updated since, the oldest of them.
+  t.mock.timers.setTime(Date.now() + 3 * 60_000)
+  issues = [...issues.slice(-30).map(({ number }, at) => listed(number, at)), ...issues.slice(0, -30)]
+  await told()
+  assert.deepEqual(await told(), latest())
 })
 
 test('the branches the Commits tab kept, and the default branch\'s head, read again first where no longer fresh: an agent\'s branch pushed since among them', async t => {
