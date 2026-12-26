@@ -113,15 +113,11 @@ export const setRedraw = deferredSetter('setRedraw')
 export const setAuthenticationResolver = deferredSetter('setAuthenticationResolver')
 export const setHydrationConflictResolver = deferredSetter('setHydrationConflictResolver')
 
-// The presence sessions `setEnabled(false)` tore down, for `setEnabled(true)` to reopen.
-let presenceToReopen = []
-
 // Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
 async function callIfWanted(method, args) {
-  if (syncBlockedByMode()) return undefined
-  if (!userWantsSync() && !realModule) return undefined
+  if (syncBlockedByMode() || !triageSync.isEnabled()) return undefined
   const mod = await loadSync()
-  if (!mod || syncBlockedByMode()) return undefined
+  if (!mod || syncBlockedByMode() || !triageSync.isEnabled()) return undefined
   return mod[method](...args)
 }
 
@@ -164,12 +160,10 @@ export const triageSync = {
       return loadSync().then((m) => {
         m.triageSync.setEnabled(true)
         // Without a live presence session nothing would refresh `isInRemote` until a
-        // navigation: reopen what disabling closed.
-        const ids = presenceToReopen
-        presenceToReopen = []
-        for (const id of ids) {
-          try { m.openWorkspace(id) } catch (err) {
-            console.warn(`client-sync: openWorkspace(${id}) failed during re-enable:`, err)
+        // navigation: open one for each workspace open by now.
+        for (const { workspaceId } of m.triageSync.openSessions) {
+          try { m.openWorkspace(workspaceId) } catch (err) {
+            console.warn(`client-sync: openWorkspace(${workspaceId}) failed during re-enable:`, err)
           }
         }
         return null
@@ -180,8 +174,7 @@ export const triageSync = {
     }
     if (realModule) {
       // `openWorkspaceIds()` is a fresh array; closeWorkspace mutates the map.
-      presenceToReopen = realModule.openWorkspaceIds()
-      for (const id of presenceToReopen) {
+      for (const id of realModule.openWorkspaceIds()) {
         try { realModule.closeWorkspace(id) } catch (err) {
           console.warn(`client-sync: closeWorkspace(${id}) failed during disable:`, err)
         }

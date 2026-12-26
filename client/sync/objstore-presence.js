@@ -141,9 +141,10 @@ function httpOriginFromWsUrl(wsUrl) {
   }
 }
 
-// One session per workspaceId; reopening an open workspace is a no-op.
+// One session per workspaceId; reopening an open workspace is a no-op. None
+// while the user has sync switched off: a session holds the socket open.
 export function openWorkspace(workspaceId) {
-  if (sessions.has(workspaceId)) return
+  if (sessions.has(workspaceId) || !triageSync.isEnabled()) return
   const ws = findWorkspace(workspaceId)
   if (!ws) return
   // The objstore client rides triage-sync's subscription and requires its

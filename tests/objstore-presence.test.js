@@ -273,6 +273,20 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  it('a report joining a workspace while sync is switched off opens no presence session', async () => {
+    const ws = await createWorkspace('presence-sync-off')
+    try {
+      triageSync.setEnabled(false)
+      await setReportWorkspace('added-while-off.json', ws.id)
+      assert.equal(__test__.getEntry(ws.id), undefined)
+      assert.equal(triageSync.connected, false)
+    } finally {
+      triageSync.setEnabled(true)
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+    }
+  })
+
   it('putFile rejects when the workspace is not open', async () => {
     await assert.rejects(
       putFile('nonexistent-ws', 'no-file.json', Buffer.from('x')),
