@@ -601,6 +601,29 @@ it('a server switch invalidates a report-attach conflict dialog', async () => {
   assert.equal(state.triage.get('C')?.color, 'amber', 'an old relay dialog cannot write into the new session')
 })
 
+it('setting the server after a session opened fills in peer triage of a report that was not loaded when it arrived', async () => {
+  const f = await fixture()
+  const url = triageSync.getServerUrl()
+  const remote = await f.revision(null, { C: { triage: 'fixed', comment: 'peer note' } })
+  f.send({ type: 'workspace-state', revisions: [remote] })
+  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
+  await navigator.locks.request('deepview.sync.sessions', () => {})
+  assert.equal(state.triage.get('C'), undefined)
+  // As after a reload with sync off: the session opens before the server is known.
+  triageSync.closeSession()
+  triageSync.setServerUrl('')
+  state.reports[0].groups[0].push({ id: 'C' })
+  triageSync.openSession(f.workspaceId)
+  triageSync.refreshSession(f.workspaceId)
+  triageSync.setServerUrl(url)
+  assert.deepEqual({ ...state.triage.get('C') }, { triage: 'fixed', comment: 'peer note' })
+  await waitFor(() => triageSync.status === 'online' && f.info().keyReady, 'back online')
+  assert.equal(f.info().baseRevision, remote.id)
+  await waitFor(() => !f.info().encrypting, 'nothing left to encrypt')
+  await new Promise((resolve) => { setTimeout(resolve, 75) })
+  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [], 'the absence is not sent as a deletion')
+})
+
 for (const confirmation of ['ack', 'echo']) {
   it(`preserves undoing an in-flight edit when its ${confirmation} arrives`, async () => {
     const f = await fixture()

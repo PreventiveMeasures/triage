@@ -1206,6 +1206,8 @@ export const triageSync = {
       session.baseState = restored?.baseState ?? Object.create(null)
       session.hasBase = restored?.hasBase === true || session.baseRevision !== null || Object.keys(session.baseState).length > 0
       session.savesSinceKeyframe = restored?.savesSinceKeyframe ?? 0
+      // Gap-fill first, as in openSession: this base may be new to the session.
+      hydrateStateFromBaseState(session.baseState, session.ids)
       session.localState = effectiveLocalState(session.baseState, session.ids)
       clearSessionErrorForRetry(session)
     }
