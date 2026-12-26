@@ -9,10 +9,10 @@ import { seedNpmDeltas } from './npm-delta.js'
 import { checked, reviewFailures, unreviewedVersions } from './pull-dependencies.js'
 import { versionRow } from './team-dependencies.js'
 import { CHECKS, disclosureButton } from './repository-tiles.js'
-import { heldAnswers } from './server-asks.js'
+import { heldAnswers } from './activity-reads.js'
 import { grouped, plural } from './count.js'
 
-const reviews = heldAnswers(state)
+const reviews = heldAnswers()
 
 // A repository's review set anew (the admin's repository page) invalidates what is held.
 globalThis.addEventListener?.('dependency-review-changed', () => {

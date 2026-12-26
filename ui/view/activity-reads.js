@@ -9,6 +9,8 @@ import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 // How long a read is kept, and how long after one failed it is read again.
 export const KEEP_MS = 5 * 60_000
 export const RETRY_MS = 30_000
+// How long heldAnswers keeps an answer.
+export const ANSWER_MS = 2 * 60_000
 // How soon an answer the server says it is reading again behind it (`stale`)
 // is asked for again: STALE_MS after, twice as long after each still so, as
 // many times as STALE_TRIES (a minute or so), then as any held.
@@ -36,6 +38,41 @@ export function sessionKept(...collections) {
 // None for an abort.
 export const failedRead = (err, message) => err?.name === 'AbortError' ? null
   : { status: 'error', until: Date.now() + RETRY_MS, error: err?.message || message }
+
+// A session's answers by key, held for that session and role alone, as are the
+// `opened` keys. `ask` reads again past ANSWER_MS (RETRY_MS after a failure),
+// showing what it held meanwhile; `changed` is told as an answer comes or one is toggled.
+export function heldAnswers() {
+  const held = new Map(), opened = new Set()
+  const answers = {
+    held, opened,
+    changed: () => {},
+    current: sessionKept(held, opened),
+    // `next` (none for null) replaces `was`, unless something else has since.
+    settle(key, was, next) {
+      if (held.get(key) !== was) return
+      if (next) held.set(key, next)
+      else held.delete(key)
+      answers.changed()
+    },
+    ask(key, fetch, read, { fresh = entry => Date.now() < entry.until } = {}) {
+      const entry = answers.current().get(key)
+      if (entry && fresh(entry)) return entry
+      const loading = entry?.status === 'ready' ? { ...entry, until: Number.POSITIVE_INFINITY } : { status: 'loading', until: Number.POSITIVE_INFINITY }
+      held.set(key, loading)
+      fetch().then(answer => ({ status: 'ready', until: Date.now() + ANSWER_MS, ...read(answer) }))
+        .catch(err => failedRead(err, 'It couldn’t be read.'))
+        .then(next => answers.settle(key, loading, next))
+      return loading
+    },
+    toggle(key) {
+      if (opened.has(key)) opened.delete(key)
+      else opened.add(key)
+      answers.changed()
+    },
+  }
+  return answers
+}
 
 // An answer's `stale`: when the server read what it answered from days ago,
 // say, and is reading again; null, one as it is now.
