@@ -1,6 +1,9 @@
 // A file pretty-printed as Compare draws it, with its copy's layout blank lines.
 import { createHash } from 'node:crypto'
 import { format, layoutBlankLines } from '@preventive/compare/pretty.js'
+// @preventive/compare requires it by a name Vercel can't follow, so named here
+// for the function to hold it.
+import 'oxc-minify'
 import { declarationRuns, runsName } from './type-only-proof.js'
 
 // Part of every kept copy's name: bump it when the formatter's output or what

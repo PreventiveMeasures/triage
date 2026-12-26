@@ -96,3 +96,27 @@ test('no .js file a worker or a Vercel function loads imports a .ts file', async
     .filter(entry => !entry.external && entry.path.endsWith('.ts')).map(entry => `${path} → ${entry.path}`))
   assert.deepEqual(typed, [], `.js files importing a .ts file:\n  ${typed.join('\n  ')}`)
 })
+
+// Vercel puts in a function the packages its files, or their packages', import by
+// name. One a package takes by a name it works out has to be named here too.
+test('every runtime dependency is imported by name on the way from a Vercel function', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  const entryPoints = execSync("git ls-files 'server-*/*-worker.js' 'api/*.ts'", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
+  // Packages our own bring along aren't followed.
+  const ours = { name: 'ours', setup({ onResolve }) {
+    // esbuild reads the pattern as Go's, which has no such flag.
+    // oxlint-disable-next-line require-unicode-regexp
+    onResolve({ filter: /^[^./#]/ }, ({ path, kind }) => {
+      const name = path.split('/').slice(0, path.startsWith('@') ? 2 : 1).join('/')
+      return kind === 'entry-point' || Object.hasOwn(dependencies, name) ? undefined : { external: true }
+    })
+  } }
+  const { metafile } = await build({
+    absWorkingDir: root, entryPoints, bundle: true, platform: 'node', format: 'esm',
+    plugins: [ours], metafile: true, write: false, outdir: 'unused', logLevel: 'silent',
+  })
+  const reached = Object.keys(metafile.inputs)
+  const missing = Object.keys(dependencies).filter(name => !reached.some(path => path.includes(`node_modules/${name}/`)))
+  assert.deepEqual(missing, [], `dependencies no import names:\n  ${missing.join('\n  ')}`)
+})
