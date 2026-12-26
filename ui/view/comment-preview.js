@@ -23,13 +23,6 @@ class CommentPreview extends HoverPreviewElement {
     .edit-hint:hover { color: var(--accent); }
   `]
 
-  constructor() {
-    super()
-    this.finding = null
-    this.comment = ''
-    this.unsubscribe = null
-  }
-
   connectedCallback() {
     super.connectedCallback()
     this._subscribe()

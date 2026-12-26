@@ -12,12 +12,6 @@ class FindingTable extends LitElement {
 
   static styles = unsafeCSS(tableCSS)
 
-  constructor() {
-    super()
-    this.items = []
-    this.selectedGid = null
-  }
-
   // Keyed by gid, so a re-sort or filter moves rows instead of handing each
   // a neighbour's group, and an unchanged row skips re-rendering.
   render() {
