@@ -1184,7 +1184,7 @@ test('a pulse counted from the branches the Commits tab read is told as counted 
   assert.deepEqual(await ask({ again: '1' }), [120, false])
   await request.settled()
   t.mock.timers.setTime(read + 6 * 60_000)
-  assert.deepEqual(await ask({ renew: '1' }), [120, true])
+  assert.deepEqual(await ask(), [120, true])
 })
 
 test('where GitHub fails, a pulse whose head Commits alone read is told as last counted, as stale, whether or not that moved; where it refuses, not', async t => {
@@ -1225,7 +1225,7 @@ test('where GitHub fails, a pulse whose head Commits alone read is told as last 
   assert.equal((await ask({ again: '1' }))[0], 502)
 })
 
-test('a pulse its reader comes back to is told as kept, then, asked for again, with a commit pushed since, its branches read half a minute before', async t => {
+test('a pulse its reader comes back to, asked for again, is told with a commit pushed since, its branches read half a minute before', async t => {
   mockWaits(t, Date.now())
   const request = await fixture(t)
   const read = Date.now()
@@ -1243,7 +1243,7 @@ test('a pulse its reader comes back to is told as kept, then, asked for again, w
   merged = 4
   assert.deepEqual(await ask(), [118, 3, false])
   await request.settled()
-  assert.deepEqual([await ask({ renew: '1' }), await ask({ again: '1' })], [[118, 3, true], [120, 4, false]])
+  assert.deepEqual(await ask({ again: '1' }), [120, 4, false])
 })
 
 test('a week\'s pulse reads the releases of what it counts, not the year\'s', async t => {

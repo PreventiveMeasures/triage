@@ -169,10 +169,9 @@ const REPOSITORY_CODE_ERRORS = {
   502: 'GitHub couldn’t be reached.',
 }
 
-// What an Activity view asks for `again`, told it is being read again: the
-// server waits a while for that before it answers. What it shows, its reader
-// back at it (`renew`): answered at once, and read again behind unless just read.
-const reread = ({ again = false, renew = false } = {}) => ({ ...again ? { again: '1' } : {}, ...renew ? { renew: '1' } : {} })
+// What an Activity view asks for `again`, for what is new of it: the server
+// waits a while for that before it answers.
+const reread = ({ again = false } = {}) => again ? { again: '1' } : {}
 const requestRepository = (part, params, signal, errors = REPOSITORY_CODE_ERRORS) =>
   request(`/api/admin/repositories/${part}?${new URLSearchParams(params)}`, errors, json, signal)
 

@@ -95,16 +95,16 @@ export function askedAgain(entry, stale, held, repaint, further = false) {
 }
 
 // What `held` is asked for with, by the elements showing it (shownElements
-// `showing`): one asked for again, for the server to wait for what is new
-// (`again`), let go of as the last of them goes; one that landed `renewMs`
-// before its reader came to it (`renew`), due then, once each time, while its
-// page is looked at and no more of it is being read.
+// `showing`): one asked for again, for the server to wait for what is new, let
+// go of as the last of them goes. One that landed `renewMs` before its reader
+// came to it is, as one told stale then: once each time, while its page is
+// looked at and no more of it is being read.
 export function askedWith(held, showing, renewMs = RENEW_MS) {
-  if (held?.updating) return { again: true, signal: showing.signal }
-  if (held?.status !== 'ready' || !(showing.since - held.landed >= renewMs) || held.renewedFor === showing.since || globalThis.document?.hidden
-    || held.loadingMore || held.refreshing || held.asking) return {}
-  Object.assign(held, { renewedFor: showing.since, until: 0 })
-  return { renew: true }
+  if (held?.status === 'ready' && showing.since - held.landed >= renewMs && held.renewedFor !== showing.since && !globalThis.document?.hidden
+    && !held.updating && !held.loadingMore && !held.refreshing && !held.asking) {
+    Object.assign(held, { renewedFor: showing.since, until: 0, stale: held.landed, updating: true, tries: 1 })
+  }
+  return held?.updating ? { again: true, signal: showing.signal } : {}
 }
 
 // Kept KEEP_MS, or till asked again (askedAgain, askedWith); a failure is read
@@ -142,7 +142,7 @@ export function pagedRead(kept, key, { first, next, ready, renew, renewNext, mer
   const again = (held, answer) => {
     const shown = Object.assign(renew(held, answer), { first: answer })
     if (answer.stale === null && shown.paged && Date.now() - shown.nextLanded >= renewMs) {
-      next(answer.after, { renew: true }).then(told => {
+      next(answer.after, { again: true, signal: showing.signal }).then(told => {
         if (kept().get(key) === shown && shown.first === answer) renewNext(shown, answer, told)
         return null
       }, () => null).finally(repaint)

@@ -470,7 +470,7 @@ class RepositoryPulse extends Shown {
     const shown = answer ? { answer, asking: entry.asking === true } : faded
     // The year shown while a later one is read, said at the bar's end.
     const updating = shown?.answer.stats && (progress(shown.answer) !== null || shown.answer.pending) ? waitingText(shown.answer, true)
-      : own ? staleText(own.readAt, entry.asking) : null
+      : own ? staleText(own.readAt ?? entry.stale, entry.asking || entry.updating) : null
     return html`<div class="history-bar">
         ${activityPicker('pulse')}${modeButtons('Period', PERIODS, weeks, period => () => this.pick(period))}${shown ? html`<span class="pulse-range">${rangeName(shown.answer.since, now)}</span>` : nothing}
         ${updating ? html`<span class="activity-updating" role="status">${updating}</span>` : nothing}

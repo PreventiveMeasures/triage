@@ -757,7 +757,7 @@ test('branches moved are told one asking again with their history, both read onc
   t.mock.timers.setTime(now += 40_000)
   state.refs.main = b
   state.moved.pushedAt = '2026-10-19T03:00:00Z'
-  assert.deepEqual([await ask(), await ask({ renew: '1' }), await ask({ again: '1' })], [[c, c, false], [c, c, true], [b, b, false]])
+  assert.deepEqual([await ask(), await ask({ again: '1' })], [[c, c, false], [b, b, false]])
 })
 
 // GitHub's answers to the queries `held` picks, by their bodies, held till what this returns is called.

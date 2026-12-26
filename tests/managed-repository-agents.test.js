@@ -707,7 +707,7 @@ test('one waiting for a part who may no longer read it is told so, five seconds 
   }
 })
 
-test('the parts a reader comes back to are told as kept, then, asked for again, as they are: what they are made of read again too, however lately another tab read it', async t => {
+test('the parts a reader comes back to, asked for again, are told as they are: what they are made of read again too, however lately another tab read it', async t => {
   let now = Date.parse('2026-10-16T00:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })
   const request = await fixture(t)
@@ -742,7 +742,6 @@ test('the parts a reader comes back to are told as kept, then, asked for again, 
   pushed.push('codex/six')
   main = b
   assert.deepEqual(await each(), [[[4], false], [[], false], [['By a'], false]])
-  assert.deepEqual(await each({ renew: '1' }), [[[4], true], [[], true], [['By a'], true]])
   assert.deepEqual(await each({ again: '1' }), [[[5, 4], false], [['codex/six'], false], [['By b', 'By a'], false]])
 })
 

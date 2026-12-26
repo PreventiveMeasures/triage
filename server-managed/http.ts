@@ -1893,14 +1893,14 @@ interface KeptAnswer<T> { value: T; kept: boolean; at: number; stale: boolean }
 // Tells when a kept read that another is made of began.
 type MadeOf = (at: number) => void
 
-// Whose `token` asks; where it asks again (`again=1`) for what it was told stale, `until` when it waits for that
-// to be read, sharing the read under way; and how old what it is told is stale (`staleMs`): sooner for one who
-// comes back to what they were shown (`renew=1`), so for one asking again, who may have.
+// Whose `token` asks; where it asks again (`again=1`), for what it was told stale or its reader comes back to,
+// `until` when it waits for that to be read, sharing the read under way; and how old what it is told is stale
+// (`staleMs`): sooner for one asking again.
 interface Asker { token: string; until: number | null; staleMs: number }
 const AGAIN_WAIT_MS = 5000
 function askerOf(token: string, query: URLSearchParams): Asker {
   if (query.get('again') === '1') return { token, until: Date.now() + AGAIN_WAIT_MS, staleMs: LIST_FRESH_MS }
-  return { token, until: null, staleMs: query.get('renew') === '1' ? REPOSITORY_READ_FLOOR_MS : REPOSITORY_READ_FRESH_MS }
+  return { token, until: null, staleMs: REPOSITORY_READ_FRESH_MS }
 }
 const lapse = (until: number) => delay(Math.max(0, until - Date.now()), null, { ref: false })
 // What `read` tells by `until`; null where it doesn't, or fails. A refusal is told.
@@ -1965,7 +1965,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
     throw err
   })) as Promise<KeptAnswer<T>>
   const age = held ? Date.now() - held.at : Infinity
-  // One being read again is stale to who comes back, and who asks again, however lately it was read.
+  // One being read again is stale to who asks again, however lately it was read.
   const stale = age >= staleMs || (staleMs < REPOSITORY_READ_FRESH_MS && repositoryRereads.has(key))
   const now = fresh ? age >= REPOSITORY_READ_FLOOR_MS : current && stale
   const limited = asker !== undefined && isLimited(deps, asker)
@@ -2296,8 +2296,7 @@ const openPullsKey = (repoId: number, after: string | null, label: string | null
 // them where no longer fresh, which one asking again waits for; read on as asked for more of the year than kept.
 async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string, cursor: string | null, asker: Asker) {
   const stored = await pullLists(deps).read(pullListKey(repoId))
-  // One read within LIST_FRESH_MS is told as it is (keptList).
-  let stale = stored !== null && cursor === null && Date.now() - stored.at >= Math.max(LIST_FRESH_MS, asker.staleMs)
+  let stale = stored !== null && cursor === null && Date.now() - stored.at >= asker.staleMs
   let kept = stored !== null, list = stored?.value ?? null
   if (list && stale && !isLimited(deps, asker)) {
     // Those updated since alone, for the client's own next to find its turn soon.
