@@ -2552,6 +2552,37 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  it('a download that fails only after the connection is back is tried again', async (t) => {
+    const fileName = 'interrupted-late.json'
+    const newer = reportJson('newer')
+    const { ws, put } = await openSyncedReport('presence-interrupted-late', fileName, reportJson('synced'))
+    const peer = await openPeerSession(ws)
+    try {
+      const { fetch } = globalThis
+      const { promise: started, resolve: start } = Promise.withResolvers()
+      const { promise: hung, reject: fail } = Promise.withResolvers()
+      const mocked = t.mock.method(globalThis, 'fetch', (url, init) => {
+        if (init?.method !== 'GET') return fetch(url, init)
+        mocked.mock.restore()
+        start()
+        return hung
+      })
+      assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(newer)), prev: put.meta })).ok, true)
+      await started
+      triageSync.setProtocolLocked(true)
+      triageSync.setProtocolLocked(false)
+      await awaitSyncOnline()
+      fail(new TypeError('Failed to fetch'))
+      assert.equal(await waitForLocalText(fileName, newer), newer)
+    } finally {
+      triageSync.setProtocolLocked(false)
+      peer.close()
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      await deleteFile(fileName).catch(() => {})
+    }
+  })
+
   it('the downloads of a first open the connection interrupted go on once sync is back online', async (t) => {
     const names = ['interrupted-open-1.json', 'interrupted-open-2.json']
     const ws = await createWorkspaceWithReports('presence-interrupted-open', [])

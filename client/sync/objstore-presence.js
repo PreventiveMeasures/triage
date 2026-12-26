@@ -376,10 +376,21 @@ function catchUp(entry) {
   }
 }
 
+// How often sync came online, for a failed download to tell if it did since.
+let timesOnline = 0
+
+// It is tried again once sync is next online, or right away if sync came back
+// before the failure showed.
+function downloadFailed(entry, onlineAt) {
+  entry.interrupted = true
+  if (timesOnline !== onlineAt && triageSync.status === 'online') catchUp(entry)
+}
+
 // The relay is back: reopen what failed to open without it, and go on with
 // the downloads its loss interrupted.
 triageSync.onStatusChange((status) => {
   if (status !== 'online') return
+  timesOnline += 1
   for (const entry of [...sessions.values()]) {
     if (entry.err) openWorkspace(entry.workspaceId)
     else if (entry.interrupted) catchUp(entry)
@@ -802,6 +813,7 @@ async function ensureRemoteNames(entry) {
       // fails while the cloud state moved on (e.g. delete + re-upload),
       // fetch again as part of this chain.
       const startedAt = entry.remoteMeta.get(tag)
+      const onlineAt = timesOnline
       const retryIfMoved = () => {
         if (entry.disposed || !entry.remoteTags.has(tag) || entry.remoteMeta.get(tag) === startedAt) return null
         return ensureRemoteNames(entry).then(() => null, () => null)
@@ -825,7 +837,7 @@ async function ensureRemoteNames(entry) {
           await maybeAutoDownload(entry, tag, got)
           return null
         },
-        () => { entry.inFlight.delete(tag); entry.interrupted = true; return retryIfMoved() },
+        () => { entry.inFlight.delete(tag); downloadFailed(entry, onlineAt); return retryIfMoved() },
       )
       entry.inFlight.set(tag, p)
     }
@@ -965,10 +977,11 @@ async function maybeApplyRemoteReplace(entry, tag, attempt = 0) {
     if (!stillWanted()) return
     const baseline = entry.baselines.get(tag)
     if (baseline?.synced && !remoteMovedPast(baseline, entry.remoteMeta.get(tag))) return
+    const onlineAt = timesOnline
     let got
     try { got = await entry.session.fetchByTag(tag) }
     catch (err) {
-      entry.interrupted = true
+      downloadFailed(entry, onlineAt)
       console.warn(`replace-refetch: fetchByTag failed for tag in workspace "${entry.workspaceId}":`, err)
       return
     }
