@@ -150,7 +150,8 @@ test('a "Reported by" chip opens its report from the source viewer popup, which 
   const viewer = { currentView: 'bundles', bundleSourceFile: 'src/a.js', bundleSourceFindingIdx: 0 }
   Object.assign(state, { ...viewer, bundleDetailsTab: 'issues' })
   click(popup, '[data-bundle-issue-report]', { bundleIssueReport: 'other.json' })
-  assert.deepEqual(callsOf('switchToFile'), [['other.json']])
+  // Drawn away first: a report that can't be read draws nothing over it.
+  assert.deepEqual(calls.map(([name, drawn]) => [name, name === 'render' ? drawn.bundleSourceFile : drawn]), [['render', null], ['switchToFile', 'other.json']])
   assert.deepEqual([state.bundleSourceFile, state.bundleSourceFindingIdx], [null, null])
 
   Object.assign(state, { ...viewer, bundleDetailsTab: 'code' })

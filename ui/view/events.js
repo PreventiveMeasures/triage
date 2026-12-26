@@ -370,10 +370,14 @@ const SOURCE_CLICKS = [
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
-  // The popup would stay over the report, as would the fullscreen of a graph under it.
+  // The popup would stay over the report, as would the fullscreen of a graph under it. It
+  // goes at once: a report that can't be read draws nothing in its place.
   [near('[data-bundle-issue-report]'), (el) => {
     if (!el.dataset.bundleIssueReport) return
-    if (bundleSourceModalShown()) selectBundleTab(state.bundleDetailsTab)
+    if (bundleSourceModalShown()) {
+      selectBundleTab(state.bundleDetailsTab)
+      render()
+    }
     document.body.classList.remove('report-fullscreen')
     switchToFile(el.dataset.bundleIssueReport)
   }],
