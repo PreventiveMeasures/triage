@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
 const requests = [], signals = []
@@ -74,6 +74,7 @@ test('the issues open read first, as tiles opening on GitHub, each its state, nu
   assert.match(text, /aria-label=1,234 comments [^]*<span>1\.2K<\/span>/u, 'a count of thousands as compact as its rail')
   assert.match(text, /\(no title\)/u)
   assert.equal(text.split('<li ').length - 1, 2, 'one GitHub names no number for left out')
+  assert.deepEqual(drawnKeys(view.render()), [12, 9], 'each tile its item\'s, for the focus to stay on as others come above')
   // Closed reads its own list, the counts read kept while it does.
   view.pick('closed')
   const reading = templateText(view.render())

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
 const askSignals = [], requests = []
@@ -369,6 +369,7 @@ test('a long list shows sixty tiles, sixty more each time their end nears, from 
   assert.match(templateText(view.render()), />All<span class="n">150</u)
   view.nearEnd()
   assert.equal(tiles(templateText(view.render())), 120)
+  assert.deepEqual(drawnKeys(view.render()).slice(0, 2), ['pull-150', 'pull-149'], 'each tile its session\'s, for the focus to stay on as others come above')
   view.nearEnd()
   assert.equal(tiles(templateText(view.render())), 150)
   assert.doesNotMatch(templateText(view.render()), /agents-end/u)

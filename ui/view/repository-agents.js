@@ -3,6 +3,7 @@
 // the repository's pull requests, commits, branches and issues, each read apart
 // and shown as it comes, the last year's of itself.
 import { LitElement, html, nothing, svg } from 'lit'
+import { repeat } from 'lit/directives/repeat.js'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
 import { timeAgo } from './repository-history.js'
@@ -345,7 +346,7 @@ class RepositoryAgents extends Shown {
   renderSessions(entry, shown, picked, reading) {
     const what = picked === 'all' ? 'agents\' sessions' : `${agentName(picked)} sessions`
     return html`<div class="issues-scroll">
-      ${shown.length > 0 ? html`<ol class="issues-grid" aria-label="Sessions">${shown.slice(0, this._tiles).map(session => this.renderSession(session))}</ol>`
+      ${shown.length > 0 ? html`<ol class="issues-grid" aria-label="Sessions">${repeat(shown.slice(0, this._tiles), session => session.id, session => this.renderSession(session))}</ol>`
         : reading ? nothing
         : html`<p class="history-note">${entry.sessions.length > 0 && this._filter.trim() ? `None of the ${what} read match.` : `No ${what} among those read.`}</p>`}
       ${this.renderEnd(entry, shown.length > this._tiles, reading)}

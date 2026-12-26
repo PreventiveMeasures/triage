@@ -45,6 +45,9 @@ export const templateText = value => Array.isArray(value) ? value.map(templateTe
   : repeated(value) ? templateText(repeated(value))
   : typeof value === 'symbol' ? '' : String(value ?? '')
 
+// The keys of every `repeat` a value draws, one after another.
+export const drawnKeys = value => templates(value).flatMap(template => template.values).flatMap(drawn => repeatKeys(drawn) ?? [])
+
 // Every template in a value, depth first: those it holds in arrays and
 // values too, and a `guard`, `keyed` or `repeat` draws.
 export function templates(value) {

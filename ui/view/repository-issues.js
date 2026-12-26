@@ -4,6 +4,7 @@
 import { html, nothing } from 'lit'
 import { StateElement } from '@rray/frontend/state-element'
 import { classMap } from 'lit/directives/class-map.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryIssues } from './client-managed.js'
 import { timeAgo } from './repository-history.js'
@@ -254,7 +255,7 @@ class RepositoryIssues extends Shown {
     const repo = this.repo ?? this.repository.repo
     const path = this.kind === 'pulls' ? 'pull' : 'issues'
     return html`<div class="issues-scroll">
-      ${shown.length === 0 ? html`<p class="history-note">None of the ${what} read match.</p>` : html`<ol class="issues-grid" aria-label=${what}>${shown.map(item => {
+      ${shown.length === 0 ? html`<p class="history-note">None of the ${what} read match.</p>` : html`<ol class="issues-grid" aria-label=${what}>${repeat(shown, item => item.number, item => {
         const [stateClass, stateName] = issueState(this.kind, item)
         const body = this.renderTile(item, stateClass, stateName)
         return html`<li class=${classMap({ 'issue-tile': true, [`is-${stateClass}`]: true })}>${repo
