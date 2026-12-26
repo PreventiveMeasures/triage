@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { templateText } from './_lit.js'
 import { appUser, commitAgent, commitAuthor, commitAuthorName, commitAuthors, forgetGithubUsers, githubUser, githubUserName, githubUsers, knowGithubUsers, knowProfile, knowingGithubUsers } from '../ui/view/github-users.js'
+import { avatarImage } from '../ui/view/user-avatar.js'
 
 test('GitHub logins the server names as the app\'s users show by their avatar and chosen name, a linked account as its user; others as themselves', () => {
   const answer = { items: [], users: {
@@ -196,4 +197,12 @@ test('a commit with co-authors shows its author\'s avatar, theirs tucked behind 
   assert.equal(commitAuthors('someone', 'Some One', []), 'Some One')
   assert.equal(commitAuthors('someone', 'Some One', [null, 'x', { agent: 'claude' }]), 'Some One')
   assert.equal(commitAuthors('someone', 'Some One', undefined), 'Some One')
+})
+
+test('a user\'s new avatar is an image of its own, as another user\'s is, not their last one\'s, which stays hidden where it failed to load', () => {
+  const key = (...of) => avatarImage(...of).values[0]
+  assert.equal(key('zoe-id', '?v=1'), key('zoe-id', '?v=1'))
+  assert.notEqual(key('zoe-id', '?v=1'), key('zoe-id'))
+  assert.notEqual(key('ada-id'), key('zoe-id'))
+  assert.match(templateText(avatarImage('zoe-id', '?v=1')), /src=\/api\/avatar\/zoe-id\?v=1 /u)
 })
