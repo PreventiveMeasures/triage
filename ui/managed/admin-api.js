@@ -42,7 +42,7 @@ export function jsonEndpoint(path, messages) {
 const refusal = (status, code) =>
   ['repo-forbidden', 'forbidden'].includes(code) ? 'choose a repository and directory within your team access' : withCode(status, code)
 
-async function deleteItem(collection, id, csrfToken) {
+export async function deleteItem(collection, id, csrfToken) {
   await checked(await send(`/api/admin/${collection}/${encodeURIComponent(id)}`, { method: 'DELETE', csrfToken }))
 }
 
@@ -238,8 +238,15 @@ async function uploadSingleReport(file, csrfToken) {
   return (await checked(await uploadFile('report', file, csrfToken, file.type || 'application/json'), UPLOAD_REPORT_ERRORS)).json()
 }
 
-export async function setReportVisible(id, visible, csrfToken) {
-  await post('/api/admin/reports/set-visible', csrfToken, { reportId: id, visible })
+// A report's or bundle's (`kind`) visibility to teams.
+export async function setVisible(kind, id, visible, csrfToken) {
+  await post(`/api/admin/${kind}s/set-visible`, csrfToken, { [`${kind}Id`]: id, visible })
+}
+
+// Its repository and directory, or detached (null).
+export async function setRepo(kind, id, repoId, directory, csrfToken) {
+  await post(`/api/admin/${kind}s/set-repo`, csrfToken, { [`${kind}Id`]: id, repoId, directory },
+    { 400: 'invalid repository or directory', 403: refusal, ...kind === 'report' ? { 409: 'this report already defines its repository' } : {} })
 }
 
 // Switch a report to open on Confirmed whatever Confirmed hides, or back to
@@ -250,19 +257,10 @@ export async function setReportOpening(id, confirmedDefault, csrfToken) {
     { 409: 'this report already opens as an App view, or has no Confirmed findings' })
 }
 
-export async function setReportRepo(id, repoId, directory, csrfToken) {
-  return (await post('/api/admin/reports/set-repo', csrfToken, { reportId: id, repoId, directory },
-    { 400: 'invalid repository or directory', 403: refusal, 409: 'this report already defines its repository' })).json()
-}
-
 // A live suggestion for the location editor; only Save assigns a location.
 export async function fetchReportLocation(id, signal) {
   const errors = { failed: status => `Report location suggestion request failed (${status})` }
   return (await readJson(`/api/admin/reports/${encodeURIComponent(id)}/location`, signal, errors))?.location ?? null
-}
-
-export function deleteReport(id, csrfToken) {
-  return deleteItem('reports', id, csrfToken)
 }
 
 export function fetchBundles(signal) {
@@ -282,19 +280,6 @@ export async function fetchBundleUsage(id, signal) {
   if (usage?.bundleId !== id || !Array.isArray(usage.reports) || !usage.reports.every(report => typeof report?.filename === 'string')
       || !Number.isSafeInteger(usage.otherReports) || usage.otherReports < 0) throw new Error('Invalid bundle usage')
   return usage
-}
-
-export function deleteBundle(id, csrfToken) {
-  return deleteItem('bundles', id, csrfToken)
-}
-
-export async function setBundleVisible(id, visible, csrfToken) {
-  await post('/api/admin/bundles/set-visible', csrfToken, { bundleId: id, visible })
-}
-
-// A stored bundle's repository and directory, or detached (null).
-export async function setBundleRepo(id, repoId, directory, csrfToken) {
-  await post('/api/admin/bundles/set-repo', csrfToken, { bundleId: id, repoId, directory }, { 400: 'invalid repository or directory', 403: refusal })
 }
 
 export function fetchTeams(signal) {
