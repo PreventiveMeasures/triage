@@ -52,7 +52,7 @@ class LeaveWorkspaceDialog extends TriageFateDialog {
         ${bundles}
         ${this._mode === 'delete' && n > 0 ? this.triageChoice('lwd-triage', n === 1 ? 'this report' : 'these reports') : nothing}
         <ul class="lwd-list">
-          <li>Workspace synchronization data stays on the sync server — peers (and your other devices) keep their copy.</li>
+          <li>Anything the workspace synced stays on the sync server — peers (and your other devices) keep their copy.</li>
         </ul>`,
     })
   }

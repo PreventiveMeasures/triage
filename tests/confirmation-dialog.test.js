@@ -5,7 +5,7 @@ import { templateText } from './_lit.js'
 // Keep the real modal completion logic; only stub its document-level imports.
 mock.module('../ui/view/dom.js', { namedExports: { makeStackedModalError: cause => new Error('Modal conflict', { cause }) } })
 mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListener() {} } })
-for (const name of ['delete-report', 'local-content-import', 'triage-comparison']) {
+for (const name of ['delete-report', 'leave-workspace', 'local-content-import', 'triage-comparison']) {
   await import(`../ui/view/dialogs/${name}-dialog.js`)
 }
 const { onEnter } = await import('../ui/view/dialogs/shared.js')
@@ -90,6 +90,11 @@ test('a prompt says the remote copy goes where the delete reaches it, and that i
     if (name.startsWith('delete')) assert.doesNotMatch(text({ inRemote: false, remoteKept: true }), /remote/u, name)
     else assert.match(text({ remoteKept: true }), /bytes stay on this device/u, name)
   }
+})
+
+test('the leave prompt claims a copy on the sync server only of what was synced', () => {
+  const { dialog } = createDialog('leave-workspace', { name: 'W', reportCount: 1, bundleCount: 0 })
+  assert.match(templateText(dialog.render()), /Anything the workspace synced stays on the sync server/u)
 })
 
 test('local triage confirmation focuses Cancel, cancels on close, and cannot approve zero matches', () => {
