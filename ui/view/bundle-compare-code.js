@@ -630,6 +630,7 @@ export class BundleCompareCode extends LitElement {
       const entry = this._entries.get(path)
       if (!this._searchable(entry)) return []
       const contents = fileContents(this.base, this.other, path, entry)
+      if (this._typesHidden(path, entry, contents)) return []
       const { before, after } = contents
       if (this._prettyShown(path, entry, contents)) {
         // Blanks alone are what the printer respaces: a match of them
@@ -666,6 +667,14 @@ export class BundleCompareCode extends LitElement {
   // Whether a file's text shows here, to be searched: its diff, or its source.
   _searchable(entry) {
     return entry.modified !== false || readsAsSource(entry)
+  }
+
+  // Whether a file shows no change here, its types alone changed and set aside:
+  // as published, or as its printed copies drawn have it (_byPrinted).
+  _typesHidden(path, entry, contents) {
+    const proof = prefs.ignoreTypes ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : null
+    if (!proof || proof === true || !state.bundleSourcePretty) return proof === true
+    return this._byPrinted(path, entry, contents, foldsOf(proof, contents), this._printing(path, entry, contents))?.folds === false
   }
 
   // Whether a file's diff here is of its pretty-printed copies: not where a

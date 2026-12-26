@@ -3370,6 +3370,34 @@ test('a search is made again as type-only changes are hidden, signed where that 
   assert.deepEqual(found(), [['?b1'], ['printed']])
 })
 
+test('a search lists no file whose changes, in types alone, are hidden, as published or as printed', async t => {
+  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false })
+  const element = view('types/q.d.ts', [
+    { 'types/p.d.ts': 'export interface P { a: string }\n', 'types/q.d.ts': 'declare const q: { a: string }\nexport default q\n', 'types/run.d.ts': 'export interface R {}\n', 'old/gone.d.ts': 'export interface G {}\n' },
+    { 'types/p.d.ts': 'export interface P { a: number }\n', 'types/q.d.ts': 'declare const q: { a: number }\nexport default q;\n', 'types/run.d.ts': 'export interface R {}\nconsole.log(1);\n' }])
+  element.base.managedId = 'b111'
+  element.other.managedId = 'b112'
+  // Printed, what runs in it reads alike.
+  printedCopies([['b111:types/q.d.ts', 'declare const q: { a: string };\nexport default q;\n', [[1, 2]]],
+    ['b112:types/q.d.ts', 'declare const q: { a: number };\nexport default q;\n', [[1, 2]]]])
+  element._setTypes(true)
+  element._mode = 'code'
+  element._query = 'e'
+  const found = () => {
+    renderText(element.render())
+    return element._searchResults(element._railState().order).files.map(file => file.path).filter(path => path.endsWith('.d.ts')).toSorted()
+  }
+  assert.deepEqual(found(), ['old/gone.d.ts', 'types/p.d.ts', 'types/q.d.ts', 'types/run.d.ts'], 'till the server proves them')
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/q.d.ts'), 'ready')
+  assert.deepEqual(found(), ['types/q.d.ts', 'types/run.d.ts'], 'what runs changed in these as published')
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /Only types changed in this file\./u)
+  assert.deepEqual(found(), ['types/run.d.ts'])
+  element._setTypes(false)
+  assert.deepEqual(found(), ['old/gone.d.ts', 'types/p.d.ts', 'types/q.d.ts', 'types/run.d.ts'])
+})
+
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {
   t.after(() => { element._setPref('ignoreTypes', false) })
   // As Review's base where it has none (npm-review.js EMPTY_REVIEW_BASE).
