@@ -605,6 +605,22 @@ it('a server switch during a chain dialog discards the old chain and its queued 
   assert.equal(f.info().baseRevision, null)
 })
 
+it('a choice in the report-attach conflict dialog applies after a reconnect', async () => {
+  const f = await fixture()
+  const remote = await f.revision(null, { C: { color: 'blue' } })
+  f.send({ type: 'workspace-state', revisions: [remote] })
+  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
+  patchEntry(state.triage, 'C', { color: 'amber' })
+  state.reports[0].groups[0].push({ id: 'C' })
+  let resolveDialog
+  setHydrationConflictResolver(() => new Promise((resolve) => { resolveDialog = resolve }))
+  triageSync.refreshSession(f.workspaceId)
+  await waitFor(() => resolveDialog != null, 'attach dialog open')
+  await f.reconnect()
+  resolveDialog({ 'C:color': 'imported' })
+  await waitFor(() => state.triage.get('C')?.color === 'blue', 'the chosen value applied')
+})
+
 it('a server switch invalidates a report-attach conflict dialog', async () => {
   const f = await fixture()
   const remote = await f.revision(null, { C: { color: 'blue' } })
