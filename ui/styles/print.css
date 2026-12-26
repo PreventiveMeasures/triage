@@ -29,10 +29,10 @@
      the link inherits from. */
   a, .file-header a, .flat-group-loc .file, .flat-group-loc .file a { color: inherit; }
 
-  /* One print palette whatever the theme (`body.theme-light` outweighs `body`,
+  /* One print palette whatever the theme (`body.theme-*` outweighs `body`,
      so both are named); finding-card.css's print block pins the cards' severity
      and mark colors. Surfaces go white so tints don't print as gray boxes. */
-  body, body.theme-light {
+  body, body[class*='theme-'] {
     --bg: #fff;
     --border: #888;
     --muted: #555;
@@ -41,6 +41,7 @@
     --green: #1a7f37;
     --surface: #fff;
     --surface-active: #fff;
+    text-shadow: none;
   }
 
   /* The title row as plain type: report.css's chip rules sit under
