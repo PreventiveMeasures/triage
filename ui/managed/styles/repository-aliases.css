@@ -9,6 +9,11 @@
   overflow-x: auto;
   padding-bottom: .5rem;
 }
+/* Room to type, past which the table scrolls (common.css lets inputs shrink
+   to nothing). */
+.alias-table input {
+  min-width: 7rem;
+}
 table {
   width: 100%;
   border-collapse: collapse;
