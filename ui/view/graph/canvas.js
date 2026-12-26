@@ -17,7 +17,7 @@ import { drawDependencyLayers } from './layered-render.js'
 import { layoutPackageDependencies } from './dependency-layout.js'
 import { DEPENDENCY_FONT, dependencyLabel, drawPackageDependencies } from './dependency-render.js'
 import { dependencyFilesOn, dependencyNetwork } from './package-network.js'
-import { circleOutside, createRenderCache, edgeGradient, edgeOutside, edgePaints, haloGradient, updateRenderCache } from './render-cache.js'
+import { circleOutside, createRenderCache, edgeGradient, edgeOutside, edgePaints, haloGradient, neighborsOf, updateRenderCache } from './render-cache.js'
 import { graphViewKey } from './view-key.js'
 import { createNodePicker } from './node-picker.js'
 import { outsideDamage, panDamage } from './pan-damage.js'
@@ -719,14 +719,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   function drawPackageView(T, selected, sel) {
     const color = pkgColor(graph2.focusedPkg)
     const hubRing = T.hubRing(0.55)
-    const connected = new Set()
-    if (hovered) {
-      connected.add(hovered)
-      for (const ei of (fileGraph.adj.get(hovered) ?? [])) {
-        const e = fileGraph.edges[ei]
-        connected.add(e.a); connected.add(e.b)
-      }
-    }
+    const connected = neighborsOf(fileGraph, hovered).add(hovered)
     const active = selected || hovered
 
     for (const e of fileGraph.edges) {
@@ -779,14 +772,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   function drawPackagesGraph(T, pg, selected, sel) {
     // The neighborhood of the hover, else of the selection.
     const focus = hovered ?? selected
-    const connected = new Set()
-    if (focus) {
-      connected.add(focus)
-      for (const e of pg.edges) {
-        if (e.a === focus) connected.add(e.b)
-        else if (e.b === focus) connected.add(e.a)
-      }
-    }
+    const connected = neighborsOf(pg, focus).add(focus)
     // Hover and selection at full opacity; otherwise the out-of-neighborhood
     // dim stacks with the filter dim, as in the file views.
     const dimOf = (p) => p.file === selected || p.file === hovered ? 1
