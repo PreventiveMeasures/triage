@@ -22,7 +22,7 @@ import { LONG_LINE, TEXT_NODE_MAX, sourceText } from './source-text.js'
 import { controlMarkup, hasControls } from './control-chars.js'
 import { bundleFileGithub, githubFileLink } from './bundle-file-github.js'
 import { bundlePackageSourceStats } from './bundle-source-package.js'
-import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedEntries, shallowestNamed, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
+import { buildBundleSourceTree, bundleSourceTreePrefix, closeDirectories, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, openAncestors, orderedEntries, shallowestNamed, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
 import { bundleSourceLinkResolver } from '../../common/bundle-source-links.js'
 import { watchSourceWrap } from './source-wrap.js'
 import { PRETTY_ICON, prettyCopy, prettyFolded, prettyFolds, prettyPrintable, prettyTooltip } from './pretty-source.js'
@@ -688,8 +688,7 @@ let _bundleTreeCurrentPath = null
 let _bundleTreeOpenings = 0
 
 function openBundleTreeAncestors(path, prefix) {
-  const parts = withoutPrefix(path ?? '', prefix).split('/')
-  for (let i = 1; i < parts.length; i++) _bundleTreeUserOpen.set(parts.slice(0, i).join('/'), true)
+  openAncestors(_bundleTreeUserOpen, path ?? '', prefix)
   _bundleTreeOpenings++
 }
 
@@ -699,13 +698,6 @@ function revealBundleTreeFile(path, prefix) {
   openBundleTreeAncestors(path, prefix)
   render()
   revealBundleCodeCurrent()
-}
-
-function closeBundleTreeDirs(node) {
-  for (const child of node.dirs.values()) {
-    _bundleTreeUserOpen.set(child.path, false)
-    closeBundleTreeDirs(child)
-  }
 }
 
 // Closing hands focus back to the rail's toggle, as the close button that had it goes with
@@ -1089,7 +1081,7 @@ function renderBundleCodeView(details, entry = null) {
             <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="4.5"/><circle cx="8" cy="8" r="1.5"/><path d="M8 0v3m0 10v3M0 8h3m10 0h3"/></svg>
           </button>
           <button type="button" class="bundle-code-rail-action" aria-label="Collapse directories" data-tooltip="Collapse directories"
-            ?disabled=${searchMode !== 'files' || !!pathQuery || tree.dirs.size === 0} @click=${() => { closeBundleTreeDirs(tree); _bundleTreeOpenings++; render() }}>
+            ?disabled=${searchMode !== 'files' || !!pathQuery || tree.dirs.size === 0} @click=${() => { closeDirectories(_bundleTreeUserOpen, tree); _bundleTreeOpenings++; render() }}>
             ${COLLAPSE_DIRS_ICON}
           </button>
         </span>

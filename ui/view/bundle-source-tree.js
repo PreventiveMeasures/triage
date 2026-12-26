@@ -257,6 +257,19 @@ export const defaultOpenDirectories = tree => keep(defaultsByTree, tree, () => {
   return open
 })
 
+// `open` holds the directories opened or closed by hand (path → open): each one above a file
+// opened, `prefix` left off its path as the tree has it, or every one under `node` closed.
+export function openAncestors(open, path, prefix) {
+  const parts = withoutPrefix(path, prefix).split('/')
+  for (let i = 1; i < parts.length; i++) open.set(parts.slice(0, i).join('/'), true)
+}
+export function closeDirectories(open, node) {
+  for (const child of node.dirs.values()) {
+    open.set(child.path, false)
+    closeDirectories(open, child)
+  }
+}
+
 // Native summary/button semantics keep Enter, Space, and Tab working.
 // Arrow keys navigate only visible rows; opening a file remains explicit.
 export function navigateBundleSourceTree(event) {
