@@ -306,6 +306,27 @@ test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but whe
   caches.lockfiles = riskCaches().lockfiles
   assert.deepEqual(await scanned(unavailable), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
+  // Nor held by that key from what the scan told, as told first from what is kept.
+  const { keptRepositories } = await import('../server-managed/repository-risk-kept.ts')
+  const kept = keptRepositories(Object.assign(lineStore(), { remove: () => Promise.resolve() }), { id: 'alice', role: 'admin' })
+  caches.lockfiles = riskCaches().lockfiles
+  const shown = async beside => {
+    const source = Object.assign(sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }],
+      files: { 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') } } }, () => Promise.resolve(noneFound)),
+    { kept, readable: () => Promise.resolve(true) })
+    let told
+    const { open } = source, first = new Promise(resolve => { told = resolve })
+    // Opened once what is kept is told, as GitHub answers later than the database.
+    source.open = async repo => { await first; return open(repo) }
+    const lines = []
+    for await (const line of repositoryRiskLines(source, new AbortController().signal, caches, { kept: true })) {
+      lines.push(line)
+      if (line.type === 'lockfile' || beside instanceof Error) told()
+    }
+    return lines.filter(line => line.type === 'lockfile').map(line => devOf([line]))
+  }
+  assert.deepEqual(await shown(new GithubApiError(502, 'github-unavailable')), [['@scope/thing', 'left-pad']])
+  assert.deepEqual(await shown(manifest), [['@scope/thing', 'left-pad'], ['@scope/thing', 'left-pad (dev)']], 'told as kept, then read again')
 })
 
 test('a scan reads npm 6’s and Yarn 4’s lockfiles for their packages, Yarn 4’s with its package.json files and .yarnrc.yml', async () => {

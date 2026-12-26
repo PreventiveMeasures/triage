@@ -142,7 +142,8 @@ export async function keptRead<T>(memory: Lru<T>, store: KeptStore<T> | undefine
 
 // Kept by `sha`, which covers the reader and, for a yarn.lock, the files read
 // beside it; that one by commit too, so a commit read again asks GitHub for none
-// of those. Neither is kept where GitHub failed to give one of those.
+// of those. Neither is kept where GitHub failed to give one of those, nor told
+// (`sha`) as what that key reads.
 async function readLockfile({ source, caches }: RepositoryReading<RepositoryRiskRepo>, repo: number, opened: OpenedRepository,
   { path, format, sha }: ListedLockfile): Promise<{ sha: string; line: LockfileLine }> {
   const at = { type: 'lockfile', repo, path, format } as const
@@ -157,13 +158,14 @@ async function readLockfile({ source, caches }: RepositoryReading<RepositoryRisk
       const [manifests, yarnrc] = await beside()
       return `${sha}@${LOCKFILE_READER}${manifests || yarnrc ? `+${createHash('sha256').update(JSON.stringify([manifests, yarnrc])).digest('hex').slice(0, 16)}` : ''}`
     }, () => !failed) : `${sha}@${LOCKFILE_READER}`
-    return { sha: kept, line: { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
+    const told = await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
       const [manifests, yarnrc] = format === 'yarn' ? await beside() : [null, null]
       const text = await opened.file(path)
       try { return { packages: lockedPackages(format, text, { manifests, yarnrc }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
       }
-    }, () => !failed) } }
+    }, () => !failed)
+    return { sha: failed ? sha : kept, line: { ...at, ...told } }
   } catch (error) { return { sha, line: { ...at, ...failureOf(error) } } }
 }
 
