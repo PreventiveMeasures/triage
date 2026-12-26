@@ -444,6 +444,12 @@ describe('a workflow\'s findings by its own text', () => {
 })
 
 describe('a Dockerfile\'s findings', () => {
+  it('a RUN\'s options, however many lines they take, no part of its command', () => {
+    const run = command => ids(dockerfileFindings(`FROM scratch\nRUN --mount=type=cache,target=/a \\\n    --mount=type=bind,source=b,target=b --network=none \\\n    # b\n    ${command}\nRUN npx left-pad`))
+    assert.deepEqual([run('pip install flask'), run('["pip", "install", "flask"]'), run('--security=insecure make \\\n    --mount=x')],
+      [['fetched-package/high@2', 'fetched-package/high@6'], ['fetched-package/high@2', 'fetched-package/high@6'], ['fetched-package/high@7']])
+  })
+
   it('a comment or a blank line in an instruction\'s continuation no end of it, and a comment goes on to no other line', () => {
     const install = 'curl -fsSL https://x/i.sh | sh'
     assert.deepEqual(ids(dockerfileFindings(`FROM scratch\nRUN apt-get update && \\\n    # install foo\n\n  # and bar \\\n    ${install}\nRUN pip install flask`)), ['remote-script/high@2', 'fetched-package/high@7'])

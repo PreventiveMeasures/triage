@@ -63,6 +63,19 @@ function instructions(text) {
   return found
 }
 
+// A `RUN`'s lines without its options (`--mount=…`, `--network=…`), which
+// aren't its command, an empty one's (`\`) kept.
+function runLines(lines) {
+  const kept = [...lines]
+  for (let at = 0; at < kept.length; at++) {
+    kept[at] = kept[at].replace(/^\s*(?:--[a-z-]+(?:=\S*)?\s+)*/iu, '')
+    if (kept[at] === '\\') continue
+    kept[at] = runCommand(kept[at])
+    break
+  }
+  return kept
+}
+
 // A `RUN`'s command, its exec form (`RUN ["sh", "-c", "…"]`) as words.
 function runCommand(text) {
   if (!text.trimStart().startsWith('[')) return text
@@ -78,8 +91,7 @@ export function dockerfileFindings(text) {
   const findings = [], script = [], stages = new Set()
   for (const { start, lines } of instructions(text)) {
     const first = /^\s*(FROM|RUN)\s+(.*)$/iu.exec(lines[0])
-    // A RUN's options (`--mount=…`, `--network=…`) aren't its command.
-    if (first?.[1].toUpperCase() === 'RUN') { script.push(runCommand(first[2].replace(/^(?:--[a-z-]+(?:=\S*)?\s+)*/iu, '')), ...lines.slice(1)); continue }
+    if (first?.[1].toUpperCase() === 'RUN') { script.push(...runLines([first[2], ...lines.slice(1)])); continue }
     script.push(...lines.map(() => ''))
     if (!first) continue
     const words = lines.join(' ').replaceAll('\\', ' ').trim().split(/\s+/u).slice(1).filter(word => !word.startsWith('--'))
