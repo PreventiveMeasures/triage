@@ -1035,8 +1035,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       // Keep only a viewport fitted to a laid-out stage: while the graph
       // is being replaced its stage can collapse, and resize() then refits
       // to the 80px floor, which would hand the next attach a near-zero zoom.
+      // Nor one a fullscreen toggle has yet to refit.
       const stageBox = stage.getBoundingClientRect()
-      graph2.keptViewport = keepViewport && stageBox.width > 0 && stageBox.height > 0
+      graph2.keptViewport = keepViewport && !needsFit && stageBox.width > 0 && stageBox.height > 0
         ? { key: viewKey, k: viewport.k, tx: viewport.tx, ty: viewport.ty, W, H, layoutW, layoutH }
         : null
       destroyed = true

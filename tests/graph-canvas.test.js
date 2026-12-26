@@ -206,6 +206,17 @@ test('a fullscreen toggle\'s late resize spares the canvas of a later attachment
   assert.equal(sized, 0, 'sizing the canvas would clear what it shows')
 })
 
+test('a render right after a fullscreen toggle fits the graph to the resized stage', t => {
+  const canvas = stubStage(t, { focusedPkg: 'dep' })
+  canvas.attach(graphOf(PACKAGE))
+  canvas.stage.getBoundingClientRect = () => ({ ...STAGE, width: 1600, height: 900 })
+  canvas.toggleFullscreen()
+  canvas.attach(graphOf(PACKAGE))
+  const { labels } = canvas.ctx
+  canvas.click('#g2-zoom-fit')
+  assert.deepEqual(labels, canvas.ctx.labels)
+})
+
 test('the zoom buttons listen for the attached canvas alone, however often renders re-attached it', t => {
   const canvas = stubStage(t), signals = []
   canvas.attach(graphOf(PACKAGE))
