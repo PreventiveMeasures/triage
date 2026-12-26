@@ -2,6 +2,7 @@
 // (install-commands.js), tagging services malware uses (HOST_TAGS). A quick
 // read, not a parse: hosts built at runtime (`'https://' + name`) go unseen,
 // so no label doesn't mean nothing is sent.
+import { stretched } from './characters.js'
 import { npmInstallCommands } from './install-commands.js'
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
@@ -89,8 +90,10 @@ const NAME_CHAR = String.raw`[\p{L}\p{N}_-]`
 const host = (name, path = '') => new RegExp(String.raw`(?<!${NAME_CHAR})${name}${path}(?!\.?${NAME_CHAR})`, 'giu')
 // Names that look like files or code (`transfer.sh`, `file.io`) count only as
 // a URL's host: right after a URL's starting `//` and any user, not in a path
-// (`https://example.com/a//transfer.sh`) nor as the user itself.
-const inUrl = name => new RegExp(String.raw`(?<=(?:(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:[^\s/@'"\x60]*@)?(?:${NAME_CHAR}+\.)*)${name}(?!\.?${NAME_CHAR}|(?::[^\s/@'"\x60]*)?@)`, 'giu')
+// (`https://example.com/a//transfer.sh`) nor as the user itself. Read on from
+// the `//`, on the name's own line, so that no name looks back over those
+// before it; no host is longer than DNS takes.
+const inUrl = name => new RegExp(String.raw`(?<=(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:${stretched(String.raw`[^\s/@'"\x60]`)}@)?(?:${NAME_CHAR}{1,63}\.){0,127}${name}(?!\.?${NAME_CHAR}|(?::[^\s/@'"\x60]*)?@)`, 'giu')
 // Each tag's severity (stamps.js SEVERITIES): Exfiltration has no use in a
 // package but catching what is sent; Remote could be fine; IP lookup usually is.
 export const HOST_TAGS = new Map([['Exfiltration', 'critical'], ['Remote', 'high'], ['IP lookup', 'moderate']])

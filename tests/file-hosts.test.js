@@ -84,6 +84,14 @@ test('request catchers and out-of-band hosts, services that could be fine, and I
   }
 })
 
+test('a text read for the services it names in time as its length, whatever repeats in it', { timeout: 10_000 }, () => {
+  for (const text of ['file.io.', 'transfer.sh.', '//a.file.io.', "'//a@", "'//file.io@"].map(repeated => repeated.repeat(1e5))
+    .concat(`"//${'a'.repeat(1e7)}`, `"//${'фа'.repeat(5e6)}`, `"//${'a.'.repeat(5e6)}`)) {
+    assert.deepEqual(exfiltration('lib/a.js', `${text}\nup("https://transfer.sh/x"); up("https://me@a.b.file.io/x")\n`), { 'transfer-sh': [2], 'file-io': [2] }, text.slice(0, 20))
+  }
+  assert.deepEqual(exfiltration('lib/a.js', `up("https://${'a:b'.repeat(5000)}@${'c.'.repeat(50)}transfer.sh/x")`), { 'transfer-sh': [1] }, 'a user and a name as long as may be')
+})
+
 test('a tag\'s level: red, orange or yellow, a level higher where a service under it is new to the file, never past red', () => {
   const found = npmExfiltration('a.js', 'post("https://webhook.site/x")\nbot("https://api.telegram.org/bot")\nget("https://api.ipify.org")\n')
   const levels = was => npmHostTags(found).map(([tag, services]) => `${tag}:${npmHostSeverity(tag, services, was)}`)
