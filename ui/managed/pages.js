@@ -550,19 +550,16 @@ class ManagedAdminRepos extends ManagedPage {
   }
 
   async _addPublicRepository() {
-    if (this._addingPublic || !this._publicRepository.trim()) return
-    this._addingPublic = true
-    this._publicRepoError = null
-    try {
-      await this.appState.mutate(() => addPublicRepository(this._publicRepository.trim(), this._csrf), ['repos', 'reports', 'bundles', 'teams', 'users', 'history', 'scan-sources'])
-      this._publicRepoOpen = false
-      this._publicRepository = ''
-      await this._load()
-    } catch (err) {
-      this._publicRepoError = err?.message ?? String(err)
-    } finally {
-      this._addingPublic = false
-    }
+    if (!this._publicRepository.trim()) return
+    await this._whileBusy('_addingPublic', true, async () => {
+      this._publicRepoError = null
+      try {
+        await this.appState.mutate(() => addPublicRepository(this._publicRepository.trim(), this._csrf), ['repos', 'reports', 'bundles', 'teams', 'users', 'history', 'scan-sources'])
+        this._publicRepoOpen = false
+        this._publicRepository = ''
+        await this._load()
+      } catch (err) { this._publicRepoError = err?.message ?? String(err) }
+    })
   }
 
   _row(repo, label) {
@@ -611,14 +608,10 @@ class ManagedAdminRepos extends ManagedPage {
 
   // One repository's change at a time (`_busy`), its failure shown as `Couldn't ${failure}: …`.
   async _act(repo, failure, work) {
-    if (this._busy != null) return
-    this._busy = repo.id
-    this._actionError = null
-    try { await work() } catch (err) {
-      this._actionError = `Couldn't ${failure}: ${err?.message ?? err}`
-    } finally {
-      this._busy = null
-    }
+    await this._whileBusy('_busy', repo.id, async () => {
+      this._actionError = null
+      try { await work() } catch (err) { this._actionError = `Couldn't ${failure}: ${err?.message ?? err}` }
+    })
   }
 
   _patchRepo(id, fields) {
@@ -1000,16 +993,12 @@ class ManagedUploadsPage extends ManagedPage {
   }
 
   async _saveLocation(item) {
-    if (this._locationBusy) return
-    this._locationBusy = true
     const { kind, uploadFamilies, locationFamilies = uploadFamilies } = this.constructor
-    try {
-      await this._attempt(`Couldn't set ${kind} location`, async () => {
-        await this.appState.mutate(() => setRepo(kind, item.id, this._locationRepo, this._locationDirectory.trim(), this._csrf), locationFamilies)
-        this._closeLocation()
-        await this._load({ preserveError: true })
-      })
-    } finally { this._locationBusy = false }
+    await this._whileBusy('_locationBusy', true, () => this._attempt(`Couldn't set ${kind} location`, async () => {
+      await this.appState.mutate(() => setRepo(kind, item.id, this._locationRepo, this._locationDirectory.trim(), this._csrf), locationFamilies)
+      this._closeLocation()
+      await this._load({ preserveError: true })
+    }))
   }
 }
 
@@ -1117,16 +1106,12 @@ class ManagedAdminReports extends ManagedUploadsPage {
   // Its team views follow: the switch changes the report's catalog key, which
   // reloads a view of it (state.js setReportCatalog).
   async _setOpening(report, confirmedDefault) {
-    if (this._openingBusy) return
-    this._openingBusy = report.id
-    try {
-      await this._attempt("Couldn't change how the report opens", async () => {
-        await this.appState.mutate(() => setReportOpening(report.id, confirmedDefault, this._csrf), ['reports', 'history'])
-        report.confirmedDefault = confirmedDefault
-        this.requestUpdate()
-        await this._load()
-      })
-    } finally { this._openingBusy = null }
+    await this._whileBusy('_openingBusy', report.id, () => this._attempt("Couldn't change how the report opens", async () => {
+      await this.appState.mutate(() => setReportOpening(report.id, confirmedDefault, this._csrf), ['reports', 'history'])
+      report.confirmedDefault = confirmedDefault
+      this.requestUpdate()
+      await this._load()
+    }))
   }
 
   async _delete(report) {
@@ -1252,9 +1237,8 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   }
 
   async _setVisible(bundle, visible) {
-    if (this._visibilityBusy != null || bundle.canChangeRepo === false) return
-    this._visibilityBusy = bundle.id
-    try { await super._setVisible(bundle, visible) } finally { this._visibilityBusy = null }
+    if (bundle.canChangeRepo === false) return
+    await this._whileBusy('_visibilityBusy', bundle.id, () => super._setVisible(bundle, visible))
   }
 
   _openLocation(bundle) {
@@ -1268,10 +1252,9 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   // Asks which reports use the bundle first, and says so in the confirmation;
   // without that answer nothing is deleted.
   async _delete(b) {
-    if (this._deleting != null || b.canChangeRepo === false) return
-    this._deleting = b.id
-    this._error = null
-    try {
+    if (b.canChangeRepo === false) return
+    await this._whileBusy('_deleting', b.id, async () => {
+      this._error = null
       let usage
       try { usage = await fetchBundleUsage(b.id) } catch (err) {
         this._error = `Couldn't check which reports use “${b.filename}”: ${String(err?.message ?? err)}`
@@ -1286,7 +1269,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
         this._error = `Delete failed: ${String(err?.message ?? err)}`
       }
       await this._load({ preserveError: true })
-    } finally { this._deleting = null }
+    })
   }
 }
 customElements.define('managed-admin-bundles', ManagedAdminBundles)
