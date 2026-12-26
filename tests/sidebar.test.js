@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 import './_polyfills.js'
 import * as lit from 'lit'
+import { templateText } from './_lit.js'
 import { BUNDLE_TABS } from '../common/bundle-tabs.js'
 
 const none = names => Object.fromEntries(names.split(' ').map(name => [name, () => {}]))
@@ -67,4 +68,15 @@ test('a team\'s bundle opens on the tab shown where a bundle has it, else on its
     assert.deepEqual(opened({ currentView: 'bundles', bundleDetailsTab: tab }), [['app', 'overview'], ['app', 'overview']], tab)
   }
   assert.deepEqual(opened({ currentView: 'findings', bundleDetailsTab: 'code' }), [['app', 'overview'], ['app', 'overview']])
+})
+
+test('a report opened from its team stays the current row, and its team the rail\'s, on every view of it', async () => {
+  const text = selector => templateText(drawn.get(root.querySelector(selector)))
+  for (const [currentView, current] of [['findings', true], ['files', true], ['links', true], ['bundles', false]]) {
+    Object.assign(state, { currentView, currentManagedReport: 'report-id', currentWorkspace: null })
+    await renderSidebar()
+    const [row] = /<li class=[^>]*team-report-item[^>]*>/u.exec(text('#file-list'))
+    assert.equal(row.includes('current'), current, currentView)
+    assert.equal(text('#sidebar-rail').includes('aria-current=true'), current, `${currentView}: the rail`)
+  }
 })

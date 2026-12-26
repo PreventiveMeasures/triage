@@ -240,7 +240,7 @@ function teamIsCurrent(team) {
 }
 
 function teamReportIsCurrent(team, r) {
-  return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && ['findings', 'links'].includes(state.currentView)
+  return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && REPORT_VIEWS.has(state.currentView)
 }
 
 // The tab a bundle opens on: the one shown, where a bundle has it. An npm version's
