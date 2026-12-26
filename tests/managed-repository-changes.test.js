@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { CHANGES_ASKED, FILES_PAGE, MAX_FILES, MAX_TREE_FILES, changesAsked, changesWithin, commitChanges, directoryFiles, repositoryChanges, repositoryTree, scopeFiles }
   from '../server-managed/repository-changes.ts'
-import { createSession } from '../server-managed/session.ts'
-import { config, publicMetadata, repo } from './_managed-repository.js'
+import { publicMetadata } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
 
 const [a, b, c] = ['a', 'b', 'c'].map(char => char.repeat(40))
 
@@ -48,20 +46,11 @@ function github(t) {
 }
 
 async function fixture(t, { role = 'admin' } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, 'src/allowed')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  return async (query, route = 'changes') => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url: `/api/admin/repositories/${route}?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
+  const db = openDb(t)
+  const session = await signIn(db, 'manager', { role })
+  await connectRepo(db, { path: 'src/allowed', member: session })
+  const handler = routesOf(db)
+  return (query, route = 'changes') => ask(handler, `/api/admin/repositories/${route}?${new URLSearchParams(query)}`, { session })
 }
 
 test('a commit\'s files as git names their changes: copies added, renames with the path before, those unchanged none, as many as three hundred', () => {

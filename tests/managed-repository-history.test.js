@@ -2,15 +2,14 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { COAUTHORS_READ, coauthorsOf } from '../server-managed/commit-coauthors.ts'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { historyPageStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
 import { HISTORY_GLUED, historyFrom, inBatches, repositoryHistory } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { createSession } from '../server-managed/session.ts'
-import { config, publicMetadata, repo, userTokens } from './_managed-repository.js'
+import { config, publicMetadata, userTokens } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
 
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
 
@@ -49,21 +48,11 @@ function github(t, { graphql = null, full = false } = {}) {
 }
 
 async function fixture(t, { role = 'admin', tokens = null } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'manager', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  if (tokens) await db.setUserTokens(session.userId, tokens)
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, 'src/allowed')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  return Object.assign(async (query, { method = 'GET' } = {}) => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method, url: `/api/admin/repositories/history?${new URLSearchParams(query)}`, headers: { cookie: session.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }, { db })
+  const db = openDb(t)
+  const session = await signIn(db, 'manager', { role, tokens })
+  await connectRepo(db, { path: 'src/allowed', member: session })
+  const handler = routesOf(db)
+  return Object.assign((query, { method = 'GET' } = {}) => ask(handler, `/api/admin/repositories/history?${new URLSearchParams(query)}`, { method, session }), { db })
 }
 
 test('open pull heads start alongside history and their failure does not discard the history', async t => {

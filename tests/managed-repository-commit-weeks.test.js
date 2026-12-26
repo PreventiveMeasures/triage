@@ -1,11 +1,9 @@
 // The weekly commit counts drawn as a sparkline on a team's Repositories tab (server-managed/commit-weeks.ts).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { pulseSince } from '../server-managed/repository-pulse.ts'
-import { createSession } from '../server-managed/session.ts'
-import { config, publicMetadata, repo } from './_managed-repository.js'
+import { mockGithub, userTokens } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
 
 const WEEK_MS = 7 * 24 * 60 * 60_000
 const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchRef: { name: 'main' }, heads: { totalCount: 1 }, tags: { totalCount: 0 },
@@ -14,39 +12,26 @@ const stamped = { repository: { pushedAt: '2026-10-02T10:00:00Z', defaultBranchR
 // GitHub counting `count(week since, path)` commits a week, `null` for an empty repository; `asked` its count queries.
 function github(t, count) {
   const asked = []
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => {
-    const url = new URL(typeof input === 'string' ? input : input.url)
-    if (url.pathname === '/repos/org/repo') return Promise.resolve(Response.json(publicMetadata))
-    if (url.pathname !== '/graphql') return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-    const { query, variables } = JSON.parse(options.body)
-    if (query.includes('pushedAt')) return Promise.resolve(Response.json({ data: stamped }))
+  mockGithub(t, ({ pathname }, _, body) => {
+    if (pathname !== '/graphql') return null
+    const { query, variables } = body
+    if (query.includes('pushedAt')) return { data: stamped }
     asked.push({ query, variables })
     const weeks = Object.keys(variables).filter(name => /^s\d+$/u.test(name))
     const target = count(0, null) === null ? null
       : Object.fromEntries(weeks.map(name => [`w${name.slice(1)}`, { totalCount: count(Date.parse(variables[name]), variables.path ?? '') }]))
-    return Promise.resolve(Response.json({ data: { repository: { defaultBranchRef: target && { target } } } }))
+    return { data: { repository: { defaultBranchRef: target && { target } } } }
   })
   return asked
 }
 
 async function fixture(t, { path = 'src/allowed' } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'member', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, 'view')
-  await db.setUserTokens(session.userId, { accessToken: 'login-token', refreshToken: null, expiresAt: null })
-  await db.selectRepo(repo, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, path)
-  await db.setTeamMember('team', session.userId, { dependencies: false, security: false })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  const get = async url => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url, headers: { cookie: session.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
-  return Object.assign(query => get(`/api/admin/repositories/commit-weeks?${new URLSearchParams(query)}`), {
-    repos: async () => (await get('/api/teams')).body.teams[0].repos,
+  const db = openDb(t)
+  const session = await signIn(db, 'member', { role: 'view', tokens: userTokens })
+  await connectRepo(db, { path, member: session, sees: { dependencies: false, security: false } })
+  const handler = routesOf(db)
+  return Object.assign(query => ask(handler, `/api/admin/repositories/commit-weeks?${new URLSearchParams(query)}`, { session }), {
+    repos: async () => (await ask(handler, '/api/teams', { session })).body.teams[0].repos,
   })
 }
 

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
-import { config, publicMetadata, repo } from './_managed-repository.js'
+import { config, publicMetadata } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js'
 
 const [a, b] = ['a', 'b'].map(char => char.repeat(40))
 
@@ -30,24 +29,14 @@ function github(t, latest) {
 }
 
 async function fixture(t, { role = 'view', path = 'src/allowed' } = {}) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'member', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, role)
-  await db.selectRepo(repo, Date.now())
-  await db.createTeam('team', 'Team', Date.now())
-  await db.setTeamRepo('team', 1, path)
-  await db.setTeamMember('team', session.userId, { dependencies: false, security: false })
-  const handler = createManagedRequestHandler({ config, db, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {} })
-  const get = async (url, as = session) => {
-    const res = { status: 0, body: '', headers: {}, writeHead(status, headers) { this.status = status; this.headers = headers }, end(body) { this.body = body } }
-    await handler({ method: 'GET', url, headers: { cookie: as.setCookie.split(';')[0] } }, res)
-    return { status: res.status, body: JSON.parse(res.body) }
-  }
-  return Object.assign((query, as) => get(`/api/admin/repositories/last-commit?${new URLSearchParams(query)}`, as), {
+  const db = openDb(t)
+  const session = await signIn(db, 'member', { role })
+  await connectRepo(db, { path, member: session, sees: { dependencies: false, security: false } })
+  const handler = routesOf(db)
+  return Object.assign((query, as = session) => ask(handler, `/api/admin/repositories/last-commit?${new URLSearchParams(query)}`, { session: as }), {
     db,
     // The team's repositories as the reader's catalog lists them.
-    repos: async as => (await get('/api/teams', as)).body.teams[0].repos,
+    repos: async (as = session) => (await ask(handler, '/api/teams', { session: as })).body.teams[0].repos,
   })
 }
 
