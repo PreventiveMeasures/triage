@@ -2,7 +2,10 @@
   padding: 0;
   container-type: normal;
 }
+/* Its last heading is hidden text, placed in it so it scrolls with it rather
+   than widening the page. */
 .alias-table {
+  position: relative;
   overflow-x: auto;
   padding-bottom: .5rem;
 }
