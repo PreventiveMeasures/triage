@@ -10,9 +10,14 @@ import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, co
 // own head at merge (never moved by later pushes to the branch), `commits` its
 // latest MAX_SQUASHED, `more` where it had more.
 export interface SquashedPull { merge: string; number: number; head: string; commits: HistoryCommit[]; more: boolean }
+// One that may have been rebased instead, too few of the commits below `merge` listed yet to tell:
+// apart from one squashed, as an older server takes any with `commits` for one.
+interface Undecided { undecided: SquashedPull }
+export type KeptSquash = SquashedPull | Undecided | null
+const undecided = (pull: KeptSquash): pull is Undecided => pull !== null && 'undecided' in pull
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
-export type Squashes = KeptMany<SquashedPull | null>
+export type Squashes = KeptMany<KeptSquash>
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
 // commit (null where unknown), complete from `from` till `to`, so a commit within
@@ -42,6 +47,16 @@ ${COMMIT_FRAGMENT}`
 type MergedPulls = Record<string, { associatedPullRequests?: { nodes?: ({ number?: unknown; mergeCommit?: { oid?: unknown } | null } | null)[] } } | null>
 type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: GraphCommit | null } | null)[] } } | null>
 
+// `pull`, merged as `merge`; null where it was rebased, its commits copied onto the branch (matched by
+// subject along first parents), told once as many are listed as it has.
+function squashOf(pull: SquashedPull, merge: HistoryCommit, listed: Map<string, HistoryCommit>): KeptSquash {
+  const own = pull.commits
+  const below = [merge]
+  for (let next = listed.get(merge.parents[0] ?? ''); next && below.length < own.length; next = listed.get(next.parents[0] ?? '')) below.push(next)
+  if (own.length < 2 || !own.toReversed().slice(0, below.length).every((item, step) => below[step]!.subject === item.subject)) return pull
+  return below.length < own.length ? { undecided: pull } : null
+}
+
 // One lookup per repository at a time: callers meanwhile wait on it, then look
 // up what it left.
 const lookingUp = new Map<string, Promise<void>>()
@@ -60,16 +75,27 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
   waitMs = Number.POSITIVE_INFINITY, fetchImpl: typeof fetch = globalThis.fetch, known: KnownMerges | null = null)
   : Promise<{ pulls: SquashedPull[]; pending: boolean; behind: Promise<void> | null }> {
   const single = commits.filter(commit => commit.parents.length === 1)
-  const kept = await squashes.read(single.map(commit => commit.sha))
-  let unknown = single.filter(commit => !kept.has(commit.sha))
-  if (unknown.length === 0) return { pulls: single.flatMap(commit => kept.get(commit.sha) ?? []), pending: false, behind: null }
   const listed = new Map(commits.map(commit => [commit.sha, commit]))
+  const found = new Map<string, KeptSquash>()
+  let unknown = single
+  // Takes those kept, one undecided as what is listed now tells it, kept so once it does.
+  const take = async () => {
+    const decided: [string, KeptSquash][] = []
+    for (const [sha, kept] of await squashes.read(unknown.map(commit => commit.sha))) {
+      const pull = undecided(kept) ? squashOf(kept.undecided, listed.get(sha)!, listed) : kept
+      found.set(sha, pull)
+      if (undecided(kept) && !undecided(pull)) decided.push([sha, pull])
+    }
+    if (decided.length > 0) await squashes.writeMany(decided)
+    unknown = unknown.filter(commit => !found.has(commit.sha))
+  }
+  const pulls = () => single.flatMap(commit => { const pull = found.get(commit.sha); return pull && !undecided(pull) ? [pull] : [] })
+  await take()
+  if (unknown.length === 0) return { pulls: pulls(), pending: false, behind: null }
   const deadline = Date.now() + waitMs
-  const found = new Map<string, SquashedPull | null>()
   const settle = async (looking: Promise<void>) => {
     await within(looking, Math.max(0, deadline - Date.now()))
-    for (const [sha, pull] of await squashes.read(unknown.map(commit => commit.sha))) found.set(sha, pull)
-    unknown = unknown.filter(commit => !found.has(commit.sha))
+    await take()
   }
   const another = lookingUp.get(fullName)
   if (another) await settle(another)
@@ -81,7 +107,7 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
     behind = lookup
     await settle(done)
   }
-  return { pulls: single.flatMap(commit => kept.get(commit.sha) ?? found.get(commit.sha) ?? []), pending: lookingUp.has(fullName), behind }
+  return { pulls: pulls(), pending: lookingUp.has(fullName), behind }
 }
 
 // Commits within `known`'s window take their pull request from it, the rest are
@@ -116,21 +142,16 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
     const repository = await repositoryGraphql<SquashedPage>(fullName, squashedQuery(batch.length), Object.fromEntries(batch.map(({ number }, at) => [`n${at}`, number])),
       token, fetchImpl, notFound)
     await linkNoreplyUsers(Object.values(repository ?? {}).flatMap(pull => (pull?.commits?.nodes ?? []).flatMap(item => commitActors(item?.commit))), token, fetchImpl)
-    const told: [string, SquashedPull | null][] = []
+    const told: [string, KeptSquash][] = []
     for (const [at, { commit, number }] of batch.entries()) {
       const node = repository?.[`p${at}`]
       if (!node) continue
       const own = (node.commits?.nodes ?? []).flatMap(item => graphCommit(item?.commit) ?? [])
       const head = isSha(node.headRefOid) ? node.headRefOid : own.at(-1)?.sha
-      // Fast-forwarded (its last commit the merge's own) or rebased (its commits
-      // copied onto the branch, matched by subject along first parents).
-      const below = [commit]
-      for (let next = listed.get(commit.parents[0] ?? ''); next && below.length < own.length; next = listed.get(next.parents[0] ?? '')) below.push(next)
-      const rebased = own.length > 1 && own.toReversed().slice(0, below.length).every((item, step) => below[step]!.subject === item.subject)
-      // Copies so far, but not all listed yet: decided once they are.
-      if (rebased && below.length < own.length) continue
-      const squashed = head !== undefined && head !== commit.sha && own.length > 0 && !own.some(item => item.sha === commit.sha) && !rebased
-      told.push([commit.sha, squashed ? { merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length } : null])
+      // Fast-forwarded: its last commit the merge's own.
+      const forwarded = head === commit.sha || own.some(item => item.sha === commit.sha)
+      told.push([commit.sha, head === undefined || own.length === 0 || forwarded ? null
+        : squashOf({ merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length }, commit, listed)])
     }
     await squashes.writeMany(told)
   })

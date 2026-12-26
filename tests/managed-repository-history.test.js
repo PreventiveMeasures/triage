@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { COAUTHORS_READ, coauthorsOf } from '../server-managed/commit-coauthors.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
-import { historyPageStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
+import { historyPageStore, historySquashStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
 import { HISTORY_GLUED, historyFrom, inBatches, repositoryHistory } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
@@ -337,16 +337,41 @@ test('a rebase whose commits go on past those listed is told, and kept, once the
   })
   const request = await fixture(t, { tokens: userTokens })
   const asked = github(t, { graphql })
-  const lookups = () => queries(asked, BROUGHT).length
+  const lookups = () => pullQueries(asked).length
   assert.equal((await request({ repoId: '1', all: 'true' })).body.pulls, undefined)
-  // Its first commit listed now, as gluing on kept pages lists it: looked up again, a rebase, none.
-  history = [node(rebased2, [rebased1], 'Fix, part 2'), node(rebased1, [root], 'Fix, part 1'), node(root, [], 'Root')]
   const looked = lookups()
+  const { body } = await request({ repoId: '1', all: 'true' })
+  assert.deepEqual([body.pulls, body.pullsPending, lookups()], [undefined, undefined, looked], 'while it can\'t be told, GitHub not asked again')
+  const key = `1\0${COAUTHORS_READ}\0${rebased2}`, store = historySquashStore(request.db)
+  assert.equal('commits' in (await store.read(key)).value, false, 'kept as none squashed, an older server\'s check of it')
+  // Its first commit listed now, as gluing on kept pages lists it: a rebase, none, as what is kept tells.
+  history = [node(rebased2, [rebased1], 'Fix, part 2'), node(rebased1, [root], 'Fix, part 1'), node(root, [], 'Root')]
   const again = await request({ repoId: '1', ref: 'heads/main' })
-  assert.equal(again.body.pulls, undefined)
-  assert.equal(lookups(), looked + 1, 'not kept while it couldn\'t be told')
-  await request({ repoId: '1', ref: 'heads/main' })
-  assert.equal(lookups(), looked + 1, 'kept once told')
+  assert.deepEqual([again.body.commits.length, again.body.pulls], [3, undefined])
+  assert.equal(lookups(), looked + 1, 'the one listed since alone looked up')
+  assert.equal((await store.read(key)).value, null, 'kept once told')
+})
+
+test('a pull request squashed as its last commit is titled, those below it not listed yet, is told once one is, by what was kept of it', async () => {
+  const [merge, below, start, finish, root] = ['5', '7', '8', '9', '1'].map(char => char.repeat(40))
+  const commit = (sha, parents, subject) => ({ sha, parents, subject, authorName: null, authorLogin: null, committedAt: null })
+  const graphql = graphqlOf({
+    brought: () => ({ c0: { associatedPullRequests: { nodes: [{ number: 2, mergeCommit: { oid: merge } }] } }, c1: { associatedPullRequests: { nodes: [] } } }),
+    pull: () => ({ p0: pullOf([node(start, [root], 'Start'), node(finish, [start], 'Finish')]) }),
+  })
+  const squashes = keptPages()
+  let asked = 0
+  const fetchImpl = (url, options) => {
+    asked++
+    return Promise.resolve(Response.json(graphql(JSON.parse(options.body))))
+  }
+  const listing = (...commits) => squashedPulls('org/undecided', 'token', commits, squashes, Number.POSITIVE_INFINITY, fetchImpl)
+  const top = commit(merge, [below], 'Finish')
+  assert.deepEqual(await listing(top).then(({ pulls, pending }) => [pulls, pending]), [[], false])
+  assert.deepEqual(await listing(top).then(({ pulls, pending, behind }) => [pulls, pending, behind, asked]), [[], false, null, 2])
+  const { pulls } = await listing(top, commit(below, [root], 'Work'))
+  assert.deepEqual([pulls.map(pull => [pull.merge, pull.number, pull.head, pull.commits.length]), asked], [[[merge, 2, finish, 2]], 3], 'the one below alone looked up')
+  assert.deepEqual((await listing(top)).pulls.map(pull => pull.number), [2], 'kept as told, however few are listed')
 })
 
 for (const [name, pullsKept, lookups] of [

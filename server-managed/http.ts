@@ -115,7 +115,7 @@ import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, cha
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
-import { type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
+import { type KeptSquash, type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
 import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, latestIssues, namedAgents, pullsReadTo,
   repositoryAgents } from './repository-agents.ts'
 import { AGENT_PARTS, type AgentPart, agentCommitsPart, agentPullsPart } from './agent-parts.ts'
@@ -2030,9 +2030,11 @@ async function pulseMerges(deps: ManagedHttpDeps, repoId: number): Promise<Known
 
 // Null for a commit no pull request was squashed into. One kept before its
 // commits' co-authors were read is read again.
-const historySquashes = (deps: ManagedHttpDeps, repoId: number): Squashes =>
-  keptEach(historySquashStore<SquashedPull | null>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
-    pull => pull === null || (Array.isArray(pull.commits) && pull.commits.every(commit => Array.isArray(commit.named))))
+function historySquashes(deps: ManagedHttpDeps, repoId: number): Squashes {
+  const named = (pull: SquashedPull | undefined) => Array.isArray(pull?.commits) && pull.commits.every(commit => Array.isArray(commit.named))
+  return keptEach(historySquashStore<KeptSquash>(deps.db, deps.config.debug), `${repoId}\0${COAUTHORS_READ}\0`,
+    pull => pull === null || named('undecided' in pull ? pull.undecided : pull))
+}
 
 type WholeAnswer<T = object> = (fullName: string, token: string, user: StoredUser) => Promise<{ value: T; kept: boolean }>
 // A GET of a whole repository (`repoId`), only for readers whose grants reach all of it, with a
