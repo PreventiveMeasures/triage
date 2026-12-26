@@ -9,6 +9,7 @@ const BUNDLE_LANGUAGE_LABELS = Object.freeze({
   sql: 'SQL', lua: 'Lua', csharp: 'C#', scala: 'Scala', vue: 'Vue', svelte: 'Svelte',
 })
 const BUNDLE_EXTENSION_LANGUAGES = Object.freeze({
+  __proto__: null,
   py: 'python', pyw: 'python', go: 'go', kt: 'kotlin', kts: 'kotlin', swift: 'swift',
   dart: 'dart', sql: 'sql', lua: 'lua', cs: 'csharp', scala: 'scala', sc: 'scala',
   vue: 'vue', svelte: 'svelte',
