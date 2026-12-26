@@ -89,12 +89,7 @@ input[type='file'] {
     color: var(--text);
   }
 }
-.actions {
-  display: flex; justify-content: flex-end; gap: .4rem;
-  margin-top: .8rem;
-  padding-top: .7rem;
-  border-top: 1px solid var(--border);
-}
+.actions { justify-content: flex-end; }
 .actions button {
   padding: .3rem .8rem;
   font-size: .78rem;
