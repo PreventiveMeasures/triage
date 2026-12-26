@@ -810,13 +810,11 @@ span.evidence-ref:not([role]) { color: var(--muted); }
 
     & .code-block-lang { color: #555; border-bottom-color: #bbb; }
     & pre { white-space: pre-wrap; overflow: visible; }
-    /* Syntax colors flattened to ink, comments lighter. `!important`
-       because the token rules name the kind (`.token.keyword`). */
-    & .token { color: #333 !important; }
-    & .token.comment,
-    & .token.prolog,
-    & .token.cdata { color: #666 !important; }
   }
+  /* Syntax colors flattened to ink, comments lighter, an open preview's too.
+     `!important` because the token rules name the kind (`.token.keyword`). */
+  .token { color: #333 !important; }
+  .token:is(.comment, .prolog, .cdata) { color: #666 !important; }
 }
 
 /* W95 (styles/w95.css): the focus view's triage states are a row of
