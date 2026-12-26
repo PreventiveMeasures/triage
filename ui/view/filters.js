@@ -431,8 +431,8 @@ export function applyFilters(groups) {
 function confidenceSorter(dir) {
   const missing = dir === 'desc' ? -1 : 11
   return (pa, pb) => {
-    const aCrit = pa.confidence === undefined && pa.critical === true
-    const bCrit = pb.confidence === undefined && pb.critical === true
+    const aCrit = pa.confidence == null && pa.critical === true
+    const bCrit = pb.confidence == null && pb.critical === true
     const va = pa.confidence ?? (aCrit ? 10 : missing)
     const vb = pb.confidence ?? (bCrit ? 10 : missing)
     return (dir === 'desc' ? vb - va : va - vb)
