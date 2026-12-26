@@ -438,13 +438,6 @@ class RepositoryPulse extends Shown {
     this._allDirect = false
   }
 
-  // Another repository's pulse (the element is kept from one to another):
-  // none of its columns pointed at or picked, its plots everyone's.
-  willUpdate(changed) {
-    if (!changed.has('repository') || changed.get('repository')?.repoId === this.repository?.repoId) return
-    Object.assign(this, { _column: null, _picked: null, _everyone: false, _person: null, _allDirect: false })
-  }
-
   pick(weeks) {
     pickActivitySubtab(this.repository, 'pulse', PERIODS.find(([shown]) => shown === weeks)[1].toLowerCase())
     this.periodShown()

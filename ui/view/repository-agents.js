@@ -252,10 +252,6 @@ class RepositoryAgents extends Shown {
     this._tiles = TILES
   }
 
-  willUpdate(changed) {
-    if (changed.has('repository') && changed.get('repository')?.repoId !== this.repository?.repoId) this._tiles = TILES
-  }
-
   updated() {
     this.watchEnd(this.querySelector('.agents-end'), () => this.nearEnd())
   }

@@ -435,10 +435,6 @@ class RepositoryHistory extends Shown {
     whileConnected(this, signal => { window.addEventListener('beforeprint', () => this.drawAll(), { signal }) })
   }
 
-  willUpdate(changed) {
-    if (changed.has('repository') && changed.get('repository')?.repoId !== this.repository?.repoId) this._lines = LINES
-  }
-
   // More lines drawn as the end of those drawn nears; all drawn, older commits
   // read as their button does, but not for Unmerged, a page of which may add no
   // line, and would read the whole history on its own.

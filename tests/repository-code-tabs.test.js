@@ -125,6 +125,7 @@ test('a whole repository\'s view draws while the commit is read, its header sayi
   assert.match(opened, /<repository-pulse /u)
   assert.doesNotMatch(opened, /role="progressbar"/u)
   assert.deepEqual([pulse, { ...pulse, commit: 'a'.repeat(40) }, { ...pulse, repoId: 8 }].map(each => keyOf(draw(each))), [7, 7, 8], 'kept as the commit arrives')
+  for (const tab of ['commits', 'issues', 'pulls', 'agents', 'replay']) assert.deepEqual([7, 8].map(repoId => keyOf(draw({ ...pulse, repoId, commit: 'a'.repeat(40), tab }))), [7, 8], tab)
   const refused = templateText(draw({ ...pulse, historyOnly: false, error: 'This repository is not available to you.' }))
   assert.match(refused, /<p role="alert">Couldn't open org\/repo: This repository is not available to you\.<\/p>/u)
   assert.doesNotMatch(refused, /<repository-pulse|role="progressbar"/u)

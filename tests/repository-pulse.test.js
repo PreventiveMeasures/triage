@@ -284,21 +284,6 @@ test('the period its route names shown, as Back gives another, none of its colum
   view.disconnectedCallback()
 })
 
-test('another repository\'s pulse in the same element: none of its columns pointed at or picked, its contributors the first of them', () => {
-  const view = shown()
-  const picked = () => Object.assign(view, { _column: 3, _picked: SINCE, _everyone: true, _person: '@ada' })
-  picked()
-  view.repository = { ...view.repository, commit: 'b'.repeat(40) }
-  view.willUpdate(new Map([['repository', { repoId: 7 }]]))
-  assert.deepEqual([view._column, view._picked, view._everyone, view._person], [3, SINCE, true, '@ada'], 'the same repository\'s kept')
-  view.repository = { ...view.repository, repoId: 8 }
-  view.willUpdate(new Map([['repository', { repoId: 7 }]]))
-  assert.deepEqual([view._column, view._picked, view._everyone, view._person], [null, null, false, null])
-  picked()
-  view.willUpdate(new Map([['_column', null]]))
-  assert.equal(view._picked, SINCE, 'its own state changed alone, kept')
-})
-
 test('a week, each day\'s figures written on it, today\'s named; the commits agents made or co-authored over the rest, and their share beside the week before\'s', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW })
   const week = Date.UTC(2026, 9, 11)

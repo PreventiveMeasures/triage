@@ -777,13 +777,8 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
   assert.deepEqual(drawnBy(view), { lines: 450, nodes: 450, links: 449, graph: 10_800, rest: 0, stops: [300], older: true })
   view.updated()
   assert.deepEqual([watching.has(end), watching.has(more)], [false, true])
-  // Another commit shown leaves those drawn; another repository, or the other pick, starts over.
-  const show = repository => {
-    const before = view.repository
-    view.repository = { ...before, ...repository }
-    view.willUpdate(new Map([['repository', before]]))
-  }
-  show({ commit: lineSha(440) })
+  // Another commit shown leaves those drawn; the other pick starts over.
+  view.repository = { ...view.repository, commit: lineSha(440) }
   assert.deepEqual([drawnBy(view).lines, drawnBy(view).stops], [450, [440]])
   view.pick('all')
   assert.equal(drawnBy(view).lines, 200)
@@ -791,10 +786,6 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
   scroll.scrollTop = 9000
   updated(true)
   assert.equal(drawnBy(view).lines, 425)
-  show({ repoId: 8 })
-  view.render()
-  await setImmediate()
-  assert.equal(drawnBy(view).lines, 200)
 })
 
 test('the lines drawn stay drawn as commits come above them, for the scroll to keep its place by', async t => {
