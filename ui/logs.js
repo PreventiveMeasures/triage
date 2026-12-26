@@ -152,24 +152,20 @@ function entryVisible(entry, blocks) {
   return true
 }
 
+function toolTemplate(name, preview, body, error = false) {
+  if (!show.tools) return nothing
+  return html`<details class=${error ? 'tool error' : 'tool'}><summary><span class="tool-name">${name}</span><span class="tool-preview">${preview}</span></summary><pre>${body}</pre></details>`
+}
+
+const TEXT_CLASSES = { text: 'text-block', summary: 'text-block summary-text', system: 'text-block quiet system-text', thinking: 'thinking-block' }
+
 function renderBlock(block) {
-  if (block.kind === 'text') return html`<div class="text-block">${block.text}</div>`
-  if (block.kind === 'summary') return html`<div class="text-block summary-text">${block.text}</div>`
-  if (block.kind === 'system') return html`<div class="text-block quiet system-text">${block.text}</div>`
-  if (block.kind === 'thinking') return show.thinking ? html`<div class="thinking-block">${block.text}</div>` : nothing
-  if (block.kind === 'tool_use') {
-    if (!show.tools) return nothing
-    const preview = toolInputPreview(block.input)
-    return html`<details class="tool"><summary><span class="tool-name">🔧 ${block.name}</span><span class="tool-preview">${preview}</span></summary><pre>${stringifyJSON(block.input)}</pre></details>`
-  }
+  if (block.kind === 'tool_use') return toolTemplate(`🔧 ${block.name}`, toolInputPreview(block.input), stringifyJSON(block.input))
   if (block.kind === 'tool_result') {
-    if (!show.tools) return nothing
-    const preview = toolResultPreview(block.content)
-    const cls = block.isError ? 'tool error' : 'tool'
-    const label = block.isError ? '✗ error' : '✓ result'
-    return html`<details class=${cls}><summary><span class="tool-name">${label}</span><span class="tool-preview">${preview}</span></summary><pre>${toolResultText(block.content)}</pre></details>`
+    return toolTemplate(block.isError ? '✗ error' : '✓ result', toolResultPreview(block.content), toolResultText(block.content), block.isError)
   }
-  return html`<div class="text-block quiet">${block.text || ''}</div>`
+  if (block.kind === 'thinking' && !show.thinking) return nothing
+  return html`<div class=${TEXT_CLASSES[block.kind] ?? 'text-block quiet'}>${block.text || ''}</div>`
 }
 
 function entryTemplate(entry, blocks) {
@@ -222,13 +218,6 @@ function render() {
   document.title = `deepfix logs - ${currentFileName}`
 }
 
-function renderKeepFocus(inputId) {
-  const pos = document.getElementById(inputId)?.selectionStart ?? 0
-  render()
-  const el = document.getElementById(inputId)
-  if (el) { el.focus(); el.setSelectionRange(pos, pos) }
-}
-
 function resetView() {
   currentData = null
   currentFileName = ''
@@ -254,5 +243,5 @@ viewer.addEventListener('change', (e) => {
 })
 
 viewer.addEventListener('input', (e) => {
-  if (e.target.id === 'filter-text') { filterText = e.target.value; renderKeepFocus('filter-text') }
+  if (e.target.id === 'filter-text') { filterText = e.target.value; render() }
 })
