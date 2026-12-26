@@ -22,7 +22,7 @@ import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSiz
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
 import { buildSearchMatcher } from './bundle-search-scan.js'
 import { SEARCH_MAX_FILES, searchCompareFiles } from './bundle-compare-search.js'
-import { railEmpty, railHitText, railResults } from './search-marks.js'
+import { railEmpty, railHitText, railModes, railResults } from './search-marks.js'
 import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
 import { comparisonFolds, jsonPrinted, offersFold } from '../../common/pretty-json.js'
 import { sourcemapPrinted } from '../../common/pretty-sourcemap.js'
@@ -493,10 +493,7 @@ export class BundleCompareCode extends LitElement {
             <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3.5 3.5"/></svg>
             <input type="search" placeholder=${named?.searchPlaceholder ?? search.placeholder} aria-label=${named?.searchLabel ?? search.placeholder} spellcheck="false" autocomplete="off"
               .value=${live(this._query)} @input=${e => { this._query = e.target.value; this._treeLimit = this.extensions?.treePageSize ?? Infinity }}>
-            <span class="bundle-code-search-modes" role="tablist">
-              ${SEARCH_MODES.map(({ mode, label, icon }) => html`<button type="button" class=${classMap({ 'bundle-code-search-mode': true, active: mode === this._mode })}
-                role="tab" aria-selected=${String(mode === this._mode)} aria-label=${label} data-tooltip=${label} @click=${() => { this._mode = mode }}>${icon}</button>`)}
-            </span>
+            ${railModes(SEARCH_MODES, this._mode, mode => { this._mode = mode })}
           </label>
           ${this.extensions?.filters ?? html`<div class="bundle-compare-code-kinds" role="group" aria-label="Show changes">
             ${KINDS.filter(({ kind }) => present.has(kind)).map(({ kind, label }) => html`<button type="button" class=${`bundle-compare-code-kind ${kind}`}

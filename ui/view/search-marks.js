@@ -2,6 +2,7 @@
 // each match marked. Shared by the Code tab's rail and Search tab
 // (render-bundle.js) and Compare's Code rail (bundle-compare-code.js).
 import { html, nothing } from 'lit'
+import { classMap } from 'lit/directives/class-map.js'
 
 // The Code rail's hit rows fit ~40 mono chars before the CSS ellipsis, so
 // a first match past RAIL_HIT_VISIBLE chars of text (indentation collapses)
@@ -17,6 +18,12 @@ export function railHitText(text, ranges) {
   const clip = sliceSearchLine(text, ranges, from, RAIL_HIT_MAX)
   return html`${clip.clipped ? html`<span class="bundle-search-clip">…</span>` : nothing}${renderSearchMarks(clip.text, clip.ranges)}`
 }
+
+// The Code rail's search modes as icon tabs, each `{ mode, label, icon }`, `active` the one open.
+export const railModes = (modes, active, pick) => html`<span class="bundle-code-search-modes" role="tablist">
+    ${modes.map(({ mode, label, icon }) => html`<button type="button" class=${classMap({ 'bundle-code-search-mode': true, active: mode === active })}
+      role="tab" aria-selected=${String(mode === active)} aria-label=${label} data-tooltip=${label} @click=${() => pick(mode)}>${icon}</button>`)}
+  </span>`
 
 // The Code rail's results in a mode other than its tree, or why there are none.
 export const railEmpty = text => html`<div class="bundle-code-search-empty">${text}</div>`

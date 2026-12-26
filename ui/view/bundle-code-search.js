@@ -1,10 +1,10 @@
 // `<bundle-code-search>`: the Code rail's search row, with the `modes` its parent
 // offers as tabs. A stored mode not offered reads as Files, as the rail falls back to.
-import { classMap } from 'lit/directives/class-map.js'
 import { html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { CODE_MODE_ICON, FILES_MODE_ICON } from './lit-icons.js'
 import { searchField } from './search-field.js'
+import { railModes } from './search-marks.js'
 import { ToolbarControl } from './toolbar-control.js'
 
 const MODES = {
@@ -35,17 +35,7 @@ class BundleCodeSearch extends ToolbarControl {
     const stored = state.bundleCodeSearchMode
     const activeMode = this.modes.includes(stored) ? stored : 'files'
     return html`${searchField(this, { name: 'bundle-code-search', kind: 'bundle-code', placeholder: MODES[activeMode].placeholder, query: state.bundleCodeSearchQuery })}
-      <span class="bundle-code-search-modes" role="tablist">
-        ${this.modes.map((m) => html`<button
-          type="button"
-          class=${classMap({ 'bundle-code-search-mode': true, active: activeMode === m })}
-          role="tab"
-          aria-selected=${String(activeMode === m)}
-          data-tooltip=${MODES[m].label}
-          aria-label=${MODES[m].label}
-          @click=${() => this.emit('bundle-search-mode-change', { mode: m })}
-        >${MODES[m].icon}</button>`)}
-      </span>`
+      ${railModes(this.modes.map(mode => ({ mode, ...MODES[mode] })), activeMode, mode => this.emit('bundle-search-mode-change', { mode }))}`
   }
 }
 
