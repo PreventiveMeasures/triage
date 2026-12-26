@@ -1204,8 +1204,9 @@ test('advisories of what Stasis builds reach of other ecosystems are of All\'s a
 
 const rustProject = [reposLine('org/rust'), repoLine([]), stasisLine({ path: 'stasis.config.json', dependencies: [], advised: [SERDE] }), advisoriesLine('stasis.config.json', [serdeAdvisory])]
 
-test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advisories as it moves on, fails or is archived', () => {
-  for (const ending of [repoLine([], 1, 'b'), { type: 'repo', id: 1, error: 'github-unreachable' }, { type: 'repo', id: 1, archived: true }]) {
+test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advisories as it moves on, fails, is archived, renamed or no longer listed', () => {
+  for (const ending of [repoLine([], 1, 'b'), { type: 'repo', id: 1, error: 'github-unreachable' }, { type: 'repo', id: 1, archived: true },
+    { type: 'repos', repos: [{ id: 1, fullName: 'org/crab' }] }, { type: 'repos', repos: [] }]) {
     const page = riskPage({}, rustProject)
     const ids = () => page._advisoryKinds().all.map(row => row.id)
     assert.deepEqual(ids(), ['RUSTSEC-2024-0001'])

@@ -846,7 +846,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       for (const [id, fullName] of this._archived) if (listed.get(id) !== fullName) this._archived.delete(id)
       const gone = [...this._repos.values()].filter(repo => listed.get(repo.id) !== repo.fullName)
       for (const repo of gone) { this._repos.delete(repo.id); this._actions.forget(repo.id) }
-      this._forget(gone.flatMap(usedInOf), gone.some(repo => repo.dependabot?.alerts))
+      this._forget(gone.flatMap(usedInOf), gone.some(repo => repo.dependabot?.alerts || configsAdvised(repo)))
       for (const { id, fullName } of line.repos) {
         if (!this._repos.has(id) && !this._archived.has(id)) {
           this._repos.set(id, { id, fullName, commit: null, lockfiles: null, error: null, detail: null, dependabot: null, stasis: null, kept: null })
