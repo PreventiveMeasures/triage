@@ -176,6 +176,8 @@ test('a file reads as text, or is not UTF-8, holds controls, is a source map, ha
   assert.equal(category('lib/a.js', `${code}\nconst map = \`\n//# sourceMappingURL=data:application/json;base64,\${encode(map)}\``), 'ascii',
     'code that writes one has none')
   assert.equal(category('lib/a.js', `${code}\n//# sourceMappingURL=data:application/json,%7B%22version%22%3A3%7D`), 'inline-map', 'percent-encoded')
+  assert.equal(category('lib/a.css', `a { b: c }\n/*# sourceMappingURL=data:application/json;base64,e30=${' '.repeat(1e6)}*/${' '.repeat(1e6)}`), 'inline-map', 'blanks after it')
+  assert.equal(category('lib/a.js', `//# sourceMappingURL=data:application/json;base64,e30=${' '.repeat(1e6)}+ x`), 'minified', 'but no code, told in time as the line\'s length')
   for (const prose of ['README.md', 'docs/guide.markdown', 'LICENSE', 'CHANGELOG', 'CHANGELOG.md', 'HISTORY', 'notes.txt', 'LICENSE-MIT', 'LICENSE.txt',
     'LICENSE-LGPL2.1', 'LICENSE-GPL-3.0', 'README.org', 'README.rdoc', 'README.asc', 'History.mdown', 'CHANGES.2.0', 'LICENSE.2.0']) {
     assert.equal(category(prose, `${long} words\nmore`), 'ascii', `${prose}: prose wraps`)
