@@ -2,7 +2,7 @@ import { LitElement, css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { MAX_SCHEDULE_NAME, SCHEDULE_SCAN_MODES } from '../../common/managed/scan-schedule.ts'
-import '../view/scan-model-picker.js'
+import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import './mode-selector.js'
 import './regime-editor.js'
@@ -65,14 +65,12 @@ export class ScanSchedules extends LitElement {
     super()
     Object.assign(this, { host: null, repositories: [], loadModels: null, loadingRepositories: false, _schedules: null, _error: null, _draft: null,
       _expanded: null, _saving: false, _saveError: null, _busy: null, _notice: null })
-    this._controller = null
     this._lockfiles = (repoId, signal) => this.host.lockfiles(repoId, signal)
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
     this._controller?.abort()
-    this._controller = null
   }
 
   connectedCallback() {
@@ -89,16 +87,9 @@ export class ScanSchedules extends LitElement {
 
   async _load() {
     this._controller?.abort()
-    this._controller = null
     if (!this.host) return
-    const controller = this._controller = new AbortController()
-    this._error = null
-    try {
-      const schedules = await this.host.list(controller.signal)
-      if (!controller.signal.aborted) this._schedules = schedules
-    } catch (err) {
-      if (!controller.signal.aborted) this._error = errorText(err)
-    }
+    await loadLatest(this, signal => this.host.list(signal).catch(err => { throw new Error(errorText(err), { cause: err }) }),
+      schedules => { this._schedules = schedules })
   }
 
   render() {

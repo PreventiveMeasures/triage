@@ -65,7 +65,6 @@ export class RegimeEditor extends LitElement {
   }
   async _load() {
     this._loading = true
-    this._error = null
     this._notify()
     const loaded = () => { this._loading = false; this._notify() }
     await loadLatest(this, (signal, apply) => this.loadModels(signal, apply), catalogue => {

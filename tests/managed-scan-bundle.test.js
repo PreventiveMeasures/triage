@@ -43,7 +43,7 @@ test('managed sourcemap loading enables each bundle scan mode with real file met
   page._runScan()
   assert.equal(page._scans.length, 0, 'unloaded metadata cannot start a scan')
   await page._loadSelectedBundle()
-  assert.equal(page._bundleError, null)
+  assert.equal(page._error, null)
   assert.equal(page._loadingBundle, false)
   assert.deepEqual(page._bundle.files.map(file => [file.path, file.bytes, file.lines, file.module]), [
     ['src/main.js', 17, 1, '__own__'], ['node_modules/dep/index.js', 9, 2, 'dep'],
@@ -100,7 +100,7 @@ test('managed metadata request and validation failures stay retryable without en
   for (const failure of [new Response('', { status: 503 }), new Response('invalid JSON'), Response.json(map), Response.json({ ...mapMetadata, integrity: 'other-bundle' })]) {
     response = failure
     await page._loadSelectedBundle()
-    assert.ok(page._bundleError)
+    assert.ok(page._error)
     assert.equal(page._loadingBundle, false)
     assert.equal(page._bundle.files, null)
     page._runScan()
@@ -108,7 +108,7 @@ test('managed metadata request and validation failures stay retryable without en
   }
   response = Response.json(mapMetadata)
   await page._loadSelectedBundle()
-  assert.equal(page._bundleError, null)
+  assert.equal(page._error, null)
   assert.equal(page._bundle.files.length, 2)
 })
 
