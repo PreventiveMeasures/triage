@@ -370,9 +370,11 @@ export class BundleCompareCode extends LitElement {
   }
 
   updated() {
-    // A newly shown file starts at its top, with its tree row in view.
-    if (this._current !== this._shownPath) {
+    // A newly shown file starts at its top, with its tree row in view: another
+    // comparison's too, of the same path as the one before.
+    if (this._current !== this._shownPath || this._pair !== this._shownPair) {
       this._shownPath = this._current
+      this._shownPair = this._pair
       const body = this.querySelector('.bundle-compare-diff')
       if (body) body.scrollTop = 0
       this.querySelector('.bundle-compare-code-tree .bundle-code-tree-link.current')?.scrollIntoView({ block: 'nearest' })

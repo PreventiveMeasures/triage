@@ -2859,6 +2859,27 @@ test('a file\'s line model is found again where its texts, or the blocks or mark
   assert.equal(element._whitespaceHidden('k', '  a\n', '    a\n').hides, true, 'found again for other texts')
 })
 
+test('a file shows from its top once it is newly shown, another comparison\'s of the same path too, and stays as scrolled otherwise', () => {
+  const element = view('src/api.js'), pane = { scrollTop: 0 }
+  // What updated() does once it's drawn, its pane stood in for.
+  element.querySelector = selector => selector === '.bundle-compare-diff' ? pane : null
+  element.querySelectorAll = () => []
+  const scrolled = () => { pane.scrollTop = 900; element.render(); element.updated(); return pane.scrollTop }
+  assert.equal(scrolled(), 0)
+  assert.equal(scrolled(), 900, 'drawn again')
+  element.files = { ...element.files }
+  element.willUpdate(new Map([['files']]))
+  assert.equal(scrolled(), 900, 'its comparison listed again')
+  const next = view('src/api.js')
+  for (const name of ['base', 'other', 'files']) element[name] = next[name]
+  element.willUpdate(new Map([['base'], ['other'], ['files']]))
+  assert.equal(scrolled(), 0, 'the next comparison\'s')
+  assert.equal(scrolled(), 900)
+  element.path = 'src/server.js'
+  element.willUpdate(new Map([['path']]))
+  assert.equal(scrolled(), 0, 'another file')
+})
+
 test('a side is colored as the text it shows: one printed again under the same name is colored anew, never drawn as the one before', async t => {
   highlighting.markup = code => code.split('\n').map(line => `<b>${line}</b>`).join('\n')
   t.after(() => { highlighting.markup = null })
