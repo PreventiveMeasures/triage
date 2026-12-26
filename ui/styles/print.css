@@ -17,6 +17,8 @@
   .team-slide-bar > .status-bar,
   .focus-sidebar,
   .kanban-detail-side,
+  .kanban-detail-dim,
+  .kanban-detail-actions,
   .focus-splitter { display: none !important; }
   #report { max-width: none; padding: 0; }
   header h1 { font-size: 1.2rem; }
