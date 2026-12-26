@@ -3,6 +3,8 @@
 // (the revision's alone where every branch needs the reader's GitHub sign-in).
 import { LitElement, html, nothing, svg } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
+import { keyed } from 'lit/directives/keyed.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
 import { fetchRepositoryHistory } from './client-managed.js'
@@ -12,6 +14,7 @@ import { navigateToRepositoryCode, shownRevision } from './repository-code.js'
 import { activityPicker } from './repository-activity.js'
 import { commitAuthors } from './github-users.js'
 import { KEEP_MS, failedRead, keptRead, modeButtons, moreButton, readMore, readingBody, sessionKept, shownElements, staleNote, withNew } from './activity-reads.js'
+import { whileConnected } from './while-connected.js'
 
 // The graph's geometry, in pixels: a lane's width, a line's height, and the
 // margin before the first lane and after the last.
@@ -19,6 +22,8 @@ const LANE = 12
 const ROW = 24
 const EDGE = 9
 const LANE_COLORS = 8
+// How many lines are drawn at first, and how many more each time their end nears.
+const LINES = 200
 const MAX_REFS = 3
 // What keys reach in a line: its links on GitHub, then its button.
 const LINE_KEYS = 'a[href], .history-commit'
@@ -220,6 +225,10 @@ export function plantedCommits(commits, pulls) {
   }), ...own.values()]
 }
 
+// Made once: every line formats a date each time it is drawn.
+const dateFormat = options => new Intl.DateTimeFormat('en-US', options).format
+const monthDay = dateFormat({ month: 'short', day: 'numeric' })
+const monthDayYear = dateFormat({ month: 'short', day: 'numeric', year: 'numeric' })
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
@@ -233,7 +242,7 @@ export function compactTime(at, now = Date.now()) {
   if (ago > 0 && ago < DAY) return `${Math.floor(ago / HOUR)}h`
   if (ago > 0 && ago < 7 * DAY) return `${Math.floor(ago / DAY)}d`
   const date = new Date(at)
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...date.getFullYear() === new Date(now).getFullYear() ? {} : { year: 'numeric' } })
+  return (date.getFullYear() === new Date(now).getFullYear() ? monthDay : monthDayYear)(date)
 }
 
 export const timeAgo = (at, className = nothing) => at == null ? nothing
@@ -294,20 +303,20 @@ function segmentPath({ row, from, to }) {
 const stubPath = ({ row, col, straight }) => straight
   ? `M${laneX(col)} ${rowY(row) + 6}v${ROW * .55}` : `M${laneX(col) + 4} ${rowY(row) + 5}l${LANE * .6} ${ROW * .5}`
 
-// The graph of `layout` (history-graph.js historyLayout), `shown` the
-// commit to mark: the lines of each color as one path, then the nodes over
-// them.
-function historyGraph(layout, shown) {
+// The graph of `layout` (history-graph.js historyLayout), its first `drawn`
+// rows, `shown` the commit to mark: the lines of each color as one path, then
+// the nodes over them.
+function historyGraph(layout, shown, drawn) {
   // Each color's `lines` (each drawn by `path`) as one path, of `kind`.
   const paths = (lines, path, kind = '') => {
     const parts = Array.from({ length: LANE_COLORS }, () => [])
-    for (const line of lines) parts[line.color].push(path(line))
+    for (const line of lines) if (line.row < drawn) parts[line.color].push(path(line))
     return parts.map((ds, color) => ds.length > 0 ? svg`<path class=${`${kind}lane-${color}`} d=${ds.join('')}/>` : nothing)
   }
-  return html`<svg class="history-graph" width=${graphWidth(layout)} height=${layout.rows.length * ROW} aria-hidden="true">
+  return html`<svg class="history-graph" width=${graphWidth(layout)} height=${drawn * ROW} aria-hidden="true">
     ${paths(layout.segments, segmentPath)}
     ${paths(layout.stubs, stubPath, 'history-stub ')}
-    ${layout.rows.map(({ commit, col, color }, row) => svg`<circle class=${`lane-${color}${commit.sha === shown ? ' is-shown' : ''}`} cx=${laneX(col)} cy=${rowY(row)}
+    ${layout.rows.slice(0, drawn).map(({ commit, col, color }, row) => svg`<circle class=${`lane-${color}${commit.sha === shown ? ' is-shown' : ''}`} cx=${laneX(col)} cy=${rowY(row)}
       r=${commit.sha === shown ? 4.5 : commit.parents.length > 1 ? 3 : 3.5}/>`)}
   </svg>`
 }
@@ -373,12 +382,42 @@ class RepositoryHistory extends Shown {
     this.refs = null
     this._drawn = null
     this._mode = null
+    this._lines = LINES
+    this._stop = null
+    whileConnected(this, signal => { window.addEventListener('beforeprint', () => this.drawAll(), { signal }) })
   }
 
-  // Older commits read as their button nears; not for Unmerged, a page of
-  // which may add no line, and would read the whole history on its own.
+  willUpdate(changed) {
+    if (changed.has('repository') && changed.get('repository')?.repoId !== this.repository?.repoId) this._lines = LINES
+  }
+
+  // More lines drawn as the end of those drawn nears; all drawn, older commits
+  // read as their button does, but not for Unmerged, a page of which may add no
+  // line, and would read the whole history on its own.
   updated() {
-    this.watchMore(() => this._mode !== 'unmerged')
+    // The commit shown, its line drawn since, may be a stop too.
+    if (this._stop?.isConnected) this.stopAt(this._stop)
+    const end = this.querySelector('.history-end')
+    if (end) this.watchEnd(end, () => this.drawMore(end.closest('.history-scroll')))
+    else this.watchMore(() => this._mode !== 'unmerged')
+  }
+
+  // LINES more, or at once to a screen past where `scroll` jumped to.
+  drawMore({ scrollTop, clientHeight }) {
+    this.draw(Math.max(this._lines + LINES, Math.ceil((scrollTop + 2 * clientHeight) / ROW)))
+  }
+
+  draw(lines) {
+    this._lines = lines
+    this.requestUpdate()
+  }
+
+  // Every line held, before returning: neither End's focus nor the printer waits.
+  drawAll() {
+    const held = this._drawn?.layout.rows.length ?? 0
+    if (this._lines >= held) return
+    this.draw(held)
+    this.performUpdate()
   }
 
   mode() {
@@ -402,12 +441,18 @@ class RepositoryHistory extends Shown {
       : plantedCommits(entry.commits, entry.pulls ?? []))
     const tip = mode === 'all' ? defaultTip : mode === 'revision' ? ordered[0]?.sha : null
     const layout = historyLayout(ordered, { linear, trunk: tip && !linear ? firstParentLine(ordered, tip) : null, colors: LANE_COLORS })
+    // The lines drawn stay so, however many come above them: the scroll keeps its place by them.
+    if (drawn?.mode === mode) {
+      const last = drawn.layout.rows[Math.min(this._lines, drawn.layout.rows.length) - 1]?.commit.sha
+      this._lines = Math.max(this._lines, layout.rows.findIndex(row => row.commit.sha === last) + 1)
+    }
     this._drawn = { commits: entry.commits, pulls: entry.pulls, mode, defaultBranch, layout }
     return layout
   }
 
   pick(mode) {
     preferred = mode
+    this._lines = LINES
     repaint()
   }
 
@@ -419,9 +464,17 @@ class RepositoryHistory extends Shown {
     navigateToRepositoryCode({ repoId, repo, path, commit: commit.sha, bundleTab: 'commits', ...ref ? { revision: { kind: ref.kind, name: ref.name } } : {} })
   }
 
+  // `item`, reached by keys or clicked, as the list's one stop for Tab.
+  stopAt(item) {
+    this._stop = item
+    for (const each of this.querySelectorAll(`.history-row :is(${LINE_KEYS})[tabindex="0"]`)) each.tabIndex = -1
+    item.tabIndex = 0
+  }
+
   // Up / down / Home / End move between lines' buttons, left and right along
-  // a line; whichever is reached is the list's one stop for Tab.
+  // a line; End to the last held, all drawn for it.
   keydown(event) {
+    if (event.key === 'End') this.drawAll()
     const lines = [...this.querySelectorAll('.history-row')]
     const line = event.target.closest('.history-row')
     const own = line ? [...line.querySelectorAll(LINE_KEYS)] : []
@@ -433,7 +486,7 @@ class RepositoryHistory extends Shown {
       : (across ? lines[lines.indexOf(line) + across] : { Home: lines[0], End: lines.at(-1) }[event.key])?.querySelector('.history-commit')
     if (!to) return
     event.preventDefault()
-    for (const item of this.querySelectorAll(`.history-row :is(${LINE_KEYS})`)) item.tabIndex = item === to ? 0 : -1
+    this.stopAt(to)
     to.focus()
   }
 
@@ -468,14 +521,17 @@ class RepositoryHistory extends Shown {
     const shown = this.repository.commit
     const revision = shownRevision(this.repository, this.refs)
     const named = historyRefs(entry, defaultBranch)
-    const focused = Math.max(0, layout.rows.findIndex(row => row.commit.sha === shown))
+    const lines = layout.rows.slice(0, this._lines)
+    const hidden = layout.rows.length - lines.length
+    // The list's stop for Tab: the commit shown, else, or while it isn't drawn, the first.
+    const focused = Math.max(0, lines.findIndex(line => line.commit.sha === shown))
     const github = githubOf(this.repo ?? this.repository.repo)
     return html`<div class="history-scroll">
       ${mode === 'all' && !entry.refreshing && !(entry.retryAt > Date.now()) && !layout.rows.some(row => row.commit.sha === shown) ? html`<p class="history-note">
         <code>${shown.slice(0, 7)}</code> isn’t among these commits.</p>` : nothing}
       <div class="history-lines" style=${styleMap({ '--history-graph': `${graphWidth(layout)}px` })}>
-        ${historyGraph(layout, shown)}
-        <ol class="history-list" aria-label="Commits" @keydown=${this.keydown}>${layout.rows.map(({ commit, color }, row) => {
+        ${historyGraph(layout, shown, lines.length)}
+        <ol class="history-list" aria-label="Commits" @keydown=${this.keydown}>${keyed(mode, repeat(lines, line => line.commit.sha, ({ commit, color }, row) => {
           const refs = named.get(commit.sha)
           const short = commit.sha.slice(0, 7)
           return html`<li class=${classMap({ 'history-row': true, 'is-shown': commit.sha === shown })}>
@@ -485,15 +541,16 @@ class RepositoryHistory extends Shown {
             <span class="history-subject" id=${`history-subject-${commit.sha}`}>${subjectLinks(commit.subject || '(no message)', github)}</span>
             <button type="button" class="history-commit" id=${`history-commit-${commit.sha}`} tabindex=${row === focused ? 0 : -1}
               aria-labelledby=${`history-subject-${commit.sha} history-commit-${commit.sha}`} aria-current=${commit.sha === shown ? 'true' : nothing}
-              @click=${() => this.open(commit, refs)}>
+              @click=${event => { this.stopAt(event.currentTarget); this.open(commit, refs) }}>
               <span class="history-author">${commitAuthors(commit.authorLogin, commit.authorName, commit.coauthors)}</span>
               ${commit.committedAt == null ? html`<span class="history-time"></span>` : timeAgo(commit.committedAt, 'history-time')}
             </button>
           </li>`
-        })}</ol>
+        }))}</ol>
+        ${hidden > 0 ? html`<div class="history-end" style=${styleMap({ height: `${hidden * ROW}px` })}></div>` : nothing}
       </div>
       ${entry.cut ? html`<p class="history-note">Only the first 5,000 branches by name are read.</p>` : nothing}
-      ${moreButton(entry, more, 'Older commits')}
+      ${hidden > 0 ? nothing : moreButton(entry, more, 'Older commits')}
     </div>`
   }
 }

@@ -40,10 +40,11 @@ export const templateText = value => Array.isArray(value) ? value.map(templateTe
   : typeof value === 'symbol' ? '' : String(value ?? '')
 
 // Every template in a value, depth first: those it holds in arrays and
-// values too, and a `guard` or `keyed` draws.
+// values too, and a `guard`, `keyed` or `repeat` draws.
 export function templates(value) {
   if (Array.isArray(value)) return value.flatMap(templates)
   if (isGuard(value)) return templates(guarded(value))
   if (keyedValue(value)) return templates(keyedValue(value))
+  if (repeated(value)) return templates(repeated(value))
   return value?.strings ? [value, ...value.values.flatMap(templates)] : []
 }

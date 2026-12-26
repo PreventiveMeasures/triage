@@ -338,8 +338,13 @@ export function niceScale(max) {
 
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const compact = value => compactNumber.format(value)
-const day = (at, year = false, weekday = false) => new Date(at).toLocaleDateString('en-US', { ...weekday ? { weekday: 'short' } : {}, month: 'short', day: 'numeric',
-  ...year ? { year: 'numeric' } : {}, timeZone: 'UTC' })
+// Made once: every column is named again each time the pointer moves to another.
+const dateFormat = options => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format
+const monthName = dateFormat({ month: 'short' })
+const weekdayName = dateFormat({ weekday: 'short' })
+// A day without its weekday, then with it; each without its year, then with it.
+const dayFormats = [{}, { weekday: 'short' }].map(weekday => [{}, { year: 'numeric' }].map(year => dateFormat({ ...weekday, month: 'short', day: 'numeric', ...year })))
+const day = (at, year = false, weekday = false) => dayFormats[Number(weekday)][Number(year)](at)
 const isoDay = at => new Date(at).toISOString().slice(0, 10)
 const otherYear = (at, now) => new Date(at).getUTCFullYear() !== new Date(now).getUTCFullYear()
 // A period's days, the years named where they differ.
@@ -360,12 +365,12 @@ const columnText = (column, now, apart = {}) => `${columnName(column, now)}: ${p
 // it starts, January by its year.
 function columnLabel(columns, at, span) {
   const date = new Date(columns[at].from)
-  if (span === 1) return `${date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ${date.getUTCDate()}`
+  if (span === 1) return `${weekdayName(date)} ${date.getUTCDate()}`
   if (span === 4) return date.getUTCDay() === 0 ? day(columns[at].from) : ''
   if (span === 13) return at % 2 === 0 ? day(columns[at].from) : ''
   const month = date.getUTCMonth()
   const starts = at === 0 ? columns.length > 3 && new Date(columns[3].from).getUTCMonth() === month : new Date(columns[at - 1].from).getUTCMonth() !== month
-  return starts ? month === 0 ? String(date.getUTCFullYear()) : date.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }) : ''
+  return starts ? month === 0 ? String(date.getUTCFullYear()) : monthName(date) : ''
 }
 // A figure beside what the same days a period earlier gave, how much more
 // or less where that was any.

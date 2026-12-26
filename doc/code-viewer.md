@@ -154,6 +154,7 @@ Clicking a line opens that commit.
 - **All branches** (the default) lists every branch, like `--all`.
 - **Unmerged** lists the commits the default branch does not reach, like `git log --all --not <default>`.
 - **Older commits** loads more, and loads on its own as the scroll nears the end.
+  Lines are drawn two hundred at a time as the scroll nears them, so the browser's find reaches only those drawn; the End key and printing draw all that are loaded.
 - A pull request squashed into a listed commit is drawn as the merge it was, with its own commits on a lane.
   The commits are sent without waiting more than a second and a half for GitHub to look these up; the lookup goes on behind, and the tab asks again every 3 seconds to draw those found.
 - A directory below the root lists only the commits that touch it, without a graph.

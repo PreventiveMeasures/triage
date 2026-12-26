@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
@@ -495,7 +496,7 @@ test('older commits read as their button nears the end of the scroll, again afte
   let alert = null, clicks = 0
   const button = { isConnected: true, disabled: false, parentElement: { querySelector: () => alert }, click() { clicks++ } }
   let shown = button
-  view.querySelector = () => shown
+  view.querySelector = selector => selector === '.history-more > button' ? shown : null
   // Each update watches it again, and reads where it is then.
   const updated = near => { watching.delete(button); view.updated(); watching.get(button)(near) }
   updated(false)
@@ -527,6 +528,111 @@ test('older commits read as their button nears the end of the scroll, again afte
   assert.equal(watching.has(button), false)
 })
 
+// Commits of `from` to before `to`, the newest first, each the parent of the one before.
+const lineSha = n => (n + 1000).toString(16).padStart(40, '0')
+const lineOf = (from, to) => Array.from({ length: to - from }, (_, i) => commit(lineSha(from + i), [lineSha(from + i + 1)], 10_000 - from - i))
+const linesOf = (from, to, more) => ({ all: true, commits: lineOf(from, to), branches: [{ name: 'main', sha: lineSha(from) }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
+// What `view` draws: its lines and their commits' nodes, the graph's height and
+// that kept for those not drawn, the lines Tab stops at, and whether it offers older commits.
+function drawnBy(view) {
+  const text = templateText(view.render())
+  const lines = text.split('<li ').slice(1)
+  return { lines: lines.length, nodes: text.split('<circle class=lane-').length - 1, graph: Number(/<svg class="history-graph" width=\d+ height=(\d+)/u.exec(text)[1]),
+    rest: Number(/class="history-end" style=height: (\d+)px/u.exec(text)?.[1] ?? 0), stops: lines.flatMap((line, at) => line.includes('tabindex=0') ? [at] : []), older: text.includes('Older commits') }
+}
+
+test('lines are drawn two hundred at a time as their end nears, the graph\'s with them and the rest\'s room kept, older commits offered under the last', async () => {
+  answer = () => Promise.resolve(linesOf(0, 450))
+  const view = shownAt(lineSha(300))
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  assert.deepEqual(drawnBy(view), { lines: 200, nodes: 200, graph: 4800, rest: 6000, stops: [0], older: false }, 'the commit shown not drawn yet, Tab stops at the first')
+  const text = templateText(view.render())
+  assert.match(text, />450\+ commits on 1 branch</u)
+  assert.doesNotMatch(text, /among these commits/u)
+  const scroll = { scrollTop: 0, clientHeight: 600 }
+  const end = { isConnected: true, closest: () => scroll }, more = { isConnected: true, disabled: false, parentElement: { querySelector: () => null }, click() {} }
+  view.querySelector = selector => ({ '.history-end': drawnBy(view).rest > 0 ? end : null, '.history-more > button': drawnBy(view).older ? more : null })[selector]
+  const updated = near => { view.updated(); watching.get(end)?.(near) }
+  updated(false)
+  assert.equal(drawnBy(view).lines, 200)
+  updated(true)
+  assert.deepEqual(drawnBy(view), { lines: 400, nodes: 400, graph: 9600, rest: 1200, stops: [300], older: false })
+  updated(true)
+  assert.deepEqual(drawnBy(view), { lines: 450, nodes: 450, graph: 10_800, rest: 0, stops: [300], older: true })
+  view.updated()
+  assert.deepEqual([watching.has(end), watching.has(more)], [false, true])
+  // Another commit shown leaves those drawn; another repository, or the other pick, starts over.
+  const show = repository => {
+    const before = view.repository
+    view.repository = { ...before, ...repository }
+    view.willUpdate(new Map([['repository', before]]))
+  }
+  show({ commit: lineSha(440) })
+  assert.deepEqual([drawnBy(view).lines, drawnBy(view).stops], [450, [440]])
+  view.pick('all')
+  assert.equal(drawnBy(view).lines, 200)
+  // A scroll that jumped is drawn a screen past at once.
+  scroll.scrollTop = 9000
+  updated(true)
+  assert.equal(drawnBy(view).lines, 425)
+  show({ repoId: 8 })
+  view.render()
+  await setImmediate()
+  assert.equal(drawnBy(view).lines, 200)
+})
+
+test('the lines drawn stay drawn as commits come above them, for the scroll to keep its place by', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  let first = linesOf(0, 450, { stale: Date.now() - 5 * 60_000 })
+  answer = () => Promise.resolve(first)
+  const view = shownAt(lineSha(0))
+  view.pick('all')
+  view.render()
+  await setImmediate()
+  assert.equal(drawnBy(view).lines, 200)
+  first = linesOf(-30, 450)
+  t.mock.timers.tick(1100)
+  view.render()
+  await setImmediate()
+  assert.deepEqual(drawnBy(view), { lines: 230, nodes: 230, graph: 5520, rest: 6000, stops: [30], older: false })
+})
+
+test('every line held is drawn for paper, before the printer takes the page', async t => {
+  globalThis.window = new EventTarget()
+  t.after(() => { delete globalThis.window })
+  answer = () => Promise.resolve(linesOf(0, 450))
+  let updates = 0
+  const view = Object.assign(shownAt(lineSha(0)), { performUpdate() { updates++ } })
+  view.pick('all')
+  view.connectedCallback()
+  view.render()
+  await setImmediate()
+  assert.equal(drawnBy(view).lines, 200)
+  // How many updates telling of the printer makes, before it returns.
+  const print = () => {
+    const before = updates
+    globalThis.window.dispatchEvent(new Event('beforeprint'))
+    return updates - before
+  }
+  assert.equal(print(), 1)
+  assert.equal(drawnBy(view).lines, 450)
+  view.disconnectedCallback()
+  view.pick('all')
+  assert.equal(print(), 0, 'none once it is gone')
+  assert.equal(drawnBy(view).lines, 200)
+})
+
+// Nothing under Node lays a page out: the graph, and the room of the lines not
+// drawn, go by a line's height, and the browser picks what the scroll keeps its place by.
+test('a line is as tall as its styles say, skipped off screen but in print, and the scroll keeps its place by none but lines', async () => {
+  const css = await readFile(new URL('../ui/styles/report.css', import.meta.url), 'utf8')
+  assert.match(css, /\.history-row \{[^{}]*\bheight: 24px;/u)
+  assert.match(css, /@media not print \{ \.history-row \{ content-visibility: auto; \} \}/u)
+  assert.match(css, /:is\(\.history-graph, \.history-end\) \{ overflow-anchor: none; \}/u)
+})
+
 test('a directory\'s history lists the commits touching it, in a line, and says why where it can\'t', async () => {
   answer = (repoId, ref, path) => path === 'src'
     ? Promise.resolve({ commit: a, path, page: 1, commits: [commit(a, [b], 20), commit(c, [d], 10)], more: false, branches: [], tags: [] })
@@ -548,13 +654,16 @@ test('a directory\'s history lists the commits touching it, in a line, and says 
 test('keys move up and down between lines\' buttons, and along a line through its links on GitHub to its button, the one reached the list\'s stop for Tab', () => {
   let focused = null
   const key = name => ({ name, tabIndex: -1, focus() { focused = name } })
-  const lines = [['sha 1', 'pull 1', 'open 1'], ['sha 2', 'open 2'], ['sha 3', 'subject 3', 'open 3']].map(names => {
+  const lines = [['sha 1', 'pull 1', 'open 1'], ['sha 2', 'open 2'], ['sha 3', 'subject 3', 'open 3'], ['sha 4', 'open 4']].map(names => {
     const items = names.map(key)
     const line = { items, querySelectorAll: () => items, querySelector: () => items.at(-1) }
     for (const item of items) item.closest = () => line
     return line
   })
-  const view = Object.assign(new History(), { querySelectorAll: selector => selector === '.history-row' ? lines : lines.flatMap(line => line.items) })
+  // The last line held but not drawn, till End asks for it.
+  const undrawn = lines.pop()
+  const view = Object.assign(new History(), { querySelectorAll: selector => selector === '.history-row' ? lines : lines.flatMap(line => line.items),
+    _drawn: { layout: { rows: [1, 2, 3, 4] } }, _lines: 3, performUpdate() { if (this._lines === 4) lines.push(undrawn) } })
   const press = (from, name) => {
     let prevented = false
     view.keydown({ key: name, target: lines.flatMap(line => line.items).find(item => item.name === from), preventDefault() { prevented = true } })
@@ -568,7 +677,15 @@ test('keys move up and down between lines\' buttons, and along a line through it
   assert.equal(press('subject 3', 'ArrowRight'), 'open 3')
   assert.equal(press('open 3', 'ArrowRight'), null, 'none after its button')
   assert.equal(press('open 3', 'Home'), 'open 1')
-  assert.equal(press('pull 1', 'End'), 'open 3')
-  assert.equal(press('open 3', 'ArrowDown'), null, 'none past the last line')
-  assert.deepEqual(lines.flatMap(line => line.items).filter(item => item.tabIndex === 0).map(item => item.name), ['open 3'])
+  assert.equal(press('open 3', 'ArrowDown'), null, 'none past the last line drawn')
+  assert.equal(press('pull 1', 'End'), 'open 4', 'the last held, drawn for it')
+  assert.equal(press('open 4', 'ArrowDown'), null, 'none past the last line')
+  const stops = () => lines.flatMap(line => line.items).filter(item => item.tabIndex === 0).map(item => item.name)
+  assert.deepEqual(stops(), ['open 4'])
+  // The commit shown, drawn after, brings its own stop: the one reached stays the only one.
+  view.querySelector = () => null
+  view._stop.isConnected = true
+  lines[1].items[1].tabIndex = 0
+  view.updated()
+  assert.deepEqual(stops(), ['open 4'])
 })

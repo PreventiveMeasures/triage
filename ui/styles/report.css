@@ -3076,6 +3076,9 @@ repository-history { container: history / inline-size; }
 }
 .history-scroll { flex: 1; min-height: 0; overflow: auto; padding: .3rem 0 .5rem; }
 .history-lines { position: relative; min-width: calc(var(--history-graph) + 24rem); }
+/* As commits come above, the scroll keeps its place by a line, not by what
+   spans them: the graph, or the room of those not drawn yet. */
+:is(.history-graph, .history-end) { overflow-anchor: none; }
 .history-graph {
   position: absolute; top: 0; left: 0; z-index: 1; overflow: visible; pointer-events: none;
   & path { fill: none; stroke: currentcolor; stroke-width: 2; stroke-linecap: round; }
@@ -3090,6 +3093,8 @@ repository-history { container: history / inline-size; }
   &:hover { background: color-mix(in srgb, var(--text) 6%, transparent); }
   &.is-shown { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 }
+/* Off-screen lines skip layout and paint. Not in print. */
+@media not print { .history-row { content-visibility: auto; } }
 .history-commit {
   display: flex; flex: none; align-items: center; gap: .55rem; height: 100%; padding: 0 .75rem 0 .55rem;
   border: 0; background: none; color: var(--text); font: inherit; text-align: left; white-space: nowrap; cursor: default;
