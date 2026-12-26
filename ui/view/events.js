@@ -363,10 +363,11 @@ const SOURCE_CLICKS = [
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
-  // The popup would stay over the report.
+  // The popup would stay over the report, as would the fullscreen of a graph under it.
   [near('[data-bundle-issue-report]'), (el) => {
     if (!el.dataset.bundleIssueReport) return
     if (bundleSourceModalShown()) selectBundleTab(state.bundleDetailsTab)
+    document.body.classList.remove('report-fullscreen')
     switchToFile(el.dataset.bundleIssueReport)
   }],
   // The same gutter dot again dismisses the side panel.
@@ -700,9 +701,7 @@ const REPORT_CLICKS = [
   [deep('[data-g2-jump-findings]'), (el) => {
     // A bundle's file isn't in `state.reports`: its findings are the Issues tab.
     if (state.currentView === 'bundles') {
-      if (state.bundleDetailsTab === 'graph') cleanupGraph2()
-      goBundleTab('issues')
-      render()
+      switchBundleTab('issues')
       return
     }
     resetFilters()
@@ -712,12 +711,14 @@ const REPORT_CLICKS = [
     // The include filter has no UI in the graph, so land on a list.
     if (state.viewMode === 'graph') state.viewMode = 'table'
     cleanupGraph2()
+    document.body.classList.remove('report-fullscreen')
     if (navigateManagedReportView('findings')) return
     render()
   }],
   [deep('[data-g2-jump-file]'), (el) => {
     const targetFile = el.dataset.g2JumpFile
     cleanupGraph2()
+    document.body.classList.remove('report-fullscreen')
     selectTreeFile(targetFile)
     const navigation = navigateManagedReportView('files')
     if (navigation) { void navigation.then(ok => ok ? revealTreeFile(targetFile) : undefined); return }
@@ -1688,6 +1689,8 @@ report.addEventListener('view-mode-change', (e) => {
   // A stale focus gid would re-anchor the queue on what was read last.
   if (state.viewMode !== 'kanban') state.kanbanPopoverGid = null
   if (state.viewMode !== 'focus') state.focusGid = null
+  // Only the graph has the button that leaves it.
+  if (state.viewMode !== 'graph') document.body.classList.remove('report-fullscreen')
   render()
 })
 

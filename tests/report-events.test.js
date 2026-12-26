@@ -153,3 +153,32 @@ test('a "Reported by" chip opens its report from the source viewer popup, which 
   assert.deepEqual(callsOf('switchToFile'), [['other.json'], ['other.json']])
   assert.equal(state.bundleSourceFile, 'src/a.js', 'the Code tab keeps its file')
 })
+
+test('leaving a fullscreen graph leaves fullscreen, whose button goes with the graph', () => {
+  const reportGraph = { currentView: 'findings', viewMode: 'graph' }
+  const bundleGraph = { currentView: 'bundles', bundleDetailsTab: 'graph', selectedBundle: 'sha512-a' }
+  for (const [name, view, leave] of [
+    ['Findings', reportGraph, () => click(report, '[data-g2-jump-findings]', { g2JumpFindings: 'src/a.js' })],
+    ['Files', reportGraph, () => click(report, '[data-g2-jump-file]', { g2JumpFile: 'src/a.js' })],
+    ['another view mode', reportGraph, () => report.fire('view-mode-change', { detail: { kind: 'findings', mode: 'table' } })],
+    ['a bundle\'s Findings', bundleGraph, () => click(report, '[data-g2-jump-findings]', { g2JumpFindings: 'src/a.js' })],
+    ['a report chip in the popup over it', { ...bundleGraph, bundleSourceFile: 'src/a.js' }, () => click(popup, '[data-bundle-issue-report]', { bundleIssueReport: 'other.json' })],
+  ]) {
+    Object.assign(state, initial, view)
+    bodyClasses.add('report-fullscreen')
+    leave()
+    assert.equal(bodyClasses.has('report-fullscreen'), false, name)
+  }
+  Object.assign(state, initial, reportGraph)
+  bodyClasses.add('report-fullscreen')
+  report.fire('view-mode-change', { detail: { kind: 'findings', mode: 'graph' } })
+  assert.equal(bodyClasses.has('report-fullscreen'), true, 'the graph itself keeps it')
+})
+
+test('a bundle graph\'s Findings button opens the Issues tab', () => {
+  Object.assign(state, { currentView: 'bundles', bundleDetailsTab: 'graph', selectedBundle: 'sha512-a' })
+  click(report, '[data-g2-jump-findings]', { g2JumpFindings: 'src/a.js' })
+  assert.equal(state.bundleDetailsTab, 'issues')
+  assert.deepEqual(callsOf('persistLastBundle'), [['sha512-a', 'issues', { push: true }]])
+  assert.equal(callsOf('render').length, 1)
+})
