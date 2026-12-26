@@ -2596,6 +2596,7 @@ test('issue API falls back outside team/installations and requests permissions o
   await assert.rejects(prepare(noFetch, { repository: 'outside/repo' }), /bad-issue-repository/u)
   assert.equal((await prepare(noFetch, {}, { config })).mode, 'form')
   assert.equal((await prepare(() => jsonResponse({}, 404))).mode, 'form')
+  assert.equal((await prepare(() => jsonResponse({ permissions: { issues: 'write' }, suspended_at: '2026-01-01T00:00:00Z' }))).mode, 'form', 'suspended, as not installed')
   const permissions = await prepare(() => jsonResponse({ permissions: { issues: 'read' } }))
   assert.equal(permissions.mode, 'permissions')
   assert.equal(permissions.authorizationPath, 'https://github.com/apps/triage/installations/new')
