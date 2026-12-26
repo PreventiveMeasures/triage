@@ -86,7 +86,7 @@ test('Dependencies leaves crowded packages out of its package and file networks'
   assert.equal(crowded.byPkg.has('@babel/runtime'), false)
   assert.equal(crowded.nodeByFile.has('@babel/runtime'), false)
   assert.ok([...crowded.importsOf.values()].every(targets => !targets.includes('@babel/runtime')))
-  assert.ok(crowded.directedEdges.every(e => e.to !== '@babel/runtime' && e.from !== '@babel/runtime'))
+  assert.equal(crowded.importsOf.has('@babel/runtime'), false)
   assert.ok(crowded.importedBy.get('other').length > 0, 'other packages keep their importers')
 
   // At most 100 files show file by file: importers × 8 helpers file edges.
@@ -101,7 +101,7 @@ test('Dependencies leaves crowded packages out of its package and file networks'
   const flooded = files(40)
   assert.equal(flooded.fileLevel, true)
   assert.equal(flooded.nodes.filter(babel).length, 0)
-  assert.ok(flooded.directedEdges.every(e => !e.to.includes('@babel/runtime')))
+  assert.ok([...flooded.importsOf.values()].flat().every(to => !to.includes('@babel/runtime')))
   assert.equal(flooded.nodes.length, 41, 'own source stays')
 })
 

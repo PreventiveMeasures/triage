@@ -1,6 +1,7 @@
 import { addAppImports, buildPackageGraph } from './data.js'
 import { cycleImportsOf } from './cycle-imports.js'
 import { MAX_FILE_EDGES, MAX_PACKAGE_EDGES, crowdedPackages } from './crowded-packages.js'
+import { keep } from '../kept-entries.js'
 
 const cache = new WeakMap()
 const fileCache = new WeakMap()
@@ -18,41 +19,30 @@ function withoutCrowded(network, limit, pkgOf) {
   if (hidden.size === 0) return network
   const shown = id => !hidden.has(pkgOf(id))
   const nodes = network.nodes.filter(n => shown(n.file))
-  const keep = (links, as) => new Map([...links].filter(([id]) => shown(id)).map(([id, targets]) => [id, as([...targets].filter(shown))]))
+  const keptLinks = (links, as) => new Map([...links].filter(([id]) => shown(id)).map(([id, targets]) => [id, as([...targets].filter(shown))]))
   return { ...network, nodes, nodeByFile: new Map(nodes.map(n => [n.file, n])),
-    importsOf: keep(network.importsOf, targets => targets), cycleImportsOf: keep(network.cycleImportsOf, targets => new Set(targets)) }
+    importsOf: keptLinks(network.importsOf, targets => targets), cycleImportsOf: keptLinks(network.cycleImportsOf, targets => new Set(targets)) }
 }
 
 export function dependencyNetwork(graph, packagesView) {
   if (!dependencyFilesOn(graph, packagesView)) return packageNetwork(graph)
-  if (fileCache.has(graph)) return fileCache.get(graph)
-  const importsOf = new Map(graph.nodes.map((n) => [n.file, [...new Set(graph.importsOf.get(n.file) ?? [])]]))
-  const network = withoutCrowded({ ...graph, importsOf, cycleImportsOf: cycleImportsOf(graph), fileLevel: true },
-    MAX_FILE_EDGES, file => graph.nodeByFile.get(file)?.pkg)
-  network.directedEdges = []
-  for (const [from, targets] of network.importsOf) {
-    for (const to of targets) network.directedEdges.push({ from, to })
-  }
-  fileCache.set(graph, network)
-  return network
+  return keep(fileCache, graph, () => {
+    const importsOf = new Map(graph.nodes.map((n) => [n.file, [...new Set(graph.importsOf.get(n.file) ?? [])]]))
+    return withoutCrowded({ ...graph, importsOf, cycleImportsOf: cycleImportsOf(graph), fileLevel: true },
+      MAX_FILE_EDGES, file => graph.nodeByFile.get(file)?.pkg)
+  })
 }
 
 // One directed edge per package pair, including the recorded imports of an
 // unbundled entry. Keep this separate from file and byte-weighted graph modes.
-export function packageNetwork(graph) {
-  if (cache.has(graph)) return cache.get(graph)
+export const packageNetwork = graph => keep(cache, graph, () => {
   let pg = buildPackageGraph(graph)
   pg.cycleImportsOf = cycleImportsOf(graph, node => node.pkg)
   addAppImports(pg, graph, 'own source')
   pg = withoutCrowded(pg, MAX_PACKAGE_EDGES, pkg => pkg)
   pg.byPkg = pg.nodeByFile
   pg.importedBy = new Map(pg.nodes.map((n) => [n.pkg, []]))
-  pg.directedEdges = []
-  for (const [from, targets] of pg.importsOf) {for (const to of targets) {
-    pg.importedBy.get(to).push(from)
-    pg.directedEdges.push({ from, to })
-  }}
+  for (const [from, targets] of pg.importsOf) for (const to of targets) pg.importedBy.get(to).push(from)
   for (const n of pg.nodes) n.deg = (pg.importsOf.get(n.pkg)?.length ?? 0) + pg.importedBy.get(n.pkg).length
-  cache.set(graph, pg)
   return pg
-}
+})

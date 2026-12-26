@@ -197,7 +197,7 @@ export function renderStage(graph) {
   const network = graph.supportsLayers && (graph.packagesOnly || graph2.bundleLayout === 'dependencies') && !graph2.focusedPkg
     ? dependencyNetwork(graph, graph2.dependencyPackagesView) : null
   const nodeCount = network?.nodes.length ?? graph.nodes.length
-  const edgeCount = network?.directedEdges.length ?? graph.edges.length
+  const edgeCount = network ? [...network.importsOf.values()].flat().length : graph.edges.length
   const avgDeg = nodeCount === 0 ? '0.0' : (edgeCount * 2 / nodeCount).toFixed(1)
 
   return html`<main class="graph2-stage">
