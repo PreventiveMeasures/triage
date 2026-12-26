@@ -256,6 +256,17 @@ test('a team\'s controls wait for its list read again, as each change sends what
   assert.equal(page._busy, false)
 })
 
+test('a member\'s permission is put back as it is where a change of it failed', () => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  page._data = { permissions: ['dependencies', 'security'], users: [{ id: 'a', role: 'view' }, { id: 'm', role: 'manage' }] }
+  const shown = member => templates(page._memberRow({ id: 't', name: 'Team' }, member)).filter(template => template.strings[0].includes('class="perm"'))
+    .map(template => liveAt(template, '.checked'))
+  assert.deepEqual(shown({ userId: 'a', login: 'anna', dependencies: true, security: false }), [true, false])
+  assert.deepEqual(shown({ userId: 'm', login: 'mia', dependencies: false, security: false }), [true, true], 'a manager sees all')
+  page._busy = true
+  assert.deepEqual(shown({ userId: 'a', login: 'anna', dependencies: true, security: false }), [undefined, undefined], 'left as picked while it is saved')
+})
+
 test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
   const page = createPage(customElements.get('managed-admin-teams'))
   page._data = { repos: [{ repoId: 1, fullName: 'acme/app' }, { repoId: 2, fullName: 'acme/lib' }, { repoId: 3, fullName: 'acme/web' }] }

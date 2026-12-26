@@ -1535,6 +1535,7 @@ class ManagedAdminTeams extends ManagedPage {
     return this._data.users?.some(user => user.id === member.userId && roleAtLeast(user.role, 'manage'))
   }
 
+  // A permission shows as picked while it is saved, then as it is, saved or not.
   _memberRow(team, m) {
     const perms = Array.isArray(this._data.permissions) ? this._data.permissions : []
     const fullContentAccess = this._fullAccess(m)
@@ -1542,7 +1543,7 @@ class ManagedAdminTeams extends ManagedPage {
       <span class="member">${userAvatar(m.userId, m.login)}<span class="ln">${m.login}</span></span>
       <span class="perms">
         ${perms.map((p) => html`<label class="perm">
-          <input type="checkbox" .checked=${fullContentAccess || m[p] === true} ?disabled=${this._busy || fullContentAccess}
+          <input type="checkbox" .checked=${this._busy ? noChange : live(fullContentAccess || m[p] === true)} ?disabled=${this._busy || fullContentAccess}
             aria-label=${`${VISIBILITY_PERMISSION_LABELS[p] ?? p} access for ${m.login} in ${team.name}`}
             @change=${(e) => this._togglePerm(team, m, p, e.target.checked)}>
           ${VISIBILITY_PERMISSION_LABELS[p] ?? p}
