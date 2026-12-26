@@ -1459,7 +1459,7 @@ document.addEventListener('download-requested', async () => {
     return
   }
   if (view) {
-    await openExportViewDialog(withExportFilters(fields, () => reportsToMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo })))
+    await openExportViewDialog({ markdown: withExportFilters(fields, () => reportsToMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo })) })
     return
   }
   if (!confirmed) return

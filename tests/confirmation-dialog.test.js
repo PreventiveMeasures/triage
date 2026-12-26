@@ -59,7 +59,7 @@ test('report deletion preserves the orphaned-triage choice on confirm and cancel
     for (const triage of ['keep', 'wipe']) {
       for (const confirmed of [false, true]) {
         const { dialog, results } = createDialog('delete-report')
-        dialog.orphanedTriage = orphaned
+        dialog.triageImpact = { orphanedCount: orphaned }
         dialog._onTriageChange({ target: { value: triage } })
         dialog._finish(confirmed)
         assert.deepEqual(results, [{ confirmed, triage: orphaned > 0 ? triage : 'keep' }])

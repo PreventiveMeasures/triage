@@ -4,7 +4,7 @@
 import { html } from 'lit'
 import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName, workspaceById } from '#client/index.js'
 import { actions, button } from './actions.js'
-import { openAppDialog, rejectStacked } from './app-dialog.js'
+import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
@@ -117,10 +117,6 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
   }
 }
 
-customElements.define('workspace-unlock-link-dialog', WorkspaceUnlockLinkDialog)
-
 // Resolves `{ id, name, privateKeyBase64 }` under the name chosen here; null on
 // cancel or when it is attached already. Rejects when another modal is open.
-export function openWorkspaceUnlockLinkDialog({ encoded } = {}) {
-  return openAppDialog('workspace-unlock-link-dialog', { encoded: encoded ?? '' }, { exclusive: true, conflict: rejectStacked })
-}
+export const openWorkspaceUnlockLinkDialog = defineDialog('workspace-unlock-link-dialog', WorkspaceUnlockLinkDialog, { exclusive: true, conflict: rejectStacked })

@@ -4,7 +4,8 @@ import { html } from 'lit'
 import { addBundleToWorkspace, state } from '#client/index.js'
 import { downloadFileFromRemote, fetchBundleFromRemote } from '../client-sync.js'
 import { switchToWorkspace } from '../ingest.js'
-import { TransferDialog, openTransferDialog } from './sync-transfer.js'
+import { defineDialog } from './app-dialog.js'
+import { TransferDialog } from './sync-transfer.js'
 
 class SyncDownloadDialog extends TransferDialog {
   static copy = {
@@ -38,8 +39,4 @@ class SyncDownloadDialog extends TransferDialog {
   }
 }
 
-customElements.define('sync-download-dialog', SyncDownloadDialog)
-
-export function openSyncDownloadDialog(options) {
-  return openTransferDialog('sync-download-dialog', options)
-}
+export const openSyncDownloadDialog = defineDialog('sync-download-dialog', SyncDownloadDialog)

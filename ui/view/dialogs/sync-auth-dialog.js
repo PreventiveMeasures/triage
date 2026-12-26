@@ -3,7 +3,7 @@
 // `retry`: the last password was wrong.
 import { html } from 'lit'
 import { actions, button } from './actions.js'
-import { openAppDialog } from './app-dialog.js'
+import { defineDialog } from './app-dialog.js'
 import { FieldDialog, onEnter, secretInput } from './shared.js'
 
 class SyncAuthDialog extends FieldDialog {
@@ -31,9 +31,5 @@ class SyncAuthDialog extends FieldDialog {
   }
 }
 
-customElements.define('sync-auth-dialog', SyncAuthDialog)
-
 // Resolves the password entered, or null on cancel.
-export function openSyncAuthDialog({ retry = false } = {}) {
-  return openAppDialog('sync-auth-dialog', { retry: Boolean(retry) })
-}
+export const openSyncAuthDialog = defineDialog('sync-auth-dialog', SyncAuthDialog)

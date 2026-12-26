@@ -4,7 +4,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { styleMap } from '../style-map.js'
 import { Copied } from '../copied.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { highlight, splitHighlightedLines } from '../prism-highlight.js'
 import { unwatchNearViewport, watchNearViewport } from '../lazy-render.js'
 import { chunkLines, escapeHtml, tableLead } from '../export-view-chunks.js'
@@ -142,10 +142,6 @@ class ExportViewDialog extends AppDialog {
   }
 }
 
-customElements.define('export-view-dialog', ExportViewDialog)
-
-// Takes the serialized Markdown, the text the download would write: what to
+// Takes the serialized `markdown`, the text the download would write: what to
 // show is the caller's. Resolves, to nothing, on close, or when it can't show.
-export function openExportViewDialog(markdown) {
-  return openAppDialog('export-view-dialog', { markdown }, { conflict: () => undefined }).then(() => undefined)
-}
+export const openExportViewDialog = defineDialog('export-view-dialog', ExportViewDialog, { conflict: () => null })

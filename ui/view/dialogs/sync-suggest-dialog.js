@@ -3,7 +3,7 @@
 // view/sync-suggest.js). "Sync" hands over to the re-check dialog.
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
 import listCSS from './dialog-list.css'
 import suggestCSS from './dialog-sync-suggest.css'
@@ -43,12 +43,6 @@ class SyncSuggestDialog extends AppDialog {
   }
 }
 
-customElements.define('sync-suggest-dialog', SyncSuggestDialog)
-
 // Resolves `{ shown, sync }`. Never over another modal (the suggester checks
 // too): `shown: false` then, for the caller to retry.
-export function openSyncSuggestDialog({ names } = {}) {
-  return openAppDialog('sync-suggest-dialog', { names: Array.isArray(names) ? [...names] : [] }, {
-    exclusive: true, conflict: () => ({ shown: false, sync: false }),
-  })
-}
+export const openSyncSuggestDialog = defineDialog('sync-suggest-dialog', SyncSuggestDialog, { exclusive: true, conflict: () => ({ shown: false, sync: false }) })

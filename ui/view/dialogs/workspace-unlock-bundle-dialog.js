@@ -1,14 +1,14 @@
 // The password of an encrypted bundle dropped in. Each attempt calls
 // `tryPassword`; a throw keeps the dialog open.
 import { html } from 'lit'
-import { openAppDialog, rejectStacked } from './app-dialog.js'
+import { defineDialog, rejectStacked } from './app-dialog.js'
 import { PasswordDialog } from './workspace-dialog.js'
 
 class WorkspaceUnlockBundleDialog extends PasswordDialog {
-  // `_tryPassword` holds the file bytes, set by the open helper.
-  static secrets = { _password: '', _tryPassword: null }
+  // `tryPassword` holds the file bytes.
+  static secrets = { _password: '', tryPassword: null }
 
-  unlock(password) { return this._tryPassword(password) }
+  unlock(password) { return this.tryPassword(password) }
   unlocked(result) { this._finish(result) }
 
   render() {
@@ -21,14 +21,7 @@ class WorkspaceUnlockBundleDialog extends PasswordDialog {
   }
 }
 
-customElements.define('workspace-unlock-bundle-dialog', WorkspaceUnlockBundleDialog)
-
 // Resolves what `tryPassword(password)` returned (the decrypted workspace), or
 // null on cancel; the password never leaves. Rejects when another modal is
 // open, so `addFiles` can say which file it was.
-export function openWorkspaceUnlockBundleDialog({ tryPassword } = {}) {
-  if (typeof tryPassword !== 'function') {
-    throw new TypeError('openWorkspaceUnlockBundleDialog: tryPassword required')
-  }
-  return openAppDialog('workspace-unlock-bundle-dialog', { _tryPassword: tryPassword }, { exclusive: true, conflict: rejectStacked })
-}
+export const openWorkspaceUnlockBundleDialog = defineDialog('workspace-unlock-bundle-dialog', WorkspaceUnlockBundleDialog, { exclusive: true, conflict: rejectStacked })
