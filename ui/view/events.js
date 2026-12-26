@@ -452,6 +452,19 @@ function entityClicks([kind, keys]) {
   ]
 }
 
+// A file on the Files tab: its details open beside the table, its card in the
+// list. A search that would hide it is cleared.
+function selectTreeFile(file) {
+  state.filesSelectedFile = file
+  if (!file.toLowerCase().includes(state.filesSearch.trim().toLowerCase())) state.filesSearch = ''
+}
+// After the render that shows it.
+const revealTreeFile = file => requestAnimationFrame(() => {
+  const table = state.filesViewMode === 'table'
+  document.querySelector(table ? '.tree-table-row.selected' : `#${treeAnchor(file)}`)
+    ?.scrollIntoView({ behavior: 'smooth', block: table ? 'nearest' : 'start' })
+})
+
 const REPORT_CLICKS = [
   [deep('[data-finding-history]'), (_, e) => {
     const finding = focusedTabOf(e)
@@ -700,14 +713,12 @@ const REPORT_CLICKS = [
   [deep('[data-g2-jump-file]'), (el) => {
     const targetFile = el.dataset.g2JumpFile
     cleanupGraph2()
-    const revealFile = () => requestAnimationFrame(() => {
-      document.querySelector(`#${treeAnchor(targetFile)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
+    selectTreeFile(targetFile)
     const navigation = navigateManagedReportView('files')
-    if (navigation) { void navigation.then(ok => ok ? revealFile() : undefined); return }
+    if (navigation) { void navigation.then(ok => ok ? revealTreeFile(targetFile) : undefined); return }
     state.currentView = 'files'
     render()
-    revealFile()
+    revealTreeFile(targetFile)
   }],
   // CSS hides the clear button once the input is empty, so no render.
   [deep('#g2-path-filter-clear'), () => {
