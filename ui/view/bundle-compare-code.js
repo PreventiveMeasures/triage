@@ -299,6 +299,8 @@ export class BundleCompareCode extends LitElement {
     this._query = ''
     this._kinds = new Set(KINDS.map(entry => entry.kind))
     this._mode = 'files'
+    // The tree of the files that differ, as its filters last had it (_tree).
+    this._trees = new WeakMap()
     // The search's change blocks, by whitespace setting and path, and its last results.
     this._blocks = new Map()
     this._found = null
@@ -432,17 +434,15 @@ export class BundleCompareCode extends LitElement {
   // The tree over the files the kind filter keeps. The display prefix comes
   // from every differing file, so filtering doesn't move the tree's root.
   _tree() {
-    const key = [this._entries, `${[...this._kinds].join()}:${!!this.extensions?.fullPaths}`]
-    if (this._treeKey?.[0] === key[0] && this._treeKey[1] === key[1]) return this._treeMemo
-    const all = [...this._entries.keys()]
-    const modules = this._modules()
-    const root = rootLabel(this.files?.root, this.extensions?.fullPaths ? '' : bundleSourceTreePrefix(stripCommonPathPrefix(all).prefix, modules, all))
-    const { prefix } = root
-    const shown = all.filter(path => this._shown(this._entries.get(path)))
-    const tree = buildBundleSourceTree(shown.map(path => withoutPrefix(path, prefix)), shown, modules)
-    this._treeKey = key
-    this._treeMemo = { prefix, root, tree, shown: shown.length, allOrder: orderedComparisonFiles(tree) }
-    return this._treeMemo
+    return remembered(this._trees, this._entries, [[...this._kinds].join(), !!this.extensions?.fullPaths], () => {
+      const all = [...this._entries.keys()]
+      const modules = this._modules()
+      const root = rootLabel(this.files?.root, this.extensions?.fullPaths ? '' : bundleSourceTreePrefix(stripCommonPathPrefix(all).prefix, modules, all))
+      const { prefix } = root
+      const shown = all.filter(path => this._shown(this._entries.get(path)))
+      const tree = buildBundleSourceTree(shown.map(path => withoutPrefix(path, prefix)), shown, modules)
+      return { prefix, root, tree, shown: shown.length, allOrder: orderedComparisonFiles(tree) }
+    })
   }
 
   _select(path) {
@@ -1686,12 +1686,8 @@ export class BundleCompareCode extends LitElement {
     const lines = lit.model[side], markup = lit[side]?.[line], text = lines[line]
     // A last line with no newline after it, marked so.
     const noEol = lit.model.noEol[side] && line === lines.length - 1
-    const drawn = keep(drawnCode, lines, () => new Map())
-    let code = drawn.get(line)
-    if (!code || code.markup !== markup || code.ranges !== ranges || code.noEol !== noEol) {
-      drawn.set(line, code = { markup, ranges, noEol, drawn: this._code(text, markup, ranges, !noEol) })
-    }
-    return html`<span class=${classMap({ 'diff-code': true, 'diff-long': text.length > LONG_LINE })}>${code.drawn}${noEol ? html`<span class="diff-no-eol" data-tooltip="No newline at end of file" aria-label="No newline at end of file">⊘</span>` : nothing}</span>`
+    const code = remembered(keep(drawnCode, lines, () => new Map()), line, [markup, ranges, noEol], () => this._code(text, markup, ranges, !noEol))
+    return html`<span class=${classMap({ 'diff-code': true, 'diff-long': text.length > LONG_LINE })}>${code}${noEol ? html`<span class="diff-no-eol" data-tooltip="No newline at end of file" aria-label="No newline at end of file">⊘</span>` : nothing}</span>`
   }
 }
 

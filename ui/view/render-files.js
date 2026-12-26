@@ -2,6 +2,7 @@ import { html, nothing } from 'lit'
 import { bundlesForFileHash, state } from '#client/index.js'
 import { formatBytes } from './format.js'
 import { severityCountChips, totalFindings, treeAnchor } from './file-counts.js'
+import { keep, memoized } from './kept-entries.js'
 
 // Opens a bundle's file in the source viewer (events.js `data-finding-code-bundle`).
 export const bundleCodeButton = (cls, { integrity, file }, line = nothing) => html`<button
@@ -113,21 +114,16 @@ export function renderTreeView(treeData, findingCounts) {
 // The tree's files sorted, case-folded, and who imports each, kept for the tree: the tab
 // draws on every keystroke of its search, and the merged tree stays the same map until the
 // loaded reports change (file-counts.js mergeReportsTree).
-let lastIndex = { treeData: null, allFiles: [], lowerFiles: [], importedBy: new Map() }
-function treeIndex(treeData) {
-  if (lastIndex.treeData === treeData) return lastIndex
+const treeIndex = memoized((treeData) => {
   const allFiles = Object.keys(treeData).toSorted()
   const importedBy = new Map()
   for (const f of allFiles) {
     for (const imp of (treeData[f].imports ?? [])) {
-      const arr = importedBy.get(imp) ?? []
-      arr.push(f)
-      importedBy.set(imp, arr)
+      keep(importedBy, imp, () => []).push(f)
     }
   }
-  lastIndex = { treeData, allFiles, lowerFiles: allFiles.map((f) => f.toLowerCase()), importedBy }
-  return lastIndex
-}
+  return { allFiles, lowerFiles: allFiles.map((f) => f.toLowerCase()), importedBy }
+})
 
 function fileSections(entry, incoming, linkOrText) {
   const sections = [['imports', entry.imports, linkOrText], ['imported by', incoming, linkOrText],

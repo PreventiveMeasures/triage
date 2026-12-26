@@ -2,6 +2,7 @@
 // `graph/`, as the main bundle assembles the prep before the lazy module loads.
 import { html, nothing } from 'lit'
 import { SEVERITIES, displayedSeverity } from './format.js'
+import { keep, memoized } from './kept-entries.js'
 
 // Paths carry `/` `.` `@`, none valid in an anchor id.
 export function treeAnchor(file) {
@@ -15,8 +16,7 @@ export function computeFindingCountsByFile(allGroups, mode) {
   const counts = new Map()
   for (const g of allGroups) {
     for (const f of g) {
-      if (!counts.has(f.file)) counts.set(f.file, emptySeverityCounts())
-      const c = counts.get(f.file)
+      const c = keep(counts, f.file, emptySeverityCounts)
       const sev = displayedSeverity(f, mode)
       if (c[sev] !== undefined) c[sev]++
     }
@@ -27,21 +27,15 @@ export function computeFindingCountsByFile(allGroups, mode) {
 // The reports' trees as one file → { imports, size, … } map, null with none:
 // imports unioned, the first report winning other fields (later ones fill a
 // missing `size`). Cached by tree identity, as an ingested tree never changes.
-let lastMerge = { trees: [], merged: null }
-export function mergeReportsTree(reports) {
-  const trees = reports.map((r) => r?.tree ?? null)
-  if (trees.length === lastMerge.trees.length && trees.every((tree, i) => tree === lastMerge.trees[i])) return lastMerge.merged
-  lastMerge = { trees, merged: mergeTrees(reports) }
-  return lastMerge.merged
-}
+export const mergeReportsTree = (reports) => mergeTrees(...reports.map((r) => r?.tree ?? null))
 
-function mergeTrees(reports) {
+const mergeTrees = memoized((...trees) => {
   let merged = null
-  for (const r of reports) {
-    if (!r?.tree) continue
+  for (const tree of trees) {
+    if (!tree) continue
     if (!merged) merged = {}
-    for (const file of Object.keys(r.tree)) {
-      const entry = r.tree[file]
+    for (const file of Object.keys(tree)) {
+      const entry = tree[file]
       if (!merged[file]) {
         merged[file] = { ...entry, imports: [...(entry.imports ?? [])] }
         continue
@@ -54,7 +48,7 @@ function mergeTrees(reports) {
     }
   }
   return merged
-}
+})
 
 // Walks out from each finding-bearing file (most have none) to add its counts
 // once to every importer, transitively; visit stamps avoid a Set per walk. In
