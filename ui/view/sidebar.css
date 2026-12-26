@@ -805,20 +805,13 @@ sidebar-delete-current button {
 .user-avatar-lg .user-avatar-fallback { font-size: 1.05rem; }
 .user-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
-/* Placed by sidebar.js on open; inset: auto and margin: 0 undo the popover's
-   centering. */
+/* Placed by sidebar.js on open; its shell is popover-menu.css's. */
 .user-menu[popover] {
-  position: fixed; inset: auto; margin: 0;
   min-width: 11rem;
   flex-direction: column; gap: .1rem;
   background: var(--surface); backdrop-filter: var(--glass-blur);
-  border: 1px solid var(--border);
-  border-radius: var(--ui-radius, 6px);
-  padding: .3rem;
   box-shadow: 0 4px 14px rgb(0 0 0 / .28);
 }
-.user-menu[popover]:not(:popover-open) { display: none; }
-.user-menu[popover]:popover-open { display: flex; }
 .user-card {
   display: flex; align-items: center; gap: .5rem;
   padding: .3rem .35rem .45rem;

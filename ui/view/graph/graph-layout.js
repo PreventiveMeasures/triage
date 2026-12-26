@@ -7,6 +7,7 @@ import sidebarListCSS from './sidebar-list.css'
 import zoomControlsCSS from './zoom-controls.css'
 import severityCSS from '../../styles/severity.css'
 import treeCountChipCSS from '../../styles/tree-count-chip.css'
+import popoverMenuCSS from '../../styles/popover-menu.css'
 import toolbarCSS from '../../styles/toolbar.css'
 import { renderRightPanel, renderStage, renderTopBar } from './render.js'
 import { installShadowTooltipListener } from '../tooltip.js'
@@ -30,7 +31,7 @@ class GraphLayout extends LitElement {
     issuesWrapped: { state: true },
   }
 
-  static styles = [unsafeCSS(severityCSS), unsafeCSS(toolbarCSS), unsafeCSS(treeCountChipCSS), unsafeCSS(graph2CSS), unsafeCSS(sidebarListCSS), unsafeCSS(zoomControlsCSS)]
+  static styles = [unsafeCSS(severityCSS), unsafeCSS(popoverMenuCSS), unsafeCSS(toolbarCSS), unsafeCSS(treeCountChipCSS), unsafeCSS(graph2CSS), unsafeCSS(sidebarListCSS), unsafeCSS(zoomControlsCSS)]
 
   constructor() {
     super()

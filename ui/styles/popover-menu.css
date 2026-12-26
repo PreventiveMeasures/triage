@@ -1,0 +1,13 @@
+/* The shell of the menus that are native popovers. `inset: auto; margin: 0`
+   undo the UA's centering, so the coordinates set as one opens apply. Listed
+   ahead of each menu's own sheet, whose rules win a tie. */
+:is(.analyzer-menu, .bundle-code-importers, .triage-menu, .user-menu)[popover] {
+  position: fixed; inset: auto; margin: 0;
+  padding: .3rem;
+  background: var(--bg);
+  border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
+  box-shadow: 0 4px 12px rgb(0 0 0 / .25);
+
+  &:not(:popover-open) { display: none; }
+  &:popover-open { display: flex; }
+}
