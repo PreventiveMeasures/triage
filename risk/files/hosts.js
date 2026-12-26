@@ -10,8 +10,9 @@ import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './scri
 const NPM_MAX_HOSTS = 1000
 
 // A URL's user, up to its `@`: past a `?`, `#` or `\` (`\\` as a string has it)
-// the host was what came before, not after the `@` (`https://a.dev?to=me@b.dev`).
-const user = () => stretched(String.raw`[^\s/?#\\@'"\x60]|\\(?!\\)`)
+// the host was what came before, not after the `@` (`https://a.dev?to=me@b.dev`),
+// but for one of code put in it (`https://${opts?.user}@b.dev`).
+const user = () => stretched(String.raw`[^\s/?#\\@'"\x60]|\\(?!\\)|(?<=\$\{[^}\s/]{0,200})[?#]`)
 // A URL's host after its scheme (a regex's `https?://` too) and any user:
 // whole, not the start of one built at runtime (`api.service.com.${tld}`),
 // and no longer than DNS takes (`name`).
@@ -49,7 +50,8 @@ const decoded = part => { try { return decodeURIComponent(part) } catch { return
 function githubNamed(url, path) {
   let parsed = null
   const read = path.length < LONGEST_PATH ? path : path.split('/', 3).join('/')
-  try { parsed = new URL(`${url}${read}`.replace(/^(\w+)\?:/u, '$1:').replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
+  // Code put in its user read as a name, as no `?` or `#` of it ends the host.
+  try { parsed = new URL(`${url.replaceAll(/\$\{[^{}]*\}/gu, '_')}${read}`.replace(/^(\w+)\?:/u, '$1:').replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
   const segments = parsed.pathname.split('/').slice(1).map(decoded)
