@@ -409,6 +409,18 @@ test('a kept directory takes a place among the active loads as one read from Git
   assert.equal(sent.status, 200)
 })
 
+test('a reader gone before a kept directory is read takes no place among the active loads', async t => {
+  const request = await fixture(t, { role: 'admin', storage: true })
+  github(t)
+  const paths = ['src/allowed', 'src/allowed/lib', 'src/linked', 'src/other', 'src']
+  for (const path of paths) assert.equal((await request({ repoId: '1', ref: '', path })).status, 200, path)
+  await request.settle()
+  assert.equal((await request.kept()).length, paths.length)
+  // As many as there are places, each of another directory.
+  for (const path of paths.slice(0, 4)) await request({ repoId: '1', ref: commit, path }, { gone: true })
+  assert.equal((await request({ repoId: '1', ref: commit, path: 'src' })).status, 200)
+})
+
 test('only the default branch\'s head is kept: a read of another branch, a tag, or a commit not known as its head keeps nothing', async t => {
   const request = await fixture(t, { storage: true })
   const asked = github(t)

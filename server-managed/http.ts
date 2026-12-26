@@ -1543,6 +1543,8 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
     const at = { repoId, repo, commit, path }, kept = repositoryCodeKeptOf(deps)
     const atHead = kept !== null && await kept.at(at, ref, reader.defaultBranch)
     if (atHead) {
+      // Released on close, so a response already gone must take none.
+      if (res.destroyed) return
       const keptLoad = kept.read(at)
       res.once('close', keptLoad.release)
       const held = await keptLoad.result
