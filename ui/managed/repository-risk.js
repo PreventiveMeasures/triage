@@ -11,7 +11,7 @@ import { npmRiskLevel } from '../../risk/npm/score.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { riskViewFields } from '../../common/managed/risk-routes.js'
 import { riskLineReader } from '../../common/managed/risk-lines.js'
-import { ManagedPage } from './page.js'
+import { ManagedPage, initially } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { request, responseLines } from './bundle-data.js'
 import { fetchTeams } from './admin-api.js'
@@ -510,19 +510,18 @@ const CHEVRON = html`<svg class="risk-files-chevron" viewBox="0 0 16 16" fill="n
 
 class ManagedAdminRepositoryRisk extends ManagedPage {
   static view = 'manage-repo-risk'
-  static properties = { selection: { attribute: false }, team: { attribute: false }, repo: { attribute: false }, riskView: { attribute: false },
-    _state: { state: true }, _filter: { state: true }, _kind: { state: true },
-    _query: { state: true }, _tab: { state: true }, _actionKind: { state: true }, _actionFilter: { state: true }, _files: { state: true },
-    _scope: { state: true }, _target: { state: true }, _choices: { state: true }, _unlisted: { state: true },
-    _filesOpen: { state: true }, _filesShown: { state: true }, _showCrossed: { state: true }, _showDos: { state: true } }
+  // _state: idle, running, stopped or done. _kind is shared by the Packages and
+  // Advisories tabs (_shownKind). `riskView`: the tab and kind its address names.
+  static properties = { selection: { attribute: false, initial: null }, team: { attribute: false, initial: null },
+    repo: { attribute: false, initial: null }, riskView: { attribute: false, initial: null },
+    _state: initially('idle'), _filter: initially('flagged'), _kind: initially(null),
+    _query: initially(''), _tab: initially('advisories'), _actionKind: initially('all'), _actionFilter: initially('flagged'), _files: initially('lockfiles'),
+    _scope: initially('all'), _target: initially(''), _choices: initially(null), _unlisted: initially(null),
+    _filesOpen: initially(false), _filesShown: initially('all'), _showCrossed: initially(false), _showDos: initially(true) }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles), SWITCH_STYLES, unsafeCSS(riskStyles)]
 
   constructor() {
     super()
-    // _state: idle, running, stopped or done. _kind is shared by the Packages and
-    // Advisories tabs (_shownKind). `riskView`: the tab and kind its address names.
-    Object.assign(this, { selection: null, team: null, repo: null, riskView: null, _state: 'idle', _filter: 'flagged', _kind: null, _actionKind: 'all', _actionFilter: 'flagged', _query: '',
-      _tab: 'advisories', _files: 'lockfiles', _filesOpen: false, _filesShown: 'all', _scope: 'all', _target: '', _choices: null, _unlisted: null, _showCrossed: false, _showDos: true })
     // A team or repository the route names, waiting for _choices to find it.
     this._awaiting = false
     this._scan = null

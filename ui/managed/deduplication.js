@@ -1,5 +1,5 @@
 import { html, unsafeCSS } from 'lit'
-import { FileDrop, ManagedPage, emptyState, errorMessage } from './page.js'
+import { FileDrop, ManagedPage, emptyState, errorMessage, initially } from './page.js'
 import { openAdminPage } from './navigation.js'
 import { jsonEndpoint } from './admin-api.js'
 import { uploadFiles } from './file-uploads.js'
@@ -15,13 +15,12 @@ const FAMILIES = ['deduplication', 'reports', 'teams']
 
 class ManagedAdminDeduplication extends ManagedPage {
   static view = 'manage-deduplication'
-  static properties = { _busy: { state: true } }
+  static properties = { _busy: initially(false) }
   static styles = [unsafeCSS(commonStyles), unsafeCSS(linksStyles)]
   static collection = ['deduplication', 'deduplication reports', signal => request('', { signal })]
 
   constructor() {
     super()
-    this._busy = false
     this._queue = []
     this._drop = new FileDrop(this)
   }
