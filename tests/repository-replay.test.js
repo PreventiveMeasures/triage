@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { PartType } from 'lit/directive.js'
+import { templateText, templates } from './_lit.js'
 
 const state = {}
 const asked = []
@@ -207,6 +208,12 @@ test('sought, it stands as its commits left it, paused where it was; ended, it p
   view.repository = { ...view.repository, repo: 'org/repo' }
   view.seek(500)
   assert.equal(view.replay.next, 29, 'no further than what is read')
+  // The thumb, dragged past it, is set back though what is rendered is as it was.
+  const track = templates(view.render()).find(template => template.strings.some(part => part.includes('type="range"')))
+  const bound = track.values[track.strings.findIndex(part => part.endsWith('.value='))]
+  const Directive = bound['_$litDirective$']
+  const part = { type: PartType.PROPERTY, name: 'value', element: { value: '500' } }
+  assert.equal(Directive && new Directive(part).update(part, bound.values), '29')
   Object.assign(view.replay, { ended: true })
   assert.match(templateText(view.render()), /aria-label=Play again/u)
   view.toggle()
