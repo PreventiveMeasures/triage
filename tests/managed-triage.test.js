@@ -400,6 +400,28 @@ test('a failed edit is not sent again over a newer one made in another report ca
   assert.deepEqual(pushes(), [push('A', { x: { color: 'red' } }), push('B', { x: { color: 'green' } })])
 })
 
+test('an edit whose push failed transiently stays shown when its report is opened again, and lands', async () => {
+  serverEntries = { B: { y: { color: 'blue' }, w: { color: 'blue' } } }
+  await open('B', ['y', 'w'])
+  await edit('y', { color: 'red' })
+  pushStatus = 503
+  serverEntries.B.w = { color: 'green' }
+  await open('B', ['y', 'w'])
+  assert.equal(state.triage.get('y').color, 'red')
+  assert.equal(state.triage.get('w').color, 'green')
+  // The finding previewed on another page meanwhile.
+  annotationResult = { B: { entries: { y: { color: 'blue' } }, issues: {} } }
+  await readPreviewAnnotations('one', 'B', ['y'], () => true)
+  assert.equal(state.triage.get('y').color, 'red')
+  pushStatus = 200
+  await edit('w', { color: 'yellow' })
+  await drain()
+  assert.deepEqual(pushes().at(-1), push('B', { y: { color: 'red' }, w: { color: 'yellow' } }))
+  await saveTriage()
+  await drain()
+  assert.equal(pushes().length, 2, 'the server\'s old value is not sent back over it')
+})
+
 test('a batch the server refuses as sent does not wedge later pushes; an over-cap entry stays local', async () => {
   await open('B', ['y', 'w', 'v'])
   pushStatus = 400

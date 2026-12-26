@@ -250,8 +250,10 @@ export function resetManagedTriage() {
 }
 
 // Client-local ignores are kept unless the server's entry carries a triage
-// bucket (the triage⊻ignore mutex). Whether it changed.
+// bucket (the triage⊻ignore mutex). An edit not landed yet is kept whole, as
+// the server ends with it. Whether it changed.
 function adopt(id, wire) {
+  if (captured.has(id)) return false
   baseline.set(id, { key: wireKey(wire), fix: wire?.fix ?? '' })
   const local = state.triage.get(id)
   const ignoredReports = (wire?.triage == null || wire.triage === 'ignored') ? local?.ignoredReports : undefined
