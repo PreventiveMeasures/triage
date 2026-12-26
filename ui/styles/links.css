@@ -50,13 +50,6 @@
   padding: .35rem .6rem;
   border-bottom: 1px solid var(--border);
 }
-.links-group-index {
-  color: var(--muted);
-  font-size: .68rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: .12em;
-}
 .links-group-count {
   color: var(--muted);
   font-size: .72rem;
