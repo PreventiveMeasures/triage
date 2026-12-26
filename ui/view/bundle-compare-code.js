@@ -12,7 +12,7 @@ import { hidesMixedWhitespace, layoutDir, renameParts, rootLabel } from '@preven
 import { comparisonEntries, fileContents, pairedFrom, resolutionChange } from './bundle-compare-files.js'
 import { state } from '#client/index.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
-import { bundleFileByteLength, bundleFilesAsMap, symlinkTarget } from '../../common/bundle-sources.js'
+import { bundleFileByteLength, bundleFilesAsMap, bundleSourceLines, symlinkTarget } from '../../common/bundle-sources.js'
 import { buildBundleSourceTree, bundleSourceTreePrefix, compactSourceDirectory, defaultOpenDirectories, filterBundleSourceTree, navigateBundleSourceTree, orderedComparisonFiles, orderedEntries, sourceDirectoryName, withoutPrefix } from './bundle-source-tree.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon, stasisFormat } from './source-file-icon.js'
 import { highlight, langForPath, splitHighlightedLines } from './prism-highlight.js'
@@ -181,12 +181,6 @@ const foldsOf = (runs, { before, after }) => remembered(foldsKept, runs, [before
 
 // A line's number in its file, where its types are set aside too.
 const lineNumber = (model, side, line) => (model.typeFolds?.lineOf[side][line] ?? line) + 1
-
-function countLines(text) {
-  let count = 0
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) count++
-  return count
-}
 
 // A file's pretty-print toggle; none where printing would change nothing.
 export const prettyToggle = file => (file.printing?.applies ? { ...file.pretty ?? { status: 'off' }, json: file.printing.json, folds: file.printing.folds } : null)
@@ -1167,7 +1161,7 @@ export class BundleCompareCode extends LitElement {
         recorded ? ` ${recorded}` : ''}</div>`
     }
     if (large) {
-      return message('large', html`This diff is large (${(countLines(before) + countLines(after)).toLocaleString()} lines across both sides) and may take a few seconds to compute.`,
+      return message('large', html`This diff is large (${(bundleSourceLines(before) + bundleSourceLines(after) - 2).toLocaleString()} lines across both sides) and may take a few seconds to compute.`,
         action('Show diff', () => { this._forced.add(path); this.requestUpdate() }))
     }
     const showRenames = action('Show renamed names', () => this._setRenames(false)), showTypes = action('Show type-only changes', () => this._setTypes(false))

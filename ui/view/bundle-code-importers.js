@@ -1,6 +1,6 @@
 import { html, nothing } from 'lit'
 import { bundleSourcemapEdges } from '../../common/bundle-sourcemap.js'
-import { bundleSourcesAsMap } from '../../common/bundle-sources.js'
+import { bundleSourceLines, bundleSourcesAsMap } from '../../common/bundle-sources.js'
 import { keep } from './kept-entries.js'
 import { placeOnOpen } from './place-popover.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
@@ -51,10 +51,7 @@ function importLine(sources, parent, specifiers) {
         if (found !== -1 && (at === -1 || found < at)) at = found
       }
     }
-    if (at === -1) return null
-    let line = 1
-    for (let i = content.indexOf('\n'); i !== -1 && i < at; i = content.indexOf('\n', i + 1)) line++
-    return line
+    return at === -1 ? null : bundleSourceLines(content.slice(0, at))
   })
 }
 

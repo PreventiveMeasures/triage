@@ -3,6 +3,7 @@
 // the last line rather than starting an empty one.
 import { hidesMixedWhitespace, pairLines, wordRanges } from '@preventive/compare/view.js'
 import { blocksHold, changeBlocks, copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines } from '../../common/line-diff.js'
+import { bundleSourceLines } from '../../common/bundle-sources.js'
 import { keep } from './kept-entries.js'
 
 export { copiesRuns, diffSize, markedCounts, textLines, typeFolds, withSharedBlankLines }
@@ -62,11 +63,7 @@ function withTypes(rows, { lineOf, lines }) {
 // side is not text, nor for a file too large to count while a tree draws.
 const COUNT_CHARS = 2_000_000
 const COUNT_LINES = 20_000
-const lineCount = text => {
-  let count = Number(text !== '' && !text.endsWith('\n'))
-  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) count++
-  return count
-}
+const lineCount = text => bundleSourceLines(text) - Number(text === '' || text.endsWith('\n'))
 export function fileLineCounts(before, after) {
   if (typeof before !== 'string' || typeof after !== 'string') return null
   if (before === after) return { additions: 0, deletions: 0 }
