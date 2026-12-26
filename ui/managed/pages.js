@@ -1,7 +1,7 @@
 // Manage custom elements, registered by the lazy client-managed.js entry. The
 // host supplies session updates and renders composed navigation and notification events.
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
-import { html, nothing, unsafeCSS } from 'lit'
+import { html, nothing, svg, unsafeCSS } from 'lit'
 import { reportRepoGithub } from '@preventive/report'
 import { FileDrop, ManagedPage, emptyState, errorMessage, initially, loadingRows } from './page.js'
 import { appMarkup } from '../view/markup.js'
@@ -45,7 +45,7 @@ import '../view/repository-selector.js'
 import '../view/user-selector.js'
 import { avatarImage, letterAvatar } from '../view/user-avatar.js'
 import './repository-aliases.js'
-import { CHEVRON_DOWN, REMOVE_ICON } from '../view/lit-icons.js'
+import { CHEVRON_DOWN, REMOVE_ICON, lineIcon } from '../view/lit-icons.js'
 import { plainPlural } from '../view/count.js'
 import { whileConnected } from '../view/while-connected.js'
 
@@ -368,8 +368,8 @@ const draftScope = lockfiles => !lockfiles || (lockfiles.mode === 'exclude' && l
 const scopeSent = scope => scope.mode === 'all' ? { mode: 'exclude', paths: [] } : { mode: scope.mode, paths: scope.paths }
 
 const ACCESS_ICONS = {
-  private: html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/></svg>`,
-  public: html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2c1.5 1.7 2.2 3.7 2.2 6S9.5 12.3 8 14c-1.5-1.7-2.2-3.7-2.2-6S6.5 3.7 8 2Z"/></svg>`,
+  private: lineIcon(svg`<rect x="3" y="7" width="10" height="7" rx="1"/><path d="M5 7V5a3 3 0 0 1 6 0v2"/>`, 1.3),
+  public: lineIcon(svg`<circle cx="8" cy="8" r="6"/><path d="M2.5 8h11M8 2c1.5 1.7 2.2 3.7 2.2 6S9.5 12.3 8 14c-1.5-1.7-2.2-3.7-2.2-6S6.5 3.7 8 2Z"/>`, 1.3),
 }
 
 // Only the connected set loads on entry. Private/public discovery is opt-in,
@@ -1328,7 +1328,7 @@ customElements.define('managed-admin-scans', ManagedAdminScans)
 const withoutKey = (map, key) => new Map([...map].filter(([id]) => id !== key))
 
 // A team's default icon.
-const TEAM_GLYPH = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="5" r="2.5"/><path d="M1.5 13v-1c0-2 1.8-3.5 4.5-3.5s4.5 1.5 4.5 3.5v1M11 2.5a2.5 2.5 0 0 1 0 5M12 9c1.7.5 2.5 1.5 2.5 3v1"/></svg>`
+const TEAM_GLYPH = lineIcon(svg`<circle cx="6" cy="5" r="2.5"/><path d="M1.5 13v-1c0-2 1.8-3.5 4.5-3.5s4.5 1.5 4.5 3.5v1M11 2.5a2.5 2.5 0 0 1 0 5M12 9c1.7.5 2.5 1.5 2.5 3v1"/>`, 1.4)
 
 // Whether `team` shows `icon`, an organization or null (the default).
 const showsIcon = (team, icon) => (team.icon?.id ?? null) === (icon?.id ?? null)

@@ -1,4 +1,4 @@
-import { html, render as litRender, nothing } from 'lit'
+import { html, render as litRender, nothing, svg } from 'lit'
 // Not named as html: the build's minifier can't read a `<${tag}`.
 import { literal, html as staticTemplate } from 'lit/static-html.js'
 import { classMap } from 'lit/directives/class-map.js'
@@ -59,7 +59,7 @@ import { loadManagedTrees } from './managed-trees.js'
 import { managedDetailsFolded, managedDetailsLens, managedDetailsReplacing, managedDetailsWaiting } from './managed-details.js'
 import { withCompare } from './compare-load.js'
 import { memoized } from './kept-entries.js'
-import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon } from './lit-icons.js'
+import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon, lineIcon } from './lit-icons.js'
 
 // The graph's raw inputs, or null with no tree (ui/graph.js builds it lazily,
 // keeping graph/data.js out of the main bundle). Groups are split by triage tab
@@ -399,12 +399,8 @@ function findingCardPlaceholder(g, { inGroup = false, context = null, lazy = fal
 
 // Corner brackets out / in for "give this the whole space" and "put the
 // rest back", in the card action glyphs' 16-unit grid.
-const EXPAND_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M6 2H2v4M10 2h4v4M14 10v4h-4M6 14H2v-4"/>
-</svg>`
-const COLLAPSE_ICON = html`<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M6 2v4H2M10 2v4h4M10 14v-4h4M6 14v-4H2"/>
-</svg>`
+const EXPAND_ICON = lineIcon(svg`<path d="M6 2H2v4M10 2h4v4M14 10v4h-4M6 14H2v-4"/>`, 1.4, 11)
+const COLLAPSE_ICON = lineIcon(svg`<path d="M6 2v4H2M10 2v4h4M10 14v-4h4M6 14v-4H2"/>`, 1.4, 11)
 
 const SEVERITY_LETTERS = {
   critical:      'C',
