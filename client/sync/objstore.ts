@@ -427,6 +427,16 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     return nonce
   }
 
+  // Signs again when a new challenge arrives meanwhile: the server drops a
+  // frame signed for the old one without a reply.
+  async function signForSocket(sign: (nonce: string) => Promise<string>): Promise<string> {
+    while (true) {
+      const nonce = requireNonce()
+      const signature = await sign(nonce)
+      if (transport.getNonce() === nonce) return signature
+    }
+  }
+
   // REST mint in SSE mode, else the WS handshake. A REST `unauthorized`
   // (operator gate, or stale ts / replay) falls back to WS: nonce-bound,
   // and it runs the operator auth flow.
@@ -441,13 +451,13 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'workspace-full' }
     | { kind: 'unauthorized' }
 
-  // On a `gated` reply, runs the operator auth flow and retries once (the
-  // signature stays valid: same socket, same nonce).
+  // On a `gated` reply, runs the operator auth flow and retries once, signed
+  // anew: the socket may have been re-challenged behind the prompt.
   async function wsPutBegin(state: SessionState, resourceTag: string, fields: ObjstorePutBeginFields): Promise<PutBeginOutcome> {
-    const signature = await signObjstorePut(state.signingKey, fields, requireNonce())
     let reply: WireMessage
     let attemptedAuth = false
     while (true) {
+      const signature = await signForSocket((nonce) => signObjstorePut(state.signingKey, fields, nonce))
       // Pin on `kind: 'gated'` so the `auth-failed` reply from our own
       // in-flight `authenticate` can't satisfy this predicate.
       reply = await request({ type: 'objstore-put-begin', ...fields, signature }, (m) =>
@@ -589,7 +599,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'unauthorized' }
 
   async function wsFetchToken(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
-    const signature = await signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, requireNonce())
+    const signature = await signForSocket((nonce) => signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, nonce))
     const reply = await request({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
         m.type === 'objstore-fetch-token' ||
@@ -674,7 +684,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'unauthorized' }
 
   async function wsDelete(state: SessionState, fields: ObjstoreDeleteFields): Promise<DeleteOutcome> {
-    const signature = await signObjstoreDelete(state.signingKey, fields, requireNonce())
+    const signature = await signForSocket((nonce) => signObjstoreDelete(state.signingKey, fields, nonce))
     const reply = await request({ type: 'objstore-delete', ...fields, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === fields.resourceTag && (
         m.type === 'objstore-deleted-ack' ||

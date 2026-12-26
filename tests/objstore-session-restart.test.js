@@ -20,6 +20,7 @@ import { Buffer } from 'node:buffer'
 
 import { __test__, createObjstoreClient, deriveObjstoreKeys } from '../client/sync/objstore.ts'
 import { computeContentHash } from '../client/sync/objstore-crypto.ts'
+import { verifyObjstoreDeleteSig, verifyObjstoreFetchSig, verifyObjstorePutSig } from '../server-e2e/objstore/sign.ts'
 // Use the production reason constant (not a hardcoded copy) so this test
 // stays coupled to the same string the objstore put-retry guard matches —
 // a reword of the reason can't leave the test green while the real retry
@@ -242,6 +243,52 @@ describe('objstore _rawPut session-restart retry', () => {
 
 // A reply can outlive its request's timeout while the socket stays up. It must
 // not answer the next request on the same name.
+describe('objstore frames are signed for the challenge they go out under', () => {
+  const ops = [
+    ['objstore-put-begin', verifyObjstorePutSig, (session) => session.put({ fileName: 'signed.json', content: Buffer.from('{}'), prev: null })],
+    ['objstore-fetch', verifyObjstoreFetchSig, (session) => session.fetchByTag('resource-tag-signed')],
+    ['objstore-delete', verifyObjstoreDeleteSig, (session) => session.delete('signed.json', null)],
+  ]
+  for (const [type, verify, run] of ops) {
+    it(`${type} is signed again when a new challenge arrives while it is being signed`, async () => {
+      const transport = makeFakeTransport('nonce-1')
+      const { client, session } = await openSession(transport, { requestTimeoutMs: 100 })
+      try {
+        const { getNonce } = transport
+        transport.getNonce = () => {
+          transport.getNonce = getNonce
+          queueMicrotask(() => transport.restart('nonce-2'))
+          return getNonce()
+        }
+        const done = run(session).catch(() => {})
+        await waitFor(() => transport.count(type) === 1, 'frame sent')
+        assert.equal(getNonce(), 'nonce-2')
+        assert.equal(await verify(transport.last(type), 'nonce-2'), true)
+        await done
+      } finally { client.close() }
+    })
+  }
+
+  it('a put-begin sent again after the password prompt carries the current nonce', async () => {
+    const transport = makeFakeTransport('nonce-1')
+    const { client, session } = await openSession(transport, { requestTimeoutMs: 100 })
+    try {
+      transport.runAuthFlow = () => {
+        transport.restart('nonce-2')
+        return Promise.resolve(true)
+      }
+      const done = session.put({ fileName: 'gated.json', content: Buffer.from('{}'), prev: null }).catch(() => {})
+      await waitFor(() => transport.beginCount() === 1, 'first put-begin')
+      const begin = transport.lastBegin()
+      assert.equal(await verifyObjstorePutSig(begin, 'nonce-1'), true)
+      transport.deliver({ type: 'unauthorized', kind: 'gated', workspaceTag: begin.workspaceTag, resourceTag: begin.resourceTag })
+      await waitFor(() => transport.beginCount() === 2, 'put-begin sent again')
+      assert.equal(await verifyObjstorePutSig(transport.lastBegin(), 'nonce-2'), true)
+      await done
+    } finally { client.close() }
+  })
+})
+
 describe('objstore replies arriving after their request timed out', () => {
   let putTokens, realFetch
   beforeEach(() => {
