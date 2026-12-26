@@ -39,6 +39,7 @@ const landing = Object.assign(new Slot(), { id: 'drop-zone' })
 const report = Object.assign(new Slot(), { id: 'report' })
 page.append(landing, report)
 globalThis.document = Object.assign(page, { createElement: () => new Slot(), body: new Slot(), documentElement: new Slot() })
+globalThis.requestAnimationFrame = callback => setImmediate(callback)
 globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/'), matchMedia: () => new EventTarget() })
 
 const { state } = await import('../client/state.ts')
@@ -49,6 +50,7 @@ const { findingUrl } = await import('../ui/view/format.js')
 const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
 const { saveFile } = await import('../client/storage.js')
 const { saveRepoUrlFor } = await import('../client/state.ts')
+const { addReportToWorkspace, createWorkspace } = await import('../client/workspaces.js')
 const { ensureBundleFindingsIndexed } = await import('../client/bundle-finding-index.js')
 
 const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
@@ -107,8 +109,16 @@ test('deleting the last bundle leaves its page where no report is open', async (
     return report.children.map(slot => slot.id)
   }
   assert.deepEqual(await shown(), [], 'the landing page')
-  state.currentWorkspace = 'w'
+  const { id } = await createWorkspace('Mine')
+  state.currentWorkspace = id
   assert.deepEqual(await shown(), ['empty-workspace-slot'], 'the workspace it was opened from')
+  await saveFile('mine.json', JSON.stringify({ findings: [{ id: 'm1', file: 'src/m.js', line: 1, severity: 'high' }] }))
+  await addReportToWorkspace('mine.json', id)
+  state.reports = []
+  assert.equal((await shown())[0], 'header-slot')
+  assert.deepEqual(columns(), { untriaged: 1 }, 'with the findings its bundles page had left unread')
+  state.currentWorkspace = null
+  state.reports = []
   await load('a.json', [{ id: 'a1', file: 'src/a.js' }])
   assert.equal((await shown())[0], 'header-slot', 'the report open under it')
 })

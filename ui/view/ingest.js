@@ -859,13 +859,12 @@ export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } 
   dropBundleFromHashIndex(integrity)
   state.bundles = await listBundles()
   if (isStaleLoad(gen)) return
-  // With no bundle left to list and no report to show, render() would leave
-  // the deleted bundle's page up.
+  // With no bundle left to list and no report loaded, render() would leave the
+  // deleted bundle's page up. A workspace opened by its bundles has yet to
+  // load its reports.
   if (state.bundles.length > 0 || state.reports.length > 0) render()
-  else if (state.currentWorkspace) {
-    state.currentView = 'findings'
-    renderEmptyWorkspace()
-  } else clearActiveView({ forgetLastView: false })
+  else if (state.currentWorkspace) return switchToWorkspace(state.currentWorkspace)
+  else clearActiveView({ forgetLastView: false })
   await renderSidebar()
 }
 
