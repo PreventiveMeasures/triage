@@ -306,7 +306,7 @@ test('a report not known yet asks for both its copies at once, the original answ
 })
 
 test('a report another reader converts while its copies are asked for is read, its compressed copy missed before it was written and its original once deleted', async () => {
-  const body = '{"findings":[]}', compressed = new Map(), asked = []
+  const asked = [], body = '{"findings":[]}', compressed = new Map()
   const opened = bytes => (bytes ? { size: bytes.length, stream: Readable.from([bytes]) } : null)
   const store = createReportStore({ async open() {
     // Its compressed copy asked for by now: it is written, and the original deleted.

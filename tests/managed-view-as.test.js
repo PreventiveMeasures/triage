@@ -108,8 +108,8 @@ for (const access of ['private', 'public']) {
     await h.db.setTeamRepo('team', 2, null)
     await h.db.setRepoDependencyReview(2, { enabled: true, required: 1, since: 'd'.repeat(40) })
     // Each as their own reads kept it.
-    const told = toldRepositoryStore(h.db), dependencies = teamDependencyStore(h.db)
-    const risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' }), repo = { repoId: 2, fullName: 'org/kept' }
+    const dependencies = teamDependencyStore(h.db), told = toldRepositoryStore(h.db)
+    const repo = { repoId: 2, fullName: 'org/kept' }, risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' })
     const toldKeys = ['', '\0weeks', '\0stasis'].map(kind => [viewed.userId, 2, kind].join('\0'))
     const dependencyKey = JSON.stringify([1, viewed.userId, 'triage', 2, (await h.db.getRepoDependencyReviews([2])).get(2), false, false])
     await told.write(toldKeys[0], { commit: { sha: 'a'.repeat(40), subject: 'Kept', authorName: 'A', authorLogin: null, authorId: null, committedAt: 1 } }, now)

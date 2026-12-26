@@ -267,7 +267,7 @@ test('whole-repository bundles stay scoped and directory shares expose only cite
 
 test('a hidden bundle\'s source is read by no public link, as by no viewer', async t => {
   const h = await fixture(t), tokens = [await h.mint(), await h.mint('whole')]
-  let opened = 0, during = () => {}
+  let during = () => {}, opened = 0
   h.deps.reportSourcesCache = { async open() {
     opened++
     await during()

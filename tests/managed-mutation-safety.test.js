@@ -97,7 +97,7 @@ for (const change of ['stored', 'stored where its uploader cannot read it', 'del
     const result = await f.send('/api/admin/reports', { session, body: Buffer.from(JSON.stringify({ findings: [], bundleHashes: [integrity] })) })
     assert.equal(result.status, 201)
     assert.equal(await f.db.getBundle(stored) === null, change === 'deleted')
-    const report = JSON.parse(result.body), linked = change === 'stored' ? stored : null
+    const linked = change === 'stored' ? stored : null, report = JSON.parse(result.body)
     assert.equal(report.bundleId, linked)
     const { bundleId, bundleIntegrity } = (await f.db.listReports()).find(row => row.id === report.id)
     assert.deepEqual([bundleId, bundleIntegrity], [linked, integrity])
