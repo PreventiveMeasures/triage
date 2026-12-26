@@ -920,6 +920,40 @@ describe('socket-transport: SSE fallback', () => {
     t.close()
   })
 
+  it('flushes waiting on one slow POST go out as a single next one', async ctx => {
+    const advance = mockTime(ctx)
+    const t = makeTransport()
+    t.acquire()
+    FakeWebSocket.last.simulateClose()
+    await advance(0)
+    lastStream().pushEvent('session', 'sid-x')
+    lastStream().pushMessage({ type: 'challenge', nonce: 'n' })
+    await advance(0)
+    // The next POST's headers are held back.
+    const answered = globalThis.fetch
+    let release
+    globalThis.fetch = async (url, opts) => {
+      const response = await answered(url, opts)
+      await new Promise((resolve) => { release = resolve })
+      return response
+    }
+    t.send({ type: 'f1' })
+    await advance(100)
+    globalThis.fetch = answered
+    t.send({ type: 'f2' })
+    await advance(100)
+    t.send({ type: 'f3' })
+    await advance(100)
+    assert.equal(fetchCalls.length, 2)
+    release()
+    await advance(0)
+    assert.deepEqual(fetchCalls.slice(1).map(({ opts }) => JSON.parse(opts.body).frames), [
+      [{ type: 'f1' }],
+      [{ type: 'f2' }, { type: 'f3' }],
+    ])
+    t.close()
+  })
+
   it('SSE fallback does NOT engage on a successful WS open', () => {
     const t = makeTransport()
     t.acquire()
