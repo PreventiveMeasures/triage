@@ -154,6 +154,7 @@ const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`
 const BATCH = /\.(?:bat|cmd)$/iu
 const BATCH_COMMENT = new RegExp(String.raw`()(?:^[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched('.')}$`, 'gimu')
 const SHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}${SHELLS}(?![\w-])`, 'u')
+export const npmIsShell = (path, text) => SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text)
 // A persistence place named in parts (`join(home, '.claude', 'settings.json')`).
 const PARTS = [
   ['claude', /^(["'\u0060])\.claude\1$/iu, /^(["'\u0060])settings(?:\.local)?\.json\1$/iu],
@@ -219,7 +220,7 @@ export const RUNS_CODE = new Map([
 // `shellRuns` where one hands it to a shell, whatever its name.
 export function npmRunsCode(path, text, nodeRuns = false, commands = npmInstallCommands(path, text), shellRuns = false) {
   const script = npmIsScript(path, text, nodeRuns)
-  const shell = typeof text === 'string' && (shellRuns || SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text))
+  const shell = typeof text === 'string' && (shellRuns || npmIsShell(path, text))
   if (!script && !shell && commands.length === 0) return null
   const found = new Map()
   const at = (kind, offset) => {

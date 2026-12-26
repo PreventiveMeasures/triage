@@ -329,7 +329,7 @@ export function npmLoadedScripts(version) {
 
 // Files an install's commands hand a shell by path, whatever their names (`sh setup`).
 const shelledByVersion = new WeakMap()
-function shelledScripts(version) {
+export function npmShelledScripts(version) {
   let shelled = shelledByVersion.get(keyOf(version))
   if (!shelled) {
     const named = installRuns(version).flatMap(({ dir, command }) => npmCommandFiles(command).filter(({ shell }) => shell).map(({ path }) => joined([], dir, path)))
@@ -339,14 +339,14 @@ function shelledScripts(version) {
   return shelled
 }
 
-// Read as a script too where node or a shell runs it as one (npmLoadedScripts).
+// Read as a script too where node or a shell runs it as one (npmLoadedScripts, npmShelledScripts).
 const reads = new WeakMap()
 export function npmVersionFileRisk(version, path) {
   let files = reads.get(keyOf(version))
   if (!files) reads.set(keyOf(version), files = new Map())
   if (!files.has(path)) {
     const text = bundleFilesAsMap(version).get(path)
-    files.set(path, npmFileRisk(path, typeof text === 'string' ? text : null, bundleFileSizes(version).get(path), npmLoadedScripts(version).has(path), shelledScripts(version).has(path)))
+    files.set(path, npmFileRisk(path, typeof text === 'string' ? text : null, bundleFileSizes(version).get(path), npmLoadedScripts(version).has(path), npmShelledScripts(version).has(path)))
   }
   return files.get(path)
 }
