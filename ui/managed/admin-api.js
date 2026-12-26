@@ -32,12 +32,8 @@ async function post(path, csrfToken, body, errors) {
 
 // Requests to `path` + `suffix`, failures named by `messages` by the server's error code.
 export function jsonEndpoint(path, messages) {
-  return async (suffix = '', options = {}) => {
-    const response = await managedFetch(`${path}${suffix}`, { credentials: 'same-origin', ...options })
-    const body = await response.json()
-    if (!response.ok) throw new Error(messages[body?.error] ?? `HTTP ${response.status}`)
-    return body
-  }
+  return async (suffix = '', options = {}) =>
+    (await checked(await managedFetch(`${path}${suffix}`, { credentials: 'same-origin', ...options }), messages)).json()
 }
 
 // A 403 means the team access check refused the location only when the
@@ -158,12 +154,11 @@ const CONNECT_APP_ERRORS = {
   'repo-connection-changed': 'The connection or your permissions changed. Refresh and try again.',
   'repo-not-connected': 'This repository is no longer connected.',
   'forbidden': 'Administrator access is required to connect the GitHub App.',
+  failed: status => `Could not connect the GitHub App (HTTP ${status}). Try again.`,
 }
 
 export async function connectRepositoryApp(repoId, csrfToken) {
-  const res = await send('/api/admin/repositories/connect-app', { method: 'POST', csrfToken, token: true, body: { repoId } })
-  const data = await res.json()
-  if (!res.ok) throw new Error(CONNECT_APP_ERRORS[data.error] ?? `Could not connect the GitHub App (HTTP ${res.status}). Try again.`)
+  const data = await (await checked(await send('/api/admin/repositories/connect-app', { method: 'POST', csrfToken, token: true, body: { repoId } }), CONNECT_APP_ERRORS)).json()
   if (data.connected === true) return data
   if (data.connected !== false || typeof data.installUrl !== 'string' || !/^https:\/\/github\.com\/apps\/[^/?#]+\/installations\/new$/u.test(data.installUrl)) throw new Error('Invalid GitHub installation response.')
   return data
@@ -199,16 +194,14 @@ const CREATE_BUNDLE_ERRORS = {
   'repository-changed': 'The repository connection changed during the build. Reload and try again.',
   'bundle-conflict': 'This bundle already exists but is outside your current access.',
   'build-failed': 'Stasis could not build this selection. Check that its lockfile is supported and all entry points and imports exist at this commit.',
+  401: 'Sign in again to create a bundle.',
+  403: 'Repository access is required to create this bundle.',
+  404: 'Repository access is required to create this bundle.',
+  failed: 'Could not create the bundle. Try again.',
 }
 
 export async function createBundle(input, csrfToken, signal) {
-  const res = await send('/api/admin/bundles/create', { method: 'POST', csrfToken, token: true, body: input, signal })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(CREATE_BUNDLE_ERRORS[data.error] ?? (res.status === 401 ? 'Sign in again to create a bundle.'
-      : res.status === 403 || res.status === 404 ? 'Repository access is required to create this bundle.' : 'Could not create the bundle. Try again.'))
-  }
-  return data
+  return (await checked(await send('/api/admin/bundles/create', { method: 'POST', csrfToken, token: true, body: input, signal }), CREATE_BUNDLE_ERRORS)).json()
 }
 
 // The server stores the bytes, records the attribution and links the bundle
