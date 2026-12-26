@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { fetchReport, fetchReports, fetchTeamReports, probeTeams } from '../client/managed/session.js'
 import { managedRouteForIds, managedRoutePath, resolveManagedRoute } from '../common/managed/routes.js'
@@ -139,4 +141,17 @@ test('managed preview triage persists in memory and stays scoped to the requeste
   assert.equal((await post(first, { 'managed-fixture-1': null })).status, 200)
   assert.deepEqual(await read(first), { entries: { 'managed-fixture-1': null } })
   assert.equal((await fetch('/api/reports/unknown/triage')).status, 404)
+})
+
+test('the fixture server stops on a signal while a page holds its feed', async t => {
+  const proc = spawn(process.execPath, [fileURLToPath(new URL('../server-managed/test-server.ts', import.meta.url))], {
+    env: { ...process.env, MANAGED_TEST_PORT: '0', MANAGED_TEST_ROLE: 'admin' }, stdio: ['ignore', 'pipe', 'inherit'] })
+  t.after(() => { proc.kill('SIGKILL') })
+  const [told] = await once(proc.stdout.setEncoding('utf8'), 'data')
+  const feed = await fetch(`${/http:\/\/[\d.:]+/u.exec(told)[0]}/api/teams/feed`)
+  assert.match(feed.headers.get('content-type'), /text\/event-stream/u)
+  const exited = once(proc, 'exit', { signal: AbortSignal.timeout(5000) })
+  proc.kill('SIGTERM')
+  assert.deepEqual(await exited, [0, null])
+  await feed.body.cancel().catch(() => {})
 })

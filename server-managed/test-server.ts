@@ -3,6 +3,7 @@
 // `BACKEND_PORT=8766 PROXY_PORT=8016 node build.js serve`.
 /* eslint-disable max-lines */
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, type TriageEntryPatch, parseTriageEntryPatch } from '../common/managed/triage.ts'
 import { acceptsReportMetadata } from './report-response.ts'
@@ -1904,12 +1905,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 export function start(): ReturnType<typeof createServer> {
   const server = createServer(handle)
   server.listen(port, host, () => {
-    console.log(`managed UI test server listening on http://${host}:${port} (role=${role})`)
+    console.log(`managed UI test server listening on http://${host}:${(server.address() as AddressInfo).port} (role=${role})`)
   })
   return server
 }
 
 if (import.meta.main) {
-  const server = start(); const stop = () => server.close(() => process.exit(0))
+  // An open page's feed never ends by itself.
+  const server = start(); const stop = () => { server.close(() => process.exit(0)); server.closeAllConnections() }
   process.once('SIGINT', stop); process.once('SIGTERM', stop)
 }
