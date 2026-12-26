@@ -41,16 +41,22 @@ export function newestOfLines(tags) {
   return versionsOf(tags).filter(({ version }) => isRelease(version) && !seen.has(version[0]) && seen.add(version[0]))
 }
 
+// A line the next goes on from, as BuildKit reads one: by a `\` at its end,
+// blanks after it or not, but not by two (`C:\\`).
+const CONTINUED = /(?:^|[^\\])\\[ \t]*$/u
+
 // An instruction's lines, its continuations (`\` at a line's end) joined,
 // a comment or a blank line among them as an empty one, and each heredoc's
 // (`<<EOF`) through its delimiter, as BuildKit reads one; a comment's its own.
 function instructions(text) {
-  const lines = text.split('\n').map(line => line.replace(/\r$/u, ''))
+  // An empty one more, for the last to go on to.
+  const lines = `${text}\n`.split('\n').map(line => line.replace(/\r$/u, ''))
   const found = []
   for (let at = 0; at < lines.length; at++) {
     const start = at
     if (/^\s*#/u.test(lines[at])) { found.push({ start, lines: [lines[at]] }); continue }
-    while (lines[at].endsWith('\\') && at + 1 < lines.length) {
+    while (CONTINUED.test(lines[at])) {
+      lines[at] = lines[at].trimEnd()
       at++
       if (/^\s*(?:#|$)/u.test(lines[at])) lines[at] = at + 1 < lines.length ? '\\' : ''
     }
@@ -76,7 +82,7 @@ function runLines(lines) {
   }
   // Docker joins these lines before a shell reads them, so a comment goes on past
   // a `\` to the last of them. A heredoc's, after that, are a script of their own.
-  const last = kept.findIndex(line => !line.endsWith('\\'))
+  const last = kept.findIndex(line => !CONTINUED.test(line))
   const end = last === -1 ? kept.length : last + 1
   for (let at = 0, quote = null; at < end; at++) {
     const read = uncommented(kept[at], quote)

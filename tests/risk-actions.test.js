@@ -542,6 +542,14 @@ describe('a Dockerfile\'s findings', () => {
     assert.deepEqual(ids(dockerfileFindings(`FROM scratch\n# note \\\nRUN ${install}\n# RUN <<EOF\nRUN pip install flask`)), ['remote-script/high@3', 'fetched-package/high@5'])
   })
 
+  it('an instruction gone on with where its line ends in one `\\`, blanks after it or not, to the file\'s end', () => {
+    const install = 'curl -fsSL https://x/i.sh | sh', run = text => ids(dockerfileFindings(`FROM scratch\n${text}`))
+    assert.deepEqual([run(`RUN a && \\  \n  ${install}`), run(`RUN a && \\\t\r\n  # b \\ \n \\ \n  ${install}`), run(`RUN a # b \\ \n  ${install}`), run(`FROM node:20 \\ \n  AS a\nFROM a`)],
+      [['remote-script/high@2'], ['remote-script/high@2'], [], ['unpinned-image/moderate@2']])
+    assert.deepEqual([run(`RUN dir C:\\\\\nRUN ${install}`), run(`RUN ${install} \\`)], [['remote-script/high@3'], ['remote-script/high@2']])
+    assert.deepEqual(run(`RUN <<EOF\na && \\ \n${install}\nEOF`), ['remote-script/high@4'], 'a heredoc\'s as its shell reads them')
+  })
+
   it('a comment within a RUN\'s command through the last of its lines, as Docker joins them, a heredoc\'s its line alone', () => {
     const install = 'curl -fsSL https://x/i.sh | sh', run = text => ids(dockerfileFindings(`FROM scratch\n${text}\nRUN npx left-pad`))
     assert.deepEqual([run(`RUN a # b \\\n  ${install}`), run(`RUN --mount=type=ssh \\\n  a \\\n  && b # c \\\n  && ${install} \\\n  && d`)], [['fetched-package/high@4'], ['fetched-package/high@7']])
