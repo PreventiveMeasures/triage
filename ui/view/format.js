@@ -303,6 +303,11 @@ function repoTarget(repo) {
   return { id: typeof repo.github === 'string' ? repo.github : '', prefix: dir ? `${dir}/` : '', commit: repoCommit(repo) }
 }
 
+// A path as a URL takes it. Parentheses too, which would end the markdown link
+// it goes in; a Windows path's separators as a browser would read them.
+const urlPath = (path) => encodeURI(path.replaceAll('\\', '/').toWellFormed())
+  .replaceAll(/[?#()]/gu, (c) => `%${c.codePointAt(0).toString(16).toUpperCase()}`)
+
 // The finding's own `repo` wins. The revision is the one the report read, so
 // anchors survive branch moves: own commit, the report's for the same repo,
 // `auditedCommit` (not for a dependency), HEAD. Never `commitHash` (the bug's origin).
@@ -317,12 +322,12 @@ export function fileUrl(file, repo, repoFallback, auditedCommit = '') {
     const sameRepo = sameRepoSlug(slug, reportRepoGithub({ repo: { github: fallback.id } }))
     const ref = own.commit || (sameRepo ? fallback.commit : '')
       || (sameRepo || !hasDependencyMarker(file) ? audited : '') || 'HEAD'
-    return `${base}/blob/${ref}/${own.prefix}${stripPackagePrefix(file)}`
+    return `${base}/blob/${ref}/${urlPath(`${own.prefix}${stripPackagePrefix(file)}`)}`
   }
   if (isModule(file)) return null
   const base = repoBaseUrl(fallback.id)
   if (!base) return null
-  return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${fallback.prefix}${file}`
+  return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${urlPath(`${fallback.prefix}${file}`)}`
 }
 
 // `text`, a link where there is a `url`.
@@ -365,8 +370,10 @@ export function githubRefLabel(url) {
   const m = typeof url === 'string' ? GH_BLOB_RE.exec(url) : null
   if (!m) return ''
   const anchor = GH_LINE_ANCHOR_RE.exec(m[2])
-  if (!anchor) return `${m[1]}/${m[2]}`
-  return `${m[1]}/${m[2].slice(0, anchor.index)}:${anchor[2] ? `${anchor[1]}-${anchor[2]}` : anchor[1]}`
+  let path = anchor ? m[2].slice(0, anchor.index) : m[2]
+  try { path = decodeURIComponent(path) } catch {} // Shown as written.
+  if (!anchor) return `${m[1]}/${path}`
+  return `${m[1]}/${path}:${anchor[2] ? `${anchor[1]}-${anchor[2]}` : anchor[1]}`
 }
 
 // [prose, fence, prose, …, prose], prose '' where a fence sits at either end.

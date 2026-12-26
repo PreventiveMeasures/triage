@@ -116,6 +116,18 @@ describe('fileUrl — repository directory', () => {
     for (const [github, hash] of [[undefined, 'abcdef1'], ['', 'abcdef1'], ['o/r', undefined]]) assert.equal(commitUrl(github, hash), null)
   })
 
+  it('encodes a path so it names the whole file, in a markdown link too', () => {
+    const at = (file) => findingUrl({ file, line: 7 }, 'o/r')
+    for (const [file, path] of [['src/C#/a.cs', 'src/C%23/a.cs'], ['what?.js', 'what%3F.js'], ['100%.js', '100%25.js'], ['docs/my file.md', 'docs/my%20file.md'],
+      ['app/(auth)/[id].tsx', 'app/%28auth%29/%5Bid%5D.tsx'], ['src/@types/x.d.ts', 'src/@types/x.d.ts'], ['src\\win\\a.js', 'src/win/a.js'], ['a\uD800.js', 'a%EF%BF%BD.js']]) {
+      assert.equal(at(file), `https://github.com/o/r/blob/HEAD/${path}#L7`)
+      assert.equal(fileUrl(`node_modules/pkg/${file}`, 'o/r', ''), `https://github.com/o/r/blob/HEAD/${path}`)
+      assert.notEqual(markdownLinkToken(`[a](${at(file)})`), null, file)
+    }
+    assert.equal(githubRefLabel(at('docs/my file.md')), 'o/r/docs/my file.md:7')
+    assert.equal(githubRefLabel('https://github.com/o/r/blob/HEAD/100%.js#L7'), 'o/r/100%.js:7')
+  })
+
   // As copied from the browser's address bar into the repo chip.
   it('reads a typed GitHub URL down to its repository for every link', () => {
     for (const typed of ['https://github.com/o/r', 'https://github.com/o/r.git', 'https://github.com/o/r/tree/main', 'https://github.com/o/r?tab=readme-ov-file',
