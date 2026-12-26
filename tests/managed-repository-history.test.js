@@ -556,7 +556,7 @@ test('a pull request is told rebased by the commits a rebase copies: none of the
   const copies = [commit(top, below, 'Fix, part 2'), commit(below, root, 'Fix, part 1')]
   assert.deepEqual(await told(updated, copies), [])
   assert.deepEqual(await told(updated.with(1, node(merge, [p1], 'Retrigger CI', 0)), copies), [])
-  assert.deepEqual(await told(updated.slice(0, 2), [commit(top, below, 'Fix, part 1')]), [])
+  assert.deepEqual(await told(updated.slice(0, 2), [commit(top, below, 'Fix, part 1')]), [[p1, merge]], 'one commit alone, titled as it is: as a squash of one')
   assert.deepEqual(await told(updated, [commit(top, below, 'Fix (#3)')]), [[p1, merge, p2]], 'one squashed, with every commit it had')
 })
 
