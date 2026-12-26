@@ -8,7 +8,7 @@ import { SAVE_ERROR_REASONS, type SaveErrorReason } from '../common/save-error-r
 import { type Handle, type RevisionRow, chainFrom, commitRevision, revisionExists } from './db.ts'
 import { type SaveMsg, type SubscribeMsg, canonicalSave, computeRevisionIdFromCanonical, verifyEd25519, verifySubscribeSig } from './sign.ts'
 import { MAX_CIPHERTEXT_LEN, MAX_FIELD_LEN, validCiphertextShape, validNonce, validTagSigBase } from './validation.ts'
-import { debugTag } from './util.ts'
+import { closeAfterResponse, debugTag } from './util.ts'
 import type { UnauthorizedContext } from './auth.ts'
 
 type WireRevision = {
@@ -202,7 +202,7 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
   // password configured gets 401, routing the client to the in-band frame.
   async function handleSaveRest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readSaveBody(req)
-    if (!body || typeof body !== 'object') { respondJson(res, 400, { reason: 'bad-request' }); return }
+    if (!body || typeof body !== 'object') { closeAfterResponse(res); respondJson(res, 400, { reason: 'bad-request' }); return }
     const outcome = await commitSave(body as SaveMsg, passwordConfigured, null)
     if (outcome.kind === 'ack' || outcome.kind === 'duplicate') { respondJson(res, 200, { ok: true, id: outcome.id }); return }
     if (outcome.kind === 'stale-base') { respondJson(res, 409, { reason: 'stale-base', revisions: outcome.revisions }); return }

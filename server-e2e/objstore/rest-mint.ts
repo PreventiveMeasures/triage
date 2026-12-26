@@ -11,6 +11,7 @@ import { MAX_CONTENT_LENGTH, beginPut, deleteObject, getLive, isValidContentHash
 import { mintGetToken, mintPutToken } from './tokens.ts'
 import { verifyObjstoreDeleteRestSig, verifyObjstoreFetchRestSig, verifyObjstorePutBeginRestSig } from './sign.ts'
 import { createFetchMintGuard } from './fetch-mint-guard.ts'
+import { closeAfterResponse } from '../util.ts'
 
 // One per-process guard for all three ops: their signatures use distinct
 // canonical domains, so they can't collide.
@@ -65,7 +66,7 @@ export async function handleRestMint(
   deps: ObjstoreRestDeps, req: IncomingMessage, res: ServerResponse, route: RouteMatch,
 ): Promise<void> {
   const body = await readJsonBody(req, MINT_BODY_MAX)
-  if (!body || typeof body !== 'object') { deny(res, 400, 'bad-request'); return }
+  if (!body || typeof body !== 'object') { closeAfterResponse(res); deny(res, 400, 'bad-request'); return }
   const op = (body as { op?: unknown }).op
   if (op === 'fetch') { await handleRestFetchMint(deps, res, route, body); return }
   if (op === 'put') { await handleRestPutBegin(deps, res, route, body); return }

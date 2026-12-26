@@ -51,9 +51,12 @@ export type HttpServerDeps = {
 // Slow-loris guard: a client trickling its body would otherwise hold the
 // connection (and, for an objstore PUT, a staging fd) indefinitely.
 function abortWhenIdle(req: HttpRequest, ms: number, debug: boolean, label: string): void {
+  const { socket } = req
   req.setTimeout(ms, () => {
     if (debug) console.warn(`${label} idle ${ms}ms → abort`)
+    // The socket too: a reader that stopped early detached it from `req`.
     try { req.destroy(new Error('idle-timeout')) } catch {}
+    socket.destroy()
   })
 }
 

@@ -398,6 +398,31 @@ describe('triage-sync server', { concurrency: true }, () => {
     assert.equal(wrong.status, 405)
   })
 
+  it('a request body cut short at its limit closes the connection', async () => {
+    const { default: net } = await import('node:net')
+    const KiB = 1024, id = 'A'.repeat(43)
+    await Promise.all([
+      ['/api/sync/save', 4096 * KiB, 400],
+      [`/api/objstore/${id}/${id}`, 4 * KiB, 400],
+      ['/api/npm-advisories', 1024 * KiB, 413],
+    ].map(async ([url, limit, status]) => {
+      // More than the server reads ahead, and never all of it.
+      const size = limit + 300 * KiB
+      const tcp = net.connect({ host: '127.0.0.1', port: server.port })
+      let response = ''
+      tcp.on('data', (chunk) => { response += chunk })
+      tcp.on('error', () => {})  // the reset of what was still being sent
+      const closed = new Promise((resolve) => { tcp.once('close', () => resolve(true)) })
+      tcp.write(`POST ${url} HTTP/1.1\r\nHost: relay\r\nContent-Length: ${size}\r\n\r\n`)
+      tcp.write(Buffer.alloc(size - 1, 'x'))
+      try {
+        assert.equal(await Promise.race([closed, delay(5_000, false)]), true, `${url} left the connection open`)
+      } finally { tcp.destroy() }
+      // The reset can overtake the response.
+      if (response) assert.match(response, new RegExp(`^HTTP/1\\.1 ${status} [^]*\r\nconnection: close\r\n`, 'iu'), url)
+    }))
+  })
+
   it('broadcast stringify-once: every subscriber receives byte-equal frame', async () => {
     // Pins the `sendRaw(socket, payload)` path in server-e2e/index.ts's
     // `broadcast()`: stringify ONCE, send the same string N times.
