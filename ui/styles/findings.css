@@ -415,8 +415,10 @@
   pointer-events: none;
 }
 
-/* The theme toggle sits in the rail's corner; hide it while the dialog is up. */
-body:has(.kanban-detail-backdrop) theme-toggle { display: none; }
+/* The theme toggle sits in the rail's corner; hide it while the dialog is up.
+   Its own `:has()` looks into <main>, which index.html puts after it: one on
+   body would restyle the whole page as any node of it comes or goes. */
+theme-toggle:has(~ main .kanban-detail-backdrop) { display: none; }
 
 /* The dim is its own element with its own transition name, so its fade
    doesn't touch the modal's clip-path animation. */
