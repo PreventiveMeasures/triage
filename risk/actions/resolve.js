@@ -5,6 +5,7 @@ import { YamlError } from '@preventive/lockfile/yaml.js'
 import { readWorkflow } from './workflow.js'
 import { workflowFindings, workflowUses } from './findings.js'
 import { imageFinding, scriptFindings } from './scripts/grade.js'
+import { uncommented } from './scripts/shell.js'
 import { isVersion, isWorkflowPath, ownerKind, readImage, readUses, usesKey } from './uses.js'
 
 // An action's tags as versions: a release's (`v4.2.1`), and a major (`v4`) or
@@ -72,6 +73,15 @@ function runLines(lines) {
     if (kept[at] === '\\') continue
     kept[at] = runCommand(kept[at])
     break
+  }
+  // Docker joins these lines before a shell reads them, so a comment goes on past
+  // a `\` to the last of them. A heredoc's, after that, are a script of their own.
+  const last = kept.findIndex(line => !line.endsWith('\\'))
+  const end = last === -1 ? kept.length : last + 1
+  for (let at = 0, quote = null; at < end; at++) {
+    const read = uncommented(kept[at], quote)
+    if (read.code !== kept[at]) return kept.fill('', at + 1, end)
+    quote = read.quote
   }
   return kept
 }

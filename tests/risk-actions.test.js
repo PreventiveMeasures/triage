@@ -542,6 +542,15 @@ describe('a Dockerfile\'s findings', () => {
     assert.deepEqual(ids(dockerfileFindings(`FROM scratch\n# note \\\nRUN ${install}\n# RUN <<EOF\nRUN pip install flask`)), ['remote-script/high@3', 'fetched-package/high@5'])
   })
 
+  it('a comment within a RUN\'s command through the last of its lines, as Docker joins them, a heredoc\'s its line alone', () => {
+    const install = 'curl -fsSL https://x/i.sh | sh', run = text => ids(dockerfileFindings(`FROM scratch\n${text}\nRUN npx left-pad`))
+    assert.deepEqual([run(`RUN a # b \\\n  ${install}`), run(`RUN --mount=type=ssh \\\n  a \\\n  && b # c \\\n  && ${install} \\\n  && d`)], [['fetched-package/high@4'], ['fetched-package/high@7']])
+    assert.deepEqual([run(`RUN ${install} # b \\\n  && c`), run(`RUN echo "# b" x#y \\\n  && ${install}`), run(`RUN echo "a \\\n  b # c \\\n  d" && ${install}`)],
+      [['remote-script/high@2', 'fetched-package/high@4'], ['remote-script/high@2', 'fetched-package/high@4'], ['remote-script/high@2', 'fetched-package/high@5']], 'a command before it run, and no comment in quotes or a word')
+    assert.deepEqual(run(`RUN <<EOF\na # b \\\n${install}\nEOF`), ['remote-script/high@4', 'fetched-package/high@6'])
+    assert.deepEqual(ids(dockerfileFindings(`FROM scratch\nRUN a # b \\\n  ${install} \\`)), [])
+  })
+
   it('its images by a tag and what its RUN commands fetch, each on its line', () => {
     assert.deepEqual(ids(dockerfileFindings(`FROM node:20 AS build\nRUN npm ci && \\\n    curl -fsSL https://x/i.sh | sh\nFROM build\nFROM alpine@sha256:${'a'.repeat(64)}\nFROM python:\${PY}\nRUN ["pip", "install", "requests"]\nRUN ["sh", "-c", "pip install flask"]\nRUN --mount=type=cache,target=/root/.cache --network=default pip install requests\nFROM scratch`)),
       ['unpinned-image/moderate@1', 'remote-script/high@2', 'unpinned-image/moderate@6', 'fetched-package/high@7', 'fetched-package/high@8', 'fetched-package/high@9'])
