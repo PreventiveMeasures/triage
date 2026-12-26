@@ -1433,9 +1433,15 @@ class ManagedAdminTeams extends ManagedPage {
     </section>`
   }
 
-  // Open the icon picker of `team`, reading its choices, or close it.
-  async _toggleIconPicker(team) {
+  // Open the icon picker of `team`, or close it.
+  _toggleIconPicker(team) {
     if (this._iconPicker?.teamId === team.id) { this._iconPicker = null; return }
+    return this._readIconPicker(team)
+  }
+
+  // `team`'s icon picker open, its choices read: again, where it is already
+  // open, as the team's repositories change.
+  async _readIconPicker(team) {
     const picker = { teamId: team.id, choices: null, error: null }
     this._iconPicker = picker
     try {
@@ -1444,6 +1450,10 @@ class ManagedAdminTeams extends ManagedPage {
     } catch (err) {
       if (this._iconPicker === picker) this._iconPicker = { ...picker, error: String(err?.message ?? err) }
     }
+  }
+
+  _reposChanged(team) {
+    if (this._iconPicker?.teamId === team.id) void this._readIconPicker(team)
   }
 
   // The icons `team` may show: none, and the avatars of the organizations
@@ -1509,7 +1519,7 @@ class ManagedAdminTeams extends ManagedPage {
     return html`<li class="repo-row">
       ${REPO_ICON}
       <span class="repo-copy"><span class="ln">${r.fullName}</span>${r.path ? html`<span class="path">/${r.path.replace(/^\/+/u, '')}</span>` : nothing}</span>
-      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null })}>${REMOVE_ICON}</button>
+      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null }, () => this._reposChanged(team))}>${REMOVE_ICON}</button>
     </li>`
   }
 
@@ -1598,6 +1608,7 @@ class ManagedAdminTeams extends ManagedPage {
     void this._post('/set-repo', { teamId: team.id, repoId, path: input?.value ?? '' }, () => {
       this._repoChoices = withoutKey(this._repoChoices, team.id)
       if (input) input.value = ''
+      this._reposChanged(team)
     })
   }
 
