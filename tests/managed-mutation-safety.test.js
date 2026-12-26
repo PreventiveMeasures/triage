@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { endSession } from '../server-managed/session.ts'
 import { openDbFile } from './_managed-db-file.js'
 import { config, harness, memoryStore, removal, seedBundle, seedReport, setup } from './_managed-mutation-safety.js'
@@ -75,6 +75,32 @@ for (const target of ['report', 'bundle']) {
     assert.ok(await f.bundles.get(f.bundleId))
     assert.ok(await f.db.getReport(f.reportId))
     assert.ok(await f.db.getBundle(f.bundleId))
+  })
+}
+
+for (const change of ['stored', 'stored where its uploader cannot read it', 'deleted']) {
+  test(`a source bundle ${change} while a report naming it is being stored is ${change === 'stored' ? 'linked to it' : 'not linked to it'}`, async t => {
+    const f = await fixture(t), put = f.reports.put
+    const source = Buffer.from('{"version":3,"sources":["a.js"],"sourcesContent":["code"],"mappings":""}')
+    const integrity = `sha512-${createHash('sha512').update(source).digest('base64')}`
+    const uploadSource = async () => JSON.parse((await f.send('/api/admin/bundles', { session: f.session, body: source, headers: { 'x-repo-id': '1' } })).body).id
+    let session = f.session, stored = change === 'deleted' ? await uploadSource() : null
+    if (change.includes('cannot')) {
+      session = await createSession(config, f.db, { githubUserId: 2, login: 'manager', name: null, avatarUrl: null }, Date.now())
+      await f.db.setUserRole(session.userId, 'manage')
+    }
+    t.mock.method(f.reports, 'put', async (id, bytes) => {
+      await put(id, bytes)
+      if (change === 'deleted') await f.send(`/api/admin/bundles/${stored}`, { session: f.session, method: 'DELETE' })
+      else stored = await uploadSource()
+    })
+    const result = await f.send('/api/admin/reports', { session, body: Buffer.from(JSON.stringify({ findings: [], bundleHashes: [integrity] })) })
+    assert.equal(result.status, 201)
+    assert.equal(await f.db.getBundle(stored) === null, change === 'deleted')
+    const report = JSON.parse(result.body), linked = change === 'stored' ? stored : null
+    assert.equal(report.bundleId, linked)
+    const { bundleId, bundleIntegrity } = (await f.db.listReports()).find(row => row.id === report.id)
+    assert.deepEqual([bundleId, bundleIntegrity], [linked, integrity])
   })
 }
 
