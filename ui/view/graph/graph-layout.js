@@ -10,6 +10,7 @@ import treeCountChipCSS from '../../styles/tree-count-chip.css'
 import toolbarCSS from '../../styles/toolbar.css'
 import { renderRightPanel, renderStage, renderTopBar } from './render.js'
 import { installShadowTooltipListener } from '../tooltip.js'
+import { Resizes } from '../while-connected.js'
 import { graph2 } from './state.js'
 import './dependency-matrix.js'
 import './size-flow.js'
@@ -38,15 +39,8 @@ class GraphLayout extends LitElement {
     this.matrixControls = null
     this.flowControls = null
     this.issuesWrapped = false
-    this._topbarObserver = null
-    this._observedControls = null
+    this._topbar = new Resizes(this, () => this._placeIssues())
     this._issuesWrapWidth = 0
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._topbarObserver?.disconnect()
-    this._observedControls = null
   }
 
   connectedCallback() {
@@ -68,13 +62,7 @@ class GraphLayout extends LitElement {
 
   updated() {
     this.toggleAttribute('matrix', this.layout === 'matrix')
-    const controls = this.renderRoot.querySelector('.g2-topbar-controls')
-    if (controls !== this._observedControls && typeof ResizeObserver === 'function') {
-      this._topbarObserver ??= new ResizeObserver(() => this._placeIssues())
-      this._topbarObserver.disconnect()
-      if (controls) this._topbarObserver.observe(controls)
-      this._observedControls = controls
-    }
+    this._topbar.watch(this.renderRoot.querySelector('.g2-topbar-controls'))
     this._placeIssues()
   }
 

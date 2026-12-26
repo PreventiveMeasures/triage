@@ -4,6 +4,7 @@ import { LitElement, html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLevel, npmTierLow } from '../../risk/npm/downloads.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { Resizes } from './while-connected.js'
 
 const HEIGHT = 72
 // The plot runs to the card's right edge, as the switch over it does.
@@ -66,17 +67,7 @@ class NpmDownloadsChart extends LitElement {
     this._width = 0
     this._at = null
     this._unit = 'week'
-    this._resize = new ResizeObserver(([entry]) => { this._width = Math.floor(entry.contentRect.width) })
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._resize.observe(this)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._resize.disconnect()
+    new Resizes(this, ([entry]) => { this._width = Math.floor(entry.contentRect.width) }).watch(this)
   }
 
   _key(event) {

@@ -3,6 +3,7 @@
 // measured average; the rail anchors scroll by hand, as Safari has none.
 import { LitElement, html, nothing } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
+import { Resizes, whileConnected } from './while-connected.js'
 
 const FIRST_GUESS = 48
 // Measure-and-redraw passes before giving up covering the view; two settle
@@ -77,27 +78,17 @@ class KanbanRail extends LitElement {
     this.addEventListener('scroll', () => {
       if (!this.isUpdatePending && !this._covers()) this.requestUpdate()
     }, { passive: true })
+    new Resizes(this, () => {
+      if (!this.isUpdatePending && (this._reveal || !this._covers())) this.requestUpdate()
+    }).watch(this)
+    // Another theme sets the cards in another face and size.
+    whileConnected(this, signal => {
+      globalThis.addEventListener('deepview-theme-changed', () => this._forgetHeights(), { signal })
+    })
   }
 
   // Light DOM, so the page's card styles and click delegates reach the cards.
   createRenderRoot() { return this }
-
-  connectedCallback() {
-    super.connectedCallback()
-    this._resizes = new ResizeObserver(() => {
-      if (!this.isUpdatePending && (this._reveal || !this._covers())) this.requestUpdate()
-    })
-    this._resizes.observe(this)
-    // Another theme sets the cards in another face and size.
-    this._themes = new AbortController()
-    globalThis.addEventListener('deepview-theme-changed', () => this._forgetHeights(), { signal: this._themes.signal })
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._resizes?.disconnect()
-    this._themes?.abort()
-  }
 
   // Keeps the card at the top of the view, found by the old heights before
   // they go; a second change before the redraw keeps the first's card.

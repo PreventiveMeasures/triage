@@ -29,6 +29,7 @@ import { compareModeOf } from '../../common/managed/routes.js'
 import { emit } from './emit.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
+import { Resizes } from './while-connected.js'
 
 // Each import-resolutions table's rendered rows, so a pathological compare
 // stamps out no tens of thousands of nodes; the counts stay exact.
@@ -95,18 +96,7 @@ class BundleCompare extends LitElement {
     // Painted again once the pair's comparison comes (bundle-comparison.js).
     this._repaint = () => this.requestUpdate()
     // The body Packages' lists fit, watched for a new width or height.
-    this._fitBody = null
-    this._fitObserver = null
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    if (this._fitBody) this._fitObserver?.observe(this._fitBody)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._fitObserver?.disconnect()
+    this._fitBody = new Resizes(this, () => this._fitLists())
   }
 
   willUpdate(changed) {
@@ -131,13 +121,7 @@ class BundleCompare extends LitElement {
 
   updated() {
     // Code renders no body, and leaving it renders a new one.
-    const body = this.querySelector('.bundle-compare-body')
-    if (body !== this._fitBody && typeof ResizeObserver === 'function') {
-      this._fitObserver ??= new ResizeObserver(() => this._fitLists())
-      this._fitObserver.disconnect()
-      if (body) this._fitObserver.observe(body)
-      this._fitBody = body
-    }
+    this._fitBody.watch(this.querySelector('.bundle-compare-body'))
     this._fitLists()
   }
 
@@ -145,7 +129,7 @@ class BundleCompare extends LitElement {
   // up: measured here. Neither measure moves with the list's own height, so setting
   // them settles at once.
   _fitLists() {
-    const body = this._fitBody
+    const body = this._fitBody.target
     if (!body) return
     const style = getComputedStyle(body)
     const content = body.getBoundingClientRect().top + body.clientTop + parseFloat(style.paddingTop) - body.scrollTop
