@@ -1212,6 +1212,21 @@ describe('bundle-finding-index — pBucket.repos pruning on invalidation', () =>
     assert.equal(getPackagesIndex().get(tag), undefined, 'package cleared entirely with its sole contributor')
   })
 
+  it('drops a deleted report\'s finding from every version it stood at', async () => {
+    const tag = `two-versions-${Date.now()}`
+    const at = version => ({ id: `${tag}-shared`, severity: 'high', file: `node_modules/.pnpm/${tag}@${version}/node_modules/${tag}/merge.js`, description: 'd' })
+    const both = await seedReport({ findings: [at('1.0.0'), at('1.0.1')] })
+    const one = await seedReport({ findings: [at('1.0.1')] })
+    const other = await seedReport({ findings: [{ id: `${tag}-other`, severity: 'low', file: `node_modules/.pnpm/${tag}@2.0.0/node_modules/${tag}/x.js`, description: 'd' }] })
+    await ensureBundleFindingsIndexed()
+    const versions = () => [...getPackagesIndex().get(tag).byVersion].map(([version, slot]) => [version, slot.findings.length, [...slot.reports]]).toSorted()
+    assert.deepEqual(versions(), [['1.0.0', 1, [both]], ['1.0.1', 1, [both, one]], ['2.0.0', 1, [other]]])
+    await deleteFile(one)
+    assert.deepEqual(versions(), [['1.0.0', 1, [both]], ['1.0.1', 1, [both]], ['2.0.0', 1, [other]]])
+    await deleteFile(both)
+    assert.deepEqual(versions(), [['2.0.0', 1, [other]]])
+  })
+
   it('keeps unrelated packages\' repos untouched when one report is deleted', async () => {
     const tagA = `repos-isolation-a-${Date.now()}`
     const tagB = `repos-isolation-b-${Date.now()}`

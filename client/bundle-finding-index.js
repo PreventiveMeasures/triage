@@ -196,10 +196,10 @@ function invalidateName(name) {
   for (const { pkg, key, file, version } of contrib.pkg) {
     const pBucket = byPackage.get(pkg)
     if (!pBucket) continue
+    // Gone already for a finding's second version, whose own slot still holds it.
     const krSet = pBucket._keyReports.get(key)
-    if (!krSet) continue
-    if (krSet.delete(name)) dirty = true
-    if (krSet.size === 0) dropKeyFromBucket(pBucket, key, file, findingDedupeKey)
+    if (krSet?.delete(name)) dirty = true
+    if (krSet?.size === 0) dropKeyFromBucket(pBucket, key, file, findingDedupeKey)
     pruneVersionSlot(pBucket, version, key, file, name, findingDedupeKey)
     // A repo left in `repos` after its last report goes would break the
     // single-repo upstream-link rule.
