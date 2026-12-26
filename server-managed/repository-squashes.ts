@@ -69,8 +69,9 @@ const within = (promise: Promise<unknown>, ms: number) => ms === Number.POSITIVE
   })
 
 // Answers what is kept once the repository's lookup is done or `waitMs` passed;
-// `pending` while a lookup goes on, `behind` the one this started, for the
-// caller to keep alive; `settled` once every commit's is kept, decided.
+// `pending` while a lookup goes on, or where one took no more than it may of
+// those unknown; `behind` the one this started, for the caller to keep alive;
+// `settled` once every commit's is kept, decided.
 export async function squashedPulls(fullName: string, token: string, commits: HistoryCommit[], squashes: Squashes,
   waitMs = Number.POSITIVE_INFINITY, fetchImpl: typeof fetch = globalThis.fetch, known: KnownMerges | null = null)
   : Promise<{ pulls: SquashedPull[]; pending: boolean; behind: Promise<void> | null; settled: boolean }> {
@@ -101,15 +102,16 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
   }
   const another = lookingUp.get(fullName)
   if (another) await settle(another)
-  let behind: Promise<void> | null = null
+  let behind: Promise<void> | null = null, left = false
   if (!another || (unknown.length > 0 && !lookingUp.has(fullName))) {
+    left = unknown.length > MAX_SQUASH_LOOKUPS
     const lookup = lookUpSquashes(fullName, token, unknown.slice(0, MAX_SQUASH_LOOKUPS), listed, squashes, fetchImpl, known)
     const done: Promise<void> = lookup.catch(() => {}).finally(() => { if (lookingUp.get(fullName) === done) lookingUp.delete(fullName) })
     lookingUp.set(fullName, done)
     behind = lookup
     await settle(done)
   }
-  return { ...told(), pending: lookingUp.has(fullName), behind }
+  return { ...told(), pending: left || lookingUp.has(fullName), behind }
 }
 
 // Commits within `known`'s window take their pull request from it, the rest are

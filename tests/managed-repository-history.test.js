@@ -961,6 +961,15 @@ test('a history asked for as it is now is told without waiting for its squashed 
   await request.settled()
 })
 
+test('squashed pull requests asked for alone are said pending till all are looked up, five hundred commits at a time, though each lookup ends as it is waited for', async t => {
+  const { chain, ask, older } = await chainOf(t, 1100, oid => oid.endsWith('0') ? [{ number: 2, mergeCommit: { oid } }] : [])
+  const alone = () => ask({ again: '1', only: 'pulls' })
+  for (const [asking, looked, pending] of [[() => older(0), 500, true], [alone, 1000, true], [alone, 1100, undefined]]) {
+    const { pulls, pullsPending } = await asking()
+    assert.deepEqual([pulls.map(pull => pull.merge), pullsPending], [chain.slice(0, looked).filter(sha => sha.endsWith('0')), pending])
+  }
+})
+
 test('one who may read no more by when the default branch\'s page, or the squashed pull requests asked for alone, are read is told nothing of them', async t => {
   const request = await fixture(t, { tokens: userTokens })
   const other = await signIn(request.db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
