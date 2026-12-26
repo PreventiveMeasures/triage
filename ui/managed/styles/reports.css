@@ -54,9 +54,6 @@
 .report-location,
 .report-meta {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .report-location {
   color: var(--muted);

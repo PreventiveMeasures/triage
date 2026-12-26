@@ -157,9 +157,6 @@
 }
 .activity-description,
 .detail {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: .75rem;
 }
 .activity-description {

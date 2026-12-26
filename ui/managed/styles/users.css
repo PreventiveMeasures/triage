@@ -9,12 +9,6 @@
   gap: .15rem;
   min-width: 0;
 }
-.name-text,
-.login {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .login {
   color: var(--muted);
   font-size: .75rem;
@@ -158,11 +152,6 @@
   height: .8rem;
   flex-shrink: 0;
   color: var(--muted);
-}
-.team-access strong span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .team-perms {
   display: inline-flex;

@@ -70,9 +70,6 @@
   min-width: 0;
   color: var(--muted);
   font-size: .75rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .actions {
   display: flex;
@@ -106,18 +103,12 @@
 }
 .filename {
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .meta {
   min-width: 0;
   color: var(--muted);
   font-size: .65rem;
   font-variant-numeric: tabular-nums;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .bundle-size {
   padding-right: .65rem;
