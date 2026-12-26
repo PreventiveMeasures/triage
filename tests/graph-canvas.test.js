@@ -189,3 +189,19 @@ test('a tooltip shown before a render re-attached the canvas hides once the poin
   canvas.move(2, 2)
   assert.equal(shown(), false)
 })
+
+test('a fullscreen toggle\'s late resize spares the canvas of a later attachment', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const canvas = stubStage(t)
+  canvas.attach(graphOf(PACKAGE))
+  let sized = 0
+  Object.defineProperty(canvas.elements['#g2-canvas'], 'width', { get: () => STAGE.width, set() { sized++ } })
+  canvas.toggleFullscreen()
+  t.mock.timers.tick(80)
+  assert.equal(sized, 1, 'laid out again for the new viewport')
+  canvas.toggleFullscreen()
+  canvas.attach(graphOf(PACKAGE))
+  sized = 0
+  t.mock.timers.tick(80)
+  assert.equal(sized, 0, 'sizing the canvas would clear what it shows')
+})

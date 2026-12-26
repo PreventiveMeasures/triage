@@ -453,6 +453,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
   // ── Resize / DPR handling ─────────────────────────────────────
   function resize() {
+    // A timer can outlive this attachment, whose canvas the next one draws on.
+    if (destroyed) return
     const rect = stage.getBoundingClientRect()
     const prevH = H
     const prevW = W
