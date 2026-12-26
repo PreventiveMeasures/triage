@@ -142,6 +142,25 @@ function closeSessionsExcept(keepIds) {
   }
 }
 
+// The view given over to a local report or workspace, the sync `sessions` it uses
+// kept open. Returns the navigation's generation.
+function openLocalView(sessions, { file = null, workspace = null, reportWorkspace = null, url = '' }) {
+  const gen = beginViewNavigation()
+  closeSessionsExcept(sessions)
+  clearLoadedReports()
+  clearManagedReport()
+  Object.assign(state, {
+    currentManagedTeam: null, currentManagedReport: null,
+    currentFile: file, currentWorkspace: workspace, currentReportWorkspace: reportWorkspace, currentLinks: null,
+  })
+  // Through 'findings' first, a report never inherits the previous file's view.
+  openFindingsView()
+  // Set before ingest so the previous file's URL doesn't drive the chip meanwhile.
+  resetRepoAndGraph(url)
+  setSecureItem(LAST_FILE_KEY, workspace ? `ws:${workspace}` : encodeReportLocation(file, reportWorkspace)).catch(() => {})
+  return gen
+}
+
 // The welcome surface, selection untouched. #report's containers are removed
 // so their Lit views disconnect.
 function showEmptyMainPane() {
@@ -378,24 +397,10 @@ function openDroppedLockfile(dropped) {
 // Resolves true only when this load ended up on screen.
 export async function switchToFile(name, content, { workspaceId } = {}) {
   if (isManagedUiMode()) return
-  const gen = beginViewNavigation()
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  state.currentReportWorkspace = reportWorkspaceFor(name, workspaceId)
   // A report rides the chain of every workspace it sits in, so peer edits
   // arrive; these sessions stay warm across switches (no re-paid key derivation).
   const desiredWorkspaceIds = new Set(workspacesWith(name).map((w) => w.id))
-  closeSessionsExcept(desiredWorkspaceIds)
-  clearLoadedReports()
-  state.currentFile = name
-  state.currentWorkspace = null
-  state.currentLinks = null
-  clearManagedReport()
-  // Through 'findings' first, a report never inherits the previous file's view.
-  openFindingsView()
-  // Set before ingest so the previous file's URL doesn't drive the chip meanwhile.
-  resetRepoAndGraph(loadRepoUrlFor(name))
-  setSecureItem(LAST_FILE_KEY, encodeReportLocation(name, state.currentReportWorkspace)).catch(() => {})
+  const gen = openLocalView(desiredWorkspaceIds, { file: name, reportWorkspace: reportWorkspaceFor(name, workspaceId), url: loadRepoUrlFor(name) })
   if (content === undefined) {
     const unselect = async () => {
       if (isStaleLoad(gen)) return
@@ -490,9 +495,7 @@ export async function switchToWorkspaceContent(id, kind, { history = true, tab =
     return true
   }
   const workspaceId = managed ? `managed-team:${id}` : id
-  const gen = beginViewNavigation()
-  closeSessionsExcept(new Set())
-  clearActiveView({ forgetLastView: false })
+  const gen = closeView({ forgetLastView: false })
   state.currentWorkspace = workspaceId
   state.currentView = view
   if (managed) state.bundles = managedTeamBundleEntries(state.managedTeams)
@@ -554,8 +557,7 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   }
   if (isStaleLoad(gen)) return false
   if (workspace === null || reportId !== null && !workspace.some(r => r.id === reportId)) {
-    await failManagedTeamLoad('Could not load all team reports. Please try again.')
-    return false
+    return failManagedTeamLoad('Could not load all team reports. Please try again.')
   }
   const selectedLink = workspace.find(r => r.id === reportId && r.data.source === 'links' && Array.isArray(r.data.links))
   const selected = workspace.filter(r => reportId === null || selectedLink || r.id === reportId)
@@ -597,10 +599,7 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   if (findings.length > 0) {
     const hydrated = deduplication ? await hydrate(currentViewSignal()) : await startManagedTeamFeed({ hydrate, annotations })
     if (isStaleLoad(gen)) return false
-    if (!hydrated) {
-      await failManagedTeamLoad('Could not load report annotations. Open the team or report again to retry.')
-      return false
-    }
+    if (!hydrated) return failManagedTeamLoad('Could not load report annotations. Open the team or report again to retry.')
   }
   if (selectedLink) {
     state.currentView = 'links'
@@ -642,7 +641,7 @@ async function replaceManagedReports(workspace, findings, { gen, hydrate, annota
         renderView: false, managedReportId: entry.id, managedRepo: entry.repo, managedOpensAsApp: entry.opensAsApp === true, keepFilters: true, keepLens: true,
       })
       if (isStaleLoad(gen)) return false
-      if (!ingested) { await failManagedTeamLoad('Could not load all team reports. Please try again.'); return false }
+      if (!ingested) return await failManagedTeamLoad('Could not load all team reports. Please try again.')
     }
     untouched = OPENING_FIELDS.every((key, index) => state[key] === opening[index])
     configureReportRevalidation()
@@ -661,6 +660,7 @@ async function replaceManagedReports(workspace, findings, { gen, hydrate, annota
 async function failManagedTeamLoad(message) {
   await goHome({ history: false })
   showToast(message)
+  return false
 }
 
 function openAppLens() {
@@ -674,22 +674,10 @@ function openAppLens() {
 // global `state.repoUrl`; reports gone from OPFS are skipped.
 export async function switchToWorkspace(workspaceId) {
   if (isManagedUiMode()) return
-  state.currentManagedTeam = null
-  state.currentManagedReport = null
-  clearManagedReport()
   const ws = workspaceById(workspaceId)
   if (!ws) return
-  const gen = beginViewNavigation()
-  closeSessionsExcept(new Set([workspaceId]))
-  openFindingsView()
+  const gen = openLocalView(new Set([workspaceId]), { workspace: workspaceId })
   void computeLinkHint('workspace', workspaceId)
-  clearLoadedReports()
-  state.currentFile = null
-  state.currentWorkspace = workspaceId
-  state.currentReportWorkspace = null
-  state.currentLinks = null
-  resetRepoAndGraph()
-  setSecureItem(LAST_FILE_KEY, `ws:${workspaceId}`).catch(() => {})
   if (ws.reports.length === 0) showEmptyMainPane()
   const appToken = await workspaceAppCacheToken(ws)
   if (isStaleLoad(gen)) return
@@ -828,20 +816,20 @@ function clearActiveView({ forgetLastView = true } = {}) {
 }
 
 // One operation: in-flight loads can't put the old view back, local triage
-// updates stop during the landing paint, and the last-view pointer goes.
-export function resetForClientModeTransition(options) {
-  beginViewNavigation()
+// updates stop during the landing paint, and the last-view pointer goes unless
+// `forgetLastView: false`. Returns the navigation's generation.
+export function closeView(options) {
+  const gen = beginViewNavigation()
   closeSessionsExcept(new Set())
   clearActiveView(options)
+  return gen
 }
 
 // Closes the view's sync sessions, which would otherwise echo edits to a
 // chain nothing shows.
 export async function goHome({ history = true } = {}) {
   if (history && isManagedUiMode() && managedHistory.active) return managedHistory.navigate({ view: 'home' })
-  beginViewNavigation()
-  closeSessionsExcept(new Set())
-  clearActiveView({ forgetLastView: !isManagedUiMode() })
+  closeView({ forgetLastView: !isManagedUiMode() })
   await renderSidebar()
   return true
 }

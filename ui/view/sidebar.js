@@ -44,7 +44,7 @@ import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
 import { updateManagedLanding } from './landing-managed.js'
 import { refreshScanNavigation } from './scan-navigation.js'
 import { startIndexWalks } from './index-walks.js'
-import { beginViewNavigation, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, resetForClientModeTransition, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
+import { beginViewNavigation, closeView, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
 import { reportWorkspaceFor } from './finding-link.js'
 import { maybePromptFirstUse } from './first-import-prompt.js'
 import { openDeleteBundleDialog, openDeleteReportDialog, openDetachBundleDialog, openDetachReportDialog, openLeaveWorkspaceDialog, openNewWorkspaceDialog, openPersistenceDegradedDialog, openWorkspaceExportDialog, openWorkspaceShareLinkDialog } from './lazy-dialogs.js'
@@ -1080,7 +1080,7 @@ async function finishClientModeTransition({ forgetLastView = true, resetNavigati
   setSyncForceDisabled(state.serverMode !== 'e2e')
   triageSync.setForcedOff(true)
   triageSync.setProtocolLocked(state.serverMode !== 'e2e' || Boolean(forcedManagedReturn))
-  resetForClientModeTransition({ forgetLastView })
+  closeView({ forgetLastView })
   // Only server annotations may enter a managed report. Local annotations are
   // restored from storage on the return trip, without saving this clear.
   state.triage.clear()
