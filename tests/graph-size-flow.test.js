@@ -457,6 +457,28 @@ test('following a small subtree in a large bundle reveals every node and deselec
   }
 })
 
+test('following a small node Large hides shows everything it imports, however many', () => {
+  const Flow = customElements.get('size-flow')
+  for (const packages of [false, true]) {
+    const tree = Object.fromEntries(Array.from({ length: 250 }, (_, i) => [`dep${i}/index.js`, { size: i < 60 ? 8192 : 512, imports: [] }]))
+    tree['barrel/index.js'] = { size: 1, imports: Object.keys(tree) }
+    tree['small/index.js'] = { size: 1, imports: ['barrel/index.js'] }
+    tree['entry.js'] = { size: 1, imports: ['barrel/index.js', 'small/index.js'] }
+    const flow = new Flow(), small = packages ? 'p:small' : 'f:small/index.js'
+    flow.graph = fixture(tree); flow.packages = packages; flow.willUpdate(new Map([['graph', null]]))
+    assert.equal(flow.layout.byId.has(small), false)
+    flow.follow(small); flow.willUpdate(new Map())
+    assert.equal(flow.focus, small)
+    assert.equal(flow.selection.node, small)
+    assert.equal(flow.layout.nodes.length, 252)
+    assert.equal(flow.renderControls(), null)
+    flow.select(null); flow.willUpdate(new Map())
+    assert.equal(flow.focus, null)
+    assert.equal(flow.largeOnly, true)
+    assert.equal(flow.layout.nodes.length, 62, 'Large is back on exit')
+  }
+})
+
 test('Large uses removal impact and own code, adapts to files/packages and preserves manual off', () => {
   const small = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`small-${i}.js`, { size: 1, imports: [] }]))
   const medium = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`medium-${i}.js`, { size: 1024, imports: [] }]))
