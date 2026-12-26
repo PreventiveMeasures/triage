@@ -320,6 +320,12 @@
     & .revalidation-toggle { border-right: 0; }
     & .toolbar conf-filter { border: 0; padding: 0 4px; }
     & .toolbar conf-filter .conf-range-label { color: #000; font-size: 11px; font-weight: 400; }
+    /* Its outcomes' arrow slot is a drop-down button, a chosen one's text clear
+       of the field's bevel. */
+    & .toolbar conf-filter revalidate-filter {
+      &:not(.replaces) .sort-select { height: 21px; }
+      &.replaces .sort-select { padding-left: 4px; }
+    }
 
     & input[type='checkbox'] {
       appearance: none;
