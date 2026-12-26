@@ -14,6 +14,19 @@ export function placePopover(popover, button, { end = false, width, height }) {
   popover.style.top = `${above ? at.top - h - gap : below}px`
 }
 
+// Shows an absolutely positioned tooltip 12px down-right of the pointer, flipped
+// where it would overflow its `box` and clamped inside it.
+export function placeAtPointer(tip, box, clientX, clientY) {
+  tip.classList.add('show')
+  const rect = box.getBoundingClientRect()
+  const place = (at, size, room) => Math.max(4, at + 12 + size > room - 4 ? at - size - 12 : at + 12)
+  // Both measured before either is set: the tooltip wraps by the room `left` leaves.
+  const left = place(clientX - rect.left, tip.offsetWidth, rect.width)
+  const top = place(clientY - rect.top, tip.offsetHeight, rect.height)
+  tip.style.left = `${left}px`
+  tip.style.top = `${top}px`
+}
+
 // The `beforetoggle` handler placing a popover as it opens, bound on the popover itself,
 // as the event doesn't bubble.
 export const placeOnOpen = options => ({ newState, currentTarget: popover }) => {

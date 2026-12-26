@@ -1,5 +1,6 @@
 import { html, render } from 'lit'
 import { styleMap } from '../style-map.js'
+import { placeAtPointer } from '../place-popover.js'
 import { cleanupGraph2, graph2 } from './state.js'
 import { layoutFilesVogel, layoutSpiral } from './layout.js'
 import { renderSevChips } from './render.js'
@@ -876,19 +877,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       </div>
       ${n.totalIssues > 0 ? renderSevChips(n.own) : null}
     `, tooltip)
-    const stageRect = stage.getBoundingClientRect()
-    // Shown before measuring: a hidden tooltip has no layout.
-    tooltip.classList.add('show')
-    const ttH = tooltip.offsetHeight, ttW = tooltip.offsetWidth
-    const sx = cx - stageRect.left, sy = cy - stageRect.top
-    let tx = sx + 12
-    if (tx + ttW > stageRect.width - 4) tx = sx - ttW - 12
-    if (tx < 4) tx = 4
-    let ty = sy + 12
-    if (ty + ttH > stageRect.height - 4) ty = sy - ttH - 12
-    if (ty < 4) ty = 4
-    tooltip.style.left = `${tx}px`
-    tooltip.style.top = `${ty}px`
+    placeAtPointer(tooltip, stage, cx, cy)
   }
   function hideTooltip() { tooltip?.classList.remove('show') }
 
