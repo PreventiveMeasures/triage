@@ -9,7 +9,7 @@ import { BundleBuildError } from '../server-managed/bundle-build.ts'
 import { bundleDependencies, lockedVersions } from '../server-managed/bundle-dependency-reviews.ts'
 import { reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
 import { STASIS_DEPENDENCIES_READ, filesKeyOf, stasisDependencyReader, stasisDirectory, wantingBeside, withReach } from '../server-managed/stasis-dependencies.ts'
-import { sri } from './_managed-repository-dependency-reviews.js'
+import { sri } from './_managed-npm.js'
 
 const [head, base] = ['b', 'c'].map(char => char.repeat(40))
 const repo = { repoId: 1, fullName: 'org/repo' }

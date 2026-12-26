@@ -5,10 +5,8 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { CHANGES_ASKED, FILES_PAGE, MAX_FILES, MAX_TREE_FILES, changesAsked, changesWithin, commitChanges, directoryFiles, repositoryChanges, repositoryTree, scopeFiles }
   from '../server-managed/repository-changes.ts'
 import { createSession } from '../server-managed/session.ts'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 const [a, b, c] = ['a', 'b', 'c'].map(char => char.repeat(40))
 
 // A commit's files as GitHub's REST API lists them, with their patches.

@@ -23,18 +23,8 @@
 
 import assert from 'node:assert/strict'
 import { beforeEach, describe, it } from 'node:test'
+import { createLocalStorage } from './_local-storage.js'
 
-function createLocalStorage() {
-  const store = new Map()
-  return {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)) },
-    removeItem: (k) => { store.delete(k) },
-    clear: () => { store.clear() },
-    get length() { return store.size },
-    key: (i) => Array.from(store.keys())[i] ?? null,
-  }
-}
 globalThis.localStorage ??= createLocalStorage()
 
 const { LINKS_KIND, collectDuplicates, countLinkedIds, parseLinkedFindings } =

@@ -4,11 +4,11 @@
 // request's directories none of whose lockfiles it holds to, left out,
 // neither asked of nor failing it (pull-dependency-reviews.ts).
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { test } from 'node:test'
 import { EVERY_LOCKFILE, heldTo, isStasisConfig, reviewedIn, scopeOf, scopeText, stasisConfigs, storedScope } from '../server-managed/lockfile-scope.ts'
 import { heldDependencies, reviewedDependencies } from '../server-managed/pull-dependency-reviews.ts'
 import { checked, reviewFailures } from '../ui/view/pull-dependencies.js'
+import { sri } from './_managed-npm.js'
 
 test('a scope names lockfiles by their paths, or a directory\'s ending in /, each once in order, none outside the repository; stored as JSON, every one as none', () => {
   assert.deepEqual(scopeOf({ mode: 'include', paths: ['web/', 'package-lock.json', 'web/'] }), { mode: 'include', paths: ['package-lock.json', 'web/'] })
@@ -47,7 +47,6 @@ test('a scope names a stasis.config.json among those it holds to alone, by its p
   assert.equal(reviewedIn(only, ['apps/wallet/stasis.config.json']), true, 'its own directory of dependencies, told by its path, is')
 })
 
-const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
 const at = (name, version) => ({ name, version, source: 'registry', integrity: sri(`${name}@${version}`), lockfile: 'npm' })
 
 test('a pull request\'s directories none of whose lockfiles its review holds to are left out, neither asked of the reviewed dependencies nor failing it, its terms telling which', async () => {

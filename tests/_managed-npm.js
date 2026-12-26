@@ -5,6 +5,11 @@ import { gzipSync } from 'node:zlib'
 
 export const REGISTRY = 'https://registry.npmjs.org'
 
+// What a lockfile says of a package the registry has: its tarball's address,
+// and an integrity, here any text's.
+export const tarballUrl = (name, version) => `${REGISTRY}/${name}/-/${name.split('/').at(-1)}-${version}.tgz`
+export const sri = text => `sha512-${createHash('sha512').update(text).digest('base64')}`
+
 // A ustar archive of `entries`, each `{ name, data, type, prefix }`, as npm pack writes one.
 export function tar(entries) {
   const blocks = []

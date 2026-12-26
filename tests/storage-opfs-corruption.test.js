@@ -36,18 +36,8 @@ import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { gzipBytes } from '../common/gzip.js'
 import { encodeUtf8 } from '../common/utf8.js'
+import { createLocalStorage } from './_local-storage.js'
 
-function createLocalStorage() {
-  const store = new Map()
-  return {
-    getItem: (k) => (store.has(k) ? store.get(k) : null),
-    setItem: (k, v) => { store.set(k, String(v)) },
-    removeItem: (k) => { store.delete(k) },
-    clear: () => { store.clear() },
-    get length() { return store.size },
-    key: (i) => Array.from(store.keys())[i] ?? null,
-  }
-}
 if (globalThis.localStorage === undefined) {
   globalThis.localStorage = createLocalStorage()
 }

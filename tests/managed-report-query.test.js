@@ -8,8 +8,8 @@ import { createManagedRequestHandler } from '../server-managed/http.ts'
 import * as reportQueryLimits from '../server-managed/report-query.ts'
 import { managedCsv, managedCsvIds } from './_managed-csv.js'
 import { readTeamResponse } from './_team-response.js'
+import { config } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000 }
 const { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } = reportQueryLimits
 
 async function setup(t, createHandler = createManagedRequestHandler) {

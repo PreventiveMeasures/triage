@@ -12,14 +12,12 @@ import { createSession } from '../server-managed/session.ts'
 import { createRepositoryBrowser, scopedDirectory } from '../server-managed/repository-browser.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 import { githubJson } from '../server-managed/github-requests.ts'
+import { config, publicMetadata, repo, userTokens } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const commit = 'a'.repeat(40)
 const anonymous = { githubUserId: 1, token: null }
 const appConfig = { ...config, githubAppId: '1', githubAppPrivateKey: generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }) }
 const privateRepo = { ...repo, private: true, installationId: 7 }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 
 test('a full page of branches by name leaving the default branch out: its commit read apart, none where that fails', async () => {
   const head = 'c'.repeat(40)
@@ -536,8 +534,6 @@ test('browser endpoints require a team member\'s access, honor path grants, and 
   await db.setUserRole(userId, 'none')
   assert.equal((await request(params, { route: 'refs' })).status, 403)
 })
-
-const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
 
 function packageFixture(t) {
   const bytes = Buffer.from(JSON.stringify({ main: './index.js', exports: { './cli': './bin/cli.js' }, bin: { cli: './bin/cli.js' }, description: 'do not return raw contents' }))

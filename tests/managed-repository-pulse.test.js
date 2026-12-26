@@ -15,11 +15,9 @@ import { createSession } from '../server-managed/session.ts'
 import { agentCommits, agentMerges, directCommits, sameMerges } from '../server-managed/agent-merges.ts'
 import { ISSUES_LIST_READ_VERSION, PULLS_READ_VERSION, readPulls } from '../server-managed/repository-pulls.ts'
 import { releaseChanges, releaseCommits } from '../server-managed/release-commits.ts'
+import { publicMetadata, repo, userTokens } from './_managed-repository.js'
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 86_400_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
-const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
 const WEEK = 7 * DAY

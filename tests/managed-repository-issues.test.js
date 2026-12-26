@@ -4,11 +4,9 @@ import { setImmediate } from 'node:timers/promises'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { createSession } from '../server-managed/session.ts'
+import { publicMetadata, repo, userTokens } from './_managed-repository.js'
 
 const baseConfig = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 24 * 60 * 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
-const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
 
 // GitHub, as the reader and the list read it: `asked` the GraphQL queries made.
 function github(t, graphql) {

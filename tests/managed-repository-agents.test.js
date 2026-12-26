@@ -12,6 +12,7 @@ import { graphCommit, historyMarks } from '../server-managed/repository-history.
 import { PULSE_YEAR_VERSION, pulseSince } from '../server-managed/repository-pulse.ts'
 import { ISSUES_LIST_READ_VERSION, PULLS_READ_VERSION } from '../server-managed/repository-pulls.ts'
 import { createSession } from '../server-managed/session.ts'
+import { publicMetadata, repo, userTokens } from './_managed-repository.js'
 
 test('the app agents are those of GITHUB_AGENTS with branches of their own, each told by its prefix and its fingerprint', () => {
   assert.deepEqual(APP_AGENTS, [
@@ -23,9 +24,6 @@ test('the app agents are those of GITHUB_AGENTS with branches of their own, each
 })
 
 const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60 * 86_400_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
-const userTokens = { accessToken: 'login-token', refreshToken: null, expiresAt: null }
 
 // GitHub, as the reader and the agents' work read it: `asked` the GraphQL queries made.
 function github(t, graphql) {

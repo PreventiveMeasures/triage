@@ -18,14 +18,12 @@ import { MAX_KEPT_CODE_BYTES, MAX_REPOSITORY_CODE_BYTES, MAX_REPOSITORY_CODE_FIL
 import { tar } from './_managed-npm.js'
 import { managedStores } from './_managed-storage.js'
 import { storageTestKey } from './_managed-storage-db.js'
+import { config, publicMetadata, repo } from './_managed-repository.js'
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 60_000 }
-const repo = { repoId: 1, fullName: 'org/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }
 const commit = 'a'.repeat(40)
 // Another commit, of the same tree: another branch's and a tag's, and the
 // default branch's once it moves.
 const other = 'b'.repeat(40)
-const publicMetadata = { id: 1, full_name: 'org/repo', private: false, visibility: 'public', default_branch: 'main' }
 
 const files = {
   'README.md': '# repo\n',
