@@ -6,7 +6,7 @@ import { bundlesForFileHash, duplicatesOf, encodeFindingRef, isLinkableFindingId
 import { publicSharePath } from '../../client/managed/public-share.js'
 import { TRIAGE_LABELS, reportRepoGithub } from '@preventive/report'
 import { newIssueLabels } from '../../common/github-issue-labels.js'
-import { NESTING_DEPTH, SEVERITY_ORDER, codeBlockSegments, commitUrl, correctedVariants, descriptionSections, displayFindingId, displayedSeverity, effectiveSeverity, evidenceMarkdown, evidenceNote, evidenceUrl, findingDisplayName, findingTitle, findingUrl, flowText, formatRunMeta, githubIssueUrl, githubRefLabel, hasSeverityCorrection, isHttpUrl, lineBlockSegments, lineRange, listSegments, locationLabel, markdownLinkToken, quoteSegments, revalidateStamp, revalidationShown, shortFindingId, snippetWindow, splitDescription, stripExportMarker, unquotedText } from './format.js'
+import { NESTING_DEPTH, SEVERITY_ORDER, codeBlockSegments, commitUrl, correctedVariants, descriptionSections, displayFindingId, displayedSeverity, effectiveSeverity, evidenceMarkdown, evidenceNote, evidenceUrl, externalLink, findingDisplayName, findingTitle, findingUrl, flowText, formatRunMeta, githubIssueUrl, githubRefLabel, hasSeverityCorrection, isHttpUrl, lineBlockSegments, lineRange, listSegments, locationLabel, markdownLinkToken, quoteSegments, revalidateStamp, revalidationShown, shortFindingId, snippetWindow, splitDescription, stripExportMarker, trimNewlines, unquotedText } from './format.js'
 import { activeTabFor, canEditTriage, canTriageFinding, findingRepo, findingRepoTarget, groupKey, groupState, groupTabsByLevel, scopedTriage, sortTabs, tabKey, tabTriage, triageEntry, triageScope, triageTabs } from './group.js'
 import { highlightedCode } from './code-highlight.js'
 import { attachedBundle, bundleDependencyRepo, bundleSource, findingSourcePath, focusCodePosition } from './focus-code.js'
@@ -188,11 +188,7 @@ function quoteRuns(run, alerts) {
   if (segments.length === 1) return segments
   return segments.flatMap((seg) => {
     if (typeof seg !== 'string') return [seg]
-    let from = 0
-    let to = seg.length
-    while (from < to && seg[from] === '\n') from++
-    while (to > from && seg[to - 1] === '\n') to--
-    const prose = seg.slice(from, to)
+    const prose = trimNewlines(seg)
     return prose.trim() ? [prose] : []
   })
 }
@@ -334,12 +330,6 @@ function evidenceTemplate(f, context) {
       </li>`
     })}</ol>
   </details>`
-}
-
-function rowLocationTemplate(f, url) {
-  const text = locationLabel(f)
-  if (!url) return text
-  return html`<a href=${url} target="_blank" rel="noopener">${text}</a>`
 }
 
 function commitLinkTemplate(githubRepo, hash) {
@@ -691,7 +681,7 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
   const fix = entry?.fix ?? ''
   const automaticFix = automaticFixFor(f), issue = managedIssueFor(f)
   const url = findingUrl(f, findingRepoTarget(f))
-  const locLink = rowLocationTemplate(f, url)
+  const locLink = externalLink(url, locationLabel(f))
   const exportLabel = findingDisplayName(f)
   const bundle = attachedBundle(f)
   const linePreview = codePreview(f, 'loc', bundle, f.file, f.line)
@@ -858,7 +848,7 @@ export function tableRowInnerTemplate(g) {
         ${typeLabel ? html`<span class="row-type">${typeLabel}</span>` : nothing}
       </div>
       <div class="meta-row">
-        <span class="row-loc">${rowLocationTemplate(f, url)}${exportPart}</span>
+        <span class="row-loc">${externalLink(url, locationLabel(f))}${exportPart}</span>
         ${githubRef(url)}
         <div class="marks">
           ${actionButtonsTemplate(g, sortedTabs, groupSt, f, 'table')}

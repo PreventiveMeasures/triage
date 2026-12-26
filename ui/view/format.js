@@ -322,12 +322,13 @@ export function fileUrl(file, repo, repoFallback, auditedCommit = '') {
   return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${fallback.prefix}${file}`
 }
 
+// `text`, a link where there is a `url`.
+export const externalLink = (url, text) => url ? html`<a href=${url} target="_blank" rel="noopener">${text}</a>` : text
+
 // The finding's own link minus its line anchor, so header and lines name one revision.
 export function fileLink(f, repoFallback) {
-  const file = f?.file ?? ''
   const url = findingUrl(f, repoFallback)
-  if (!url) return file
-  return html`<a href=${stripLineAnchor(url)} target="_blank" rel="noopener">${file}</a>`
+  return externalLink(url && stripLineAnchor(url), f?.file ?? '')
 }
 
 // Only our own `#L42` / `#L10-L20` anchors.
@@ -440,12 +441,14 @@ function fencedBlock(raw) {
   }
 }
 
+export const trimNewlines = (text) => text.replace(/^\n+/u, '').replace(/\n+$/u, '')
+
 export function codeBlockSegments(text) {
   const ranges = fenceRanges(text || '')
   if (ranges.length === 0) return [text]
   return fenceSplit(text, ranges).flatMap((part, i) => {
     if (i % 2) return [fencedBlock(part)]
-    const prose = (i > 0 ? part.replace(/^\n+/u, '') : part).replace(/\n+$/u, '')
+    const prose = i > 0 ? trimNewlines(part) : part.replace(/\n+$/u, '')
     return prose ? [prose] : []
   })
 }
@@ -480,7 +483,7 @@ export function listSegments(text) {
   let proseFrom = 0
   let i = 0
   const pushProse = (until) => {
-    const run = lines.slice(proseFrom, until).join('\n').replace(/^\n+/u, '').replace(/\n+$/u, '')
+    const run = trimNewlines(lines.slice(proseFrom, until).join('\n'))
     if (run.trim()) out.push(run)
   }
 
@@ -828,10 +831,7 @@ export function markdownLinkToken(raw) {
 export function lineLink(f, repoFallback) {
   const lineNum = parseInt(f?.line, 10)
   if (!Number.isFinite(lineNum)) return nothing
-  const url = findingUrl(f, repoFallback)
-  const text = `line ${lineNum}`
-  if (!url) return text
-  return html`<a href=${url} target="_blank" rel="noopener">${text}</a>`
+  return externalLink(findingUrl(f, repoFallback), `line ${lineNum}`)
 }
 
 export function commitUrl(githubRepo, hash) {
