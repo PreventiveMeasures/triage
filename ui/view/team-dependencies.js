@@ -21,13 +21,14 @@ import './dependency-review-copy.js'
 import './mode-switch.js'
 import { managedHistory } from './managed-history.js'
 import { managedRouteForIds, managedRoutePath } from '../../common/managed/routes.js'
-import { plainClick, sessionKept } from './activity-reads.js'
+import { RETRY_MS, plainClick, sessionKept } from './activity-reads.js'
 import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
+import { keep } from './kept-entries.js'
+import { subscribers } from './while-connected.js'
 
 const KEEP_MS = 2 * 60_000
-const RETRY_MS = 30_000
 // How many times a read the server's time cut short goes on with the repositories it left.
 const RESUMES = 3
 // A list's rows shown, `[up to, folded to]`: as many as the first whole, a
@@ -70,7 +71,6 @@ const REVIEWS_ASKED_TOGETHER = 2000
 const AGAIN_PAST_MS = 50
 
 const held = new Map()
-const listeners = new Set()
 // The reads in flight by team, stopped once forgotten or no tab shows their
 // team: a read runs minutes, and resumes.
 const inFlight = new Map()
@@ -79,7 +79,7 @@ const showing = new Map()
 let sweeping = false
 // Whether the next read is to ask for nothing kept, a review set anew since.
 let anew = false
-const changed = () => { for (const notify of listeners) notify() }
+const { tell: changed, subscribe } = subscribers()
 // The reads in flight stopped, and with them what is held, as another session or role reads.
 const stopReads = { clear: () => { for (const read of inFlight.keys()) read.abort(); inFlight.clear() } }
 const sessionHeld = sessionKept(held, stopReads)
@@ -135,7 +135,7 @@ function readTeam(team, asked, repoIds, resumes, kept = false) {
     else current.delete(repoId)
   }
   // One kept shown while this read is still to tell it.
-  const keep = (repoId, entry) => {
+  const showKept = (repoId, entry) => {
     if (held.get(repoId) !== current.get(repoId)) return
     held.set(repoId, entry)
     current.set(repoId, entry)
@@ -152,7 +152,7 @@ function readTeam(team, asked, repoIds, resumes, kept = false) {
       if (typeof line.kept !== 'number') {
         told.add(line.repoId)
         toldLine(line, current.get(line.repoId), entry => set(line.repoId, entry))
-      } else if (!told.has(line.repoId) && current.get(line.repoId).status === 'loading') keptLine(line, entry => keep(line.repoId, entry))
+      } else if (!told.has(line.repoId) && current.get(line.repoId).status === 'loading') keptLine(line, entry => showKept(line.repoId, entry))
       changed()
     }
   }, { repoIds, kept, signal: controller.signal }).then(() => {
@@ -246,8 +246,6 @@ function untold(repoId, entry, failure) {
 // As the tab says when what it shows was read.
 const ago = ms => ms < 60_000 ? 'just now' : timeAgo(ms)
 const pullName = ({ repo, item }) => `${repo.name}#${item.number}`
-// `map`'s entry for `key`, made first where it has none.
-const entryOf = (map, key, make) => map.get(key) ?? map.set(key, make()).get(key)
 
 // The reader's login, in lower case, by which a review is told as theirs.
 const reader = () => state.managedSession?.login?.toLowerCase() ?? null
@@ -295,7 +293,7 @@ function standings(wanting, involved) {
   for (const pull of wanting) {
     for (const pkg of pull.wanted) {
       const has = counting(pkg)
-      entryOf(wanted, versionKey(pkg), () => []).push({ pull, has, alike: [...has.keys()].toSorted().join('\0') })
+      keep(wanted, versionKey(pkg), () => []).push({ pull, has, alike: [...has.keys()].toSorted().join('\0') })
     }
   }
   // Of two, the one holding more reviews, then leaving fewer, then the first.
@@ -305,7 +303,7 @@ function standings(wanting, involved) {
     const made = new Map()
     for (const { pull, pkg } of involved.get(key)?.values() ?? []) {
       for (const [stance, one] of counting(pkg)) {
-        if (one.comment) entryOf(made, stance, () => ({ login: one.login, status: one.status, pulls: [] })).pulls.push(pull)
+        if (one.comment) keep(made, stance, () => ({ login: one.login, status: one.status, pulls: [] })).pulls.push(pull)
       }
     }
     const of = new Map()
@@ -460,7 +458,6 @@ class TeamDependencies extends StateElement {
     this.team = null
     // The lists opened past those shown, by their keys.
     this._open = new Set()
-    this._notify = () => this.requestUpdate()
   }
 
   // Sub-tab `tab` shown at its address, a history entry of its own where picked (`push`).
@@ -493,8 +490,8 @@ class TeamDependencies extends StateElement {
 
   connectedCallback() {
     super.connectedCallback()
-    listeners.add(this._notify)
-    this._unsubscribe = subscribePullDependencies(this._notify)
+    const notify = () => this.requestUpdate()
+    this._unsubscribes = [subscribe(notify), subscribePullDependencies(notify)]
     showing.set(this, this.team)
     this._reviewsSince = null
     this._reviewsTimer = setInterval(() => { this._askReviews() }, REVIEWS_EVERY_MS)
@@ -503,8 +500,7 @@ class TeamDependencies extends StateElement {
 
   disconnectedCallback() {
     super.disconnectedCallback()
-    listeners.delete(this._notify)
-    this._unsubscribe?.()
+    for (const unsubscribe of this._unsubscribes ?? []) unsubscribe()
     showing.delete(this)
     stopUnshown()
     this._masonry?.disconnect()
@@ -522,7 +518,7 @@ class TeamDependencies extends StateElement {
     const watched = this._watched.versions
     const listed = (this._listed ?? []).filter(({ entry }) => entry.status === 'ready').map(pull => {
       const key = `${pull.repo.repoId}#${pull.item.number}`
-      const versions = entryOf(watched, key, () => new Set())
+      const versions = keep(watched, key, () => new Set())
       for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) if (pkg.version) versions.add(`${pkg.name}@${pkg.version}`)
       return { pull, versions }
     })
@@ -620,7 +616,7 @@ class TeamDependencies extends StateElement {
     const adding = new Map()
     for (const pull of wanting) {
       for (const pkg of pull.wanted) {
-        const added = entryOf(adding, versionKey(pkg), () => ({ pkg, pulls: [], told: [] }))
+        const added = keep(adding, versionKey(pkg), () => ({ pkg, pulls: [], told: [] }))
         added.pulls.push(pull)
         added.told.push(pkg)
         if (!added.patched && pkg.patch?.path) added.patched = { patch: pkg.patch, pull }
@@ -645,7 +641,7 @@ class TeamDependencies extends StateElement {
     for (const pull of pulls.filter(({ entry }) => entry.status === 'ready' && entry.review)) {
       for (const [adds, versions] of [[true, addedVersions(pull.entry).versions], [false, unreviewedVersions(pull.entry).versions]]) {
         for (const pkg of versions) {
-          const of = entryOf(involved, versionKey(pkg), () => new Map())
+          const of = keep(involved, versionKey(pkg), () => new Map())
           if (!of.has(pullName(pull))) of.set(pullName(pull), { pull, pkg, adds })
         }
       }
