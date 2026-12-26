@@ -394,7 +394,8 @@ function fenceSplit(text, ranges) {
 const BLOCK_LINE_RE = /^(?:\s+\S|[-*+] |\d+[.)] |>|#{1,6}(?:[ \t]|$)|\||`{3}|~{3})/u
 
 function flowParagraphs(text) {
-  return text.split(/(\n{2,})/u).map((chunk) => {
+  // A line of only spaces is a blank one, which parts two paragraphs.
+  return text.replaceAll(/^[ \t]+$/gmu, '').split(/(\n{2,})/u).map((chunk) => {
     if (/^\n+$/u.test(chunk)) return chunk
     const lines = chunk.split('\n')
     if (lines.some((l) => BLOCK_LINE_RE.test(l) || HRULE_RE.test(l))) return chunk

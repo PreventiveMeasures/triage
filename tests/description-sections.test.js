@@ -131,6 +131,11 @@ describe('flowText', () => {
     assert.equal(flowText('First\nparagraph.\n\nSecond\nparagraph.'), 'First paragraph.\n\nSecond paragraph.')
   })
 
+  it('reads a line of only spaces or tabs as blank', () => {
+    assert.equal(flowText('The first\nparagraph.\r\n  \r\nA second.\n\t\nThird.'), 'The first paragraph.\n\nA second.\n\nThird.')
+    assert.equal(flowText('Before.\n\n```sh\na\n  \nb\n```'), 'Before.\n\n```sh\na\n  \nb\n```', 'but not inside a fence')
+  })
+
   it('preserves a run of blank lines verbatim', () => {
     assert.equal(flowText('A\n\n\nB'), 'A\n\n\nB')
   })
