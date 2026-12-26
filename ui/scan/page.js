@@ -4,7 +4,7 @@ import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { BUNDLE_ICON_SVG, CODE_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
 import { fetchScanModels } from '../view/scan-models.js'
-import '../view/scan-model-picker.js'
+import { loadLatest } from '../view/scan-model-picker.js'
 import '../view/repository-selector.js'
 import '../view/workspace-selector.js'
 import '../view/bundle-selector.js'
@@ -35,7 +35,7 @@ export class ScanPage extends LitElement {
     source: { attribute: false }, loadBundle: { attribute: false }, loadModels: { attribute: false }, loadReportSources: { attribute: false }, canRun: { attribute: false },
     // No Schedules tab without it.
     schedules: { attribute: false },
-    _loadingBundle: { state: true }, _bundleError: { state: true },
+    _loadingBundle: { state: true }, _error: { state: true },
     _tab: { state: true },
     _mode: { state: true },
     _bundles: { state: true },
@@ -57,7 +57,7 @@ export class ScanPage extends LitElement {
   constructor() {
     super()
     Object.assign(this, { loadModels: fetchScanModels, canRun: true, hideHeading: false, source: null, selection: null, scopeLabel: 'Repository', schedules: null,
-      sourceLoading: false, loadBundle: null, _tab: 'new', _mode: 'code', _loadingBundle: false, _bundleError: null, _bundles: [],
+      sourceLoading: false, loadBundle: null, _tab: 'new', _mode: 'code', _loadingBundle: false, _error: null, _bundles: [],
       _reportMode: 'link', _reportInput: null, _reportRestore: null, _scans: [], _selectedRepoId: null,
       _selectedBundleId: null, _reason: '', _prompts: [{ id: 1, text: '' }],
       _options: { analyzer: 'generic', model: null, effort: null, cached: false, isolate: false },
@@ -122,26 +122,21 @@ export class ScanPage extends LitElement {
   }
 
   async _loadSelectedBundle() {
-    this._bundleController?.abort()
+    this._controller?.abort()
     this._loadingBundle = false
-    this._bundleError = null
+    this._error = null
     const bundle = this._bundle
     if (this._mode === 'report' || !this.loadBundle || !bundle || Array.isArray(bundle.files)) return
-    const controller = this._bundleController = new AbortController()
     this._loadingBundle = true
-    try {
-      const loaded = await this.loadBundle(bundle, controller.signal)
-      if (controller.signal.aborted) return
+    await loadLatest(this, signal => this.loadBundle(bundle, signal), loaded => {
       this._bundles = this._bundles.map(item => item.id === bundle.id ? { ...loaded, repoId: item.repoId, repo: item.repo } : item)
       this._reason = loaded.reasons?.[0]?.id ?? ''
-    } catch (err) {
-      if (!controller.signal.aborted) this._bundleError = String(err?.message ?? err)
-    } finally { if (!controller.signal.aborted) this._loadingBundle = false }
+    }, () => { this._loadingBundle = false })
   }
 
   disconnectedCallback() {
     super.disconnectedCallback()
-    this._bundleController?.abort()
+    this._controller?.abort()
     for (const timer of this._timers) clearTimeout(timer)
     this._timers.clear()
   }
@@ -192,7 +187,7 @@ export class ScanPage extends LitElement {
         </div>
       </div>
       ${this._notice && this._tab !== 'schedules' ? html`<p class="notice" role="status">${this._notice}</p>` : nothing}
-      ${this._bundleError && this._tab !== 'schedules' ? html`<p class="notice" role="alert">Couldn’t load bundle: ${this._bundleError}<button @click=${() => void this._loadSelectedBundle()}>Retry</button></p>` : nothing}
+      ${this._error && this._tab !== 'schedules' ? html`<p class="notice" role="alert">Couldn’t load bundle: ${this._error}<button @click=${() => void this._loadSelectedBundle()}>Retry</button></p>` : nothing}
       ${this._tab === 'new' ? this._newScan() : this._tab === 'schedules' && this.schedules ? html`<scan-schedules .host=${this.schedules} .repositories=${this._scheduleRepositories} .loadModels=${this.loadModels} ?loading-repositories=${this.sourceLoading}></scan-schedules>` : this._history()}
     </div>`
   }

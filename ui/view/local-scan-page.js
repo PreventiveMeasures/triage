@@ -48,7 +48,6 @@ class LocalScanPage extends LitElement {
     this._resetAccess()
   }
   async _loadSource() {
-    this._error = null
     await loadLatest(this, signal => withLoadingToast('Loading bundles…', signal, () => loadLocalScanSource(signal)), source => { this._source = source })
   }
   _resetAccess() {

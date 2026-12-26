@@ -236,10 +236,10 @@ test('Reports modes request no bundle and show no bundle error, in either order'
     assert.equal(page.requests.length, 1, 'modes sharing the bundle share its request')
     page.requests[0].reject(new Error('unavailable'))
     await new Promise(setImmediate)
-    assert.equal(page._bundleError, 'unavailable')
+    assert.equal(page._error, 'unavailable')
     page._changeMode('report')
     update(page)
-    assert.equal(page._bundleError, null)
+    assert.equal(page._error, null)
 
     page._changeMode('code')
     update(page)
@@ -249,7 +249,7 @@ test('Reports modes request no bundle and show no bundle error, in either order'
     assert.equal(page.requests[1].signal.aborted, true)
     page.requests[1].reject(new Error('late'))
     await new Promise(setImmediate)
-    assert.equal(page._bundleError, null, 'a request left behind reports nothing')
+    assert.equal(page._error, null, 'a request left behind reports nothing')
     assert.equal(page._loadingBundle, false)
   }
 })

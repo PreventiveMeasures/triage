@@ -75,7 +75,6 @@ export class ReportInputs extends LitElement {
   _notify() { emit(this, 'report-inputs-change', this.selection) }
   async _load() {
     this._loading = true
-    this._error = null
     this._notify()
     const loaded = () => { this._loading = false; this._notify() }
     const load = (signal, apply) => this.loadSources ? this.loadSources(signal, apply) : { merge: { bundles: [], results: [] }, link: { repositories: [], reports: [] } }
