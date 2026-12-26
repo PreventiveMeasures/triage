@@ -143,13 +143,15 @@ const HOLDS = [
 const SHELL_KINDS = new Set(['gh-token', 'runner-worker', 'process-memory', 'trufflehog', 'shell', 'persistence'])
 const SHELL_HOLDS = HOLDS.filter(([kind]) => SHELL_KINDS.has(kind))
 // Comments, the first group the command before one: `#` outside quotes (and
-// PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`.
-const SHELL_COMMENT = new RegExp(String.raw`^(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched('.')}$`, 'gmu')
+// PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`. A line is
+// read from where it starts to no further than another can: `^` takes a CR for
+// a line's end, as PowerShell does and a shell doesn't.
+const SHELL_COMMENT = new RegExp(String.raw`(?<![^\n])(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched(String.raw`[^\n]`)}`, 'gu')
 const POWERSHELL = /\.psm?1$/iu
 // A hashbang up to its shell, via a path or env with options, past a BOM.
 const HASHBANG = String.raw`^\uFEFF?#!\s*${stretched(String.raw`\S`)}\/(?:env\s+(?:(?:-\S${stretched(String.raw`\S`)}|\w+=${stretched(String.raw`\S`)})\s+)*)?`
 const POWERSHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}pwsh(?![\w-])`, 'u')
-const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`[^'"\n#\u0060]|\u0060.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\u0060]|\u0060.`)}"`)})`
+const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`(?!['"#\u0060]).|\u0060.|'${stretched(String.raw`(?!').`)}'|"${stretched(String.raw`(?!["\u0060]).|\u0060.`)}"`)})`
   + String.raw`(?:(?<=^|[\s;({=,])<#${stretched(String.raw`[^#]|#(?!>)`)}(?:#>|(?![\s\S]))|(?<=^|[ \t;&|])#${stretched('.')}$)`, 'gmu')
 const BATCH = /\.(?:bat|cmd)$/iu
 const BATCH_COMMENT = new RegExp(String.raw`()(?:^[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched('.')}$`, 'gimu')
