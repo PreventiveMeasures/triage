@@ -930,8 +930,9 @@ class ManagedUploadsPage extends ManagedPage {
     })
   }
 
+  // Not while one is saved, which closes the editor once done.
   _openLocation(item) {
-    if (item.canChangeRepo === false) return
+    if (this._locationBusy || item.canChangeRepo === false) return
     this._closeLocation()
     Object.assign(this, { _locationId: item.id, _locationRepo: item.repoId ?? null, _locationDirectory: item.repoDirectory ?? '', _error: null })
     if (this._suggests(item)) void this._loadLocationOrigin(item)
@@ -1063,7 +1064,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
         <span class="report-meta report-size">${formatBytes(report.byteSize)}</span>
         <span class=${`status ${report.visible ? 'visible' : 'hidden'}`}>${report.visible ? 'Visible' : 'Hidden'}</span>
         <span class="report-actions">
-          ${canAssignLocation ? html`<button type="button" class="action" data-tooltip="Set repository location" aria-label=${`Set location for ${name}`} @click=${() => this._openLocation(report)}>${adminIcon('repo')}</button>` : html`<span class="action-spacer"></span>`}
+          ${canAssignLocation ? html`<button type="button" class="action" data-tooltip="Set repository location" aria-label=${`Set location for ${name}`} ?disabled=${this._locationBusy} @click=${() => this._openLocation(report)}>${adminIcon('repo')}</button>` : html`<span class="action-spacer"></span>`}
           ${opening ? html`<button type="button" class="action opening" aria-pressed=${report.confirmedDefault === true ? 'true' : 'false'} aria-label=${`Open ${name} on Confirmed by default`} data-tooltip=${report.confirmedDefault ? 'Opens on Confirmed by default. Click to open as detected' : 'Open on Confirmed by default, hiding findings the pass did not confirm'} ?disabled=${report.canChangeRepo === false || this._openingBusy === report.id} @click=${() => void this._setOpening(report, !report.confirmedDefault)}>${adminIcon('confirmed')}</button>` : html`<span class="action-spacer"></span>`}
           <button type="button" class="action" aria-label=${`Preview ${name}`} aria-expanded=${this._preview === report.id} @click=${() => void this._togglePreview(report)}>${adminIcon('preview')}</button>
           <button type="button" class="action" data-tooltip=${report.visible ? 'Hide from teams' : canMakeVisible ? 'Make visible to teams' : 'Assign a repository before publishing'} aria-label=${`${report.visible ? 'Hide' : 'Make visible'} ${name}`} ?disabled=${report.canChangeRepo === false || (!canMakeVisible && !report.visible)} @click=${() => void this._setVisible(report, !report.visible)}>${adminIcon(report.visible ? 'hide' : 'show')}</button>
@@ -1238,10 +1239,6 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   async _setVisible(bundle, visible) {
     if (bundle.canChangeRepo === false) return
     await this._whileBusy('_visibilityBusy', bundle.id, () => super._setVisible(bundle, visible))
-  }
-
-  _openLocation(bundle) {
-    if (!this._locationBusy) super._openLocation(bundle)
   }
 
   _saveLocation(bundle) {

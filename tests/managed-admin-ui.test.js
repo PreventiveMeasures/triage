@@ -1221,6 +1221,29 @@ test('report location suggestions load per open editor, apply connected destinat
   assert.equal(page._locationId, null)
 })
 
+for (const kind of ['report', 'bundle']) {
+  test(`no other ${kind}'s location is opened while one is saved, which would close it`, async t => {
+    const page = createPage(customElements.get(`managed-admin-${kind}s`))
+    const items = ['a', 'b'].map(id => ({ id, filename: `${id}.json`, repoId: null }))
+    page._data = { [`${kind}s`]: items, repos: [] }
+    t.mock.method(page, '_loadLocationOrigin', () => {})
+    t.mock.method(page, '_load', () => Promise.resolve())
+    const saved = Promise.withResolvers()
+    t.mock.method(page.appState, 'mutate', () => saved.promise)
+    const button = () => templateText(page._row(items[1])).match(/<button [^>]*aria-label=Set location for b[^>]*>/u)[0]
+    page._openLocation(items[0])
+    const saving = page._saveLocation(items[0])
+    page._openLocation(items[1])
+    assert.equal(page._locationId, 'a')
+    assert.match(button(), /\?disabled=true/u)
+    saved.resolve()
+    await saving
+    assert.match(button(), /\?disabled=false/u)
+    page._openLocation(items[1])
+    assert.equal(page._locationId, 'b')
+  })
+}
+
 test('upload and location refusals name team access only when the server reports it', async t => {
   const { setRepo, uploadBundle, uploadReport } = await import('../ui/managed/admin-api.js')
   let refusal
