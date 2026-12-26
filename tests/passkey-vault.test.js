@@ -260,6 +260,23 @@ describe('passkey-vault — enableEncryption', () => {
     assert.equal(vault.isEncryptionEnabled(), true)
   })
 
+  it('a full localStorage leaves the vault off, and later saves in plaintext', async () => {
+    const { setItem } = globalThis.localStorage
+    globalThis.localStorage.setItem = (key, value) => {
+      if (key === 'deepview.passkey.v1') throw new DOMException('full', 'QuotaExceededError')
+      setItem(key, value)
+    }
+    try {
+      await assert.rejects(async () => { await vault.enableEncryption({}) }, { name: 'QuotaExceededError' })
+    } finally { globalThis.localStorage.setItem = setItem }
+    assert.equal(vault.isEncryptionEnabled(), false)
+    assert.equal(vault.isUnlocked(), false)
+    assert.equal(vault.hasOrphanedUserId(), false)
+    const secureStorage = await import('../client/secure-storage.js')
+    await secureStorage.setItem('deepview.lastFile', 'report.md')
+    assert.equal(globalThis.localStorage.getItem('deepview.lastFile'), 'report.md')
+  })
+
   it('a cancelled registration after a clean disable keeps the user id for the next', async () => {
     await vault.enableEncryption({})
     const userId = globalThis.localStorage.getItem('deepview.passkey.userId')

@@ -288,12 +288,18 @@ export function enableEncryption({ migrate, userName, rpName, signal, acknowledg
       rpId,
       createdAt: Date.now(),
     }
+    // Before the session: with a key but no metadata (localStorage full),
+    // saves would be sealed so that no later load could open them.
+    try { writeMetadata(meta) }
+    catch (err) {
+      await discardCredential()
+      throw err
+    }
     // Listeners fire only after migrating: secure-storage re-hydrating from a
     // half-migrated disk could overwrite fresh writes with stale values.
     sessionKey = key
     sessionIdentityTag = userIdB64
     sessionCredentialId = reg.credentialId
-    writeMetadata(meta)
     // Not before: left by a cancelled registration, it would read as a lost vault.
     try { localStorage.setItem(USER_ID_KEY, userIdB64) } catch {}
     if (typeof migrate === 'function') {
