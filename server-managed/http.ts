@@ -1883,10 +1883,13 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   }
   const refresh = async (): Promise<KeptAnswer<T>> => {
     if (held && stamp) {
+      // Another instance may read it whole meanwhile: a stamp read since tells nothing of what is
+      // held, which, kept as of now, is written over nothing newer.
+      const at = Date.now()
       const [told, current] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
       const was = told?.value as { stamp?: unknown; read?: unknown } | undefined
-      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number' && Date.now() - was.read < STAMP_TRUSTED_MS) {
-        const at = Date.now()
+      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number' && was.read <= held.at
+        && Date.now() - was.read < STAMP_TRUSTED_MS) {
         await store.write(key, held.value, at)
         return { value: held.value as T, at, kept: true, stale: false }
       }

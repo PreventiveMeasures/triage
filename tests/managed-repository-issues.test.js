@@ -10,6 +10,8 @@ import { signIn } from './_managed-server.js'
 // long as the tests move on.
 const fixture = (t, { serverless = false, ...options } = {}) =>
   repositoryRoute(t, 'issues', { tokens: userTokens, config: { ...config, sessionTtlMs: 60 * 24 * 60 * 60_000, serverless }, ...options })
+// Another admin, with a GitHub token of their own: their session.
+const another = ({ db }) => signIn(db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
 
 // A cursor as GitHub gives one, base64url.
 const cursor = 'Y3Vyc29yOnYyOpK0MjAyNi0xMC0xNVQwODozNToxN1rOrK_u7Q=='
@@ -264,11 +266,70 @@ test('a page of issues kept is read again behind its readers only where its repo
   assert.deepEqual(count(), [5, 6])
 })
 
+test('a page read whole by another instance as this one refreshes it is neither taken for the older one held nor written over by it', async t => {
+  let issueAt = '2026-10-19T00:00:00Z', title = 'Kept'
+  // GitHub's answer to the next stamp asked, told late where `slow` is.
+  let slow = null
+  const asked = mockGraphql(t, ({ query }) => {
+    if (!query.includes('pushedAt')) return listing(title)
+    const [told, late] = [stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: issueAt }] } }), slow]
+    slow = null
+    return late ? late.promise.then(() => told) : told
+  })
+  const request = await fixture(t)
+  const other = await another(request)
+  let now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = minutes => { t.mock.timers.setTime(now += minutes * 60_000) }
+  const query = { repoId: '1', kind: 'issues' }
+  const titled = async options => { const { body } = await request(query, options); return body.items[0].title }
+  const { createManagedRequestHandler: create } = await import('../server-managed/http.ts?another-instance')
+  // Run as this instance comes to read the stamp kept with the page.
+  let meanwhile = null
+  const here = request.instance(create, { ...request.db, async getUpstreamCacheEntry(key) {
+    const row = await request.db.getUpstreamCacheEntry(key), run = row?.includes('"read":') ? meanwhile : null
+    if (!run) return row
+    meanwhile = null
+    await run()
+    return request.db.getUpstreamCacheEntry(key)
+  } })
+  const refreshed = async () => { await titled({ as: other }); await request.settled() }
+  await refreshed()
+  later(3)
+  await refreshed()
+  // The other's between this one's reads of what is kept and of its stamp.
+  later(3)
+  title = 'Changed'
+  issueAt = '2026-10-19T01:00:00Z'
+  meanwhile = refreshed
+  assert.equal(await titled({ by: here }), 'Kept')
+  await request.settled()
+  assert.equal(meanwhile, null)
+  assert.equal(await titled(), 'Changed')
+  later(3)
+  await refreshed()
+  assert.equal(await titled(), 'Changed')
+  // The other's as GitHub is slow to tell this one the stamp there was.
+  later(3)
+  const before = asked.length, late = slow = Promise.withResolvers()
+  assert.equal(await titled({ by: here }), 'Changed')
+  while (asked.length === before) await setImmediate()
+  title = 'Changed again'
+  issueAt = '2026-10-19T02:00:00Z'
+  later(0.1)
+  const reading = request.settled()
+  await refreshed()
+  later(0.1)
+  late.resolve()
+  await reading
+  assert.equal(await titled(), 'Changed again')
+})
+
 test('a page none kept asked for by several readers at once is read once, with the first one\'s token, each answered by that read; once it is, the next asks again', async t => {
   const held = Promise.withResolvers()
   const asked = mockGraphql(t, () => held.promise.then(() => listing('Shared')))
   const request = await fixture(t)
-  const other = await signIn(request.db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
+  const other = await another(request)
   const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: other }), request({ repoId: '1', kind: 'pulls' })])
   while (asked.length < 2) await setImmediate()
   for (let turn = 0; turn < 50; turn++) await setImmediate()

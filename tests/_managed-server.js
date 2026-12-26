@@ -37,8 +37,9 @@ export async function connectRepo(db, { repo = orgRepo, path = '', member = null
 }
 
 // The routes over `db`, any origin allowed, with `deps` in place of or
-// besides what they are given here.
-export const routesOf = (db, deps = {}) => createManagedRequestHandler({ config: sessionConfig, db, originGate: { isOriginAllowed: () => true },
+// besides what they are given here, made by `create` of another copy of
+// http.ts where given.
+export const routesOf = (db, { create = createManagedRequestHandler, ...deps } = {}) => create({ config: sessionConfig, db, originGate: { isOriginAllowed: () => true },
   isShuttingDown: () => false, track() {}, ...deps })
 
 class Answer extends Writable {

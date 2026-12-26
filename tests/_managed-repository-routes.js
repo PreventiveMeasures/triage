@@ -6,20 +6,23 @@ import { ask, connectRepo, openDb, routesOf, signIn } from './_managed-server.js
 
 // Requests of `route`, by a user of `role` with GitHub `tokens`, whose team's
 // grant reaches `path` and sees what `sees` says, to a server given `deps`
-// besides. A request's `path` names another route, its `as` another's session.
-// `repos` tells the team's repositories as a reader's catalog lists them;
-// `settled` waits for what was read behind the answers so far.
+// besides. A request's `path` names another route, its `as` another's session,
+// its `by` asks another instance: `instance` makes one over the same database,
+// or `over` another, by `create` of its own copy of http.ts. `repos` tells the
+// team's repositories as a reader's catalog lists them; `settled` waits for
+// what was read behind the answers so far, and behind that.
 export async function repositoryRoute(t, route, { role = 'admin', tokens = null, path: grant = 'src/allowed', sees, config = sessionConfig, ...deps } = {}) {
   const db = openDb(t)
   const session = await signIn(db, 'reader', { role, tokens, config })
   await connectRepo(db, { path: grant, member: session, sees })
   const tracked = []
-  const handler = routesOf(db, { config, track(work) { tracked.push(work) }, ...deps })
-  return Object.assign((query, { method, path = route, as = session } = {}) =>
-    ask(handler, `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, { method, session: as }), {
-    db,
+  const instance = (create, over = db) => routesOf(over, { create, config, track(work) { tracked.push(work) }, ...deps })
+  const handler = instance()
+  return Object.assign((query, { method, path = route, as = session, by = handler } = {}) =>
+    ask(by, `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, { method, session: as }), {
+    db, instance,
     repos: async (as = session) => (await ask(handler, '/api/teams', { session: as })).body.teams[0].repos,
-    settled: () => Promise.all(tracked.splice(0)),
+    settled: async () => { while (tracked.length > 0) await Promise.all(tracked.splice(0)) },
   })
 }
 
