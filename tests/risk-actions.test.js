@@ -131,6 +131,13 @@ describe('what a script runs past a pin', () => {
       [['image', 'node:20'], ['clone', 'https://github.com/x/y.git']])
   })
 
+  it('a version as uv and gem write one beside a name, exact or not', () => {
+    assert.deepEqual(finds('uvx ruff@0.5.0 check\nuv tool install ruff[x]@0.5.0\nuvx ruff@latest\nuvx --from ruff==0.5.0 ruff\ngem install bundler:2.4.22 rake\ngem install rake:">= 13"\ngem install rails -v 7.1.0').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
+      ['uvx', 'ruff', '0.5.0', true], ['uv tool install', 'ruff', '0.5.0', true], ['uvx', 'ruff', 'latest', false], ['uvx', 'ruff', '==0.5.0', true],
+      ['gem install', 'bundler', '2.4.22', true], ['gem install', 'rake', null, false], ['gem install', 'rake', '>= 13', false], ['gem install', 'rails', '7.1.0', true],
+    ])
+  })
+
   it('the image docker runs, past every option and its value', () => {
     const image = script => scriptFinds(script).map(({ text }) => text)
     for (const run of ['docker run -dp 5432:5432', 'docker run --net host', 'docker run --cap-drop ALL --security-opt x', 'docker run -itv $PWD:/w -w /w', 'docker run -itp8080:80 -eA=1', 'docker run -d --health-cmd "x y" --init --rm --privileged --read-only -P',

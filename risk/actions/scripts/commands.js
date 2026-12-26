@@ -86,6 +86,11 @@ const atVersion = (text, exact) => {
   const spec = at > 0 ? text.slice(at + 1) : null
   return { name: at > 0 ? text.slice(0, at) : text, spec, exact: spec !== null && exact(spec), registry: true }
 }
+// uv's own way to name a tool's version, `ruff@0.5.0`, else as pip does.
+const uvPackage = text => {
+  const read = pythonPackage(text), version = /^@([\w.!+-]+)$/u.exec(read?.spec ?? '')?.[1]
+  return version ? { ...read, spec: version, exact: /^\d/u.test(version) } : read
+}
 
 function python(program, argv) {
   if (program === 'pip' || /^pip\d/u.test(program)) return argv[1] === 'install' ? pip(program, argv, 2) : []
@@ -93,7 +98,7 @@ function python(program, argv) {
   if (program === 'uv' && argv[1] === 'pip' && argv[2] === 'install') return pip('uv pip', argv, 3)
   if (program === 'uvx' || (program === 'uv' && argv[1] === 'tool' && /^(?:run|install)$/u.test(argv[2] ?? ''))) {
     const options = optionsOf(argv, program === 'uvx' ? 1 : 3, /^--(?:from|python|with)$/u), [spec] = [...valuesOf(options, '--from'), ...options.operands]
-    return fetched(program === 'uvx' ? 'uvx' : `uv tool ${argv[2]}`, spec && pythonPackage(spec), { ecosystem: 'pypi' })
+    return fetched(program === 'uvx' ? 'uvx' : `uv tool ${argv[2]}`, spec && uvPackage(spec), { ecosystem: 'pypi' })
   }
   if (program === 'pipx' && /^(?:run|install)$/u.test(argv[1] ?? '')) {
     const options = optionsOf(argv, 2, /^--(?:spec|python)$/u), [spec] = [...valuesOf(options, '--spec'), ...options.operands]
@@ -121,10 +126,13 @@ function cargo(argv) {
   return specs.flatMap(spec => fetched(`cargo ${argv[1]}`, { ...spec, spec: spec.spec ?? version, exact: spec.exact || (!git && EXACT_SEMVER(version ?? '')), locked }, { ecosystem: 'crates' }))
 }
 
-// `gem install x [-v 1.2.3]`.
+// `gem install x [-v 1.2.3]`, `gem install x:1.2.3`.
 function gem(argv) {
   const options = optionsOf(argv, 2, /^(?:-v|--version|-i|--install-dir|-s|--source|-n|--bindir)$/u), [version = null] = valuesOf(options, '-v', '--version')
-  return options.operands.flatMap(name => fetched('gem install', { name, spec: version, exact: /^=?\s*\d+(?:\.\d+)+$/u.test(version ?? ''), registry: true }, { ecosystem: 'rubygems' }))
+  return options.operands.flatMap(text => {
+    const [name, spec = version] = text.split(':')
+    return fetched('gem install', { name, spec, exact: /^=?\s*\d+(?:\.\d+)+$/u.test(spec ?? ''), registry: true }, { ecosystem: 'rubygems' })
+  })
 }
 
 // `deno run|install|x` of a URL or a registry's package.
