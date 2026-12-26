@@ -12,7 +12,7 @@ textarea { min-height: clamp(240px, 45dvh, 540px); resize: vertical; line-height
 .description-heading label { margin: 0; }
 .description-sections { display: flex; flex: 1; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
 .description-sections label, .issue-label-choices label {
-  flex-direction: row; align-items: center; font-size: .8rem; line-height: 1.3; cursor: default;
+  flex-direction: row; align-items: center; font-size: .8rem; line-height: 1.3;
   padding: 5px 8px; border: 1px solid var(--border); border-radius: var(--ui-radius, 6px);
   color: var(--muted); background: var(--surface);
 }
@@ -53,7 +53,7 @@ h4 { font-size: 1.15rem; line-height: 1.4; overflow-wrap: anywhere; }
 .para + .para, .md-list { margin-top: .75em; }
 .md-list { padding-left: 1.5em; }
 .md-list li.md-task { list-style: none; position: relative; }
-.md-task > input { position: absolute; left: -1.4em; top: .2em; margin: 0; }
+.md-task > input { position: absolute; left: -1.4em; top: .2em; }
 .md-heading { font-weight: 600; margin-top: .75em; }
 .md-rule { border: 0; border-top: 1px solid var(--border); }
 .inline-code, .code-block { font-family: monospace; background: var(--bg); border-radius: 4px; }
