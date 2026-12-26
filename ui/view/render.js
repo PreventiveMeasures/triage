@@ -889,10 +889,8 @@ export function renderTriageLoading(teamId = null) {
 
 export function renderEmptyWorkspace() {
   const context = workspaceContent(state, listWorkspaces(), getKind)
-  document.title = context ? `${context.title} — findings` : 'Triage'
-  const slot = ensureReportSlot('empty-workspace-slot')
-  litRender(html`${headerTemplate([], [], false, null, 0)}<p class="workspace-content-empty">No findings available.</p>`, slot)
-  showReport()
+  paint('empty-workspace-slot', () => html`${headerTemplate([], [], false, null, 0)}<p class="workspace-content-empty">No findings available.</p>`,
+    context ? `${context.title} — findings` : 'Triage')
 }
 
 // paint()'s arguments by `state.currentView`, or none where there is
@@ -924,6 +922,11 @@ const PAINTED_VIEWS = {
     const preview = getLinksPreview()
     return html`${renderLinksView(syncBadgeTemplate())}${preview ? kanbanDetailTemplate(preview.group, null, null, preview) : nothing}`
   }, `Triage — ${currentLinks.name}`],
+  // What a workspace or team holds, a view per kind.
+  ...Object.fromEntries(['reports', 'bundles', 'repositories', 'dependencies', 'risk'].map((kind) => [`workspace-${kind}`, () => {
+    const context = workspaceContent(state, listWorkspaces(), getKind)
+    return ['workspace-content-slot', () => renderWorkspaceContent(context, kind), `${context ? context.title : 'Triage'} — ${kind}`]
+  }])),
 }
 
 // The managed admin pages by view: the <managed-admin-*> tag's suffix and
@@ -1145,14 +1148,6 @@ function renderImpl() {
   const toPaint = painted?.(state)
   if (toPaint) return paint(...toPaint)
   if (painted) state.currentView = 'findings'
-  if (['workspace-reports', 'workspace-bundles', 'workspace-repositories', 'workspace-dependencies', 'workspace-risk'].includes(state.currentView)) {
-    const kind = state.currentView.slice(10)
-    const context = workspaceContent(state, listWorkspaces(), getKind)
-    const slot = ensureReportSlot('workspace-content-slot')
-    litRender(renderWorkspaceContent(context, kind), slot)
-    document.title = context ? `${context.title} — ${kind}` : `Triage — ${kind}`
-    return
-  }
   // The last bundle deleted between renders drops back to the findings.
   if (state.currentView === 'bundles' && !state.bundles?.length) state.currentView = 'findings'
   if (state.currentView === 'bundles') {
