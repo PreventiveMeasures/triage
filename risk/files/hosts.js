@@ -53,8 +53,8 @@ const decoded = part => part.includes('%') ? part.replaceAll(/%[2-7][\da-f]/giu,
 function githubNamed(url, path) {
   let parsed = null
   const read = path.length < LONGEST_PATH ? path : path.split('/', 3).join('/')
-  // Code put in its user read as a name, as no `?` or `#` of it ends the host.
-  try { parsed = new URL(`${url.replaceAll(/\$\{[^{}]*\}/gu, '_')}${read}`.replace(/^(\w+)\?:/u, '$1:').replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
+  // A `?` or `#` before the host is of code put in its user, and ends none.
+  try { parsed = new URL(`${url.replace(/^(\w+)\?:/u, '$1:').replaceAll(/[?#]/gu, '_')}${read}`.replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
   const segments = parsed.pathname.split('/').slice(1).map(decoded)
