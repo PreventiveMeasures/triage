@@ -48,14 +48,15 @@ const JS = {
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
 // CSS has no `//` comments, so `url(https://…)` is code.
-const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?(?:\*\/|(?![\s\S]))[ \t]*/gu
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Blanks beside punctuation, not those a selector or value needs (`.a .b`),
   droppable: /(?<=[{};,:>(])[ \t]+|[ \t]+(?=[{};,>)!])|(?<=[+~])[ \t]+|[ \t]+(?=[+~])/gu,
-  // nor `+`/`~` in parentheses (`calc(1px + 2px)`) or a custom property's value.
-  needed: (code, index, run, depth) => /[+~]/u.test(code[index - 1] + code[index + run.length])
-    && (depth > 0 || /^\s*--[^:]*:/u.test(code.slice(Math.max(...['{', ';', '}'].map(end => code.lastIndexOf(end, index))) + 1, index))),
+  // nor `+`/`~` in parentheses (`calc(1px + 2px)`) or a custom property's value
+  // (in what `start` starts, its name read only so far).
+  needed: (code, index, run, depth, start) => /[+~]/u.test(code[index - 1] + code[index + run.length])
+    && (depth > 0 || /^\s*--[^:]{0,1000}:/u.test(code.slice(start, index))),
 }
 
 // A `/` after `)` or `}`: a regex after a condition or block (`if (x) /"/`),
@@ -279,10 +280,13 @@ export function minifiedAverage(whole, { matchAll, droppable, needed }) {
     .split('\n').filter(line => line.trim() !== '')
   const code = lines.join('\n'), length = code.length - (lines.length - 1)
   // Counted by character: a run aligning `=` is as many spaces as it is wide.
-  let depth = 0, dropped = 0, scanned = 0
+  let depth = 0, dropped = 0, scanned = 0, start = 0
   for (const { 0: run, index } of code.matchAll(droppable)) {
-    for (; scanned < index; scanned++) depth = Math.max(0, depth + (code[scanned] === '(' ? 1 : code[scanned] === ')' ? -1 : 0))
-    if (!needed(code, index, run, depth)) dropped += run.length
+    for (; scanned < index; scanned++) {
+      depth = Math.max(0, depth + (code[scanned] === '(' ? 1 : code[scanned] === ')' ? -1 : 0))
+      if ('{;}'.includes(code[scanned])) start = scanned + 1
+    }
+    if (!needed(code, index, run, depth, start)) dropped += run.length
   }
   return lines.length > 0 && length > MINIFIED_AVERAGE * lines.length && dropped < MINIFIED_SPACES * length ? Math.round(length / lines.length) : 0
 }

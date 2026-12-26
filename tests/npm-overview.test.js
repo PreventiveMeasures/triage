@@ -304,6 +304,13 @@ test('code minified into shorter lines is minified too, by its lines\' length an
     'nor what minifiers never write, as JSX')
 })
 
+test('a stylesheet\'s average told in time as its length, whatever repeats in it', { timeout: 10_000 }, () => {
+  const minified = `${'.a{color:red;margin:0 auto}'.repeat(12)}\n`
+  const lines = repeated => `${repeated.repeat(Math.floor(900 / repeated.length))}\n`.repeat(500)
+  assert.equal(npmFileReadability('dist/a.css', `${minified}${lines('\\/*')}`).category, 'minified', 'a comment never closed is one to its end')
+  for (const repeated of ['.a + .b ', '--a + ', '--a:1 + ']) assert.equal(npmFileReadability('src/a.css', `${minified}${lines(repeated)}`).category, repeated.includes(':') ? 'minified' : 'ascii', repeated)
+})
+
 test('an obfuscator\'s fingerprint is 20 of its _0x names or more, or the loop it turns its strings with', () => {
   assert.deepEqual(npmObfuscation(obfuscated(20)), { names: 20, loop: false })
   assert.deepEqual(npmObfuscation(`${obfuscated(5000)}while(!![]){}`), { names: 1000, loop: true }, 'counted to 1,000, the loop found past them')
