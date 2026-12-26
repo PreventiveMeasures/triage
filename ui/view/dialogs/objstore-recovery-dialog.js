@@ -3,7 +3,7 @@
 // "differs" and the user keeps one.
 import { html, nothing, unsafeCSS } from 'lit'
 import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js'
-import { actions, button } from './actions.js'
+import { actions, button, cornerClose } from './actions.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { openSyncDownloadDialog } from './sync-download-dialog.js'
 import detailActionCSS from '../../styles/detail-action.css'
@@ -170,7 +170,7 @@ class ObjstoreRecoveryDialog extends AppDialog {
     const useCloud = this._differingRows().length > 1 || this._bulk
     // The pinned corner × leads the source, where a reader tabbing in meets it.
     return html`<dialog @close=${this._onClose}>
-      <button type="button" class="detail-action corner-close" data-role="close" aria-label="Close" @click=${this._onCancel}>×</button>
+      ${cornerClose(this._onCancel)}
       <header><h3>Re-check cloud storage</h3></header>
       ${this._ran ? nothing
         : html`<p class="lwd-body">Re-check ${objects} object${plural} for this workspace. Each is re-fetched from the relay and compared with your copy. When one copy is provably newer, the other is updated to match; when it isn't clear, you choose which to keep. Any whose bytes are missing are re-uploaded from a matching local copy.</p>`}

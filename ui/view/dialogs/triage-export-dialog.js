@@ -35,9 +35,7 @@ class TriageExportDialog extends AppDialog {
   }
 
   // Download, not the import's file input the base would pick.
-  focusInitial() {
-    this.renderRoot.querySelector('button.primary')?.focus()
-  }
+  static initialFocus = ['button.primary']
 
   async _onDownload() {
     this.busy = true

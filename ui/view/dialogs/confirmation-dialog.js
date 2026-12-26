@@ -8,6 +8,7 @@ import listCSS from './dialog-list.css'
 // opening. They resolve `{ confirmed }` plus what `confirmationResult` adds.
 export class ConfirmationDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
+  static initialFocus = ['button[data-role="cancel"]']
 
   firstUpdated() {
     if (this.signal?.aborted) { this._onCancel(); return }
@@ -18,10 +19,6 @@ export class ConfirmationDialog extends AppDialog {
   disconnectedCallback() {
     this.signal?.removeEventListener('abort', this._onCancel)
     super.disconnectedCallback()
-  }
-
-  focusInitial() {
-    this.renderRoot.querySelector('button[data-role="cancel"]')?.focus()
   }
 
   confirmationResult(confirmed) {
