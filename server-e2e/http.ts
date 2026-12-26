@@ -138,6 +138,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
 function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOriginAllowed: HttpServerDeps['isOriginAllowed']): void {
   httpServer.on('upgrade', (req, socket, head) => {
+    // Node took its own listeners off: a client that resets a rejected upgrade
+    // would otherwise raise an uncaught error. `ws` listens on an accepted one.
+    socket.on('error', () => {})
     // Combined deployments must not let a managed share capability enter the
     // unscoped sync transport, which bypasses the normal HTTP router.
     if (req.headers['x-deepview-share'] !== undefined) {

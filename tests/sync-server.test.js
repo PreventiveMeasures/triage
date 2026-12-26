@@ -13,8 +13,11 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { Duplex } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
+import { createHttpServer } from '../server-e2e/http.ts'
 import { bootServer } from './_helpers.js'
 
 // Native WebSocket is the same constructor the browser uses, so the
@@ -1231,6 +1234,31 @@ describe('triage-sync server', { concurrency: true }, () => {
     assert.match(text, /\r\nContent-Type: application\/json\r\n/u)
     assert.match(text, /\r\nConnection: close\r\n/u)
     assert.match(text, /\r\n\r\n\{"error":"not-found"\}$/u)
+  })
+})
+
+describe('triage-sync server: rejected WS upgrades', () => {
+  const rejected = [
+    { url: '/not-the-sync-path', headers: {} },
+    { url: '/api/sync', headers: { origin: 'http://foreign.example' } },
+    { url: '/api/sync', headers: { 'x-deepview-share': 'A'.repeat(43) } },
+  ]
+  const createServer = () => createHttpServer({
+    ui: false, serverInfo: { mode: 'e2e', managed: null }, isOriginAllowed: (req) => !req.headers.origin,
+    wss: { handleUpgrade() { assert.fail('a rejected upgrade was accepted') } },
+  })
+
+  it('a client that resets the connection drops only that connection', async () => {
+    const server = createServer()
+    for (const req of rejected) {
+      const socket = new Duplex({
+        read() {},
+        write(_chunk, _encoding, callback) { callback(Object.assign(new Error('write ECONNRESET'), { code: 'ECONNRESET' })) },
+      })
+      server.emit('upgrade', req, socket, Buffer.alloc(0))
+      await setImmediate()
+      assert.equal(socket.errored?.code, 'ECONNRESET')
+    }
   })
 })
 

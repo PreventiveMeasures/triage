@@ -289,7 +289,7 @@ test('public capabilities cannot enter the WebSocket upgrade transport', () => {
     wss: { handleUpgrade() { assert.fail('Share reached WebSocket upgrade') } }, isOriginAllowed: () => true,
   })
   let response
-  server.emit('upgrade', { url: '/api/sync', headers: { 'x-deepview-share': 'A'.repeat(43) } }, { end(value) { response = value } }, Buffer.alloc(0))
+  server.emit('upgrade', { url: '/api/sync', headers: { 'x-deepview-share': 'A'.repeat(43) } }, { on() {}, end(value) { response = value } }, Buffer.alloc(0))
   assert.match(response, /^HTTP\/1\.1 403 /u)
   server.close()
 })
