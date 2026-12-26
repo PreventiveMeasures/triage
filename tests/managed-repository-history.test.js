@@ -950,6 +950,9 @@ test('a history asked for as it is now is told without waiting for its squashed 
     assert.deepEqual(await late, { commits: undefined, pulls: undefined, pending: true }, 'five seconds at most')
     const waiting = ask(alone)
     await turns()
+    // Longer than an answer not asked again waits.
+    t.mock.timers.tick(3000)
+    await turns()
     release()
     assert.deepEqual(await waiting, { commits: undefined, pulls: [merge], pending: undefined })
     await request.settled()
