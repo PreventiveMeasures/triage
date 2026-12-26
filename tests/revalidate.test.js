@@ -93,6 +93,14 @@ describe('priority availability in merged rows', () => {
     assert.deepEqual(applySorting([refuted, prioritized]), [prioritized, refuted])
   })
 
+  it('orders a file\'s findings by line around one that has none', () => {
+    const groups = ['300', '?', '5', '120'].map(line => [makeFinding(`L${line}`, { file: 'src/a.js', line, severity: 'high', confidence: 7 })])
+    for (const sortBy of ['severity', 'file']) {
+      state.sortBy = sortBy
+      assert.deepEqual(applySorting(groups).map(([f]) => f.line), ['?', '5', '120', '300'], sortBy)
+    }
+  })
+
   it('opens on Priority only after the complete merged set is known', () => {
     state.reports = [{ groups: [[makeFinding('A', { priority: 5 })]] }]
     state.sortBy = 'severity'

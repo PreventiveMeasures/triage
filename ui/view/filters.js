@@ -441,16 +441,20 @@ function confidenceSorter(dir) {
   }
 }
 
+// A finding without a line (some importers write '?') comes first: NaN would
+// compare equal to every other, leaving those around it out of order.
+const lineOrder = (pa, pb) => (parseInt(pa.line, 10) || 0) - (parseInt(pb.line, 10) || 0)
+
 // Comparators over each group's primary tab.
 const confDescCmp = confidenceSorter('desc')
 const SORTERS = {
   severity: (pa, pb) =>
     (SEVERITY_ORDER[displayedSeverity(pb, state.severityMode)] || 0) - (SEVERITY_ORDER[displayedSeverity(pa, state.severityMode)] || 0)
     || confDescCmp(pa, pb)
-    || parseInt(pa.line, 10) - parseInt(pb.line, 10),
+    || lineOrder(pa, pb),
   'confidence-desc': confDescCmp,
   'confidence-asc':  confidenceSorter('asc'),
-  file: (pa, pb) => pa.file.localeCompare(pb.file) || parseInt(pa.line, 10) - parseInt(pb.line, 10),
+  file: (pa, pb) => pa.file.localeCompare(pb.file) || lineOrder(pa, pb),
 }
 const PRIORITY_SORTS = { 'priority-desc': 'desc', 'priority-asc': 'asc' }
 
