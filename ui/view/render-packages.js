@@ -11,7 +11,7 @@ import { appMarkup } from './markup.js'
 import { compareVersionsDesc, ensureBundleFindingsIndexed, getPackagesIndex, state } from '#client/index.js'
 import { sharedFindingTriage } from '../../client/ignored-triage.js'
 import { tabKey } from './group.js'
-import { displayedSeverity } from './format.js'
+import { displayedSeverity, repoBaseUrl } from './format.js'
 import { emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
@@ -64,7 +64,6 @@ function findingsByFile(files, mode, keyOf = (file) => file) {
 
 const countOf = (byFile) => [...byFile.values()].reduce((n, fs) => n + fs.length, 0)
 const countsLine = (bucket) => `${plainPlural(bucket.files.size, 'file')} · ${plainPlural(bucket.reports.size, 'report')}`
-const githubUrl = (slug) => /^https?:/iu.test(slug) ? slug : `https://github.com/${slug}`
 
 function severityChips(findings, options) {
   const counts = emptySeverityCounts()
@@ -102,7 +101,7 @@ export function entityRow(kind, { classes, key, version = nothing, name, label, 
 
 // The Overview's row linking a repository on GitHub.
 export const repositoryMeta = (slug, label = slug) =>
-  html`<dt>Repository</dt><dd class="mono"><a href=${githubUrl(slug)} target="_blank" rel="noopener">${label}</a></dd>`
+  html`<dt>Repository</dt><dd class="mono"><a href=${repoBaseUrl(slug)} target="_blank" rel="noopener">${label}</a></dd>`
 
 // The page: header, list and the open row's details. `filtered` is every row in the triage
 // bucket on screen; `rows(visible)` draws those the search leaves, matched by key or `labelOf`.

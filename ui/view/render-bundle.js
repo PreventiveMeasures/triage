@@ -53,7 +53,7 @@ import { isManagedUiMode, findingsForFileHash as localFindingsForFileHash, index
 const findingsForFileHash = hash => isManagedUiMode() ? [] : localFindingsForFileHash(hash)
 const indexedHashFindingCount = () => isManagedUiMode() ? 0 : localIndexedHashFindingCount()
 
-import { SEVERITIES, SEVERITY_ORDER, formatRunMeta, stripCommonPathPrefix, titledDescription } from './format.js'
+import { SEVERITIES, SEVERITY_ORDER, fileUrl, formatRunMeta, stripCommonPathPrefix, titledDescription } from './format.js'
 import { formatBytes } from '../scan/metrics.js'
 import { utf8ByteLength } from '../../common/utf8.js'
 import { bundleFileKinds, bundleFileSizes, bundlePackageDirs, bundleSourceLines, bundleSourceOrder, bundleSourceSizes, bundleSourcesAsMap } from '../../common/bundle-sources.js'
@@ -1646,9 +1646,7 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
         const bare = fileToBare.get(file) ?? file
         const sortedFindings = findings.toSorted((a, b) => (SEVERITY_ORDER[b.severity] ?? 0) - (SEVERITY_ORDER[a.severity] ?? 0)
           || (parseInt(a.line, 10) || 0) - (parseInt(b.line, 10) || 0))
-        const repoFileUrl = kind === 'repository' && bucketKey
-          ? `${/^https?:/iu.test(bucketKey) ? bucketKey.replace(/\/$/u, '') : `https://github.com/${bucketKey}`}/blob/HEAD/${file}`
-          : null
+        const repoFileUrl = kind === 'repository' ? fileUrl(file, null, bucketKey) : null
         return html`<li class="bundle-issues-file-group">
           <header class="bundle-issues-file-header">
             ${kind === 'bundle'

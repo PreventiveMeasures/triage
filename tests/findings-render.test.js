@@ -23,6 +23,7 @@ class Slot extends EventTarget {
     this.children.push(...nodes)
   }
   replaceChildren(...nodes) { this.children = nodes }
+  remove() {}
   setAttribute() {}
   removeAttribute() {}
   contains(node) { return this === node || this.children.some(child => child.contains(node)) }
@@ -47,6 +48,8 @@ const { canTriageFinding, findingRepoTarget } = await import('../ui/view/group.j
 const { findingUrl } = await import('../ui/view/format.js')
 const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
 const { saveFile } = await import('../client/storage.js')
+const { saveRepoUrlFor } = await import('../client/state.ts')
+const { ensureBundleFindingsIndexed } = await import('../client/bundle-finding-index.js')
 
 const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
   findings: findings.map(f => ({ severity: 'high', line: 1, title: f.id, description: `About ${f.id}.`, ...f })) }))
@@ -145,4 +148,17 @@ test('a finding previewed with no report loaded links as it does on its report\'
     render()
     assert.equal(links(), url, `another page: ${id}`)
   }
+})
+
+test('the Repositories page links a repository typed as any GitHub URL, and its files', async () => {
+  const typed = 'github.com/acme/typed/tree/main'
+  saveRepoUrlFor('typed.json', typed)
+  await saveFile('typed.json', JSON.stringify({ findings: [{ id: 't1', file: 'src/a.js', line: 3, severity: 'high' }] }))
+  await ensureBundleFindingsIndexed()
+  Object.assign(state, { currentView: 'repositories', selectedRepository: typed, repositoryDetailsTab: 'overview' })
+  render()
+  assert.match(drawn('repositories-slot'), /href=https:\/\/github\.com\/acme\/typed target/u)
+  state.repositoryDetailsTab = 'issues'
+  render()
+  assert.match(drawn('repositories-slot'), /href=https:\/\/github\.com\/acme\/typed\/blob\/HEAD\/src\/a\.js target/u)
 })

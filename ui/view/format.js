@@ -275,9 +275,12 @@ export function prettyRepoLabel(s) {
   return m ? m[1] : s
 }
 
-// A typed repo (URL, `github.com/user/repo` or a slug) as a base URL.
-function repoBaseUrl(s) {
+// A typed repo (URL, `github.com/user/repo` or a slug) as a base URL: a GitHub
+// one without the page, query or `.git` it was copied with.
+export function repoBaseUrl(s) {
   if (!s) return null
+  const slug = reportRepoGithub({ repo: { github: s } })
+  if (slug) return `https://github.com/${slug}`
   const trimmed = s.trim().replace(/\/$/u, '')
   if (!trimmed) return null
   if (/^https?:\/\//iu.test(trimmed)) return trimmed
