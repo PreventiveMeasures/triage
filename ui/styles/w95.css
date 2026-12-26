@@ -376,7 +376,8 @@
     & :is(.kanban-card, .focus-side-card) {
       border-bottom: 0;
 
-      &:hover { background: none; }
+      /* A marked card keeps its color; `:where`, so the shown one's still wins. */
+      &:hover:where(:not([class*='mark-'])) { background: none; }
     }
     & :is(.kanban-card.active, .focus-side-card.active, .history-row.is-shown) {
       background: var(--w95-title); color: #fff; box-shadow: none;
