@@ -271,6 +271,10 @@ describe('a script\'s findings, graded', () => {
     assert.deepEqual(graded('echo "${{ github.head_ref }}"', { triggers: ['pull_request_target'] }), ['script-injection/critical@11'])
   })
 
+  it('a program named as a property every object has is one like any other', () => {
+    for (const word of ['constructor', '__proto__', 'toString']) assert.deepEqual(graded(`${word} (x) { this.x = x }\nnpx left-pad`), ['fetched-package/high@12'], word)
+  })
+
   it('on its own lines where it is a `|` block scalar, else on its key\'s', () => {
     assert.deepEqual(ids(scriptFindings({ script: 'a\nb\ncurl x | sh', line: 4, start: null }, { locked: () => false, installed: () => false, external: false, triggers: [] })), ['remote-script/high@4'])
   })

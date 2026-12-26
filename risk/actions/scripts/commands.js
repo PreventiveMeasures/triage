@@ -128,7 +128,7 @@ function commandFinds(command) {
   return [...npmToolFinds(program, argv), ...python(program, argv), ...others(program, argv)]
 }
 
-const INSTALLS = { npm: new RegExp(`^(?:ci|clean-install|ic|install-clean|${NPM_INSTALLS})$`, 'u'), pnpm: /^(?:i|install|add)$/u, bun: /^(?:i|install|add)$/u }
+const INSTALLS = new Map([['npm', new RegExp(`^(?:ci|clean-install|ic|install-clean|${NPM_INSTALLS})$`, 'u')], ['pnpm', /^(?:i|install|add)$/u], ['bun', /^(?:i|install|add)$/u]])
 // An install's options that leave the project's node_modules as they are.
 const NOT_LOCAL = /^(?:-g|--location=global|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
 
@@ -142,7 +142,7 @@ export function installsOf(script, production = false) {
     const program = programOf(argv[0])
     if (program === 'export') for (const word of argv) if (word.startsWith('NODE_ENV=')) exported = word === 'NODE_ENV=production'
     const options = optionsOf(argv, 1), [command] = options.operands
-    if (argv.some(word => NOT_LOCAL.test(word)) || !(program === 'yarn' ? command === undefined || command === 'install' : INSTALLS[program]?.test(command ?? ''))) continue
+    if (argv.some(word => NOT_LOCAL.test(word)) || !(program === 'yarn' ? command === undefined || command === 'install' : INSTALLS.get(program)?.test(command ?? ''))) continue
     // npm installs what `--include` names whatever leaves it out.
     const prod = !valuesOf(options, '--include').includes('dev') && (valuesOf(options, '--omit').includes('dev') || /^prod(?:uction)?$/u.test(valuesOf(options, '--only')[0] ?? '')
       || argv.some(word => /^--prod(?:uction)?$/u.test(word)) || (env.NODE_ENV ?? (exported ? 'production' : '')) === 'production')
