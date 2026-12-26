@@ -28,7 +28,7 @@ import { findingLinkFor } from './finding-link.js'
 import { revealFindingInReport } from './finding-link-nav.js'
 import { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } from './links-preview.js'
 import { findingsEscapeLayer, focusNavBlocked, nativeLayerOpen } from './key-layers.js'
-import { FOCUS_SPLIT_STEP, nudgeFocusSplit, resetFocusSplit, startFocusSplitDrag } from './focus-splitter.js'
+import { FOCUS_SPLIT_STEP, nudgeFocusSplit } from './focus-splitter.js'
 import { keyClickTarget } from './key-click.js'
 import { downloadReportsAsMarkdown, reportsToMarkdown } from './markdown-export.js'
 import { bundleToCycloneDx, bundleToSpdx, sbomBaseName } from './sbom.js'
@@ -1332,16 +1332,6 @@ report.addEventListener('keydown', (e) => {
   if (!el) return
   e.preventDefault()
   if (!e.repeat) el.click()
-})
-
-report.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0) return
-  const handle = e.target.closest?.('[data-focus-splitter]')
-  if (handle) startFocusSplitDrag(handle, e)
-})
-report.addEventListener('dblclick', (e) => {
-  const handle = e.target.closest?.('[data-focus-splitter]')
-  if (handle) resetFocusSplit(handle)
 })
 
 // ← / → step between findings from anywhere; up / down stay the reader's,

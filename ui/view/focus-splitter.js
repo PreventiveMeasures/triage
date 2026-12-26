@@ -25,15 +25,16 @@ export function nudgeFocusSplit(handle, delta) {
   setFocusSplit(handle, state.focusSplit + delta)
 }
 
-export function resetFocusSplit(handle) {
-  setFocusSplit(handle, FOCUS_SPLIT_DEFAULT)
+export function resetFocusSplit(e) {
+  setFocusSplit(e.currentTarget, FOCUS_SPLIT_DEFAULT)
 }
 
 // Pointer capture keeps the whole gesture on the handle's own listeners,
 // even past the Code scroller or the window edge.
-export function startFocusSplitDrag(handle, e) {
+export function startFocusSplitDrag(e) {
+  if (e.button !== 0) return
+  const handle = e.currentTarget
   const main = handle.closest('.focus-main')
-  if (!main) return
   // No text selection, and no focus on the handle: a mouse user still
   // expects ← / → to walk the queue, not nudge the split.
   e.preventDefault()
