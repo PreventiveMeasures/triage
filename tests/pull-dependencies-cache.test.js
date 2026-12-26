@@ -144,6 +144,16 @@ test('one grown old, or whose reviews changed, is kept as it was where reading i
   }
 })
 
+test('one the server kept of an earlier read is shown while read again, and gives way to the failure where that fails', async () => {
+  seedPullDependencies(18, new Map([[1, answer('a')]]), true, { kept: Date.now() - 3 * 24 * 60 * 60_000 })
+  const old = pullDependencies(18, 1, true)
+  assert.deepEqual([old.status, old.refreshing], ['ready', true])
+  pending.shift().reject(new Error('GitHub could not be reached.'))
+  await setImmediate()
+  const failed = pullDependencies(18, 1, true)
+  assert.deepEqual([failed.status, failed.error], ['error', 'GitHub could not be reached.'])
+})
+
 test('those of a repository asked in the background are read together once a turn comes, twenty at most, each told its own answer or failure', async () => {
   asked.length = 0
   pullDependencies(3, 1, true)
