@@ -1357,8 +1357,9 @@ class ManagedAdminTeams extends ManagedPage {
   static styles = [unsafeCSS(teamsStyles), unsafeCSS(teamAvatarStyles), unsafeCSS(commonStyles)]
   static collection = ['teams', 'teams', fetchTeams]
 
-  // Run a mutation then reload. A team change can change which reviews count for
-  // a repository's pull requests, so those read before are read again.
+  // Run a mutation then reload, busy till then: a change of a member's permissions
+  // or of the npm scopes sends the rest as shown. A team change can change which
+  // reviews count for a repository's pull requests, so those read before are read again.
   async _do(fn) {
     if (this._busy) return
     this._busy = true
@@ -1367,7 +1368,7 @@ class ManagedAdminTeams extends ManagedPage {
       await this.appState.mutate(fn, ['teams', 'users', 'reports', 'history', 'repos'])
       globalThis.dispatchEvent?.(new Event('dependency-review-changed'))
     } catch (err) { this._error = String(err?.message ?? err) }
-    finally { this._busy = false; await this._load({ preserveError: true }) }
+    finally { await this._load({ preserveError: true }); this._busy = false }
   }
 
   _post(path, body, done = () => {}) {

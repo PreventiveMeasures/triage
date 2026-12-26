@@ -241,6 +241,21 @@ test('a team\'s change reads its repositories again, which teams count reviews f
   assert.deepEqual(told, ['changed'])
 })
 
+test('a team\'s controls wait for its list read again, as each change sends what the rest are there', async (t) => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  let answer
+  t.mock.method(page, '_load', () => new Promise(resolve => { answer = resolve }))
+  const work = t.mock.fn(() => Promise.resolve())
+  const changing = page._do(work)
+  await setImmediate()
+  assert.equal(page._busy, true, 'changed, its list not read yet')
+  await page._do(work)
+  assert.equal(work.mock.callCount(), 1, 'no other change meanwhile')
+  answer()
+  await changing
+  assert.equal(page._busy, false)
+})
+
 test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
   const page = createPage(customElements.get('managed-admin-teams'))
   page._data = { repos: [{ repoId: 1, fullName: 'acme/app' }, { repoId: 2, fullName: 'acme/lib' }, { repoId: 3, fullName: 'acme/web' }] }
