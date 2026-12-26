@@ -50,7 +50,7 @@ async function readBundleBlobs(integrities) {
       continue
     }
     if (bytes.length > MAX_BUNDLE_BLOB_BYTES) {
-      throw new Error(`${name} is over the ${MAX_BUNDLE_BLOB_BYTES / 1024 / 1024} MiB of a bundle an export file holds. Export without bundle bytes.`)
+      throw new Error(`${name} is over ${MAX_BUNDLE_BLOB_BYTES / 1024 / 1024} MiB, the most an export file holds of one bundle. Export without bundle bytes.`)
     }
     blobs.push({ integrity, name, data: bytes.toBase64() })
   }
