@@ -124,6 +124,39 @@ test('the last built of a stasis.config.json at a branch\'s head is told, for a 
   assert.equal(await lastOf(), between, 'read as the head again since')
 })
 
+test('a build read as a branch\'s head is the last built there once made, though put off, failed or made by another instance, asked for again by one that doesn\'t tell it was', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setInterval'], now: 1_000_000 })
+  const poll = want(head, { branch: 'main' }), scan = { ...poll, headAt: 1_000_000 }
+  const lastOf = async one => (await one.last(1, 'main', config))?.commit
+  for (const code of ['build-busy', 'build-yielded', 'github-build-failed']) {
+    const one = reader()
+    one.build([scan])
+    await tick()
+    one.builds.shift().reject(new BundleBuildError(429, code))
+    await one.settled()
+    t.mock.timers.tick(60_000)
+    one.build([poll])
+    await tick()
+    one.builds.shift().resolve([dep('ms', '2.1.3')])
+    await one.settled()
+    assert.equal(await lastOf(one), head, code)
+  }
+  // Waiting here behind another's, made by another instance meanwhile, and read as the head again before this one comes to it.
+  const store = memory(), [one, other] = [reader({ store }), reader({ store })]
+  one.build([want(base)])
+  await tick()
+  one.build([scan])
+  other.build([poll])
+  await tick()
+  other.builds.shift().resolve([dep('ms', '2.1.3')])
+  await other.settled()
+  assert.equal(await lastOf(other), head, 'made by the other')
+  store.kept.delete(`1\0last\0main\0${config}`)
+  one.builds.shift().resolve([])
+  await one.settled()
+  assert.deepEqual([one.builds.length, await lastOf(one)], [0, head], 'found made')
+})
+
 test('the last built at a branch\'s head is told with its versions, though its commit\'s own lapsed or an older read built it: one kept before as a commit alone too, the latest read\'s still built', async () => {
   const built = [dep('ms', '2.1.3', { reason: { bundle: 1 } })], one = reader()
   await one.make(want(head, { branch: 'main', headAt: 1 }), built)

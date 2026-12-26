@@ -60,14 +60,15 @@ interface ReaderOptions {
   stopping(): boolean
 }
 
-// A build waiting or under way, and the latest read of its commit as a branch's head (`head`), where one was.
-type Head = { branch: string; at: number }
-type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number; head: Head | null }
-const later = (one: Head | null, other: Head | null) => !one || (other && other.at > one.at) ? other : one
+// A build waiting or under way.
+type Job = { key: string; input: LockfileInput; github: string; token: string; priority: number; asked: number }
 const keyOf = (repoId: number, commit: string, config: string, read = STASIS_DEPENDENCIES_READ) => `${repoId}\0${read}\0${commit}\0${config}`
 // The files each version reaches (StasisReached), kept apart in the database
 // alone, as no read of the versions needs them.
 export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
+// The branch a commit asked for was last read as the head of (StasisWant `headAt`), as of then: kept
+// apart from its build, as whoever asks for one put off again, or another instance, may not tell.
+const headKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0head\0${commit}\0${config}`
 // The last built at a branch's head with its versions, of any read: told while another is
 // built there, though its commit's own lapsed. Kept before as a commit alone, by read (`read`).
 const lastKeyOf = (repoId: number, branch: string, config: string, read?: number) => `${repoId}\0${read === undefined ? '' : `${read}\0`}last\0${branch}\0${config}`
@@ -112,7 +113,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 
   async function built(job: Job) {
     // Another instance may have built it since it was asked for.
-    if (await kept(job.key)) return
+    if (await kept(job.key)) { await lasts.built(job.input); return }
     const stop = new AbortController()
     const watching = setInterval(() => { if (stopping()) stop.abort() }, STOPPING_EVERY_MS)
     watching.unref()
@@ -124,7 +125,7 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
       await store.write(filesKeyOf(job.input.repoId, job.input.commit, job.input.config), reached, at)
       await store.write(job.key, ready, at)
       hold(job.key, { status: 'ready', ...ready })
-      if (job.head) await lasts.keep({ ...job.input, branch: job.head.branch }, job.head.at, ready)
+      await lasts.built(job.input, ready)
     } catch (err) {
       if (stop.signal.aborted) return
       const refused = err instanceof BundleBuildError
@@ -161,19 +162,14 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
     build(wants) {
       for (const { repo, token, commit, config, branch, priority, headAt } of wants) {
         const key = keyOf(repo.repoId, commit, config)
-        const head = branch && headAt !== undefined ? { branch, at: headAt } : null
-        // The one being built told, too, where it is read as a branch's head since.
-        if (key === building?.key) {
-          building.head = later(building.head, head)
-          continue
-        }
+        if (branch && headAt !== undefined) behind(store.write(headKeyOf(repo.repoId, commit, config), branch, headAt))
+        if (key === building?.key) continue
         // Asked for again: last in line, at the higher of its priorities, with
-        // its latest asker's token and branch, and its latest read as a branch's head.
+        // its latest asker's token and branch.
         const had = waiting.get(key)
         waiting.delete(key)
         waiting.set(key, { key, input: { repoId: repo.repoId, commit, config, ...branch === undefined ? had?.input.branch === undefined ? {} : { branch: had.input.branch } : { branch } },
-          github: repo.fullName, token, priority: Math.max(priority, had?.priority ?? priority), asked: Date.now(),
-          head: later(had?.head ?? null, head) })
+          github: repo.fullName, token, priority: Math.max(priority, had?.priority ?? priority), asked: Date.now() })
         if (waiting.size > MAX_WAITING) waiting.delete(waiting.keys().next().value!)
       }
       if (building === null && waiting.size > 0 && Date.now() >= busyTill && !stopping()) behind(run())
@@ -186,12 +182,18 @@ export function stasisDependencyReader({ store, build, behind, stopping }: Reade
 // Kept as of when read as the head (`headAt`), so a head read earlier never
 // replaces one read later, whichever instance kept it.
 function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: string, config: string) => Promise<StasisRead>) {
+  // `ready`, else as built of `commit`.
+  async function keep({ repoId, commit, config, branch }: LockfileInput, headAt: number, ready?: StasisReady) {
+    if (!branch) return
+    const built = ready ?? await read(repoId, commit, config).then(({ status, ...one }) => status === 'ready' ? one as StasisReady : null)
+    if (built) await store.write(lastKeyOf(repoId, branch, config), { commit, ...built }, headAt)
+  }
   return {
-    // `ready`, else as built of `commit`.
-    async keep({ repoId, commit, config, branch }: LockfileInput, headAt: number, ready?: StasisReady) {
-      if (!branch) return
-      const built = ready ?? await read(repoId, commit, config).then(({ status, ...one }) => status === 'ready' ? one as StasisReady : null)
-      if (built) await store.write(lastKeyOf(repoId, branch, config), { commit, ...built }, headAt)
+    keep,
+    // One built, `ready` as above: kept where its commit was read as a branch's head.
+    async built(input: LockfileInput, ready?: StasisReady) {
+      const head = await store.read(headKeyOf(input.repoId, input.commit, input.config))
+      if (typeof head?.value === 'string') await keep({ ...input, branch: head.value }, head.at, ready)
     },
     async last(repoId: number, branch: string, config: string): Promise<StasisBuilt | null> {
       const kept = (await store.read(lastKeyOf(repoId, branch, config)))?.value
