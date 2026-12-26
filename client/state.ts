@@ -1,6 +1,6 @@
 import { store } from '@rray/frontend/state-management'
 import type { ManagedComment } from '../common/managed/comments.ts'
-import { getItem as getSecureItem, mutate as mutateSecureItem, onAfterHydrate, setItem as setSecureItem } from './secure-storage.js'
+import { getItem as getSecureItem, mutate as mutateSecureItem, onAfterHydrate } from './secure-storage.js'
 import { type ManagedServerInfo, type ServerMode, type ServerProtocol, isCombinedServerMode, isManagedModeLink, readCachedServerInfo, resolveServerMode } from './sync/server-mode.ts'
 
 export const VIEW_MODE_KEY = 'deepview.viewMode'
@@ -280,8 +280,16 @@ function parseRepoUrlMap(raw: string | null): Record<string, string> {
     return {}
   } catch { return {} }
 }
+// This tab's edits until they are stored, '' for a URL removed.
+const unsavedRepoUrls = new Map<string, { url: string }>()
+function putRepoUrl(map: Record<string, string>, name: string, url: string): void {
+  if (url) map[name] = url
+  else delete map[name]
+}
 export function readRepoUrlMap(): Record<string, string> {
-  return parseRepoUrlMap(getSecureItem(REPO_URLS_KEY))
+  const map = parseRepoUrlMap(getSecureItem(REPO_URLS_KEY))
+  for (const [name, { url }] of unsavedRepoUrls) putRepoUrl(map, name, url)
+  return map
 }
 export function loadRepoUrlFor(name: string | null | undefined): string {
   if (!name) return ''
@@ -304,19 +312,17 @@ export function saveRepoUrlFor(name: string | null | undefined, url: string): vo
   // Managed report metadata belongs to the server; inline edits stay in memory.
   if (isManagedUiMode()) return
   if (!name) return
-  // The cache updates synchronously (callers read the value straight back),
-  // then `mutateSecureItem` re-applies the change over sibling tabs' writes.
-  const map = readRepoUrlMap()
-  if (url) map[name] = url
-  else delete map[name]
-  void setSecureItem(REPO_URLS_KEY, JSON.stringify(map))
-    .catch((err: unknown) => console.warn('saveRepoUrlFor:', err))
+  // Callers read the value straight back. Only this edit is stored, over what
+  // sibling tabs wrote: this tab's map may not have it yet.
+  const edit = { url }
+  unsavedRepoUrls.set(name, edit)
   void mutateSecureItem(REPO_URLS_KEY, (currentFromDisk) => {
-    const diskMap = parseRepoUrlMap(currentFromDisk)
-    if (url) diskMap[name] = url
-    else delete diskMap[name]
-    return JSON.stringify(diskMap)
-  }).catch((err: unknown) => console.warn('saveRepoUrlFor cross-tab merge:', err))
+    const map = parseRepoUrlMap(currentFromDisk)
+    putRepoUrl(map, name, url)
+    return JSON.stringify(map)
+  }).catch((err: unknown) => console.warn('saveRepoUrlFor:', err)).finally(() => {
+    if (unsavedRepoUrls.get(name) === edit) unsavedRepoUrls.delete(name)
+  })
   notifyRepoUrlChanged(name)
 }
 

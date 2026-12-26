@@ -24,7 +24,7 @@ const {
   saveRepoUrlFor,
   state,
 } = await import('../client/state.ts')
-const { drainWriteChain } = await import('../client/secure-storage.js')
+const { drainWriteChain, mutate } = await import('../client/secure-storage.js')
 
 function clearState() {
   globalThis.localStorage.clear()
@@ -35,6 +35,12 @@ function clearState() {
   state.currentFile = null
   state.repoUrl = ''
   state.repoEditing = false
+}
+
+// The stored map, once the saves before are in it.
+async function storedRepoUrls() {
+  await mutate(REPO_URLS_KEY, () => null)
+  return JSON.parse(localStorage.getItem(REPO_URLS_KEY))
 }
 
 describe('saveRepoUrlFor / loadRepoUrlFor', () => {
@@ -51,6 +57,19 @@ describe('saveRepoUrlFor / loadRepoUrlFor', () => {
     saveRepoUrlFor('a.json', 'https://github.com/o/a')
     saveRepoUrlFor('a.json', '')
     assert.equal(loadRepoUrlFor('a.json'), '')
+  })
+
+  it("keeps a URL a sibling tab wrote since this tab's last read", async () => {
+    saveRepoUrlFor('a.json', 'https://github.com/o/a')
+    await storedRepoUrls()
+    localStorage.setItem(REPO_URLS_KEY, JSON.stringify({ 'a.json': 'https://github.com/o/a', 'b.json': 'https://github.com/o/sibling' }))
+    saveRepoUrlFor('a.json', 'https://github.com/o/a2')
+    saveRepoUrlFor('c.json', 'https://github.com/o/c')
+    saveRepoUrlFor('c.json', '')
+    assert.deepEqual(readRepoUrlMap(), { 'a.json': 'https://github.com/o/a2' }, 'read back at once')
+    const expected = { 'a.json': 'https://github.com/o/a2', 'b.json': 'https://github.com/o/sibling' }
+    assert.deepEqual(await storedRepoUrls(), expected)
+    assert.deepEqual(readRepoUrlMap(), expected)
   })
 
   it('returns "" for unknown names', () => {
