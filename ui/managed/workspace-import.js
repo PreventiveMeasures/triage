@@ -26,8 +26,10 @@ class WorkspaceImport extends ManagedPage {
     this._localChanged = () => {
       this._workspaces = []; this._localId = ''
       if (this._unlocking) return
-      if (this._local) this._plan = null
-      if (this._local || this._again) {
+      // A local workspace being read, or read and not imported yet.
+      const local = this._local && (this._plan || this._busy)
+      if (local) this._plan = null
+      if (local || this._again) {
         this._operation?.abort(); this._message = ''
         this._error = `Local data changed or was locked. ${this._again || 'Choose the workspace again.'}`
       }

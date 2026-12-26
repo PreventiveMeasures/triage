@@ -369,6 +369,36 @@ test('a failed import shows its error alone, no file as still importing', async 
   assert.equal(p._message, '')
 })
 
+test('a change to local data leaves a finished import of a local workspace as it is told', async t => {
+  const p = page()
+  p.dispatchEvent = () => {}
+  p._catalog.aliases = []
+  p.localDeps = {
+    ...triageDeps(() => ({})), onFileMutated: () => () => {}, onBundleMutated: () => () => {},
+    hydrateKey: key => key === 'deepview.workspaces' ? JSON.stringify([{ id: 'local', name: 'Mine', reports: ['r.json'] }]) : '{}',
+    withStoredItem: (_kind, _value, read) => read(), readFile: () => '{"findings":[{"id":"f","file":"a.js"}]}', listBundles: () => [],
+  }
+  const answers = {
+    '/api/admin/repositories/browsable': { repos: [{ repoId: 1, fullName: 'org/repo' }] },
+    '/api/admin/teams': { id: 't', name: 'Mine' },
+    '/api/admin/reports': { id: 'r', repoId: 1, repoDirectory: '' },
+  }
+  t.mock.method(globalThis, 'fetch', path => path === '/api/admin/uploads/key' ? new Response('', { status: 404 })
+    : Response.json(answers[path] ?? { aliases: [], bundles: [] }))
+  p._localId = 'local'
+  await p._readLocal()
+  p._localChanged()
+  assert.equal(p._plan, null, 'one still to import is dropped')
+  p._localId = 'local'
+  await p._readLocal()
+  p._repo = 1
+  await p._import()
+  assert.equal(p._message, 'Imported into Mine.')
+  p._localChanged()
+  assert.equal(p._message, 'Imported into Mine.')
+  assert.equal(p._error, '')
+})
+
 test('leaving the window stops a read of local data, not the dialogs and uploads after it', async t => {
   const p = page(), { value } = contentSource(p, 'bundle')
   p.dispatchEvent = () => {}
