@@ -286,6 +286,20 @@ describe('server launcher', { concurrency: 4 }, () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  test('the standalone managed entry point handles both help flags without credentials or storage', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-managed-help-'))
+    try {
+      const env = { ...environment(dir), GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }
+      for (const flag of ['--help', '-h']) {
+        const proc = await run(['server-managed/cli.js', flag], { env, timeout: 5000 })
+        assert.equal(proc.status, 0, proc.stderr)
+        assert.match(proc.stdout, /^Usage: triage-managed-server/u)
+        assert.match(proc.stdout, /MANAGED_DB_PATH/u)
+        assert.equal(existsSync(env.MANAGED_DB_PATH), false)
+      }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   for (const mode of modes) {
     for (const embedding of embeddings) {
       test(`embedded ${embedding} server releases ${mode} resources and permits reinitialization`, async () => {
