@@ -12,6 +12,7 @@ import { NPM_LICENSE_FILE } from './npm-entries.js'
 import { ISSUE_ICON_SVG, PULL_ICON_SVG } from './icons.js'
 import { appMarkup } from './markup.js'
 import { emit } from './emit.js'
+import { keep, remembered } from './kept-entries.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { render } from './render.js'
 import { state } from '#client/index.js'
@@ -104,8 +105,7 @@ const alertsByReport = new WeakMap()
 export function npmSocketFileAlerts(npm) {
   const report = npm ? npmSocketReport({ npm }) : null
   if (!report) return NO_ALERTS
-  if (!alertsByReport.has(report)) alertsByReport.set(report, Map.groupBy(report.alerts.filter(alert => alert.file), alert => alert.file))
-  return alertsByReport.get(report)
+  return keep(alertsByReport, report, () => Map.groupBy(report.alerts.filter(alert => alert.file), alert => alert.file))
 }
 
 export const npmSocketFileTags = (alerts = []) => alerts.map(alert => {
@@ -307,8 +307,7 @@ function readabilityCounts(readabilities) {
 const readabilities = new WeakMap()
 export function npmFilesRead(details) {
   const of = details.npm ? npmFilesRisk(details) : details
-  let known = readabilities.get(details)
-  if (known?.of !== of) {
+  return remembered(readabilities, details, [of], () => {
     const { sources, sourcesContent } = details.json
     const byPath = new Map(sources.map((path, i) => [path, npmFileReadabilityOf(details, path, sourcesContent[i])]).filter(([, read]) => read))
     const binaries = new Set(sources.filter((_, i) => typeof sourcesContent[i] !== 'string'))
@@ -321,14 +320,12 @@ export function npmFilesRead(details) {
       content.unpacked += sizes.get(path) ?? 0
     }
     const links = new Map([...binaries].map(path => [path, bundleFileLink(details, path)]).filter(([, link]) => link !== undefined).toSorted(([a], [b]) => a.localeCompare(b)))
-    known = {
-      of, paths: new Set(sources), byPath, counts, marks, unreadable, sizes, extensions: new Map(sources.map(path => [path, npmFileExtension(path)])),
+    return {
+      paths: new Set(sources), byPath, counts, marks, unreadable, sizes, extensions: new Map(sources.map(path => [path, npmFileExtension(path)])),
       binaries: new Set([...binaries].filter(path => !links.has(path)).toSorted((a, b) => a.localeCompare(b))), links,
       types: npmFileTypes(sources, sizes, lines), content,
     }
-    readabilities.set(details, known)
-  }
-  return known
+  })
 }
 
 // The chip last pressed narrowing the Files list, `{ id, label, keeps }`.
@@ -398,14 +395,13 @@ const newHostsRead = new WeakMap()
 function npmNewHosts(base, other) {
   const risk = base && other?.npm ? npmRisk(other.npm, base.npm?.version ?? '(empty)') : null
   if (!risk) return null
-  if (!newHostsRead.has(risk)) {
+  return keep(newHostsRead, risk, () => {
     const byPath = new Map()
     for (const { host, places } of findingsOf(risk).get('new-hosts')?.hosts ?? []) {
       for (const { path, line } of places) byPath.set(path, [...byPath.get(path) ?? [], { host, line, was: base.npm?.version ?? null }])
     }
-    newHostsRead.set(risk, byPath)
-  }
-  return newHostsRead.get(risk)
+    return byPath
+  })
 }
 
 function npmNewHostTag(hosts) {
