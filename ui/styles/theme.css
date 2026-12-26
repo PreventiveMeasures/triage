@@ -473,6 +473,31 @@ textarea {
 
 a { color: var(--accent); text-decoration: none; cursor: default; }
 
+/* Focus rings, by how far out they sit. A ring that is thinner, rounds its
+   corners too or overrides another outline is in its element's own rule. */
+:is(.bundle-code-rail-action, .bundle-code-tree-link, .workspace-content-row, .team-deps-row, .team-deps-fold,
+  .team-deps-more, .agent-chip, .pulse-item, .bundle-compare-code-toggle, .bundle-compare-diff, .kanban-card):focus-visible,
+:is(.activity-views, .diff-fold-actions) button:focus-visible,
+.bundle-code-tree-dir > details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+:is(.issue-body, .pulse-activity):focus-visible { outline: 2px solid var(--accent); outline-offset: -1px; }
+:is(.repository-code-directory, .pulse-picked, .bundles-overview-filter, .bundle-compare-code-kind):focus-visible,
+:is(button.npm-category, a.npm-socket-score, a.npm-compare-publisher, button.bundle-compare-code-dep,
+  .history-row a, .npm-lookup-form input):focus-visible,
+.npm-extension:is(.npm-compare-advisories, .is-open):focus-visible,
+.bundle-compare-code-repointed-line.bundle-compare-diff-table:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(.managed-team-card, .managed-content-card, .landing-workspace, .managed-team-repositories, .managed-team-link,
+  .managed-team-findings, .team-deps-together, .bundle-advisories-version, .replay-play, .bundle-compare-code-action,
+  .bundle-compare-resolution-parent, .npm-review-button):focus-visible,
+:is(button.links-finding-id, .bundle-compare-code-note button, .dependency-review-list :is(a, button),
+  .managed-profile :is(a, button, input)):focus-visible,
+.kanban-column-header .kanban-expand:focus-visible,
+.bundles-view button.bundles-dist-pkg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+:is(.local-scan-button, .landing-github-link):focus-visible,
+:is(a.drop-supported-label, .managed-login-alternative button, .managed-landing-actions button):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 3px;
+}
+:is(.managed-login-button, .drop-prompt-action):focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
 #app-toast {
   position: fixed;
   left: 50%;

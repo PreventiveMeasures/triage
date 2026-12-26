@@ -530,7 +530,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     box-shadow: inset 0 0 0 1px var(--border);
     text-decoration: line-through;
   }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 .bundle-compare-code-letter {
   flex: none;
@@ -638,7 +637,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   &.unchanged { color: var(--muted); }
 }
 .bundle-compare-code-layout { flex: none; }
-.bundle-compare-code-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 /* The Hide: switches, framed as tall as the toggles. */
 .bundle-compare-code-hide {
   flex: 0 1 auto;
@@ -673,7 +671,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   overscroll-behavior: none;
   background: var(--bg);
   -webkit-app-region: no-drag; app-region: no-drag;
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .bundle-compare-diff-table {
   --diff-num-col: calc(var(--diff-num-width, 4ch) + .9rem);
@@ -810,7 +807,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     color: var(--accent);
   }
   & button:hover { background: rgb(from var(--accent) r g b / .18); }
-  & button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 .diff-fold-label {
   position: sticky;
@@ -853,7 +849,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
     font: inherit;
 
     &:hover { text-decoration: underline; }
-    &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   }
 }
 .bundle-compare-code-message {
@@ -878,7 +873,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-size: .75rem;
 
   &:hover { border-color: var(--accent); color: var(--accent); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .bundle-compare-code-letter.repointed,
 .bundle-compare-code-pill.repointed,
@@ -920,7 +914,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   &.is-removed { --dep: var(--critical); }
   &.is-removed .bundle-compare-code-dep-name { color: var(--muted); text-decoration: line-through; }
   &:is(button):hover { border-color: var(--dep); }
-  &:is(button):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   & :is(.npm-dependency-kind, .npm-dependency-flag) { align-self: center; }
 }
 .bundle-compare-code-dep-range {
@@ -980,7 +973,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-size: .72rem;
 
   &:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--accent); }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
   & .diff-num { background: transparent; }
   & code { flex: 1; padding-right: .5rem; white-space: pre; }
@@ -997,7 +989,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 
   &:hover { color: var(--accent); text-decoration: underline; }
-  &:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 }
 .bundle-compare-code-repointed-more {
   color: var(--muted);

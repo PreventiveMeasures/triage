@@ -49,9 +49,6 @@ pull-dependency-review .npm-review-dialog { width: min(34rem, 100%); }
   &.npm-review-danger { color: var(--critical); }
 }
 .npm-review-button:disabled, .dependency-review-list button:disabled { opacity: .45; }
-.npm-review-button:focus-visible, .dependency-review-list :is(button, a):focus-visible {
-  outline: 2px solid var(--accent); outline-offset: 2px;
-}
 :is(npm-review, pull-dependency-review) textarea {
   padding: .4rem .6rem; border: 1px solid var(--border); border-radius: var(--ui-radius, 5px);
   background: var(--bg); color: var(--text); font: inherit; min-width: 0;
