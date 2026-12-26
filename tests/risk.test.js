@@ -43,7 +43,7 @@ const documentOf = ({ name, versions, created, latest, removed = {} }) => ({ nam
   time: { created: created ?? versions[0].published, modified: versions.at(-1).published, ...Object.fromEntries(versions.map(({ doc, published }) => [doc.version, published])), ...removed } })
 
 // npm's registry, its advisories and downloads API for `packages`, each
-// `{ name, versions: [{ doc, tgz, published }], created? }`, `downloads` by
+// `{ name, versions: [{ doc, tgz, published }], created?, document? }`, `downloads` by
 // name, and `advisories` by name, rows as npm's bulk endpoint answers them;
 // and OSV's records by name and version (`osv`), as its batch query answers
 // them and then each record, or a status it answers every batch with; each
@@ -76,7 +76,7 @@ function npm(t, packages, downloads = {}, advisories = {}, osv = {}) {
       return downloads[name] ? Response.json(downloads[name]) : Response.json({ error: `package ${name} not found` }, { status: 404 })
     }
     for (const pkg of packages) {
-      if (url === `${REGISTRY}/${pkg.name}`) return Response.json(documentOf(pkg))
+      if (url === `${REGISTRY}/${pkg.name}`) return Response.json(pkg.document ?? documentOf(pkg))
       if (url === `${REGISTRY}/${pkg.name}/latest`) {
         const { 'dist-tags': { latest }, versions } = documentOf(pkg)
         return Response.json(versions[latest])
@@ -2246,6 +2246,24 @@ test('a new dependency only a comment names, its package first published since t
   const { assessment } = await patchOf(t, 'mentioning', { files: { 'index.js': 'module.exports = 1\n// see \'plain-crypto-like\'\n' }, fields: { dependencies: { 'plain-crypto-like': '^4.2.1' } },
     packages: [cryptoLike] })
   assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: null, range: '^4.2.1', ...freshCrypto }] }, tooNew])
+})
+
+// npm answers an unpublished package with its times alone, and one it took
+// down with a placeholder of its own.
+test('a new dependency whose package was unpublished or taken down is told as one npm has for no one, red where it was first published since the version compared with', async t => {
+  const unpublished = days => ({ name: 'gone', time: { created: ago(days), modified: ago(0.5), '1.0.0': ago(days), unpublished: { time: ago(0.5), versions: ['1.0.0'] } } })
+  const takenDown = days => ({ name: 'gone', 'dist-tags': { latest: '0.0.1-security' }, time: { created: ago(days), modified: ago(0.5), '1.0.0': ago(days), '0.0.1-security': ago(0.5) },
+    versions: { '0.0.1-security': { name: 'gone', version: '0.0.1-security', description: 'security holding package', repository: 'npm/security-holder', _npmUser: { name: 'npm' } } } })
+  const uncounted = { tier: null, level: 'is-unpopular', missing: true }
+  for (const document of [unpublished, takenDown]) {
+    const findings = async (days, range) => (await patchOf(t, 'needing', { files: { 'index.js': 'module.exports = require("gone")\n' }, fields: { dependencies: { gone: range } },
+      packages: [{ name: 'gone', versions: [], document: document(days) }] })).assessment.findings
+    for (const range of ['^1.0.0', '*']) {
+      assert.deepEqual(await findings(900, range), [{ id: 'new-deps', severity: 'high', dependencies: [{ name: 'gone', kind: null, range, severity: 'high', ...uncounted }] }, tooNew], `${document.name} ${range}`)
+      assert.deepEqual(await findings(1.5, range), [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'gone', kind: null, range, severity: 'critical', ...uncounted, created: ago(1.5), gap: 0.5 * DAY }] }, tooNew],
+        `${document.name} ${range}, new`)
+    }
+  }
 })
 
 test('a new peer dependency, its package first published since the version compared with: red, as npm and pnpm install a peer all the same', async t => {

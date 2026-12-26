@@ -245,13 +245,16 @@ function installedVersion(doc, spec) {
 }
 
 // A public package's `{ created }`, or null where npm has none for anyone;
-// with `spec`, also `installs`: the version npm picks and whether it has
-// install scripts (its manifest's, node-gyp's, or as the registry says).
+// also `missing` where it was unpublished (npm still answers with its times)
+// or taken down (with a placeholder). With `spec`, also `installs`: the version
+// npm picks and whether it has install scripts (its manifest's, node-gyp's, or
+// as the registry says).
 export async function npmPublicFacts(name, context, spec = null) {
   const facts = await kept(context, 'risk/npm/public', spec === null ? name : `${name}@${spec}`, async () => {
     const doc = await packageDocument(name, context, false)
     if (!doc) return { at: context.now, missing: true }
-    const created = firstPublished(doc)
+    const created = firstPublished(doc), versions = plainObject(doc.versions) ? doc.versions : {}
+    if (Object.keys(versions).length === 0 || npmPlaceholder(versions[doc['dist-tags']?.latest])) return { at: context.now, created, missing: true, installs: null }
     if (spec === null) return { at: context.now, created }
     const version = installedVersion(doc, spec)
     if (version === null) return { at: context.now, created, installs: null }
@@ -259,7 +262,7 @@ export async function npmPublicFacts(name, context, spec = null) {
     return { at: context.now, created, installs: { version, latest: typeof latest === 'string' ? latest : null, published: isTime(doc.time?.[version]) ? doc.time[version] : null,
       scripts: Boolean(npmVersionManifest(json).installScripts) || json?.gypfile === true || json?.hasInstallScript === true } }
   }, hit => context.now - hit.at < PACKAGE_MS)
-  return facts.missing ? null : { created: facts.created, ...spec === null ? {} : { installs: facts.installs } }
+  return facts.missing && !facts.created ? null : { created: facts.created, ...facts.missing ? { missing: true } : {}, ...spec === null ? {} : { installs: facts.installs } }
 }
 
 // From the first of the month before last to yesterday, as the npm viewer asks.

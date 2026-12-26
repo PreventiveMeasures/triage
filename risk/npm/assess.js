@@ -105,7 +105,7 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
     let facts = npmAddedDependency({ downloads, published, unused }, context.now), missing = false
     if (facts.wanted) {
       const listed = await npmPublicFacts(row.opens, context, row.range)
-      missing = listed === null
+      missing = listed === null || listed.missing === true
       facts = npmAddedDependency({ downloads, listed: listed && { ...listed, private: false }, published, unused }, context.now)
     }
     const settled = npmSettledDownloads(downloads, context.now)
