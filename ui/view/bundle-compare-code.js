@@ -1164,7 +1164,7 @@ export class BundleCompareCode extends LitElement {
       return message('large', html`This diff is large (${(bundleSourceLines(before) + bundleSourceLines(after) - 2).toLocaleString()} lines across both sides) and may take a few seconds to compute.`,
         action('Show diff', () => { this._forced.add(path); this.requestUpdate() }))
     }
-    const showRenames = action('Show renamed names', () => this._setRenames(false)), showTypes = action('Show type-only changes', () => this._setTypes(false))
+    const showRenames = action('Show renamed names', () => this._setPref('ignoreRenames', false)), showTypes = action('Show type-only changes', () => this._setPref('ignoreTypes', false))
     // Proven by the server to change types alone, what runs left as it was (type-only.js).
     if (typesHidden) return message('types', html`Only types changed in this file.${recorded ? ` ${recorded}` : ''}`, showTypes)
     if (changes?.status === 'loading' && prefs.ignoreRenames) return html`<div class="bundle-compare-code-message" aria-busy="true">Hiding renamed names…</div>`
@@ -1181,7 +1181,7 @@ export class BundleCompareCode extends LitElement {
       warned.map(said => html`<p>${said}</p>`),
       reformatted ? action('Show as published', () => { setPrettySource(false); this._viewChanged() }) : nothing,
       typesFolded ? showTypes : nothing,
-      spaced ? action('Show whitespace changes', () => this._setWhitespace(false)) : nothing,
+      spaced ? action('Show whitespace changes', () => this._setPref('ignoreWhitespace', false)) : nothing,
       renamed ? showRenames : nothing)
   }
 
@@ -1513,27 +1513,17 @@ export class BundleCompareCode extends LitElement {
   // diff -b hides a change, and type-only changes where the server proved any.
   _hides(renamed, whitespace, types) {
     const switches = [
-      renamed && ['Renames', HIDE_RENAMES, prefs.ignoreRenames, () => this._setRenames(!prefs.ignoreRenames)],
-      whitespace && ['Whitespace', HIDE_WHITESPACE, prefs.ignoreWhitespace, () => this._setWhitespace(!prefs.ignoreWhitespace)],
-      types && ['Type-only', HIDE_TYPES, prefs.ignoreTypes, () => this._setTypes(!prefs.ignoreTypes)],
+      renamed && ['Renames', HIDE_RENAMES, 'ignoreRenames'],
+      whitespace && ['Whitespace', HIDE_WHITESPACE, 'ignoreWhitespace'],
+      types && ['Type-only', HIDE_TYPES, 'ignoreTypes'],
     ].filter(Boolean)
     if (switches.length === 0) return nothing
-    return html`<span class="bundle-compare-code-hide" role="group" aria-label="Hide"><span class="bundle-compare-code-hide-label" aria-hidden="true">Hide:</span>${switches.map(([label, name, on, toggle]) => html`<mode-switch compact borderless .checked=${on} accessible-label=${name} label=${label} @click=${toggle}></mode-switch>`)}</span>`
+    return html`<span class="bundle-compare-code-hide" role="group" aria-label="Hide"><span class="bundle-compare-code-hide-label" aria-hidden="true">Hide:</span>${switches.map(([label, name, pref]) => html`<mode-switch compact borderless .checked=${prefs[pref]} accessible-label=${name} label=${label} @click=${() => this._setPref(pref, !prefs[pref])}></mode-switch>`)}</span>`
   }
 
-  _setWhitespace(value) {
-    prefs.ignoreWhitespace = value
-    this._viewChanged()
-  }
-
-  _setTypes(value) {
-    prefs.ignoreTypes = value
-    this._viewChanged()
-  }
-
-  _setRenames(value) {
-    prefs.ignoreRenames = value
-    if (value) retryRenameDiffs()
+  _setPref(pref, value) {
+    prefs[pref] = value
+    if (pref === 'ignoreRenames' && value) retryRenameDiffs()
     this._viewChanged()
   }
 
@@ -1577,7 +1567,7 @@ export class BundleCompareCode extends LitElement {
     const digits = String(Math.max(lines.a, lines.b, 1)).length
     return html`${prefs.ignoreRenames && changes?.reason ? html`<p class="bundle-compare-code-note">Renamed names are shown: ${RENAME_REASONS[changes.reason] ?? changes.reason}.</p>` : nothing}
       ${whitespace === 'mixed' ? html`<p class="bundle-compare-code-note">${MIXED_KEPT}</p>` : nothing}
-      ${warned.length > 0 ? html`<p class="bundle-compare-code-note">${warned.join(' ')} <button type="button" @click=${() => this._setRenames(false)}>Show them marked</button></p>` : nothing}
+      ${warned.length > 0 ? html`<p class="bundle-compare-code-note">${warned.join(' ')} <button type="button" @click=${() => this._setPref('ignoreRenames', false)}>Show them marked</button></p>` : nothing}
       <div class=${classMap({ 'bundle-compare-diff-table': true, split, unified: !split })} data-path=${path}
         style=${styleMap({ '--diff-num-width': `${digits + 1}ch` })} role="table" aria-label="Diff">
         ${split ? html`<div class="diff-row diff-split-head" role="row">
@@ -1631,7 +1621,7 @@ export class BundleCompareCode extends LitElement {
     const { from, to } = b ?? a
     return html`<div class="diff-row diff-types" role="row">
       <span>Only types here · ${to - from === 1 ? `line ${from + 1}` : `lines ${from + 1}–${to}`}${b ? '' : ' before'}</span>
-      ${action('Show type-only changes', () => this._setTypes(false))}
+      ${action('Show type-only changes', () => this._setPref('ignoreTypes', false))}
     </div>`
   }
 

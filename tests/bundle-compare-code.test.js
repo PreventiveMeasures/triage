@@ -380,7 +380,7 @@ test('a minified line changed, drawn as published, has what changed in it marked
 })
 
 test('minified files diff pretty-printed, and names renamed alike throughout can be hidden', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   // A minifier's two builds of a CommonJS module: one function more, and every name after it moved.
   const element = view('dist/app.min.js', [{ 'dist/app.min.js': `var Y=1;function q(n){return Y+n}${'q(Y);'.repeat(250)}module.exports=q;\n` },
     { 'dist/app.min.js': `var X=1;function Z(n){return X+n}${'Z(X);'.repeat(250)}Z(1);module.exports=Z;\n` }])
@@ -397,7 +397,7 @@ test('minified files diff pretty-printed, and names renamed alike throughout can
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const formatted = renderText(element.render())
   assert.match(formatted, /class="add">\+6<\/span><span class="del">−5/u, 'each copy line by line')
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   // The server diffs the two copies, asked by the files' paths and hashes.
   assert.match(renderText(element.render()), /aria-busy="true">Hiding renamed names…/u)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
@@ -412,12 +412,12 @@ test('minified files diff pretty-printed, and names renamed alike throughout can
   assert.deepEqual(renameStreams.filter(({ id }) => id === 'b1'), [{ id: 'b1', other: 'b2' }], 'and its comparison\'s, once')
   // Whitespace changes hidden, and shown again, from the same answer.
   for (const value of [true, false]) {
-    element._setWhitespace(value)
+    element._setPref('ignoreWhitespace', value)
     assert.match(renderText(element.render()), /var X = 1;/u)
   }
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   renderText(element.render())
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   renderText(element.render())
   assert.equal(renameDiffs.length, 1, 'kept, for either setting')
   assert.equal(renameStreams.filter(({ id }) => id === 'b1').length, 1)
@@ -672,7 +672,7 @@ test('a file a build rewrote is offered pretty-printed where its copies\' diff c
 })
 
 test('whether printing changes a file\'s diff is told as the diff is drawn: with whitespace hidden, a file reindented and changed on one line is drawn as published', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreWhitespace', false) })
   const element = view('src/indent.js', [{ 'src/indent.js': '    a()\n    b(x)\n' }, { 'src/indent.js': '  a()\n  b(y)\n' }])
   element.base.managedId = 'b101'
   element.other.managedId = 'b102'
@@ -680,18 +680,18 @@ test('whether printing changes a file\'s diff is told as the diff is drawn: with
   pretty.set('b102:src/indent.js', 'a();\nb(y);\n')
   assert.equal(await untilPrinted(element, 'src/indent.js'), 'ready')
   assert.match(renderText(element.render()), /aria-label="Pretty-print"/u, 'with whitespace counted, printing takes the reindented line out')
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   assert.doesNotMatch(renderText(element.render()), /aria-label="Pretty-print"/u, 'hidden, the same one line changes either way')
 })
 
 test('with whitespace hidden, a file whose spaces turned to tabs is told as its diff is drawn, with them shown: offered pretty-printed', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setWhitespace(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreWhitespace', false) })
   const element = view('src/tabs.js', [{ 'src/tabs.js': '  a();\n  b(x);\n' }, { 'src/tabs.js': '\ta();\n\tb(y);\n' }])
   element.base.managedId = 'b103'
   element.other.managedId = 'b104'
   pretty.set('b103:src/tabs.js', 'a();\nb(x);\n')
   pretty.set('b104:src/tabs.js', 'a();\nb(y);\n')
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   assert.equal(await untilPrinted(element, 'src/tabs.js'), 'ready')
   const drawn = renderText(element.render())
   assert.match(drawn, /class="add">\+2<\/span><span class="del">−2/u, 'as published, every line, as spaces turned to tabs can\'t be hidden')
@@ -761,7 +761,7 @@ test('the Diff view offers pretty-printing where it changes any file\'s diff, an
 })
 
 test('a diff the server could not hide renamed names in says why and shows them', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('dist/lib.min.js', [{ 'dist/lib.min.js': `var Y=1;${'q(Y);'.repeat(250)}\n` }, { 'dist/lib.min.js': `var X=1;${'q(X);'.repeat(250)}\n` }])
   element.base.managedId = 'b5'
   element.other.managedId = 'b6'
@@ -770,28 +770,28 @@ test('a diff the server could not hide renamed names in says why and shows them'
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   pretty.set('b5:dist/lib.min.js', Object.assign(new Error('Comparing this file took too long.'), { status: 504 }))
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const failed = renderText(element.render())
   assert.match(failed, /Couldn't hide renamed names: Comparing this file took too long\./u)
   assert.match(failed, /Show renamed names<\/button>/u)
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   assert.match(renderText(element.render()), /class="add">\+2<\/span><span class="del">−2/u, 'shown, as the copies differ')
 })
 
 test('names are hidden renamed only as a minifier gave them, each side minified: an author\'s renamed shows', t => {
-  t.after(() => { element._setRenames(false) })
+  t.after(() => { element._setPref('ignoreRenames', false) })
   const element = view('dist/app.js', [{ 'dist/app.js': 'const fn = require("m");\nfn(1);\n' }, { 'dist/app.js': 'const cb = require("m");\ncb(1);\n' }])
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   const diff = renderText(element.render())
   assert.match(diff, /class="add">\+2<\/span><span class="del">−2/u)
   assert.doesNotMatch(diff, /Hide renamed names/u, 'nor is it offered')
 })
 
 test('names are hidden renamed in JavaScript alone: in CSS a short selector changed shows', t => {
-  t.after(() => { element._setRenames(false) })
+  t.after(() => { element._setPref('ignoreRenames', false) })
   const element = view('dist/app.css', [{ 'dist/app.css': '#foo{color:red}\n' }, { 'dist/app.css': '#bar{color:red}\n' }])
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   const diff = renderText(element.render())
   assert.match(diff, /class="add">\+1<\/span><span class="del">−1/u)
   assert.doesNotMatch(diff, /Hide renamed names/u, 'nor is it offered')
@@ -991,9 +991,9 @@ test('the Diff view\'s rename diffs are kept for its comparison: opened again, w
   first.disconnectedCallback()
   const again = opened()
   assert.ok(await settledRenames(again, files), 'opened again, at once')
-  again._setWhitespace(true)
+  again._setPref('ignoreWhitespace', true)
   assert.ok(await settledRenames(again, files), 'with whitespace changes hidden')
-  again._setWhitespace(false)
+  again._setPref('ignoreWhitespace', false)
   state.bundleSourcePretty = false
   renderText(again.render())
   state.bundleSourcePretty = 'indented'
@@ -1053,7 +1053,7 @@ test('the Diff view filtered, or with pretty-print turned off, while its rename 
 })
 
 test('the Diff view keeps its renamed names toggles where hiding them hides every change listed', async t => {
-  t.after(() => { state.bundleSourcePretty = false; all._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; all._setPref('ignoreRenames', false) })
   await import('../ui/view/bundle-compare-all.js')
   const code = view(null, [{ 'dist/rn.min.js': `(function(){var Y=1;${'q(Y);'.repeat(250)}})();\n` },
     { 'dist/rn.min.js': `(function(){var X=1;${'q(X);'.repeat(250)}})();\n` }])
@@ -1067,7 +1067,7 @@ test('the Diff view keeps its renamed names toggles where hiding them hides ever
   all._query = 'rn.min'
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(all.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  all._setRenames(true)
+  all._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(all.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const markup = renderText(all.render())
   assert.match(markup, /Only renamed names changed in this file\./u, 'its one change hidden')
@@ -1144,26 +1144,26 @@ test('the search diffs a changed file as the view does: a long one\'s removed li
 })
 
 test('the search signs a line as the diff shows it with whitespace changes hidden: re-indented, it is unchanged', t => {
-  t.after(() => view()._setWhitespace(false))
+  t.after(() => view()._setPref('ignoreWhitespace', false))
   const element = view(null, [{ 'src/indent.js': 'if (a) {\n  fetch(x)\n}\nfetch(old)\n' }, { 'src/indent.js': 'if (a) {\n    fetch(x)\n}\nfetch(new)\n' }])
   element._mode = 'code'
   element._query = 'fetch('
   const signs = () => element._searchResults(element._railState().order).files.find(file => file.path === 'src/indent.js').hits.map(hit => `${hit.sign}${hit.side}${hit.line}`)
   assert.deepEqual(signs(), ['−a1', '+b1', '−a3', '+b3'])
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   assert.deepEqual(signs(), [' b1', '−a3', '+b3'], 'as its diff has it, the re-indented line unchanged')
   // A file only re-indented shows no rows with them hidden, so isn't listed.
   const only = view(null, [{ 'src/only.js': 'if (a) {\n  fetch(x)\n}\n' }, { 'src/only.js': 'if (a) {\n    fetch(x)\n}\n' }])
   only._mode = 'code'
   only._query = 'fetch('
-  only._setWhitespace(false)
+  only._setPref('ignoreWhitespace', false)
   assert.ok(only._searchResults(only._railState().order).files.some(file => file.path === 'src/only.js'))
-  only._setWhitespace(true)
+  only._setPref('ignoreWhitespace', true)
   assert.ok(!only._searchResults(only._railState().order).files.some(file => file.path === 'src/only.js'))
 })
 
 test('a view setting changed in the diff, by its switch, its pretty-print toggle or a file\'s own action, is told with `compare-view-change`, for a page whose URL names it', t => {
-  t.after(() => { view()._setWhitespace(false); state.bundleSourcePretty = false })
+  t.after(() => { view()._setPref('ignoreWhitespace', false); state.bundleSourcePretty = false })
   const element = view('src/indent.js', [{ 'src/indent.js': 'if (a) {\n  fetch(x)\n}\n', 'data.json': '{"a":1}\n' }, { 'src/indent.js': 'if (a) {\n    fetch(x)\n}\n', 'data.json': itemsJson('item', 0, 5) }])
   element._mode = 'code'
   const told = []
@@ -1184,7 +1184,7 @@ test('a view setting changed in the diff, by its switch, its pretty-print toggle
   assert.equal(state.bundleSourcePretty, 'folded', 'on JSON folding enough, folded')
   assert.equal(told.length, 4)
   element.path = 'src/indent.js'
-  element._setTypes(true); element._setTypes(false)
+  element._setPref('ignoreTypes', true); element._setPref('ignoreTypes', false)
   assert.equal(told.length, 6, 'type-only changes hidden and shown')
 })
 
@@ -1369,9 +1369,9 @@ test('the Diff view draws a file anew where another scope pairs it with another 
   const now = `${lines}\nfetch(3)\n`, old1 = `${lines}\nfetch(1)\n`, old2 = `${lines}\nfetch(2)\n`
   const code = view(null, [{ 'lib/old1.js': old1, 'lib/old2.js': old2 }, { 'lib/new.js': now }])
   const all = new (customElements.get('bundle-compare-all'))()
-  t.after(() => { all._setWhitespace(false) })
+  t.after(() => { all._setPref('ignoreWhitespace', false) })
   for (const name of ['base', 'other', 'baseName', 'otherName']) all[name] = code[name]
-  all._setWhitespace(true)
+  all._setPref('ignoreWhitespace', true)
   const shows = (markup, n) => new RegExp(`fetch\\((<mark[^>]*>)?${n}`, 'u').test(markup)
   // As Compare gives it a scope's files, and the diffs it found counting
   // their rows, which with whitespace changes hidden aren't those drawn.
@@ -1498,7 +1498,7 @@ test('a file whose printed copies are the same isn\'t listed once they are kept:
 })
 
 test('a file whose only changes are renamed names, hidden, isn\'t listed once drawn so, and is again as they show', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view(null, [{ 'dist/renamed.min.js': `(function(){var Y=1;${'q(Y);'.repeat(250)}})();\n` },
     { 'dist/renamed.min.js': `(function(){var X=1;${'q(X);'.repeat(250)}})();\n` }])
   element.base.managedId = 'b25'
@@ -1506,7 +1506,7 @@ test('a file whose only changes are renamed names, hidden, isn\'t listed once dr
   pretty.set('b25:dist/renamed.min.js', '(function () {\n  var Y = 1;\n  q(Y);\n})();\n')
   pretty.set('b26:dist/renamed.min.js', '(function () {\n  var X = 1;\n  q(X);\n})();\n')
   state.bundleSourcePretty = 'indented'
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   element._mode = 'code'
   element._query = 'q(X)'
   const listed = () => element._searchResults(element._railState().order).files.some(file => file.path === 'dist/renamed.min.js')
@@ -1515,7 +1515,7 @@ test('a file whose only changes are renamed names, hidden, isn\'t listed once dr
   for (let i = 0; i < 200 && /is-loading|Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   assert.match(renderText(element.render()), /Only renamed names changed in this file\./u)
   assert.equal(listed(), false)
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   assert.match(renderText(element.render()), /aria-label="Diff"/u)
   assert.equal(listed(), true)
 })
@@ -1551,7 +1551,7 @@ test('a hit in a file whose printed copy is still coming is sought again in the 
 })
 
 test('a hit in a file whose renamed names failed to hide waits, and opens at its line once they are shown', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('dist/unhidden.min.js', [{ 'dist/unhidden.min.js': `var Y=1;${'q(Y);'.repeat(250)}\n` }, { 'dist/unhidden.min.js': `var X=1;${'q(X);'.repeat(250)}\n` }])
   element.base.managedId = 'b19'
   element.other.managedId = 'b20'
@@ -1560,7 +1560,7 @@ test('a hit in a file whose renamed names failed to hide waits, and opens at its
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   pretty.set('b19:dist/unhidden.min.js', Object.assign(new Error('Comparing this file took too long.'), { status: 504 }))
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   assert.match(renderText(element.render()), /Couldn't hide renamed names/u)
   element._mode = 'code'
@@ -1573,7 +1573,7 @@ test('a hit in a file whose renamed names failed to hide waits, and opens at its
   element._soughtRow = null
   element._scrollSought()
   assert.ok(element._sought, 'kept: its diff isn\'t drawn')
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   const markup = renderText(element.render())
   const rows = markup.slice(markup.indexOf('aria-label="Diff"')).split('role="row"').slice(1)
   assert.match(rows[element._soughtRow.index], /<span class="diff-num">2<\/span>[^]*q\(<mark class="diff-word">X/u, 'shown, at the copy\'s line 2')
@@ -1683,8 +1683,8 @@ test('a search hit whose match pretty-printing spaces opens at the line its firs
 
 test('a repointed file stays a source view with its line links while whitespace changes are hidden', t => {
   const element = view('src/server.js')
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   const markup = renderText(element.render())
   assert.match(markup, /\?disabled=false\s+aria-label=Go to line 1/u)
   assert.match(markup, /aria-label="Source"/u)
@@ -1926,8 +1926,8 @@ test('a file naming exfiltration hosts is tagged so in its head and the tree, a 
 test('a Node script with no extension, told by its #! line, hides its indentation', t => {
   const tool = [{ 'bin/tool': '#!/usr/bin/env node\nif (a) {\n  run()\n}\n' }, { 'bin/tool': '#!/usr/bin/env node\nif (a) {\n    run()\n}\n' }]
   const element = view('bin/tool', tool)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   assert.match(renderText(element.render()), /Only whitespace changed in this file\./u)
 })
 
@@ -1935,8 +1935,8 @@ test('a Java file re-indented hides its indentation, though not blanks between o
   const plain = [{ 'src/A.java': 'class A {\n  void a() {}\n}\n' }, { 'src/A.java': 'class A {\n    void a() {}\n}\n' }]
   assert.match(renderText(view('src/A.java', plain).render()), /accessible-label=Hide whitespace changes/u, 'offered where it hides indentation')
   const element = view('src/A.java', plain)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   assert.match(renderText(element.render()), /Only whitespace changed in this file\./u)
   const spaced = [{ 'src/C.java': 'int a  = 1;\n' }, { 'src/C.java': 'int a = 1;\n' }]
   assert.match(renderText(view('src/C.java', spaced).render()), /class=diff-row del[^]*class=diff-row add/u, 'blanks between other characters still a change')
@@ -1950,8 +1950,8 @@ test('a file whose whitespace changes mix kinds of blank is diffed as it is whil
   const shownAll = renderText(view('src/tabs.js', tabbed).render())
   assert.equal(toggle(shownAll), null, 'not offered while whitespace changes show, as it may hide none here')
   const element = view('src/tabs.js', tabbed)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   const markup = renderText(element.render())
   assert.match(markup, /class=bundle-compare-diff-table/u, 'its whitespace changes show')
   assert.doesNotMatch(markup, /Only whitespace changed/u)
@@ -1998,8 +1998,8 @@ test('Hide whitespace changes is offered only where it hides one, while they sho
   assert.ok(offered(shown('src/spaces.js')), 'for one re-indented')
   assert.ok(offered(shown('src/eol.js')), 'and for a newline added at the end, which diff -w ignores too')
   const element = view('src/api.js', files)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   const hidden = path => renderText(view(path, files).render())
   const changed = hidden('src/api.js')
   assert.ok(!offered(changed), 'nor while they are hidden, where hiding them hides none')
@@ -2030,7 +2030,7 @@ test('Hide whitespace changes is offered only where it hides one, while they sho
 })
 
 test('with renamed names hidden, Hide whitespace changes is offered where the server\'s diff hides one', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); element._setWhitespace(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); element._setPref('ignoreWhitespace', false) })
   const element = view('dist/ws.min.js', [{ 'dist/ws.min.js': `(function(){var Y=1;${'q(Y);'.repeat(250)}})();\n` },
     { 'dist/ws.min.js': `(function(){var X=1;${'q(X);'.repeat(250)}})();\n` }])
   element.base.managedId = 'b9'
@@ -2039,7 +2039,7 @@ test('with renamed names hidden, Hide whitespace changes is offered where the se
   pretty.set('b10:dist/ws.min.js', '(function () {\n  var X = 1;\n    q(X);\n  q(X);\n})();\n')
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   const settled = async () => {
     for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
     return renderText(element.render())
@@ -2050,7 +2050,7 @@ test('with renamed names hidden, Hide whitespace changes is offered where the se
   assert.match(shown, /accessible-label=Hide renamed names[^]*accessible-label=Hide whitespace changes[^]*aria-label="Pretty-print"[^]*aria-label="Diff layout"/u,
     'renamed names, then whitespace, then pretty-print, then the layout')
   const asked = [renameDiffs.length, renameStreams.length]
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   const hidden = await settled()
   assert.deepEqual([renameDiffs.length, renameStreams.length], asked, 'the server\'s diff hid them already: none asked for again')
   assert.match(hidden, /Only whitespace and renamed names changed in this file\./u)
@@ -2061,8 +2061,8 @@ test('hidden whitespace changes are how much whitespace a line has alone: blanks
   const files = [{ 'src/run.js': 'exec("rm -rf /tmp/x")\n', 'src/ret.js': 'function f(x) {\n  return x\n}\n', 'src/indent.js': 'if (a) {\n  b()\n}\n' },
     { 'src/run.js': 'exec("rm -rf / tmp/x")\n', 'src/ret.js': 'function f(x) {\n  returnx\n}\n', 'src/indent.js': 'if (a) {\n    b()\n}\n' }]
   const element = view('src/run.js', files)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   for (const path of ['src/run.js', 'src/ret.js']) {
     const markup = renderText(view(path, files).render())
     assert.match(markup, /class=diff-row del[^]*class=diff-row add/u, `${path}: its change shows`)
@@ -2079,8 +2079,8 @@ test('whitespace changes all show in a file whose whitespace may mean something,
   assert.match(off, /class=diff-row del[^]*class=diff-row add/u)
   assert.doesNotMatch(off, /accessible-label=Hide whitespace changes/u, 'not offered: it may hide none here')
   const element = view('tools/gen.py', files)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   const on = renderText(element.render())
   assert.match(on, /class=diff-row del[^]*class=diff-row add/u, 'its re-indented line shows while whitespace changes are hidden')
   assert.doesNotMatch(on, /Only whitespace changed/u)
@@ -2115,8 +2115,8 @@ test('in a stasis bundle, whether whitespace may be hidden is told by the format
     return renderText(element.render())
   }
   const element = view('CMakeLists.txt', files)
-  element._setWhitespace(true)
-  t.after(() => element._setWhitespace(false))
+  element._setPref('ignoreWhitespace', true)
+  t.after(() => element._setPref('ignoreWhitespace', false))
   assert.match(formatted('CMakeLists.txt'), /Only whitespace changed in this file\./u, 'CMake, which a .txt name alone would not say')
   const data = formatted('src/data.js')
   assert.match(data, /class=diff-row del[^]*class=diff-row add/u, 'a .js name carried as a resource shows its whitespace changes')
@@ -2287,9 +2287,9 @@ test('the tree counts each file as its diff draws it, pretty-printed: `≈` wher
 })
 
 test('the tree counts a file with whitespace changes hidden where its diff hides them: `≈` for those alone, else what is left', t => {
-  t.after(() => { element._setWhitespace(false) })
+  t.after(() => { element._setPref('ignoreWhitespace', false) })
   const element = view('src/api.js', [{ 'src/spaced.js': 'a()\n  b()\n', 'src/mixed.js': 'a()\n  b()\n' }, { 'src/spaced.js': 'a()\n    b()\n', 'src/mixed.js': 'a()\n    b()\nc()\n' }])
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   const counts = rowCounts(renderText(element.render()))
   assert.match(counts['src/spaced.js'], /aria-label=No line changes with Hide whitespace changes data-tooltip=No line changes with Hide whitespace changes As published: \+1 −1>≈/u)
   assert.match(counts['src/mixed.js'], /data-tooltip=With Hide whitespace changes As published: \+2 −1> <span class=add>\+1<\/span> <span class=del>−0<\/span>/u, 'the line added alone')
@@ -2301,7 +2301,7 @@ const largeSides = (line = i => `export const v${i} = ${i}\n`) => [Array.from({ 
   Array.from({ length: 12_000 }, (_, i) => line(i % 10 === 0 ? `${i}x` : i)).join('')]
 
 test('the tree counts a file too large to count while it draws as its diff drew it, once drawn, and keeps it', t => {
-  t.after(() => { element._setWhitespace(false) })
+  t.after(() => { element._setPref('ignoreWhitespace', false) })
   const [before, after] = largeSides()
   const element = view('src/api.js', [{ 'src/big.js': before }, { 'src/big.js': after }])
   assert.equal(rowCounts(renderText(element.render()))['src/big.js'], null, 'none till its diff is drawn')
@@ -2312,7 +2312,7 @@ test('the tree counts a file too large to count while it draws as its diff drew 
     'as its head counts them, in the same render')
   element.path = 'src/api.js'
   assert.match(rowCounts(renderText(element.render()))['src/big.js'], /\+1,200[^]*−1,200/u, 'kept once another file is drawn')
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   assert.equal(rowCounts(renderText(element.render()))['src/big.js'], null, 'none under settings it was not drawn with, not counted anew')
   element.path = 'src/big.js'
   assert.match(rowCounts(renderText(element.render()))['src/big.js'], /data-tooltip=With Hide whitespace changes> <span class=add>\+1,200<\/span>/u,
@@ -2330,7 +2330,7 @@ test('the Diff view\'s tree counts each file it draws, however large', async () 
 })
 
 test('the tree marks `≈` a file too large to count whose changes in types alone are hidden, drawn or not', async t => {
-  t.after(() => { element._setTypes(false) })
+  t.after(() => { element._setPref('ignoreTypes', false) })
   const [before, after] = largeSides(i => `export declare const v${i}: ${typeof i === 'string' ? 'string' : 'number'};\n`)
   const element = view('src/api.js', [{ 'types/big.d.ts': before }, { 'types/big.d.ts': after }])
   element.base.managedId = 'b81'
@@ -2338,7 +2338,7 @@ test('the tree marks `≈` a file too large to count whose changes in types alon
   element.path = 'types/big.d.ts'
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   element.path = 'src/api.js'
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   assert.match(rowCounts(renderText(element.render()))['types/big.d.ts'],
     /^class="bundle-compare-code-line-counts unchanged" aria-label=No line changes with Hide type-only changes data-tooltip=No line changes with Hide type-only changes>≈/u,
     'not drawn under them: its proof alone tells, its counts as published unknown')
@@ -2347,14 +2347,14 @@ test('the tree marks `≈` a file too large to count whose changes in types alon
 })
 
 test('the tree keeps `=` for a file renamed as it was, whatever the settings', t => {
-  t.after(() => { element._setWhitespace(false) })
+  t.after(() => { element._setPref('ignoreWhitespace', false) })
   const element = view(null, [{ 'src/same.js': 'x\n' }, { 'lib/same.js': 'x\n' }])
-  element._setWhitespace(true)
+  element._setPref('ignoreWhitespace', true)
   assert.match(rowCounts(renderText(element.render()))['lib/same.js'], /unchanged" aria-label="No line changes">=/u)
 })
 
 test('the tree counts a minified file as its head does once the server\'s diff came, its renamed lines marked apart or hidden, though the file is not drawn', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('src/api.js', [{ 'dist/tree.min.js': `var Y=1;function q(n){return Y+n}${'q(Y);'.repeat(250)}module.exports=q;\n` },
     { 'dist/tree.min.js': `var X=1;function Z(n){return X+n}${'Z(X);'.repeat(250)}Z(1);module.exports=Z;\n` }])
   element.base.managedId = 'b63'
@@ -2371,7 +2371,7 @@ test('the tree counts a minified file as its head does once the server\'s diff c
   const head = /<header class="bundle-code-main-bar bundle-compare-code-bar">([^]*?)<\/header>/u.exec(await paintUntil(element, markup => /≈3/u.test(markup)))[1]
   assert.match(head, /class="add">\+3<\/span><span class="del">−2<\/span>[^]*≈3/u)
   element.path = 'src/api.js'
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   const hidden = rowCounts(await paintUntil(element, markup => /Hide renamed names/u.test(rowCounts(markup)['dist/tree.min.js'] ?? '')))
   assert.match(hidden['dist/tree.min.js'], /data-tooltip=With Pretty-print, Hide renamed names As published: \+1 −1> <span class=add>\+1<\/span> <span class=del>−0<\/span>/u, 'what is new alone')
   for (let i = 0; i < 3; i++) renderText(element.render())
@@ -2567,7 +2567,7 @@ test('a diff shows control characters as boxes, and a CRLF\'s CR only where it i
 })
 
 test('a rename diff that failed for a reason that may pass is asked for again when renamed names are hidden again', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('dist/busy.min.js', [{ 'dist/busy.min.js': `var Y=1;${'q(Y);'.repeat(250)}\n` }, { 'dist/busy.min.js': `var X=1;${'q(X);'.repeat(250)}\n` }])
   element.base.managedId = 'b9'
   element.other.managedId = 'b10'
@@ -2577,13 +2577,13 @@ test('a rename diff that failed for a reason that may pass is asked for again wh
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const settle = async () => { for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) }) }
   pretty.set('b9:dist/busy.min.js', Object.assign(new Error('Too many files are being compared. Try again shortly.'), { status: 429 }))
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   await settle()
   assert.match(renderText(element.render()), /Couldn't hide renamed names: Too many files are being compared/u)
   pretty.set('b9:dist/busy.min.js', 'var Y = 1;\nq(Y);\nmodule.exports = Y;\n')
   assert.match(renderText(element.render()), /Couldn't hide renamed names/u, 'kept while shown, not asked for on every paint')
-  element._setRenames(false)
-  element._setRenames(true)
+  element._setPref('ignoreRenames', false)
+  element._setPref('ignoreRenames', true)
   await settle()
   const shown = renderText(element.render())
   assert.doesNotMatch(shown, /Couldn't hide renamed names/u)
@@ -2591,7 +2591,7 @@ test('a rename diff that failed for a reason that may pass is asked for again wh
 })
 
 test('a diff the server answers for other files than those asked about, or of other copies than those drawn, shows the names, and is asked for again', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const element = view('dist/told.min.js', [{ 'dist/told.min.js': `var Y=1;${'q(Y);'.repeat(250)}f(1);\n` }, { 'dist/told.min.js': `var X=1;${'q(X);'.repeat(250)}f(2);\n` }])
   element.base.managedId = 'b11'
   element.other.managedId = 'b12'
@@ -2611,13 +2611,13 @@ test('a diff the server answers for other files than those asked about, or of ot
     misanswered.add(told)
     flying.held = null
     release()
-    element._setRenames(true)
+    element._setPref('ignoreRenames', true)
     await settle()
     assert.match(renderText(element.render()), /Couldn't hide renamed names: The server's diff doesn't match this file as shown\./u, told)
     misanswered.clear()
-    element._setRenames(false)
+    element._setPref('ignoreRenames', false)
   }
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   await settle()
   const shown = renderText(element.render())
   assert.doesNotMatch(shown, /Couldn't hide renamed names/u)
@@ -2631,7 +2631,7 @@ test('a diff the server answers for other files than those asked about, or of ot
 // comparison's would stand, of other copies than those drawn, and the ask's
 // own answer, of the copies drawn, be dropped as asked for no longer.
 test('a comparison\'s diff of a file asked for alone while it was read leaves the file to that ask', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const element = view('dist/late.min.js', [{ 'dist/late.min.js': `var Y=1;${'q(Y);'.repeat(250)}f(1);\n` }, { 'dist/late.min.js': `var X=1;${'q(X);'.repeat(250)}f(2);\n` }])
   element.base.managedId = 'b31'
   element.other.managedId = 'b32'
@@ -2662,7 +2662,7 @@ test('a comparison\'s diff of a file asked for alone while it was read leaves th
   t.after(() => { release(); flying.held = null })
   misanswered.add('b31:copy')
   element._renamesAlone = false
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   state.bundleSourcePretty = 'indented'
   await until(() => !/is-loading/u.test(paint()) && renameStreams.some(({ id }) => id === 'b31'))
   let open
@@ -2692,7 +2692,7 @@ test('a comparison\'s diff of a file asked for alone while it was read leaves th
 })
 
 test('pretty-printed, a minified file marks its renamed lines unasked, the plain diff drawn till the server answers, Hide renamed names offered once it finds some', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const element = view('dist/marked.min.js', [{ 'dist/marked.min.js': `var Y=function(){};${'q(Y);'.repeat(250)}module.exports=1;\n` }, { 'dist/marked.min.js': `var X=function(){};${'q(X);'.repeat(250)}module.exports=2;\n` }])
   element.base.managedId = 'b19'
   element.other.managedId = 'b20'
@@ -2710,7 +2710,7 @@ test('pretty-printed, a minified file marks its renamed lines unasked, the plain
   assert.match(marked, /class="add">\+1<\/span><span class="del">−1/u, 'what changed besides, counted')
   assert.match(marked, /\.checked=false accessible-label=Hide renamed names/u, 'Hide renamed names offered: the server found some')
   assert.doesNotMatch(marked, /aria-label="Mark renamed lines"/u)
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const hidden = renderText(element.render())
   assert.doesNotMatch(hidden, /diff-row del renamed/u, 'hidden where asked')
@@ -2878,7 +2878,7 @@ test('a view gone is not painted again as a rename diff it asked for comes, so a
 // The server holds its blocks to taking the old side it gave to the new (rename-diff.ts); the viewer holds
 // them so again before drawing them, so that a diff that doesn't is never drawn, as it would hide a change.
 test('a diff with renamed names hidden whose blocks don\'t take its old side to the new is not drawn, saying so', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); unheld.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); unheld.clear() })
   const element = view('dist/held.min.js', [{ 'dist/held.min.js': `var Y=function(){};${'q(Y);'.repeat(250)}module.exports=1;\n` }, { 'dist/held.min.js': `var X=function(){};${'q(X);'.repeat(250)}module.exports=2;\n` }])
   element.base.managedId = 'b41'
   element.other.managedId = 'b42'
@@ -2887,7 +2887,7 @@ test('a diff with renamed names hidden whose blocks don\'t take its old side to 
   pretty.set('b42:dist/held.min.js', 'var X = function () {};\nq(X);\nmodule.exports = 2;\n')
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const shown = renderText(element.render())
   assert.match(shown, /Couldn't hide renamed names: The server's diff doesn't take this file's old side to its new one as shown\./u)
@@ -2895,7 +2895,7 @@ test('a diff with renamed names hidden whose blocks don\'t take its old side to 
 })
 
 test('names a file reads leave its renamed names hidden, saying what a rename may change, and offer them marked', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const element = view('dist/named.min.js', [{ 'dist/named.min.js': `var Y=function(){};${'q(Y);'.repeat(250)}f(Y.name);\n` }, { 'dist/named.min.js': `var X=function(){};${'q(X);'.repeat(250)}f(X.name);\n` }])
   element.base.managedId = 'b13'
   element.other.managedId = 'b14'
@@ -2905,14 +2905,14 @@ test('names a file reads leave its renamed names hidden, saying what a rename ma
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const settle = async () => { for (let i = 0; i < 200 && /(?:Hiding renamed names|Marking renamed lines)…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) }) }
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   await settle()
   const read = renderText(element.render())
   assert.match(read, /Renamed names are hidden, though the file reads \.name, which a rename may change\. <button type="button" @click=>Show them marked<\/button>/u)
   assert.doesNotMatch(read, /diff-row del renamed/u, 'its renamed names hidden')
   assert.match(read, /class="add">\+1<\/span><span class="del">−1/u, 'what changed besides, shown')
   assert.doesNotMatch(read, /aria-label="Mark renamed lines"/u, 'no toggle of its own: shown, renamed names are marked')
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   await settle()
   const marked = renderText(element.render())
   assert.match(marked, /var <mark class="diff-word">Y<\/mark> = function/u, 'the old side as it is, marked')
@@ -2923,7 +2923,7 @@ test('names a file reads leave its renamed names hidden, saying what a rename ma
 })
 
 test('a file whose renamed names alone changed says what they may change where it reads a function\'s source', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const element = view('dist/same.min.js', [{ 'dist/same.min.js': `var Y=1;${'q(Y);'.repeat(250)}f(Y.toString());module.exports=1;\n` }, { 'dist/same.min.js': `var X=1;${'q(X);'.repeat(250)}f(X.toString());module.exports=1;\n` }])
   element.base.managedId = 'b17'
   element.other.managedId = 'b18'
@@ -2931,7 +2931,7 @@ test('a file whose renamed names alone changed says what they may change where i
   pretty.set('b18:dist/same.min.js', 'var X = 1;\nq(X);\nf(X.toString());\nmodule.exports = 1;\n')
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const shown = renderText(element.render())
   assert.match(shown, /Only renamed names changed in this file\.<\/p>\s*<p>Renamed names are hidden, though the file reads \.toString, which a rename may change\.<\/p>/u)
@@ -2943,7 +2943,7 @@ test('a file whose renamed names alone changed says what they may change where i
 // (@preventive/compare's `assumed`), which they are not where it runs as a classic script: there they are
 // globals, and the new side's `$` stands over another script's. Hidden, that is said.
 test('a rename taken as a script\'s own at its top level is said where renamed names are hidden', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false); misanswered.clear() })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false); misanswered.clear() })
   const names = 'abcdefghijklmnop'.split('')
   const declared = (list, laidOut) => list.map((name, i) => (laidOut ? `var ${name} = function (x) {\n  return x + ${i};\n};\n` : `var ${name}=function(x){return x+${i}};`)).join('')
   const renamed = names.map(name => (name === 'a' ? '$' : name))
@@ -2955,11 +2955,11 @@ test('a rename taken as a script\'s own at its top level is said where renamed n
   pretty.set('b20:dist/globals.min.js', `${declared(renamed, true)}$(1);\n`)
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const shown = renderText(element.render())
   assert.match(shown, /Only renamed names changed in this file\.<\/p>\s*<p>Renamed names are hidden, though some are names at the top level of a script, taken as its own as a minifier renamed them all: run as a classic script, they are globals, which a rename may change\.<\/p>/u)
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   for (let i = 0; i < 200 && /Marking renamed lines…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   assert.doesNotMatch(renderText(element.render()), /taken as its own/u, 'no note where they are marked')
 })
@@ -2979,13 +2979,13 @@ test('a file renamed from another type to JavaScript offers no renamed names hid
 })
 
 test('Hide renamed names, on, stays to be turned off in a minified file whose copies are coming or failed', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('dist/unprinted.min.js', [{ 'dist/unprinted.min.js': `var Y=1;${'q(Y);'.repeat(250)}module.exports=1;\n` }, { 'dist/unprinted.min.js': `var X=1;${'q(X);'.repeat(250)}module.exports=2;\n` }])
   element.base.managedId = 'b39'
   element.other.managedId = 'b40'
   pretty.set('b39:dist/unprinted.min.js', Object.assign(new Error("This file couldn't be read as code."), { status: 422 }))
   pretty.set('b40:dist/unprinted.min.js', 'var X = 1;\nq(X);\nmodule.exports = 2;\n')
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   state.bundleSourcePretty = 'indented'
   const toggle = /\.checked=true accessible-label=Hide renamed names/u
   const coming = renderText(element.render())
@@ -2995,12 +2995,12 @@ test('Hide renamed names, on, stays to be turned off in a minified file whose co
   const failed = renderText(element.render())
   assert.match(failed, /is-error/u, 'its copies failed')
   assert.match(failed, toggle, 'and once they failed')
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   assert.doesNotMatch(renderText(element.render()), /Hide renamed names/u, 'not offered off: none of its lines marked')
 })
 
 test('a file whose names the server could not give the new side\'s says why, its renamed names shown', async t => {
-  t.after(() => { state.bundleSourcePretty = false; element._setRenames(false) })
+  t.after(() => { state.bundleSourcePretty = false; element._setPref('ignoreRenames', false) })
   const element = view('dist/eval.min.js', [{ 'dist/eval.min.js': `var Y=1;eval("Y");${'q(Y);'.repeat(250)}\n` }, { 'dist/eval.min.js': `var X=1;eval("X");${'q(X);'.repeat(250)}\n` }])
   element.base.managedId = 'b7'
   element.other.managedId = 'b8'
@@ -3008,13 +3008,13 @@ test('a file whose names the server could not give the new side\'s says why, its
   pretty.set('b8:dist/eval.min.js', 'var X = 1;\neval("X");\nq(X);\n')
   state.bundleSourcePretty = 'indented'
   for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  element._setRenames(true)
+  element._setPref('ignoreRenames', true)
   for (let i = 0; i < 200 && /Hiding renamed names…/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
   const shown = renderText(element.render())
   assert.match(shown, /Renamed names are shown: the file reads names by their spelling \(eval or with\)\./u)
   assert.match(shown, /class="add">\+3<\/span><span class="del">−3/u)
   assert.match(shown, /\.checked=true accessible-label=Hide renamed names/u, 'there to be turned off')
-  element._setRenames(false)
+  element._setPref('ignoreRenames', false)
   const off = renderText(element.render())
   assert.doesNotMatch(off, /Hide renamed names|Renamed names are shown/u, 'neither, off: none of its lines marked')
 })
@@ -3114,7 +3114,7 @@ test('collapsing the review tree clears search and stays collapsed until a new f
 })
 
 test('changes in types alone, as the server proves them, are hidden where asked: told as such, `≈` in the tree, offered only where there are any', async t => {
-  t.after(() => { element._setTypes(false) })
+  t.after(() => { element._setPref('ignoreTypes', false) })
   const files = [{ 'types/api.d.ts': 'export interface A { a: string }\n', 'types/run.d.ts': 'export interface B {}\n', 'old/gone.d.ts': 'declare const g: number;\n' },
     { 'types/api.d.ts': 'export interface A { a: number }\n', 'types/run.d.ts': 'export interface B {}\nconsole.log(1);\n', 'types/added.d.ts': 'export type C = string;\n' }]
   const element = view('types/api.d.ts', files)
@@ -3128,7 +3128,7 @@ test('changes in types alone, as the server proves them, are hidden where asked:
   element.path = 'types/run.d.ts'
   assert.doesNotMatch(renderText(element.render()), /Hide type-only changes/u, 'not where the change runs code')
   element.path = 'types/api.d.ts'
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   const hidden = renderText(element.render())
   assert.match(hidden, /Only types changed in this file\./u)
   assert.doesNotMatch(hidden, /class=diff-row del/u)
@@ -3162,7 +3162,7 @@ export type User = z.infer<typeof UserSchema>;
 `
 
 test('a declaration file that changed in types alone but for what runs shows, its type-only changes hidden, its imports alone, a row where its types stand', async t => {
-  t.after(() => { element._setTypes(false); prefs.layout = 'unified' })
+  t.after(() => { element._setPref('ignoreTypes', false); prefs.layout = 'unified' })
   // Added, as a zod schema's; an import added beside its types changing; one
   // too large for the tree to count, likewise; a type-only import given an
   // inline type specifier, which loads its module, and one taken the other
@@ -3180,7 +3180,7 @@ test('a declaration file that changed in types alone but for what runs shows, it
   const shown = await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.match(shown, /\.checked=false accessible-label=Hide type-only changes/u, 'offered, once the server proved it')
   assert.match(shown, /UserSchema: z\.ZodObject/u, 'its types shown till it is pressed')
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   const added = renderText(element.render())
   assert.deepEqual(drawnRows(added), [['add', '1', "import { z } from 'zod';"], ['types', 'Only types here · lines 2–13']],
     'its import as added, numbered as in the file, its types a row saying so, with the comment naming its own map that ends it')
@@ -3218,7 +3218,7 @@ test('a declaration file that changed in types alone but for what runs shows, it
 })
 
 test('a declaration file pretty-printed folds by its printed copies\' lines that run, as the server kept them: hidden where those read alike', async t => {
-  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false; prefs.layout = 'split' })
+  t.after(() => { element._setPref('ignoreTypes', false); state.bundleSourcePretty = false; prefs.layout = 'split' })
   prefs.layout = 'unified'
   const files = [{ 'types/x.d.ts': 'declare const x: { a: string };\nexport default x\n', 'types/y.d.ts': "import { a } from 'a'\ndeclare const y: A\nexport default y\n",
     'types/z.d.ts': 'declare const z: A\nexport default z\n', 'types/v.d.ts': 'declare const v: {a:string}\nexport default v\n',
@@ -3245,7 +3245,7 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
   pretty.set('b106:types/z.d.ts', 'declare const z:\n  B;\nexport default z;\n')
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.equal(await untilPrinted(element, 'types/x.d.ts'), 'ready')
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   assert.match(renderText(element.render()), /export default x<mark class="diff-word">;<\/mark>/u, 'as published, its semicolon told apart')
   state.bundleSourcePretty = 'indented'
   const hidden = renderText(element.render())
@@ -3280,7 +3280,7 @@ test('a declaration file pretty-printed folds by its printed copies\' lines that
 
 test('a declaration file folded by its printed lines that run is colored as its printed copies, whose lines its folds pick', async t => {
   highlighting.markup = code => code.split('\n').map(line => `<b>${line}</b>`).join('\n')
-  t.after(() => { highlighting.markup = null; element._setTypes(false); state.bundleSourcePretty = false })
+  t.after(() => { highlighting.markup = null; element._setPref('ignoreTypes', false); state.bundleSourcePretty = false })
   const element = view('types/w.d.ts', [{ 'types/w.d.ts': "import { a } from 'a'\ndeclare const w: {\n  a: A\n}\nexport default w\n" },
     { 'types/w.d.ts': "import { a } from 'a'\nimport { b } from 'b'\ndeclare const w: {\n  a: B\n}\nexport default w;\n" }])
   element.base.managedId = 'b107'
@@ -3289,7 +3289,7 @@ test('a declaration file folded by its printed lines that run is colored as its 
     ['b108:types/w.d.ts', "import { a } from 'a';\nimport { b } from 'b';\ndeclare const w: { a: B };\nexport default w;\n", [[0, 2], [3, 4]]]])
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.equal(await untilPrinted(element, 'types/w.d.ts'), 'ready')
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   state.bundleSourcePretty = 'indented'
   const colored = await paintUntil(element, markup => /<b>/u.test(markup))
   assert.match(colored, /Only types here · line 3/u)
@@ -3298,7 +3298,7 @@ test('a declaration file folded by its printed lines that run is colored as its 
 })
 
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {
-  t.after(() => { element._setTypes(false) })
+  t.after(() => { element._setPref('ignoreTypes', false) })
   // As Review's base where it has none (npm-review.js EMPTY_REVIEW_BASE).
   const empty = { integrity: '(empty)', kind: 'sourcemap', json: { version: 3, sources: [], sourcesContent: [] }, fileSizes: new Map() }
   const other = version('9.0.0', { 'types/user.d.ts': zodDeclarations, 'types/plain.d.ts': 'export type P = 1;\n', 'index.js': 'module.exports = 1\n' }, {})
@@ -3308,14 +3308,14 @@ test('a version reviewed with no base has its declaration files proven against n
   const shown = await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.match(shown, /\.checked=false accessible-label=Hide type-only changes/u, 'offered, once the server proved it')
   assert.deepEqual(typeProofs.slice(proofs), [{ name: 'pkg', version: '9.0.0', otherVersion: '(empty)' }], 'the version asked about against none')
-  element._setTypes(true)
+  element._setPref('ignoreTypes', true)
   assert.match(render('types/user.d.ts'), /<span>Only types here · lines 2–13<\/span>/u, 'its imports alone shown, its types a row')
   assert.match(render('types/plain.d.ts'), /Only types changed in this file\./u, 'one of types alone hidden whole')
   assert.match(render('index.js'), /module\.exports = 1/u, 'code drawn')
 })
 
 test('the Diff view offers to hide changes in types alone where any file it shows has them', async t => {
-  t.after(() => { all._setTypes(false) })
+  t.after(() => { all._setPref('ignoreTypes', false) })
   await import('../ui/view/bundle-compare-all.js')
   const code = view(null, [{ 'types/x.d.ts': 'export type X = 1;\n', 'types/y.d.ts': 'export type Y = 1;\n' }, { 'types/x.d.ts': 'export type X = 2;\n', 'types/y.d.ts': 'export type Y = 1;\nfoo();\n' }])
   code.base.managedId = 'b73'
@@ -3326,7 +3326,7 @@ test('the Diff view offers to hide changes in types alone where any file it show
   all._query = 'types/'
   const offered = await paintUntil(all, markup => /accessible-label=Hide type-only changes/u.test(markup))
   assert.match(offered, /\.checked=false accessible-label=Hide type-only changes/u)
-  all._setTypes(true)
+  all._setPref('ignoreTypes', true)
   const hidden = renderText(all.render())
   assert.equal(hidden.match(/Only types changed in this file\./gu)?.length, 1, 'the one changed in types alone')
   assert.match(hidden, /foo\(\);/u, 'the other drawn')
