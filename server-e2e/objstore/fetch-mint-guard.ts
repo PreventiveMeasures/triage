@@ -25,13 +25,15 @@ export function createFetchMintGuard(
   function admit(signature: string, ts: number, now: number = Date.now()): FetchMintVerdict {
     // Freshness first, so a stale/future request can't grow the set.
     if (!Number.isFinite(ts) || Math.abs(now - ts) > windowMs) return 'stale'
-    // One shared TTL + Map insertion order: expired entries are always at the head.
+    // Map insertion order is nearly expiry order: an expired entry can wait behind
+    // one from a clock running ahead, for at most windowMs.
     for (const [key, exp] of seen) {
       if (exp > now) break
       seen.delete(key)
     }
     if (seen.has(signature)) return 'replay'
-    seen.set(signature, now + windowMs)
+    // Kept for as long as `ts` stays fresh, its last millisecond included.
+    seen.set(signature, Math.max(now, ts) + windowMs + 1)
     // Dropping the oldest only shortens their dedup window (still freshness-gated).
     while (seen.size > maxEntries) {
       const oldest = seen.keys().next().value
