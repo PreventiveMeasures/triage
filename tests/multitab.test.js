@@ -532,6 +532,48 @@ describe('sessions blob persistence (Web Locks)', () => {
     assert.ok(firstReadIdx < firstWriteIdx, 'first read precedes first write')
     assert.ok(firstWriteIdx < secondReadIdx, 'first writer releases before second reader acquires')
   })
+
+  it('a sibling tab\'s write is kept when ours was waiting for its lock', async () => {
+    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
+    await mutateAllSessions((all) => { Object.assign(all, { A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } }) })
+    const sibling = navigator.locks.request('deepview.sync.sessions', () => {
+      // Its `storage` event is a later task, so it fires after our turn.
+      localStorage.setItem('deepview.sync.sessions', JSON.stringify({ version: 1, sessions: { A: { baseRevision: 'a1' }, B: { baseRevision: 'b2' } } }))
+    })
+    await Promise.all([sibling, mutateAllSessions((all) => { all.A = { baseRevision: 'a2' } })])
+    assert.deepEqual(JSON.parse(localStorage.getItem('deepview.sync.sessions')).sessions, { A: { baseRevision: 'a2' }, B: { baseRevision: 'b2' } })
+  })
+
+  it('other workspaces\' entries are kept, and stay readable, while the vault\'s copy is being decrypted again', async () => {
+    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
+    const { loadAllSessionsResult } = await import('../client/sync/triage-session-store.ts')
+    const { hydrate } = await import('../client/secure-storage.js')
+    const { importContentKey } = await import('../client/passkey-crypto.ts')
+    const { __test__: vault } = await import('../client/passkey-vault.js')
+    vault.setSessionKeyForTesting(await importContentKey(crypto.getRandomValues(new Uint8Array(32))))
+    try {
+      await mutateAllSessions((all) => { Object.assign(all, { A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } }) })
+      const hydrating = hydrate()
+      await mutateAllSessions((all) => { all.A = { baseRevision: 'a2' } })
+      await hydrating
+      const both = { A: { baseRevision: 'a2' }, B: { baseRevision: 'b1' } }
+      assert.deepEqual(loadAllSessionsResult(), { kind: 'v1', map: both })
+      const reads = new Set()
+      const poll = setInterval(() => reads.add(loadAllSessionsResult().kind), 0)
+      const saving = mutateAllSessions(() => new Promise((resolve) => { setTimeout(resolve, 5, false) }))
+      for (let i = 0; i < 20; i += 1) {
+        reads.add(loadAllSessionsResult().kind)
+        await Promise.resolve()
+      }
+      await saving
+      clearInterval(poll)
+      assert.deepEqual([...reads], ['v1'])
+    } finally {
+      vault.setSessionKeyForTesting(null)
+      localStorage.clear()
+      await hydrate()
+    }
+  })
 })
 
 describe('saveTriage — notify + Web-Lock serialization (audit round-12 H10)', () => {

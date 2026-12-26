@@ -7,7 +7,7 @@ import { analyzeContent, setCount } from './counts.js'
 import { addBundleToWorkspace, addReportToWorkspace, listWorkspaces, onBundleMembershipChanged, onReportMembershipChanged, onWorkspaceDeleted, onWorkspacePrivateKeyChanged } from './workspaces.js'
 import { gunzipBytes, listBundles, listFiles, onFileMutated, readBundle, readFileBytes, saveBundle, saveFileBytes } from './storage.js'
 import { migrateLocalStoredIgnores, saveTriage, setTriageChangeNotifier } from './triage.js'
-import { getItem as getSecureItem, onAfterHydrate as onSecureStorageHydrated, removeItem as removeSecureItem, setItem as setSecureItem } from './secure-storage.js'
+import { getItem as getSecureItem, hydrateKey as hydrateSecureItem, onAfterHydrate as onSecureStorageHydrated, removeItem as removeSecureItem, setItem as setSecureItem } from './secure-storage.js'
 
 export const defaultSyncHost = {
   get state() { return state },
@@ -33,6 +33,7 @@ export const defaultSyncHost = {
     return saveTriage()
   },
   getSecureItem,
+  hydrateSecureItem,
   setSecureItem,
   removeSecureItem,
   onSecureStorageHydrated,

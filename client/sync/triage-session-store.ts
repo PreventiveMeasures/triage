@@ -65,8 +65,11 @@ export type LoadAllSessionsResult =
   | { kind: 'unknown-version' }
 
 export function loadAllSessionsResult(): LoadAllSessionsResult {
+  return parseSessions(syncHost().getSecureItem(SESSION_STATE_KEY))
+}
+
+function parseSessions(raw: string | null): LoadAllSessionsResult {
   try {
-    const raw = syncHost().getSecureItem(SESSION_STATE_KEY)
     if (!raw) return { kind: 'empty' }
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return { kind: 'empty' }
@@ -129,7 +132,9 @@ type SessionsMutator = (all: PersistedSessionsMap) => Promise<unknown> | unknown
 // are seen); a `false` return skips the write.
 export async function mutateAllSessions(mutator: SessionsMutator): Promise<void> {
   await navigator.locks.request(SESSION_STATE_LOCK, async () => {
-    const r = loadAllSessionsResult()
+    // The cache can still hold the value from before a sibling's write (its
+    // `storage` event is a later task), or none while it is being rehydrated.
+    const r = parseSessions(await syncHost().hydrateSecureItem(SESSION_STATE_KEY))
     if (r.kind === 'unknown-version') {
       setPersistenceDegraded(true)
       return

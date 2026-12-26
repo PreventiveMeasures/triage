@@ -57,6 +57,8 @@ export interface SyncHost {
   saveTriage(): Promise<unknown>
 
   getSecureItem(key: string): string | null
+  // Reads storage itself, not the cache `getSecureItem` answers from.
+  hydrateSecureItem(key: string): Promise<string | null>
   setSecureItem(key: string, value: string): Promise<void>
   removeSecureItem(key: string): Promise<void>
   onSecureStorageHydrated(cb: () => void): () => void

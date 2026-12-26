@@ -161,10 +161,11 @@ export async function hydrate() {
 
 // Lazy consumers can load one metadata key without booting local workspaces,
 // sync sessions, or their full-cache hydration listeners in managed mode.
+// The cached value stays readable until the fresh one is in.
 export async function hydrateKey(key) {
   if (!SECURE_KEYS.includes(key)) throw new Error(`secure-storage: unknown secure key "${key}"`)
-  if (!pendingValues.has(key)) cache.delete(key)
   const values = await hydrateKeys([key], false)
+  if (!values.has(key) && !pendingValues.has(key)) cache.delete(key)
   return values.get(key) ?? null
 }
 
