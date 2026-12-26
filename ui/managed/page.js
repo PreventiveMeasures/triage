@@ -1,7 +1,7 @@
 import { LitElement, html, nothing } from 'lit'
 import { managedAppState } from './state.js'
 import { adminIcon, adminNavigation } from './navigation.js'
-import { installFileDropZone, pickFiles } from './file-uploads.js'
+import { pickFiles } from './file-uploads.js'
 import { emit } from '../view/emit.js'
 import { installPageTooltips } from '../view/tooltip.js'
 
@@ -84,8 +84,11 @@ export class ManagedPage extends LitElement {
   }
 }
 
+const DRAG_EVENTS = ['dragenter', 'dragover', 'dragleave', 'drop']
+
 // Files dropped anywhere on a page are uploaded (`host._upload`) while it
-// `accepts` them; `active` while a drag carrying them is over it.
+// `accepts` them; `active` while a drag carrying them is over it. Drags
+// carrying none (text, a link) are ignored.
 export class FileDrop {
   constructor(host, accepts = () => true) {
     this.host = host
@@ -95,11 +98,27 @@ export class FileDrop {
   }
 
   hostConnected() {
-    this.teardown = installFileDropZone(this.host, files => { if (this.accepts()) void this.host._upload(files) },
-      active => { this.active = this.accepts() && active; this.host.requestUpdate() })
+    this.depth = 0
+    for (const type of DRAG_EVENTS) this.host.addEventListener(type, this)
   }
 
-  hostDisconnected() { this.teardown?.() }
+  hostDisconnected() {
+    for (const type of DRAG_EVENTS) this.host.removeEventListener(type, this)
+  }
+
+  // Enters and leaves are counted (`depth`), so moving over child nodes doesn't flicker the overlay.
+  handleEvent(event) {
+    const { type, dataTransfer } = event
+    if (!Array.from(dataTransfer?.types ?? []).includes('Files')) return
+    if (type !== 'dragleave') event.preventDefault() // of a dragover, marks the page a drop target
+    if (type === 'dragover') return
+    if (type === 'drop') event.stopPropagation() // the page owns the drop: the app's global handler must not see it too
+    this.depth = type === 'dragenter' ? this.depth + 1 : type === 'drop' ? 0 : Math.max(0, this.depth - 1)
+    if (type === 'dragleave' && this.depth > 0) return
+    this.active = this.accepts() && type === 'dragenter'
+    this.host.requestUpdate()
+    if (type === 'drop' && this.accepts()) void this.host._upload([...dataTransfer.files])
+  }
 
   overlay(text) { return this.active ? html`<div class="dropzone">${text}</div>` : nothing }
 
