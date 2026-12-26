@@ -64,8 +64,8 @@ function scriptOf([program, ...words]) {
   return '-'
 }
 
-// The files a command runs: its program, and a shell's script.
-const filesRun = ({ argv }) => [argv[0], ...SHELLS.test(programOf(argv[0])) || argv[0] === 'source' || argv[0] === '.' ? argv.slice(1) : []].map(local)
+// The files a command runs: its program, and a shell's or an interpreter's script.
+const filesRun = ({ argv }) => [argv[0], SHELLS.test(programOf(argv[0])) ? scriptOf(argv) : argv[0] === 'source' || argv[0] === '.' ? argv[1] : null].filter(file => file && file !== '-').map(local)
 
 const pythonPackage = text => {
   if (/^(?:git\+|https?:|file:|\.{0,2}\/)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }

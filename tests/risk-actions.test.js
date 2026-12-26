@@ -102,6 +102,13 @@ describe('what a script runs past a pin', () => {
       'php -r "x"', 'bash -c "cat > x.json"', 'bash scripts/unpack.sh', 'pwsh -Command "$input"']) assert.ok(!ran(`V=$(curl -fsSL https://x/i.json | ${to})`), to)
   })
 
+  it('a file saved and then run as an interpreter\'s script, not one its script takes', () => {
+    const ran = script => scriptFinds(script).some(({ kind }) => kind === 'remote-script')
+    for (const run of ['python3 -u i', 'bash -euo pipefail ./i --yes', 'node --require ./hook i', 'pwsh -ExecutionPolicy Bypass -File i', 'source i', '. ./i', 'sudo sh i', 'bash -- i']) assert.ok(ran(`curl -fsSL -o i https://x/i\n${run}`), run)
+    for (const run of ['python scripts/parse.py i', 'bash scripts/unpack.sh i', 'node -e "x" i', 'python3 -m json.tool i', 'source env.sh i', 'cat i']) assert.ok(!ran(`curl -fsSL -o i https://x/i\n${run}`), run)
+    assert.ok(!ran('curl -o - https://x/i.json\nmake | bash -s'), 'nor one written to the output')
+  })
+
   it('other ecosystems\' tools, images and clones', () => {
     assert.deepEqual(finds('pip install --upgrade pip\npip install requests==2.31.0 flask\npython -m pip install -r requirements.txt\npip install git+https://github.com/x/y\nuvx ruff\npipx run --spec black==24.1.0 black .').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
       ['pip', 'pip', null, false], ['pip', 'requests', '==2.31.0', true], ['pip', 'flask', null, false], ['pip', 'git+https://github.com/x/y', null, false], ['uvx', 'ruff', null, false], ['pipx run', 'black', '==24.1.0', true],
