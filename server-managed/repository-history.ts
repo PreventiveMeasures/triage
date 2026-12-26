@@ -326,19 +326,21 @@ export async function repositoryAllHeads(fullName: string, token: string, was: A
   return { heads, defaultBranch, tags, cut, cursors }
 }
 
-// `--all`: the default and most recently committed to branches' latest commits;
-// `unread` the branches left, newest first, where reading on goes.
-export async function repositoryAllHistory(fullName: string, token: string, { heads, defaultBranch, tags, cut }: AllHeads, pages: HistoryPages,
-  fetchImpl: typeof fetch = globalThis.fetch) {
-  const newest = heads.toSorted((a, b) => Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || (b.at ?? 0) - (a.at ?? 0))
-  const shown = newest.slice(0, ALL_BRANCHES)
-  const read = await historyFrom(fullName, token, [...new Set(shown.map(head => head.sha))], pages, fetchImpl)
-  const listed = new Set(read.commits.map(commit => commit.sha))
-  const more = cut || heads.length > shown.length || read.more
+const newestFirst = ({ heads, defaultBranch }: AllHeads) =>
+  heads.toSorted((a, b) => Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || (b.at ?? 0) - (a.at ?? 0))
+// The latest commits of the default and most recently committed to branches, which `--all` lists from.
+export const allStarts = (all: AllHeads) => [...new Set(newestFirst(all).slice(0, ALL_BRANCHES).map(head => head.sha))]
+export const repositoryAllHistory = async (fullName: string, token: string, all: AllHeads, pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch) =>
+  allListed(all, (await historyFrom(fullName, token, allStarts(all), pages, fetchImpl)).commits)
+// `--all`, its `commits` listed from allStarts; `unread` the branches left, newest first, where reading on goes.
+export function allListed(all: AllHeads, commits: HistoryCommit[]) {
+  const { heads, defaultBranch, tags, cut } = all
+  const listed = new Set(commits.map(commit => commit.sha))
+  const more = cut || heads.length > ALL_BRANCHES || commits.some(commit => commit.parents.some(parent => !listed.has(parent)))
   // Every branch naming a commit listed, those not read among them.
   const branches = heads.flatMap(({ name: branch, sha }) => listed.has(sha) ? [{ name: branch, sha }] : [])
-  const unread = newest.slice(ALL_BRANCHES).filter(head => !listed.has(head.sha))
-  return { commits: read.commits, branches, tags, defaultBranch, unread, cut, more }
+  const unread = newestFirst(all).slice(ALL_BRANCHES).filter(head => !listed.has(head.sha))
+  return { commits, branches, tags, defaultBranch, unread, cut, more }
 }
 
 const chunked = <T>(items: T[], size: number) => Array.from({ length: Math.ceil(items.length / size) }, (_, at) => items.slice(at * size, (at + 1) * size))

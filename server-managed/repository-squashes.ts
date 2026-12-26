@@ -70,10 +70,10 @@ const within = (promise: Promise<unknown>, ms: number) => ms === Number.POSITIVE
 
 // Answers what is kept once the repository's lookup is done or `waitMs` passed;
 // `pending` while a lookup goes on, `behind` the one this started, for the
-// caller to keep alive.
+// caller to keep alive; `settled` once every commit's is kept, decided.
 export async function squashedPulls(fullName: string, token: string, commits: HistoryCommit[], squashes: Squashes,
   waitMs = Number.POSITIVE_INFINITY, fetchImpl: typeof fetch = globalThis.fetch, known: KnownMerges | null = null)
-  : Promise<{ pulls: SquashedPull[]; pending: boolean; behind: Promise<void> | null }> {
+  : Promise<{ pulls: SquashedPull[]; pending: boolean; behind: Promise<void> | null; settled: boolean }> {
   const single = commits.filter(commit => commit.parents.length === 1)
   const listed = new Map(commits.map(commit => [commit.sha, commit]))
   const found = new Map<string, KeptSquash>()
@@ -89,9 +89,10 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
     if (decided.length > 0) await squashes.writeMany(decided)
     unknown = unknown.filter(commit => !found.has(commit.sha))
   }
-  const pulls = () => single.flatMap(commit => { const pull = found.get(commit.sha); return pull && !undecided(pull) ? [pull] : [] })
+  const told = () => ({ pulls: single.flatMap(commit => { const pull = found.get(commit.sha); return pull && !undecided(pull) ? [pull] : [] }),
+    settled: unknown.length === 0 && ![...found.values()].some(undecided) })
   await take()
-  if (unknown.length === 0) return { pulls: pulls(), pending: false, behind: null }
+  if (unknown.length === 0) return { ...told(), pending: false, behind: null }
   const deadline = Date.now() + waitMs
   const settle = async (looking: Promise<void>) => {
     if (waitMs <= 0) return
@@ -108,7 +109,7 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
     behind = lookup
     await settle(done)
   }
-  return { pulls: pulls(), pending: lookingUp.has(fullName), behind }
+  return { ...told(), pending: lookingUp.has(fullName), behind }
 }
 
 // Commits within `known`'s window take their pull request from it, the rest are

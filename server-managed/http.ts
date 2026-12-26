@@ -113,7 +113,7 @@ import { type ReadPatch, type RequestedPatch, foundPatch, keptPatch, patchedFile
 import { type RepositoryCodeKept, loadRepositoryCodeBody, repositoryCodeFits, repositoryCodeKept } from './repository-code.ts'
 import { type ChangesStore, type CommitChanges, type CommitTree, TREES_READ, changesAsked, changesWithin, directoryFiles, repositoryChanges, repositoryTree, scopeFiles } from './repository-changes.ts'
 import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
-import { type AllHeads, HISTORY_PAGE, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
+import { type AllHeads, HISTORY_GLUED, HISTORY_PAGE, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, allListed, allStarts, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
 import { type KeptSquash, type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
 import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, authoredCommits, latestIssues, namedAgents, pullsReadTo,
@@ -1623,26 +1623,38 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
         { fresh, asker, stamp: fresh ? null : refsStampOf(deps, repoId, repo, token), view: true }).then(answer => answer.value.pulls, quiet(null))
     }
     let body: object
+    // Where every branch's commits are listed from, and the pull requests squashed into them where kept with them.
+    let glued: { starts: string[]; pulls: SquashedPull[] | null } | null = null
     if (all) {
       if (!token || !asker) { sendJson(res, 403, { error: 'github-token-required' }); return }
-      const stored = starts ? null : await repositoryViewStore(deps.db, deps.config.debug).read(`${repoId}\0heads`)
+      const headsKey = `${repoId}\0heads`
+      const kept = starts ? null : await repositoryViewStore(deps.db, deps.config.debug).readMany([headsKey, gluedKey(repoId)])
+      const stored = kept?.get(headsKey) ?? null, whole = kept?.get(gluedKey(repoId))?.value as Glued | undefined
       const every = async () => {
         const heads = await allHeads(deps, repoId, repo, token,
           { stored, ...pullsAlone ? {} : { fresh, asker, behind: (read: AllHeads) => repositoryAllHistory(repo, token, read, pages) } })
+        const tops = allStarts(heads.value)
+        const same = whole?.starts.join() === tops.join() && (await pagesAlong(pages, whole)).size === 0 ? whole : null
         // Read once for all asking of the same branches meanwhile, as one first told a part does.
-        const history = await sharedRead(repositoryRereads, `${repoId}\0history\0${heads.at}`, () => repositoryAllHistory(repo, token, heads.value, pages)) as Awaited<ReturnType<typeof repositoryAllHistory>>
+        const history = same ? allListed(heads.value, same.commits)
+          : await sharedRead(repositoryRereads, `${repoId}\0history\0${heads.at}`, () => repositoryAllHistory(repo, token, heads.value, pages)) as Awaited<ReturnType<typeof repositoryAllHistory>>
         // Heads asked for afresh but answered as kept tell the client when to
         // ask again (`retryIn`).
         const retryIn = fresh && heads.kept ? heads.at + REPOSITORY_READ_FLOOR_MS - Date.now() : 0
-        return { all: true, ...history, ...retryIn > 0 ? { retryIn } : {}, ...toldStale(heads) }
+        return { body: { all: true, ...history, ...retryIn > 0 ? { retryIn } : {}, ...toldStale(heads) }, glued: { starts: tops, pulls: same?.pulls ?? null } }
       }
       if (starts) body = { all: true, page, commits: (await historyFrom(repo, token, starts, pages)).commits, more: page < MAX_HISTORY_PAGE }
-      else if (now && !fresh && asker.until === null && (stored === null || Date.now() - stored.at >= REPOSITORY_VIEW_KEPT_MS)) {
+      else {
         const reading = every()
-        trackBehind(deps, reading.catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
-        // An empty repository has no page of its own.
-        body = await defaultPage(deps, repoId, repo, token, asker, reader.defaultBranch, pages) ?? await reading
-      } else body = await every()
+        let part: object | null = null
+        if (now && !fresh && asker.until === null && (stored === null || Date.now() - stored.at >= REPOSITORY_VIEW_KEPT_MS)) {
+          trackBehind(deps, reading.catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
+          // An empty repository has no page of its own.
+          part = await defaultPage(deps, repoId, repo, token, asker, reader.defaultBranch, pages)
+        }
+        if (part) body = part
+        else ({ body, glued } = await reading)
+      }
     } else {
       const commit = await reader.commit(ref)
       // Without a token, only GitHub's first page of branches and of tags.
@@ -1662,9 +1674,9 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
     // (`pullsPending`, for the client to ask again).
     const waitMs = now ? 0 : asker?.until ? Math.max(0, asker.until - Date.now()) : SQUASH_WAIT_MS
     const listed = (body as { commits: HistoryCommit[] }).commits
-    const none = { pulls: [] as SquashedPull[], pending: false }
+    const none = { pulls: [] as SquashedPull[], pending: false, settled: false }
     const [squashed, openPulls] = token && path === '' ? await Promise.all([
-      pulseMerges(deps, repoId).catch(quiet(null)).then(known => squashedPulls(repo, token, listed, historySquashes(deps, repoId), waitMs, globalThis.fetch, known)).then(read => {
+      glued?.pulls ? { ...none, pulls: glued.pulls } : pulseMerges(deps, repoId).catch(quiet(null)).then(known => squashedPulls(repo, token, listed, historySquashes(deps, repoId), waitMs, globalThis.fetch, known)).then(read => {
         if (read.behind) trackBehind(deps, read.behind.catch(quiet(null)))
         return read
       }, quiet(none)),
@@ -1672,6 +1684,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
     ]) : [none, null]
     const { pulls } = squashed
     if (!await stillAuthorized(res, reader, authorize, access.repo)) return
+    if (glued && squashed.settled) trackBehind(deps, keepGlued(deps, repoId, pages, { starts: glued.starts, tops: [], commits: listed, pulls }))
     // Lines, author times and co-author addresses are kept, not sent.
     const shown = (commit: HistoryCommit) => ({ sha: commit.sha, parents: commit.parents, subject: commit.subject, authorName: commit.authorName,
       authorLogin: commit.authorLogin, authorId: commit.authorId ?? null, coauthors: coauthorsOf(commit), committedAt: commit.committedAt })
@@ -2089,6 +2102,27 @@ async function allHeads(deps: ManagedHttpDeps, repoId: number, fullName: string,
   const answer = await keptAnswer(deps, key, read, { ...options, fresh, stamp: fresh ? null : stamp, view: true })
   madeOf(answer.at)
   return answer
+}
+
+// What every branch's list opens with, glued from the many rows of its pages and squashed pull requests, kept in
+// one: told while its branches are at the commits it lists from (`starts`), and no page is kept along it but those
+// that were (`tops`), by which it may go on.
+interface Glued { starts: string[]; tops: string[]; commits: HistoryCommit[]; pulls: SquashedPull[] }
+const gluedKey = (repoId: number) => `${repoId}\0glued\0${COAUTHORS_READ}`
+// Without what no answer tells: lines, author times and agents' marks.
+const gluedCommit = ({ additions: _additions, deletions: _deletions, authoredAt: _authoredAt, authorZone: _authorZone, marks: _marks, marked: _marked, ...told }: HistoryCommit) => told
+// The pages kept from a commit listed or the next of one, but `tops`; none are looked for where as many are listed as may be.
+function pagesAlong(pages: HistoryPages, { tops, commits }: Glued) {
+  const were = new Set(tops)
+  return commits.length >= HISTORY_GLUED ? new Map<string, HistoryCommit[]>()
+    : pages.read([...new Set(commits.flatMap(commit => [commit.sha, ...commit.parents]))].filter(sha => !were.has(sha)))
+}
+async function keepGlued(deps: ManagedHttpDeps, repoId: number, pages: HistoryPages, glued: Glued) {
+  const along = await pagesAlong(pages, glued), listed = new Set(glued.commits.map(commit => commit.sha))
+  // Kept since it was listed: the next answer goes on by it.
+  if ([...along.values()].some(page => page.some(commit => !listed.has(commit.sha)))) return
+  await repositoryViewStore(deps.db, deps.config.debug).write(gluedKey(repoId), { starts: glued.starts, tops: [...along.keys()], commits: glued.commits.map(gluedCommit),
+    pulls: glued.pulls.map(pull => ({ ...pull, commits: pull.commits.map(gluedCommit) })) }, Date.now())
 }
 
 // The default branch's (`name`) own page of commits, shown while every branch's is read; null

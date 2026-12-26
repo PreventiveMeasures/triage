@@ -69,6 +69,9 @@ function github(t, { graphql = () => null, full = false } = {}) {
   return asked
 }
 
+// What every branch opens with, where kept in one row.
+const keptWhole = request => repositoryViewStore(request.db).read(`1\0glued\0${COAUTHORS_READ}`)
+
 // Its reader signed in as long as the tests move on.
 const fixture = (t, options) => repositoryRoute(t, 'history', { config: { ...config, sessionTtlMs: 86_400_000 }, ...options })
 
@@ -349,6 +352,8 @@ test('a rebase whose commits go on past those listed is told, and kept, once the
   assert.deepEqual([body.pulls, body.pullsPending, lookups()], [undefined, undefined, looked], 'while it can\'t be told, GitHub not asked again')
   const key = `1\0${COAUTHORS_READ}\0${rebased2}`, store = historySquashStore(request.db)
   assert.equal('commits' in (await store.read(key)).value, false, 'kept as none squashed, an older server\'s check of it')
+  await request.settled()
+  assert.equal(await keptWhole(request), null, 'nor the list kept with it untold')
   // Its first commit listed now, as gluing on kept pages lists it: a rebase, none, as what is kept tells.
   history = [node(rebased2, [rebased1], 'Fix, part 2'), node(rebased1, [root], 'Fix, part 1'), node(root, [], 'Root')]
   const again = await request({ repoId: '1', ref: 'heads/main' })
@@ -722,18 +727,17 @@ test('branches moved are told by the next answer with their history, both read b
   await request({ repoId: '1', ref: 'heads/main' })
   await request.settled()
   assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 })
-  // Nor does one that finds none moved, a pull request alone updated: the pages kept are read for the answer alone.
+  // Nor does one that finds none moved, a pull request alone updated.
   await ask()
   const pages = ['getUpstreamCacheEntries', 'getFirstUpstreamCacheEntries'].map(name => t.mock.method(request.db, name))
   const reads = () => pages.flatMap(({ mock }) => { const { calls } = mock; mock.resetCalls(); return calls }).filter(call => call.arguments[0][0]?.startsWith('repository/history/')).length
   await ask()
-  const answering = reads()
+  reads()
   t.mock.timers.setTime(now += 3 * 60_000)
   state.moved.pulls++
   read()
   await ask()
-  assert.ok(answering > 0)
-  assert.deepEqual([read(), reads()], [{ stamp: 1, heads: 2, openPulls: 1 }, answering])
+  assert.deepEqual([read(), reads()], [{ stamp: 1, heads: 2, openPulls: 1 }, 0])
 })
 
 test('branches moved are told one asking again with their history, both read once, behind the answer before it or by its own', async t => {
@@ -830,6 +834,70 @@ test('all branches asked for as they are now, none kept, are read whole for one 
   }
   const refs = { main: a, one: b, two: c }
   assert.deepEqual([await asked(refs, { fresh: 'true' }), await asked(refs, { again: '1' }), await asked({})], [[3, false], [3, false], [0, false]])
+})
+
+// `length` commits in a line, main's, the newest first (`chain`), each brought by the pull request `brought`
+// tells; `ask` tells what every branch opens with, `older` a page from each hundredth past `from`, all behind them done.
+async function chainOf(t, length, brought = () => []) {
+  const request = await fixture(t, { tokens: userTokens })
+  const chain = Array.from({ length }, (_, index) => (index + 1).toString(16).padStart(40, '0'))
+  // A trailer of its author's own, by another name at the same address.
+  const more = { additions: 1, deletions: 0, author: { name: 'Ada', email: 'ada@x.org', user: null } }
+  const work = oid => node(oid, [chain[chain.indexOf(oid) + 1] ?? d], 'Work\n\nCo-authored-by: Ada L <ada@x.org>\nCo-authored-by: Grace <grace@x.org>', more)
+  github(t, { graphql: graphqlOf({ refs: () => refsPage(chain[0]), head: () => ({ defaultBranchRef: { target: { oid: chain[0] } } }),
+    brought: variables => answerEach(variables, 'c', oid => ({ associatedPullRequests: { nodes: brought(oid) } })),
+    pull: variables => answerEach(variables, 'p', () => pullOf([node(a, [d], 'Start', more)]), 'n'),
+    history: variables => answerEach(variables, 'b', oid => page(chain.slice(chain.indexOf(oid)).slice(0, 100).map(work))) }) })
+  const ask = async how => {
+    const { body } = await request({ repoId: '1', all: 'true', ...how })
+    await request.settled()
+    return body
+  }
+  return { request, chain, ask, older: from => ask({ page: '2', from: chain.filter((_, index) => index >= from && index % 100 === 0).join() }) }
+}
+
+test('what every branch opens with is kept in one row once the pull requests squashed into it are told, and told from it as from its pages', async t => {
+  const { request, chain, ask } = await chainOf(t, 100, oid => oid.endsWith('2') ? [{ number: 2, mergeCommit: { oid } }] : [])
+  assert.equal((await ask({ now: '1' })).partial, true)
+  assert.equal(await keptWhole(request), null, 'the default branch\'s own page alone')
+  await ask({ again: '1', only: 'pulls' })
+  const rows = ['getUpstreamCacheEntries', 'getFirstUpstreamCacheEntries'].map(name => t.mock.method(request.db, name))
+  const reads = () => rows.flatMap(({ mock }) => { const { calls } = mock; mock.resetCalls(); return calls }).filter(call => /^repository\/(?:history|squashes)\//u.test(call.arguments[0][0])).length
+  const whole = await ask()
+  assert.equal(reads(), 1, 'whether a page was kept since')
+  await repositoryViewStore(request.db).remove(`1\0glued\0${COAUTHORS_READ}`)
+  assert.deepEqual(await ask(), whole)
+  assert.ok(reads() > 1)
+  assert.deepEqual([whole.commits.length, whole.pulls.map(pull => pull.merge), whole.commits[0].coauthors], [100, chain.filter(sha => sha.endsWith('2')), [{ name: 'Grace', login: null, id: null }]])
+})
+
+test('what every branch opens with is not kept while a pull request squashed into it may be untold, its lookup failed or five hundred looked up before it', async t => {
+  let failing = true
+  const { request, ask, older } = await chainOf(t, 600, () => { if (failing) throw new Error('GitHub is down.'); return [] })
+  await older(0)
+  assert.equal((await ask()).commits.length, 600)
+  assert.equal(await keptWhole(request), null)
+  failing = false
+  await ask()
+  assert.equal(await keptWhole(request), null)
+  await ask()
+  assert.equal((await keptWhole(request)).value.commits.length, 600)
+})
+
+test('what every branch opens with, kept, goes on by a page kept since, and is not kept without one kept as it was read', async t => {
+  const { request, chain, ask, older } = await chainOf(t, 300)
+  const release = holdQueries(t, ({ query }) => query.includes(BROUGHT))
+  const reading = request({ repoId: '1', all: 'true', again: '1' })
+  await turns()
+  await request({ repoId: '1', all: 'true', now: '1', page: '2', from: chain[100] })
+  release()
+  assert.equal((await reading).body.commits.length, 100)
+  await request.settled()
+  assert.equal(await keptWhole(request), null)
+  assert.equal((await ask()).commits.length, 200)
+  assert.equal((await keptWhole(request)).value.commits.length, 200)
+  await older(200)
+  assert.equal((await ask()).commits.length, 300)
 })
 
 test('the default branch\'s page told, a failure to read the others is told one asking again, and they are read again for the next', async t => {
