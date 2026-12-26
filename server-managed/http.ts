@@ -3170,7 +3170,8 @@ async function pulseCommits(deps: ManagedHttpDeps, repoId: number, fullName: str
   // it changed, the kept year answered meanwhile and on failure.
   const relabelled = async (stats: PulseStats) => {
     const recounted: { stats?: PulseStats } = {}
-    const whole = stats.from ?? first
+    // The year may have begun since it was counted from.
+    const whole = Math.max(first, stats.from ?? first)
     const told = await keptAnswer(deps, mergesKey, async madeOf => {
       const kept = await keptAttribution()
       const read = await attribution(whole, madeOf)

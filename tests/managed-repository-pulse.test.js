@@ -773,6 +773,23 @@ test('the merged pull requests read again, GitHub failing a page of them: the ye
   assert.deepEqual(await agents(), [2, false])
 })
 
+test('a year of pull requests read for a shorter period, since when it has begun, is told as it is now once read again', async t => {
+  const now = Date.parse('2026-10-16T12:00:00Z')
+  const first = pulseSince(52, now)
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t)
+  github(t, { commits: chain(50, now), graphql: mergedPulls([]) })
+  await pullListStore(request.db).write(PULLS_KEPT, { rows: [], since: first - WEEK, through: now - HOUR, reach: first - 3 * DAY, below: 'c', next: null }, now - HOUR)
+  const stale = async () => {
+    const { body } = await request({ repoId: '1', weeks: '52' })
+    await request.settled()
+    return 'stale' in body
+  }
+  assert.equal(await stale(), false)
+  t.mock.timers.setTime(now + 3 * 60_000)
+  assert.deepEqual([await stale(), await stale()], [true, false])
+})
+
 test('two reads of the pull requests merged bring the same commits, the agents\' and every one\'s, whatever order each read them in', () => {
   const read = (merges, rebases = [], pulls = merges, pullRebases = rebases) => ({ merges, rebases, through: 1, next: null, pulls, pullRebases })
   assert.ok(sameMerges(read([['a', 1], ['b', 2]], [['c', 3, ['x', 'y']]]), read([['b', 2], ['a', 1]], [['c', 3, ['x', 'y']]])))
