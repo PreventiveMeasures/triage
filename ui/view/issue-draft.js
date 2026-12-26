@@ -89,11 +89,12 @@ export function editIssueDraft(draft, body) {
   while (end > start && nextEnd > start && previous[end - 1] === body[nextEnd - 1]) { end--; nextEnd-- }
   const delta = body.length - previous.length
   const ranges = [...draft.sections.filter(section => section.selected), ...draft.footer ? [draft.footer] : []]
+  // Blank space typed where a range starts only parts it from what is above;
+  // other text typed there is in the range that ends there, where one does.
   const blank = !body.slice(start, nextEnd).trim()
-  // Typed where two ranges touch, text is in the one that ends there alone,
-  // and blank space in neither.
-  const within = range => start >= range.start && end <= range.end && !(start === end && ranges.some(other => other !== range
-    && (range.start === start && other.end === start || blank && range.end === start && other.start === start)))
+  const atStart = start === end && ranges.some(range => range.start === start)
+  const atEnd = ranges.some(range => range.start < start && range.end === start)
+  const within = range => start >= range.start && end <= range.end && !(atStart && (blank || atEnd && range.start === start))
   // The range after the edit, or null when the edit crosses its boundary.
   const moved = (range) => {
     const { start: from, end: to } = range
