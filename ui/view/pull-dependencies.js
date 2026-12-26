@@ -144,7 +144,7 @@ const heldKey = (repoId, number, review, { listed = false, remaining = false } =
   `${repoId}\0${number}\0${review}${listed ? '\0listed' : ''}${review && remaining ? '\0remaining' : ''}`
 
 // What a pull request adds, held, else asked: 'loading', then 'ready' or 'error'; once old,
-// asked again and shown as it was meanwhile (`refreshing`). `listed` (by the commits a tile's
+// asked again and shown as it was meanwhile (`refreshing`), or longer where that fails. `listed` (by the commits a tile's
 // page names) and `remaining` (those its reader reviewed left out) answers are held apart.
 export function pullDependencies(repoId, number, review = false, { background = false, listed = false, remaining = false } = {}) {
   const data = sessionHeld()
@@ -178,7 +178,8 @@ export function pullDependencies(repoId, number, review = false, { background = 
 // Those showing `pull` told again once what it awaits may be built.
 const toldAgain = pull => { setTimeout(() => changed(pull), PENDING_MS).unref?.() }
 
-// What `told` is held as; on an abort, `entry` as read before, or none.
+// What `told` is held as; on a failure, `entry` as read before, asked again RETRY_MS later
+// (on an abort at once), or else the failure (on an abort none).
 function answered(told, entry) {
   let failure = told instanceof Error ? told : null
   if (!failure) {
@@ -191,6 +192,7 @@ function answered(told, entry) {
     } catch (err) { failure = err }
   }
   if (failure?.name === 'AbortError') return entry?.status === 'ready' ? entry : null
+  if (entry?.status === 'ready') return { ...entry, until: Date.now() + RETRY_MS }
   return { status: 'error', until: Date.now() + RETRY_MS, error: failure?.message || 'Its lockfiles could not be read.' }
 }
 
