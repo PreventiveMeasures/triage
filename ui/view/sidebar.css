@@ -18,15 +18,8 @@
 :host(.collapsed) { width: 32px; }
 
 /* An unconfirmed protocol has no usable navigation or truthful mode label. */
-:host([inert]) .brand-tag,
-:host([inert]) .sidebar-search,
-:host([inert]) .sidebar-actions,
-:host([inert]) #file-list,
-:host([inert]) #sidebar-toggle,
-:host([inert]) #sidebar-home,
-:host([inert]) #sidebar-rail,
-:host([inert]) #encryption-toggle,
-:host([inert]) #storage-status { visibility: hidden; }
+:host([inert]) :is(.brand-tag, .sidebar-search, .sidebar-actions, #file-list, #sidebar-toggle, #sidebar-home,
+  #sidebar-rail, #encryption-toggle, #storage-status) { visibility: hidden; }
 
 :host(.collapsed) .brand,
 :host(.collapsed) .sidebar-search,
@@ -708,19 +701,23 @@ sidebar-delete-current button {
 #sync-status[data-degraded] .sync-dot {
   box-shadow: 0 0 0 2px var(--medium);
 }
-/* Storage-at-risk banner above the actions row (storage-status.js), amber
-   as `.locked-pending`. */
-#storage-status {
+/* The banners above the actions row. */
+#storage-status,
+#view-as-status {
   display: flex; align-items: center; gap: .4rem;
   margin: .3rem .55rem .45rem;
+  border-radius: var(--ui-radius, 5px);
+  font-size: .72rem;
+  -webkit-app-region: no-drag; app-region: no-drag;
+}
+/* Storage at risk (storage-status.js), amber as `.locked-pending`. */
+#storage-status {
   padding: .3rem .55rem;
   background: rgb(from var(--medium) r g b / .12);
   border: 1px solid rgb(from var(--medium) r g b / .3);
-  border-radius: var(--ui-radius, 5px);
   color: light-dark(#b25b00, #f0a060);
-  font-size: .72rem; font-family: inherit;
+  font-family: inherit;
   cursor: default; text-align: left;
-  -webkit-app-region: no-drag; app-region: no-drag;
 
   &:hover {
     background: rgb(from var(--medium) r g b / .18);
@@ -733,19 +730,13 @@ sidebar-delete-current button {
     flex-shrink: 0;
   }
 }
-/* An admin's read-only view as another user (renderViewAsStatus), styled
-   like the storage banner above in the accent hue. */
+/* An admin's read-only view as another user (renderViewAsStatus). */
 #view-as-status {
-  display: flex; align-items: center; gap: .4rem;
-  margin: .3rem .55rem .45rem;
   padding: .3rem .3rem .3rem .55rem;
   background: rgb(from var(--accent) r g b / .12);
   border: 1px solid rgb(from var(--accent) r g b / .35);
-  border-radius: var(--ui-radius, 5px);
   color: var(--text);
-  font-size: .72rem;
   user-select: none;
-  -webkit-app-region: no-drag; app-region: no-drag;
 
   & .view-as-label { flex: 1; display: grid; gap: .05rem; min-width: 0; }
   & .view-as-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
