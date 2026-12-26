@@ -188,6 +188,9 @@ if (mode === 'build') {
     const upstream = httpRequest({ host: target.host, port: target.port, method: req.method, path: req.url, headers: req.headers }, (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers)
       upstreamRes.pipe(res)
+      // pipe() passes on an answer's end, not one cut short: an event stream's
+      // page would never know to reconnect.
+      upstreamRes.on('close', () => { if (!upstreamRes.complete) res.destroy() })
     })
     upstream.on('error', (err) => {
       // A readable 502 for the common case of the backend not started yet.
@@ -196,6 +199,7 @@ if (mode === 'build') {
       res.end(`Dev proxy: ${target.label} (${target.host}:${target.port}) unreachable — ${err.message}\n`)
     })
     req.on('error', () => { upstream.destroy() })
+    res.on('close', () => { upstream.destroy() })
     req.pipe(upstream)
   })
 
