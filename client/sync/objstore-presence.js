@@ -141,10 +141,18 @@ function httpOriginFromWsUrl(wsUrl) {
   }
 }
 
-// One session per workspaceId; reopening an open workspace is a no-op. None
-// while the user has sync switched off: a session holds the socket open.
+// One session per workspaceId; reopening an open workspace is a no-op. One
+// that failed to open (no relay in reach) is tried again. None while the user
+// has sync switched off: a session holds the socket open.
 export function openWorkspace(workspaceId) {
-  if (sessions.has(workspaceId) || !triageSync.isEnabled()) return
+  if (!triageSync.isEnabled()) return
+  const existing = sessions.get(workspaceId)
+  if (existing && !existing.err) existing.temporary = false
+  else openEntry(workspaceId)
+}
+
+function openEntry(workspaceId) {
+  if (sessions.has(workspaceId)) closeWorkspace(workspaceId)
   const ws = findWorkspace(workspaceId)
   if (!ws) return
   // The objstore client rides triage-sync's subscription and requires its
@@ -357,6 +365,14 @@ export function closeWorkspace(workspaceId) {
   sessions.delete(workspaceId)
   notify()
 }
+
+// The relay is back: reopen what failed to open without it.
+triageSync.onStatusChange((status) => {
+  if (status !== 'online') return
+  for (const entry of [...sessions.values()]) {
+    if (entry.err) openWorkspace(entry.workspaceId)
+  }
+})
 
 onSyncHostInstalled((host) => {
   listWorkspaces = host.listWorkspaces
@@ -1102,11 +1118,8 @@ async function recordOwnUpload(entry, fileName, tag, meta, content) {
 // The local cache is dropped before the broadcast arrives, so a racing
 // discovery fetch can't restore the file.
 export async function deleteFromRemote(workspaceId, fileName) {
-  let openedHere = false
-  if (!sessions.has(workspaceId)) {
-    openWorkspace(workspaceId)
-    openedHere = true
-  }
+  const openedHere = !sessions.has(workspaceId)
+  openWorkspace(workspaceId)
   try {
     const entry = sessions.get(workspaceId)
     if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
@@ -1168,11 +1181,8 @@ export async function fetchBundleFromRemote(workspaceId, integrity) {
 // Bundle counterpart of `deleteFromRemote`. Tags are per workspace, so
 // other workspaces' uploads of the same integrity are untouched.
 export async function deleteBundleFromRemote(workspaceId, integrity) {
-  let openedHere = false
-  if (!sessions.has(workspaceId)) {
-    openWorkspace(workspaceId)
-    openedHere = true
-  }
+  const openedHere = !sessions.has(workspaceId)
+  openWorkspace(workspaceId)
   try {
     const entry = sessions.get(workspaceId)
     if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)

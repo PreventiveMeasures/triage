@@ -205,6 +205,57 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  // Opens a workspace with the relay out of reach until opening it failed.
+  // The 10 s the client waits for a connection are cut short.
+  async function openWithoutRelay(t, name) {
+    const ws = await createWorkspaceWithReports(name, [])
+    triageSync.setProtocolLocked(true)
+    const { setTimeout } = globalThis
+    const shortened = t.mock.method(globalThis, 'setTimeout', (cb, ms, ...args) => setTimeout(cb, ms === 10_000 ? 50 : ms, ...args))
+    openWorkspace(ws.id)
+    const failed = __test__.getEntry(ws.id)
+    await failed.ready
+    shortened.mock.restore()
+    assert.match(String(failed.err), /connect timeout/u)
+    return { ws, failed }
+  }
+
+  it('a workspace that failed to open is reopened once sync is back online', async (t) => {
+    const { ws } = await openWithoutRelay(t, 'presence-reopened-online')
+    const peer = await openPeerSession(ws)
+    try {
+      assert.equal((await peer.put({ fileName: 'theirs.json', content: await gzipBytes(encodeUtf8(reportJson('peer'))), prev: null })).ok, true)
+      triageSync.setProtocolLocked(false)
+      await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'cloud report seen')
+      assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
+    } finally {
+      triageSync.setProtocolLocked(false)
+      peer.close()
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      await deleteFile('theirs.json').catch(() => {})
+    }
+  })
+
+  it('openWorkspace tries again after it failed to open', async (t) => {
+    const { ws, failed } = await openWithoutRelay(t, 'presence-reopened-by-hand')
+    try {
+      openWorkspace(ws.id)
+      const entry = __test__.getEntry(ws.id)
+      assert.notEqual(entry, failed)
+      assert.equal(failed.disposed, true)
+      triageSync.setProtocolLocked(false)
+      assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
+      assert.equal(__test__.getEntry(ws.id), entry, 'one still opening is left alone')
+      openWorkspace(ws.id)
+      assert.equal(__test__.getEntry(ws.id), entry, 'so is an open one')
+    } finally {
+      triageSync.setProtocolLocked(false)
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+    }
+  })
+
   it('openWorkspace → empty remote → isInRemote stays false for known reports', async () => {
     const ws = await createWorkspaceWithReports('presence-empty', ['rep-1.json', 'rep-2.json'])
     try {
