@@ -4298,20 +4298,7 @@ a.npm-compare-publisher {
   font-variant-numeric: tabular-nums;
 }
 .advisory-tip-chips { display: flex; flex: none; gap: .3rem; }
-.advisory-tip-chip {
-  --sev: var(--muted);
-  padding: 0 .4rem;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--sev) 16%, transparent);
-  color: var(--sev);
-  font-size: .68rem;
-  font-weight: 600;
-  white-space: nowrap;
-
-  &.is-critical { --sev: var(--critical); }
-  &.is-high { --sev: var(--high); }
-  &.is-moderate { --sev: var(--yellow); }
-}
+.advisory-tip-chip { padding: 0 .4rem; }
 .advisory-tip-meta > span + span::before { margin-right: .4rem; content: '·'; }
 .advisory-tip-title { color: var(--text); font-size: .8rem; line-height: 1.35; overflow-wrap: break-word; }
 /* A label as wide as it is, its value keeping 8rem at least. One too long for
