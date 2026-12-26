@@ -1379,7 +1379,7 @@ class ManagedAdminTeams extends ManagedPage {
       <div class="create-team">
         <label class="sr-only" for="new-team-name">New team</label>
         <input id="new-team-name" class="new-name" type="text" placeholder="Team name" maxlength="100" ?disabled=${this._busy}
-          @keydown=${(e) => { if (e.key === 'Enter') this._create() }}>
+          @keydown=${(e) => { if (e.key === 'Enter' && !e.isComposing) this._create() }}>
         <button class="btn primary" ?disabled=${this._busy} @click=${() => this._create()}>${ADMIN_PLUS_ICON} Create team</button>
         <p class="access-note ui-hint">All members can view standard findings. Set dependencies and security access per member.</p>
       </div>
@@ -1585,6 +1585,7 @@ class ManagedAdminTeams extends ManagedPage {
   }
 
   _renameKey(e, team) {
+    if (e.isComposing) return
     if (e.key === 'Enter') this._saveRename(team, e)
     else if (e.key === 'Escape') this._renamingId = null
   }

@@ -264,6 +264,25 @@ test('a team\'s change reads its repositories again, which teams count reviews f
   assert.deepEqual(told, ['changed'])
 })
 
+test('a team\'s name is saved by an Enter, not by one that commits an IME composition', t => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  const team = { id: 'team', name: 'Team' }
+  const saved = []
+  t.mock.method(page, '_saveRename', () => saved.push('renamed'))
+  t.mock.method(page, '_create', () => saved.push('created'))
+  page._renamingId = team.id
+  const [create] = templates(page.render()).flatMap(({ strings, values }) => values.filter((_, at) => strings[at].endsWith('@keydown=')))
+  for (const isComposing of [true, false]) {
+    create({ key: 'Enter', isComposing })
+    page._renameKey({ key: 'Enter', isComposing }, team)
+    assert.deepEqual(saved, isComposing ? [] : ['created', 'renamed'])
+  }
+  page._renameKey({ key: 'Escape', isComposing: true }, team)
+  assert.equal(page._renamingId, team.id, 'Escape drops the composition alone')
+  page._renameKey({ key: 'Escape', isComposing: false }, team)
+  assert.equal(page._renamingId, null)
+})
+
 test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
   const page = createPage(customElements.get('managed-admin-teams'))
   page._data = { repos: [{ repoId: 1, fullName: 'acme/app' }, { repoId: 2, fullName: 'acme/lib' }, { repoId: 3, fullName: 'acme/web' }] }

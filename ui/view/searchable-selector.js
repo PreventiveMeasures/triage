@@ -246,6 +246,7 @@ export class SearchableSelector extends LitElement {
     const index = options.indexOf(active)
     if (active !== input && index < 0) return
     if (event.key === 'Enter' && active === input) {
+      if (event.isComposing) return
       event.preventDefault()
       // Prefer a search result to the pinned reset option.
       const first = this.renderRoot.querySelector('.option:not([data-reset]):not(:disabled)') ?? options[0]

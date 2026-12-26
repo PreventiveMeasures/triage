@@ -27,9 +27,10 @@ export function findingHead(f, severity, className, extra = nothing) {
 // The finding an editor annotates, under its title.
 export const findingContext = (f) => findingHead(f, displayedSeverity(f, state.severityMode), 'finding')
 
-// Enter runs `action`: single-line fields, no wrapping <form>.
+// Enter runs `action`: single-line fields, no wrapping <form>. Not one that commits
+// an input method's composition, as the text goes on after it.
 export const onEnter = (action) => (e) => {
-  if (e.key !== 'Enter') return
+  if (e.key !== 'Enter' || e.isComposing) return
   e.preventDefault()
   action()
 }

@@ -929,6 +929,7 @@ function onSidebarDblclick(e) {
     }
   }
   input.addEventListener('keydown', (ev) => {
+    if (ev.isComposing) return
     if (ev.key === 'Enter') { ev.preventDefault(); finish(true) }
     else if (ev.key === 'Escape') { ev.preventDefault(); finish(false) }
   })
