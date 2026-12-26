@@ -2193,7 +2193,7 @@ async function agentPullsAnswer(deps: ManagedHttpDeps, repoId: number, fullName:
   const stored = await pullLists(deps).read(pullListKey(repoId))
   const stale = stored !== null && cursor === null && Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS
   if (stale) {
-    // Those updated since alone, or a page of them, for the client's own next to find its turn soon.
+    // Those updated since alone, for the client's own next to find its turn soon.
     const to = pullsReadTo(stored.value)
     trackBehind(deps, keptPulls(deps, repoId, fullName, token, Number.isFinite(to) ? to : null).catch(async (err: unknown) => {
       if (refusedRead(err)) await pullLists(deps).remove(pullListKey(repoId))

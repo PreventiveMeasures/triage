@@ -454,6 +454,37 @@ test('the pull requests kept, once GitHub refuses a page of those updated since,
   assert.equal(await store.read(PULLS_KEPT), null)
 })
 
+test('those updated since the pull requests were read, GitHub failing a page of them: the next to open reads the rest of them alone, the year still read whole', async t => {
+  t.mock.method(console, 'warn', () => {})
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  const request = await fixture(t)
+  const later = ms => { t.mock.timers.setTime(Date.now() + ms) }
+  const listed = (at, number, apart) => pullNode(number, { updatedAt: new Date(Date.now() - at * apart).toISOString(), headRefName: 'codex/work' })
+  const pulls = Array.from({ length: 1000 }, (_, at) => listed(at, 1000 - at, 3_600_000))
+  const listing = pullPages(pulls, graphql)
+  let limited = false
+  const asked = mockGraphql(t, body => limited && body.variables.after === '10' ? { errors: [{ type: 'RATE_LIMITED' }] } : listing(body))
+  const pages = () => queries(asked.splice(0), 'mergedAt').map(({ variables: { first, after } }) => [first, Number(after ?? 0)])
+  let body = null
+  do body = (await request({ repoId: '1', part: 'pulls', ...body ? { pulls: body.after } : {} })).body
+  while (body.reading)
+  assert.equal(pages().length, 10)
+  later(2 * DAY)
+  pulls.unshift(...pulls.splice(-150).map(({ number }, at) => listed(at, number, 60_000)))
+  const open = async () => {
+    const { body: { read, reading } } = await request({ repoId: '1', part: 'pulls' })
+    await request.settled()
+    return [read, reading, pages()]
+  }
+  limited = true
+  assert.deepEqual(await open(), [1000, false, [[10, 0], [100, 10]]])
+  limited = false
+  later(5 * 60_000)
+  // Told as far as they are read, then all.
+  assert.deepEqual((await open())[2], [[100, 10], [100, 110]])
+  assert.deepEqual(await open(), [1000, false, []])
+})
+
 test('a commit\'s message\'s marks kept with the history as it is read; Claude\'s address, an agent\'s account told of it as it is answered; none where none is', () => {
   const ada = { name: 'Ada', email: 'ada@example.com', user: { login: 'ada', databaseId: 7 } }
   const node = (message, author = ada) => ({ oid: a, message, committedDate: '2026-10-15T00:00:00Z', additions: 1, deletions: 0, author, authors: { nodes: [author] },

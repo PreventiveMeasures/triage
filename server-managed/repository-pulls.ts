@@ -21,8 +21,8 @@ export const ISSUES_LIST_READ_VERSION = 1
 const LIST_PAGE = 100
 const TOP_UP_PAGE = 10
 const LIST_QUERIES = 5
-// Pages read at once, fewer once LIST_LONG are read: a long read stays within the
-// minute of its own time GitHub gives an account each minute.
+// Pages read at once, fewer once LIST_LONG are read, as GitHub limits how long it
+// works for an account each minute.
 const LIST_PARALLEL = 5
 const LIST_LONG = 1500
 const LIST_LONG_PARALLEL = 2
@@ -117,9 +117,10 @@ function stopped<L extends Listed<unknown>>(list: L): L {
 }
 
 // Reads on from `kept`, newest first (merging or closing updates one), until one
-// updated before `stop`, LIST_QUERIES an answer, or until all since `need` are
-// read; a list kept short of a further `need` is read on from where it stopped,
-// those updated since read first, or, where it kept no cursor, from the newest.
+// updated before `stop`, LIST_QUERIES an answer, or, reading to the year's start,
+// until all since `need` are read; a list kept short of a further `need` is read
+// on from where it stopped, those updated since read first, or, where it kept no
+// cursor, from the newest.
 // Once a page is read, one GitHub fails, but not refuses, ends the answer: the
 // next goes on from there.
 async function readList<Node extends Updated, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
@@ -141,6 +142,9 @@ async function readList<Node extends Updated, Row extends { number: number; upda
   const whole = kept?.all === true && rows.size === kept.rows.length
   const further = !kept?.next && kept?.reach !== undefined && kept.reach > need
   const stop = kept?.next?.stop ?? (further ? since : Math.max(since, kept?.through ?? since))
+  // Those updated since the newest read are read whole, wherever `need` is: left
+  // short of it, those read before would no longer follow them.
+  const back = stop > since ? stop : Math.max(since, need)
   const result = (through: number | null, next: Listed<Row>['next'], reach: number | undefined, all = whole, below = kept?.below): Listed<Row> => ({
     rows: [...rows.values()].toSorted(newestFirst), since, through, ...reach === undefined ? {} : { reach, ...below === undefined ? {} : { below } },
     ...all ? { all: true as const } : {}, next })
@@ -151,8 +155,8 @@ async function readList<Node extends Updated, Row extends { number: number; upda
   const asking = <T>(query: string) => async (cursor: string | null, first: number) =>
     (await repositoryGraphql<Record<string, Connection<T> | null>>(fullName, query, { after: cursor, first }, token, fetchImpl))?.[spec.connection]
   // Where a page is all that is wanted, none is read ahead.
-  const pages = listPages(asking<Node>(spec.query), need < (to ?? Number.POSITIVE_INFINITY) ? asking<Updated>(spec.starts) : null, { after, pages: LIST_QUERIES,
-    size: LIST_PAGE, first: topping ? TOP_UP_PAGE : LIST_PAGE, until: Math.max(stop, need), parallel: read < LIST_LONG ? LIST_PARALLEL : LIST_LONG_PARALLEL })
+  const pages = listPages(asking<Node>(spec.query), back < (to ?? Number.POSITIVE_INFINITY) ? asking<Updated>(spec.starts) : null, { after, pages: LIST_QUERIES,
+    size: LIST_PAGE, first: topping ? TOP_UP_PAGE : LIST_PAGE, until: back, parallel: read < LIST_LONG ? LIST_PARALLEL : LIST_LONG_PARALLEL })
   try {
     for await (const { nodes, cursor } of pages) {
       const end = cursor === null
@@ -174,7 +178,7 @@ async function readList<Node extends Updated, Row extends { number: number; upda
       after = cursor
       // Read as far back as `need`: finished, so far back, those updated
       // since read by the next as ever.
-      if (need > since && to !== null && to < need) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
+      if (back > since && to !== null && to < back) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
     }
   } catch (err) {
     if (after === start || !failed(err)) throw err

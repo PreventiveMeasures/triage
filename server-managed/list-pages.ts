@@ -13,14 +13,18 @@ export type Updated = { number?: unknown; updatedAt?: unknown }
 const HALVED_FROM = 10
 
 // A page GitHub is too slow for is read in halves, ending where the whole would.
-async function inHalves<Node>(ask: AskPage<Node>, after: string | null, first: number): Promise<Page<Node>> {
+// Where it isn't reached it may as well be down: the half of one `unreached`,
+// not reached either, fails.
+async function inHalves<Node>(ask: AskPage<Node>, after: string | null, first: number, unreached = false): Promise<Page<Node>> {
   try { return await ask(after, first) } catch (err) {
     if (first < HALVED_FROM || !(err instanceof GithubApiError && TOO_SLOW.has(err.message))) throw err
+    const down = err.message === 'github-unreachable'
+    if (down && unreached) throw err
     const half = Math.ceil(first / 2)
-    const top = await inHalves(ask, after, half)
+    const top = await inHalves(ask, after, half, down)
     const cursor = nextCursor(top?.pageInfo)
     if (cursor === null) return top
-    const rest = await inHalves(ask, cursor, first - half)
+    const rest = await inHalves(ask, cursor, first - half, down)
     return { ...rest, nodes: [...top?.nodes ?? [], ...rest?.nodes ?? []] }
   }
 }
@@ -43,11 +47,13 @@ export async function* listPages<Node extends Updated>(ask: AskPage<Node>, look:
 { after: string | null; pages: number; size: number; first: number; until: number; parallel: number }): AsyncGenerator<{ nodes: (Node | null)[]; cursor: string | null }, void> {
   const inTurn = inTurns(parallel)
   const told = new Set<unknown>()
-  // Those read ahead are of the `run` they began in, given up with it.
+  // Those read ahead are of the `run` they began in, given up with it: no more
+  // is asked for of them.
   let ahead = look, run = 0
   const read = (start: string | null, left: number, count = size): Reading<Node> => {
     const its = run
-    const reading: Reading<Node> = { page: alone(inTurn(() => its === run ? inHalves(ask, start, count) : Promise.resolve(null))), next: null }
+    const wanted: AskPage<Node> = (from, many) => its === run ? ask(from, many) : Promise.resolve(null)
+    const reading: Reading<Node> = { page: alone(inTurn(() => inHalves(wanted, start, count))), next: null }
     if (left > 1 && count === size) void follow(reading, start, left - 1)
     return reading
   }
