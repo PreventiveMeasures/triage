@@ -634,6 +634,28 @@ test('Review resumes the latest saved base while explicit links and new reviews 
   assert.equal(empty._context.basePackage, null, 'a saved full-package review overrides Compare’s base too')
 })
 
+test('Review resumes the latest review against its base as a patch changes it, however often drawn while that loads', async () => {
+  const basePatch = 'e'.repeat(64), page = component(), saved = { ...review, basePatchHash: basePatch }
+  page.details = { kind: 'sourcemap', npm: entry.npm, integrity: entry.integrity, json: { version: 3, sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.request = { bundle: entry.integrity, resume: true }
+  page._key = null
+  latestAnswer = saved
+  answer = { reviews: [saved], teams: TEAMS }
+  loadedPatches.length = 0; replaced.length = 0
+  Object.assign(state, { bundleDetailsTab: 'review', selectedBundle: entry.integrity })
+  for (let turn = 0; turn < 30; turn++) {
+    page.render()
+    await Promise.resolve()
+  }
+  latestAnswer = null
+  Object.assign(state, { bundleDetailsTab: undefined, selectedBundle: undefined, npmReview: undefined })
+  assert.deepEqual(loadedPatches, [['@scope/lib', '1.0.0', { hash: basePatch }]])
+  assert.equal(page._context.basePatchHash, basePatch)
+  assert.equal(page._activeReview?.id, 'review', 'its draft')
+  assert.equal(page.request.basePatch, basePatch)
+  assert.equal(replaced.at(-1).basePatch, basePatch, 'its URL naming it')
+})
+
 test('a review against its base as a patch kept changes it, named by its hash alone (`basePatch`): its base read so, its reviews apart, its base listed twice; one not kept failing under its selectors, which pick another', async () => {
   const basePatch = 'e'.repeat(64), patch = { hash: 'a'.repeat(64), repoId: 7, commit: 'b'.repeat(40), path: 'patches/lib.patch' }
   const route = { view: 'npm', packageName: '@scope/lib', packageSpec: '2.0.0', bundleTab: 'review', reviewPackage: '@scope/lib', reviewSpec: '1.0.0', basePatch }

@@ -157,16 +157,18 @@ export const ReviewTab = Base => class extends Base {
     if (this._baseKey === key) return
     this._baseKey = key; this._base = null; this._baseError = null; this._key = null
     this._restart()
+    // Held here over the waits, as each draw sets `_basePatch` to the route's, which names none while resuming.
+    let basePatch = this._basePatch
     try {
       const signal = this._controller.signal
       const other = this._patch ? loadPatchedNpmVersion(this.entry, this._patch, { signal }) : Promise.resolve(this.details)
       other.catch(() => {})
       const latest = resume ? await latestDependencyReview(reviewContext(this.entry, null, this._patch), signal) : null
       if (this._baseKey !== key) return
-      if (latest) [target, this._basePatch] = [targetOf(latest.basePackage, latest.baseVersion), latest.basePatchHash ?? null]
+      if (latest) [target, basePatch] = [targetOf(latest.basePackage, latest.baseVersion), latest.basePatchHash ?? null]
       const parsed = target === '(empty)' ? null : parseNpmPackageInput(target)
       const loaded = parsed ? await loadNpmVersion(parsed.name, parsed.spec ?? 'latest') : null
-      const base = loaded && this._basePatch ? { ...await loadPatchedNpmVersion(loaded.entry, { hash: this._basePatch }, { signal }), npm: loaded.details.npm }
+      const base = loaded && basePatch ? { ...await loadPatchedNpmVersion(loaded.entry, { hash: basePatch }, { signal }), npm: loaded.details.npm }
         : loaded?.details ?? EMPTY_REVIEW_BASE
       const reviewed = await other
       if (this._baseKey !== key) return
@@ -175,7 +177,7 @@ export const ReviewTab = Base => class extends Base {
       if (this._baseKey !== key) return
       if (resume) {
         if (latest) selectReviewOnOpen(latest)
-        this._target = target
+        this._target = target; this._basePatch = basePatch
         this.request = { bundle: this.entry.integrity, ...this._location(target) }
         this._baseKey = this._baseKeyOf(target)
       }
