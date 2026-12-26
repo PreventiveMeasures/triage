@@ -3937,7 +3937,7 @@ repository-replay {
 .bundles-languages-share { color: var(--muted); font-variant-numeric: tabular-nums; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .npm-figures-actions { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
-.npm-overview-badges {
+.npm-extensions.npm-overview-badges {
   margin-top: .9rem; align-items: center;
 
   /* Each chip centered in its row: Socket's, its gauge first, has no baseline to
