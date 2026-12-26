@@ -137,7 +137,7 @@ See "Cross-instance broadcasts" in the Neon section.
 | `E2E_DATABASE_URL`     | —                     | E2e-specific Neon URL; cannot be combined with `DATABASE_URL` |
 | `BLOB_READ_WRITE_TOKEN`| —                     | Neon mode, **required** — Vercel Blob R/W token |
 | `OBJSTORE_TOKEN_SECRET`| —                     | Neon mode, **required** — shared HMAC secret    |
-| `OBJSTORE_REAP_INTERVAL_MS` | `600000` (10 min) | orphan-reaper period                       |
+| `OBJSTORE_REAP_INTERVAL_MS` | `600000` (10 min) | orphan-reaper period, at most `1073741824` (about 12 days) |
 | `OBJSTORE_REAP_DISABLED` | —                   | `1` / `true` disables automatic sweeps; explicit `/api/reap` remains available |
 | `TRUST_PROXY`          | on for loopback `HOST` | any non-loopback bind behind a proxy — set `1` (see below) |
 
