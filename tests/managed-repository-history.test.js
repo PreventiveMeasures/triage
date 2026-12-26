@@ -812,6 +812,26 @@ test('all branches asked for as they are now, none kept, are told as the default
   assert.deepEqual(read(), { history: 1 })
 })
 
+test('the default branch\'s own page failing, every branch\'s is told as it is read; refused, that is', async t => {
+  t.mock.method(console, 'warn', () => {})
+  for (const [failure, ...told] of [[500, 200, 2, undefined], [401, 502, undefined, 'github-unauthorized']]) {
+    const request = await fixture(t, { tokens: userTokens })
+    branchesGithub(t, { refs: { main: a, one: b } })
+    const answer = globalThis.fetch, release = Promise.withResolvers()
+    t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
+      if (options.body?.includes(HEAD)) return Response.json({}, { status: failure })
+      if (options.body?.includes('refs/heads/')) await release.promise
+      return answer(input, options)
+    })
+    const reading = request({ repoId: '1', all: 'true', now: '1' })
+    await turns()
+    release.resolve()
+    const { status, body } = await reading
+    assert.deepEqual([status, body.commits?.length, body.error, body.partial], [...told, undefined])
+    await request.settled()
+  }
+})
+
 test('the default branch\'s own page told alone is one page, however many of its are kept', async t => {
   const request = await fixture(t, { tokens: userTokens })
   const chain = Array.from({ length: 300 }, (_, index) => (index + 1).toString(16).padStart(40, '0'))

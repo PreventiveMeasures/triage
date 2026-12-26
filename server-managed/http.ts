@@ -1649,8 +1649,8 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
         let part: object | null = null
         if (now && !fresh && asker.until === null && (stored === null || Date.now() - stored.at >= REPOSITORY_VIEW_KEPT_MS)) {
           trackBehind(deps, reading.catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
-          // An empty repository has no page of its own.
-          part = await defaultPage(deps, repoId, repo, token, asker, reader.defaultBranch, pages)
+          // None for an empty repository, or where it fails but isn't refused: every branch's is waited for.
+          part = await defaultPage(deps, repoId, repo, token, asker, reader.defaultBranch, pages).catch((err: unknown) => { if (refusedRead(err)) throw err; return null })
         }
         if (part) body = part
         else ({ body, glued } = await reading)
