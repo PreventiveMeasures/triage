@@ -33,10 +33,7 @@ const triage = {
   get(id) {
     const e = state.triage.get(id)
     const out = {}
-    if (e?.color) out.color = e.color
-    if (e?.triage) out.triage = e.triage
-    if (e?.comment) out.comment = e.comment
-    if (e?.fix) out.fix = e.fix
+    for (const field of ['color', 'triage', 'comment', 'fix']) if (e?.[field]) out[field] = e[field]
     if (e?.flagged !== undefined) out.flagged = e.flagged
     return out
   },
@@ -46,18 +43,15 @@ const triage = {
   async set(id, { color, triage: triageVal, comment, fix, flagged } = {}) {
     if (triageReadOnly()) throw new Error('DeepView.triage.set: triage is read-only on this page')
     let changed = false
+    // Without a value, the field is cleared.
     const put = (field, value) => {
       if (state.triage.get(id)?.[field] === value) return
       patchEntry(state.triage, id, { [field]: value })
       changed = true
     }
-    const clear = (field) => { if (patchEntry(state.triage, id, { [field]: undefined })) changed = true }
-    if (color !== undefined) {
-      if (color === null || color === '') clear('color')
-      else put('color', color)
-    }
+    if (color !== undefined) put('color', color === null || color === '' ? undefined : color)
     if (triageVal !== undefined) {
-      if (triageVal === null || triageVal === '' || triageVal === false) clear('triage')
+      if (triageVal === null || triageVal === '' || triageVal === false) put('triage')
       else if (TRIAGE_BUCKETS.has(triageVal)) put('triage', triageVal)
       else {
         throw new TypeError(
@@ -67,10 +61,7 @@ const triage = {
       }
     }
     for (const [field, value] of [['comment', comment], ['fix', fix]]) {
-      if (value === undefined) continue
-      const text = value ? String(value) : ''
-      if (text) put(field, text)
-      else clear(field)
+      if (value !== undefined) put(field, (value && String(value)) || undefined)
     }
     // `true` flags, `false` keeps an explicit "unflagged" tombstone (so the
     // removal syncs), `null` / `''` unsets; other values coerce.
