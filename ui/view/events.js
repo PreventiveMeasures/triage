@@ -223,6 +223,13 @@ function showSourceFile(clearSearch, focus) {
   resetBundleSourceScroll(focus)
 }
 
+// A line named is the file's as published: not a pretty-printed copy's
+// (pretty-source.js), nor a lockfile's package list.
+function showSourceAsPublished() {
+  state.bundleSourcePretty = false
+  state.bundleSourceLockfile = false
+}
+
 function goBundleTab(tab, options) {
   selectBundleTab(tab, options)
   if (state.selectedBundle) persistLastBundle(state.selectedBundle, tab, { push: true })
@@ -500,6 +507,7 @@ const REPORT_CLICKS = [
     state.bundleSourceFile = file || null
     state.bundleCodeHistory = null
     state.bundleSourceFindingIdx = null
+    if (Number.isFinite(line)) showSourceAsPublished()
     // The modal suppresses itself in the tabs that show source inline.
     if (state.bundleDetailsTab === 'code' || state.bundleDetailsTab === 'search') state.bundleDetailsTab = 'overview'
     // `instant`: a smooth scroll would visibly drift the line into place.
@@ -617,12 +625,7 @@ const REPORT_CLICKS = [
     const findingIdx = el.dataset.bundleViewFindingIdx === undefined ? null : parseInt(el.dataset.bundleViewFindingIdx, 10)
     const line = el.dataset.bundleViewLine ? parseInt(el.dataset.bundleViewLine, 10) : null
     const hasLine = Number.isFinite(line)
-    // A line is the file's as published: not a pretty-printed copy's
-    // (pretty-source.js), nor a lockfile's package list.
-    if (hasLine) {
-      state.bundleSourcePretty = false
-      state.bundleSourceLockfile = false
-    }
+    if (hasLine) showSourceAsPublished()
     const pathChanged = state.bundleSourceFile !== path
     selectBundleSourceFile(path)
     if (Number.isFinite(findingIdx)) state.bundleSourceFindingIdx = findingIdx

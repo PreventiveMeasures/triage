@@ -182,3 +182,15 @@ test('a bundle graph\'s Findings button opens the Issues tab', () => {
   assert.deepEqual(callsOf('persistLastBundle'), [['sha512-a', 'issues', { push: true }]])
   assert.equal(callsOf('render').length, 1)
 })
+
+test('a finding\'s Code button opens the file as published, whose line it names; a file\'s keeps the pretty-printed view', () => {
+  const open = line => {
+    Object.assign(state, { currentView: 'findings', bundleDetailsTab: 'overview', selectedBundle: 'sha512-a', bundleDetails: { integrity: 'sha512-a', bundle: {} },
+      bundleSourcePretty: 'indented', bundleSourceLockfile: true })
+    click(report, '[data-finding-code-bundle]', { findingCodeBundle: 'sha512-a', findingCodeFile: 'package.json', ...line })
+    const [[drawn]] = callsOf('render').slice(-1)
+    return [drawn.bundleSourceFile, drawn.bundleSourcePretty, drawn.bundleSourceLockfile]
+  }
+  assert.deepEqual(open({ findingCodeLine: '6' }), ['package.json', false, false])
+  assert.deepEqual(open({}), ['package.json', 'indented', true])
+})
