@@ -90,24 +90,39 @@ function isEmptyPayload(bytes) {
     && bytes.at(-2) === 0 && bytes.at(-1) === 0
 }
 
-// Removes a corrupt entry so every probe agrees it is gone. Skipped when the
-// write-gen moved since the read (`observedAtGen`): a concurrent writer owns
-// the entry and the empty snapshot is stale.
+// Whether stored bytes are an empty report. Bytes that can't be told are kept.
+async function isEmptyStored(bytes, name) {
+  try { return isEmptyPayload(await peelOpfsEnvelope(bytes, name)) } catch { return false }
+}
+
+// Removes a corrupt entry so every probe agrees it is gone, and tells whether
+// the name is worth another read: a save not yet committed reads as empty too.
+// This tab's write-gen (`observedAtGen`) tells of its own saves only, so the
+// entry is looked at again under the lock, and each backend on its own.
 async function quarantineEmptyEntry(name, observedAtGen) {
-  if (currentWriteGen(name) !== observedAtGen) return
-  console.warn(`storage: report "${name}" is an empty/corrupt on-disk entry — quarantining, will read as missing`)
-  await navigator.locks.request(VAULT_LOCK, { mode: 'exclusive' }, async () => {
-    if (currentWriteGen(name) !== observedAtGen) return
-    bumpWriteGen(name)
-    forgetText(name)
+  if (currentWriteGen(name) !== observedAtGen) return true
+  return await navigator.locks.request(VAULT_LOCK, { mode: 'exclusive' }, async () => {
+    if (currentWriteGen(name) !== observedAtGen) return true
+    let kept = false
     const dir = await getOpfsDir()
     if (dir) {
-      try { await dir.removeEntry(name) } catch {}
+      try {
+        const file = await (await dir.getFileHandle(name)).getFile()
+        kept = !await isEmptyStored(new Uint8Array(await file.arrayBuffer()), name)
+        if (!kept) await dir.removeEntry(name)
+      } catch {}
     }
-    // Like deleteFile, the corrupt bytes may also be in the LS shadow.
-    removeLsShadow(name)
+    const stored = readLsRaw(name)
+    if (stored !== null) {
+      if (await isEmptyStored(Uint8Array.fromBase64(stored), name)) removeLsShadow(name)
+      else kept = true
+    }
+    if (kept) return true
+    console.warn(`storage: report "${name}" was an empty/corrupt on-disk entry — quarantined, reads as missing`)
     bumpWriteGen(name)
+    forgetText(name)
     notifyFileMutated(name, 'delete')
+    return false
   })
 }
 
@@ -330,7 +345,7 @@ export async function readFile(name, { keep = true } = {}) {
       // Before the legacy branch, which once rewrote a zero-length entry as
       // gzip(''), making the truncation permanent.
       if (isEmptyPayload(bytes)) {
-        await quarantineEmptyEntry(name, startedAtGen)
+        if (await quarantineEmptyEntry(name, startedAtGen)) return await readFileFresh(name)
         throw new Error(`File not found: ${name}`)
       }
       if (isGzip(bytes)) return decodeUtf8(await gunzipBytes(bytes))
@@ -385,7 +400,7 @@ export async function readFileBytes(name) {
   bytes = await peelOpfsEnvelope(bytes, name)
   // An upload of corrupt bytes would replace the healthy cloud copy.
   if (isEmptyPayload(bytes)) {
-    await quarantineEmptyEntry(name, startedAtGen)
+    if (await quarantineEmptyEntry(name, startedAtGen)) return await readFileBytes(name)
     throw new Error(`File not found: ${name}`)
   }
   return bytes

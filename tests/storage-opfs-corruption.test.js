@@ -34,8 +34,8 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { gzipBytes } from '../common/gzip.js'
-import { encodeUtf8 } from '../common/utf8.js'
+import { gunzipBytes, gzipBytes } from '../common/gzip.js'
+import { decodeUtf8, encodeUtf8 } from '../common/utf8.js'
 import { createLocalStorage } from './_local-storage.js'
 
 if (globalThis.localStorage === undefined) {
@@ -46,7 +46,8 @@ const notFound = () => new DOMException('A requested file or directory could not
 
 // In-memory OPFS directory: name → Uint8Array. `failNextWrite`
 // injects a mid-flight write failure (quota / closed handle) into the
-// next writable's write() call. Methods return synchronously (the
+// next writable's write() call, and `beforeNextWrite` is a promise it
+// waits for. Other methods return synchronously (the
 // client `await`s every call, which handles plain values, and its
 // try/catch blocks catch a sync throw at the same await); `entries()`
 // is a sync generator — `for await` falls back to Symbol.iterator.
@@ -55,6 +56,7 @@ function createOpfsDir() {
   const dir = {
     files,
     failNextWrite: false,
+    beforeNextWrite: null,
     getFileHandle(name, { create = false } = {}) {
       if (!files.has(name)) {
         if (!create) throw notFound()
@@ -77,7 +79,10 @@ function createOpfsDir() {
           const chunks = []
           files.set(name, new Uint8Array(0))
           return {
-            write: (b) => {
+            write: async (b) => {
+              const { beforeNextWrite } = dir
+              dir.beforeNextWrite = null
+              await beforeNextWrite
               if (dir.failNextWrite) {
                 dir.failNextWrite = false
                 throw new DOMException('write exceeded storage quota', 'QuotaExceededError')
@@ -228,6 +233,40 @@ describe('storage OPFS branch — corruption artifacts read as missing', () => {
     // (cloud-recoverable) instead of empty.
     assert.equal(dir.files.has(name), false)
     await assert.rejects(readFile(name), isDomNotFound)
+  })
+
+  it('a report another tab is saving is read once saved, not quarantined', async () => {
+    const otherTab = await import('../client/storage.js?tab=other')
+    const dir = await reportsDir()
+    for (const read of [readFile, async (name) => decodeUtf8(await gunzipBytes(await readFileBytes(name)))]) {
+      const name = uniqueName('saved-elsewhere')
+      const { promise: written, resolve: letWrite } = Promise.withResolvers()
+      dir.beforeNextWrite = written
+      const saved = otherTab.saveFile(name, REPORT)
+      while (dir.beforeNextWrite) await sleep(1)
+      // Listed, and empty until the other tab's write commits.
+      assert.equal(dir.files.get(name).length, 0)
+      const text = read(name)
+      await sleep(5)
+      letWrite()
+      await saved
+      assert.equal(await text, REPORT)
+      assert.equal(await otherTab.readFile(name), REPORT)
+      assert.ok(dir.files.get(name)?.length > 0)
+      await deleteFile(name)
+    }
+  })
+
+  it('a healthy localStorage copy outlives a corrupt OPFS entry', async () => {
+    const name = uniqueName('healthy-shadow')
+    const dir = await reportsDir()
+    dir.files.set(name, new Uint8Array(0))
+    localStorage.setItem(LS_REPORT_PREFIX + name, (await gzipBytes(encodeUtf8(REPORT))).toBase64())
+    assert.equal(await readFile(name), REPORT)
+    assert.equal(dir.files.has(name), false)
+    // The next read moves it back into OPFS.
+    assert.equal(await readFile(name), REPORT)
+    await deleteFile(name)
   })
 
   it('saveFile refuses empty content and leaves existing bytes intact', async () => {
