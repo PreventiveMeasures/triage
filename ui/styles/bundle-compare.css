@@ -677,12 +677,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
 }
 .bundle-compare-diff-table {
   --diff-num-col: calc(var(--diff-num-width, 4ch) + .9rem);
-  --diff-add: color-mix(in oklch, var(--green) 11%, var(--bg));
-  --diff-add-num: color-mix(in oklch, var(--green) 20%, var(--bg));
-  --diff-add-word: rgb(from var(--green) r g b / .32);
-  --diff-del: color-mix(in oklch, var(--critical) 11%, var(--bg));
-  --diff-del-num: color-mix(in oklch, var(--critical) 20%, var(--bg));
-  --diff-del-word: rgb(from var(--critical) r g b / .32);
   --diff-fold: color-mix(in oklch, var(--accent) 8%, var(--bg));
   width: 100%;
   padding-bottom: .5rem;
@@ -738,19 +732,13 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   overflow-wrap: anywhere;
 }
 .diff-code.diff-long { contain: inline-size; }
-.diff-row.add,
-.diff-half.add {
-  background: var(--diff-add);
-  & .diff-num { background: var(--diff-add-num); color: var(--text); }
-  & .diff-sign { color: var(--green); }
-  & .diff-word { background: var(--diff-add-word); }
-}
-.diff-row.del,
-.diff-half.del {
-  background: var(--diff-del);
-  & .diff-num { background: var(--diff-del-num); color: var(--text); }
-  & .diff-sign { color: var(--critical); }
-  & .diff-word { background: var(--diff-del-word); }
+:is(.diff-row, .diff-half):is(.add, .del) {
+  --diff-hue: var(--green);
+  background: color-mix(in oklch, var(--diff-hue) 11%, var(--bg));
+  &.del { --diff-hue: var(--critical); }
+  & .diff-num { background: color-mix(in oklch, var(--diff-hue) 20%, var(--bg)); color: var(--text); }
+  & .diff-sign { color: var(--diff-hue); }
+  & .diff-word { background: rgb(from var(--diff-hue) r g b / .32); }
 }
 /* A block differing only in renamed names, shown faint rather than hidden. */
 .diff-row.renamed { opacity: .55; }
