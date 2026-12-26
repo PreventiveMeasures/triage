@@ -34,11 +34,10 @@ const MAX_DIFF_CHARS = 64 * 1024 * 1024
 // (renamedPairs), so that neither is worked out twice.
 const KEPT_DIFFS = 32
 
-// `blocks` and `marks` with whitespace changes shown, `ignoringWhitespace`'s
-// hidden as diff -b hides them.
+// `blocks` and `marks` with whitespace changes shown: the viewer works out
+// for itself what it draws with them hidden.
 export interface RenameDiff {
   before: string; blocks: ChangeBlock[]; reason: string | null; reads: string[]; assumed: string[]; marks: ChangeBlock[]
-  ignoringWhitespace: { blocks: ChangeBlock[]; marks: ChangeBlock[] }
 }
 
 export interface RenameDiffRequest { base: PrettyRequest; other: PrettyRequest }
@@ -63,11 +62,10 @@ const pending = new Map<string, Promise<Buffer>>()
 // Whether a worker's answer is well-formed and its blocks take the old side to the new one,
 // checked here apart from the worker, as an answer that does not would hide a change.
 function answers(diff: unknown, original: string, after: string): diff is RenameDiff {
-  const { before, blocks, reason, reads, assumed, marks, ignoringWhitespace } = (diff ?? {}) as Partial<RenameDiff>
+  const { before, blocks, reason, reads, assumed, marks } = (diff ?? {}) as Partial<RenameDiff>
   const strings = (list: unknown) => Array.isArray(list) && list.every(item => typeof item === 'string')
   return typeof before === 'string' && (reason === null || typeof reason === 'string') && strings(reads) && strings(assumed)
-    && blocksHold(before, after, blocks, false) && marksFit(original, after, marks)
-    && blocksHold(before, after, ignoringWhitespace?.blocks, true) && marksFit(original, after, ignoringWhitespace?.marks)
+    && blocksHold(before, after, blocks) && marksFit(original, after, marks)
 }
 
 // Whether marked blocks (rename-diff-worker.js) are blocks of the diff of the
