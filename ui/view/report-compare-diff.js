@@ -3,6 +3,7 @@
 // written in the report; missing ids are counted and excluded explicitly.
 import { effectiveSeverity, readReport, reportEntries, revalidateKindOf } from '@preventive/report'
 import { parseLinkedFindings } from '../../client/linked-findings.js'
+import { disjointSets } from '../../common/disjoint-sets.ts'
 import { keep } from './kept-entries.js'
 
 export function parseComparisonReport(content) {
@@ -50,26 +51,10 @@ export function reportPairs(rows) {
 }
 
 export function reportClusters(pairs) {
-  const roots = new Map()
-  const find = id => {
-    let current = id
-    while (roots.get(current) !== current) {
-      roots.set(current, roots.get(roots.get(current)))
-      current = roots.get(current)
-    }
-    return current
-  }
-  for (const pair of pairs) {
-    const [a, b] = JSON.parse(pair)
-    for (const id of [a, b]) if (!roots.has(id)) roots.set(id, id)
-    roots.set(find(a), find(b))
-  }
-  const groups = new Map()
-  for (const id of [...roots.keys()].toSorted()) {
-    const root = find(id)
-    keep(groups, root, () => []).push(id)
-  }
-  return [...groups.values()].toSorted((a, b) => a[0].localeCompare(b[0]))
+  const sets = disjointSets()
+  for (const pair of pairs) sets.join(...JSON.parse(pair))
+  const clusters = Map.groupBy([...sets.keys()].toSorted(), sets.find)
+  return [...clusters.values()].toSorted((a, b) => a[0].localeCompare(b[0]))
 }
 
 // A report can carry the same id more than once with different ratings.
