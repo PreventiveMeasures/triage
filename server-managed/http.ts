@@ -77,7 +77,7 @@ import { lru } from './lru.ts'
 import { CALLBACK_PATH, LOGIN_PATH, OAuthError, buildLoginRedirect, cacheAvatar, ensureUserAccessToken, handleCallback } from './github-oauth.ts'
 import { clearCookie, endSession, readSession, runRequestPresence, sessionIds } from './session.ts'
 import { runTimed } from './request-timing.ts'
-import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, runViewing, startViewSession, viewToken } from './view-as.ts'
+import { VIEW_AS_PATH, VIEW_ONLY_ERROR, clearViewCookie, endViewSession, isViewing, runViewing, startViewSession, viewToken } from './view-as.ts'
 import type { ActivityContext, ActivityInput } from './activity.ts'
 import { acceptsReportMetadata } from './report-response.ts'
 import { TeamReportsError, loadTeamAnnotations, loadTeamReportsResponse, recheckTeam, teamFindingIds, teamResponsePart, teamSnapshot, teamSourcePaths, teamWorkspaceFindingIds } from './team-reports.ts'
@@ -1763,8 +1763,10 @@ const TOLD_RENEWED_MS = 24 * 60 * 60_000
 const TOLD_COMMIT = '', TOLD_STASIS = '\0stasis', TOLD_WEEKS = '\0weeks'
 const toldKey = (userId: string, repoId: number, path: string, kind: string) => `${userId}\0${repoId}\0${path}${kind}`
 
-// Kept per reader, not per repository: a reader sees only what GitHub let them read.
-function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) => object): ReplayTold {
+// Kept per reader, not per repository: a reader sees only what GitHub let them read. None in a view
+// as another user, whose GitHub access isn't what is read with.
+function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) => object): ReplayTold | undefined {
+  if (isViewing()) return undefined
   const store = toldRepositoryStore<object>(deps.db, deps.config.debug)
   return {
     async sent(userId, repoId, path, body) {
@@ -1783,7 +1785,7 @@ const validWeeks = (weeks: CommitWeeks | null | undefined) => weeks === null || 
 // Awaited before the catalog's final access check, as bundleCommits is. One read for every kind.
 async function toldRows(deps: ManagedHttpDeps, userId: string, teams: readonly { repos: readonly TeamRepoLink[] }[]) {
   const keyOf = (repo: TeamRepoLink, kind: string) => toldKey(userId, repo.repoId, repo.path ?? '', kind)
-  const keys = [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [TOLD_COMMIT, TOLD_WEEKS, TOLD_STASIS].map(kind => keyOf(repo, kind)))))]
+  const keys = isViewing() ? [] : [...new Set(teams.flatMap(team => team.repos.flatMap(repo => [TOLD_COMMIT, TOLD_WEEKS, TOLD_STASIS].map(kind => keyOf(repo, kind)))))]
   const kept = keys.length > 0 ? await toldRepositoryStore<object>(deps.db, deps.config.debug).readMany(keys) : new Map<string, { value: object }>()
   const commits = new Map<string, LastCommit | null>(), stasis = new Map<string, string[]>(), weeks = new Map<string, CommitWeeks | null>()
   for (const [key, { value }] of kept) {
@@ -2819,7 +2821,7 @@ const teamKeptKey = (user: StoredUser, repoId: number, setting: RepoDependencyRe
 const keptTeamStore = (deps: ManagedHttpDeps) => teamDependencyStore<KeptTeamRepository>(deps.db, deps.config.debug)
 
 async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAccess; setting: RepoDependencyReview }[], every: TeamEvery): Promise<TeamDependencyLine[]> {
-  if (reading.length === 0) return []
+  if (reading.length === 0 || isViewing()) return []
   const keys = reading.map(({ access, setting }) => teamKeptKey(access.user, access.repo.repoId, setting, every))
   const hits = await keptTeamStore(deps).readMany(keys)
   return Promise.all(reading.flatMap(({ access }, at) => {
@@ -2832,8 +2834,9 @@ async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAcce
 }
 
 // One with no review in effect, or unreadable, is dropped, lest a reader be
-// shown what no longer reads.
+// shown what no longer reads. A view leaves the viewed user's as they are.
 async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
+  if (isViewing()) return
   const store = keptTeamStore(deps)
   const head = told.find(line => line['branch'] !== undefined || line['error'] !== undefined)
   if (!head?.['branch'] || !isObject(head['pulls'])) { await store.remove(key); return }
@@ -3472,7 +3475,7 @@ async function handleRepositoryRisk({ res, deps, cookie, query, s }: DataAsked):
     },
     // The scan only looks; the page asks for the build again (handleRepositoryRiskStasis).
     stasisBuilt: ({ repoId, commit, config }) => stasisReader(deps).read(repoId, commit, config),
-    kept: keptRepositories(riskKeptStore<string>(cache, deps.config.debug), s.user),
+    kept: isViewing() ? undefined : keptRepositories(riskKeptStore<string>(cache, deps.config.debug), s.user),
     written: () => cache.flush(),
     async readable(repo) {
       try { return !(await readerOf(repo)).archived } catch { return false }

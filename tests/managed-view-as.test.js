@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ensureUserAccessToken } from '../server-managed/github-oauth.ts'
+import { riskKeptStore, teamDependencyStore, toldRepositoryStore } from '../server-managed/npm-kept.ts'
+import { keptRepositories } from '../server-managed/repository-risk-kept.ts'
 import { runViewing } from '../server-managed/view-as.ts'
 import { identity, signInAs } from './_managed-accounts.js'
 import { openDbFile } from './_managed-db-file.js'
+import { readLines } from './_managed-lines.js'
 import { serverConfig as config, repo, userTokens } from './_managed-repository.js'
 import { ask, cookieOf, openDb, routesOf } from './_managed-server.js'
 import { unread } from './_managed-unread.js'
@@ -41,7 +44,7 @@ async function fixture(t) {
     assert.equal(session.status, 200)
     return { cookies, csrf: session.body.csrfToken, cookie, account: session.body }
   }
-  return { db, sessions, request, own, view, escaped }
+  return { db, sessions, handler, request, own, view, escaped }
 }
 
 test('view sessions share their database semantics', async t => {
@@ -97,6 +100,43 @@ test('admins see exactly what another user can access, recorded in the activity 
   const users = await h.db.listUsers()
   assert.equal(users.find(user => user.login === 'viewed').lastActivityAt, null, 'nothing is attributed to the viewed user')
 })
+
+for (const access of ['private', 'public']) {
+  test(`what a user was last told of a ${access} repository, read with their own GitHub access, is neither shown in a view nor changed by its reads`, async t => {
+    const h = await fixture(t), { viewed, second } = h.sessions, now = Date.now()
+    await h.db.selectRepo({ repoId: 2, fullName: 'org/kept', private: access === 'private', installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }, now)
+    await h.db.setTeamRepo('team', 2, null)
+    await h.db.setRepoDependencyReview(2, { enabled: true, required: 1, since: 'd'.repeat(40) })
+    // Each as their own reads kept it.
+    const told = toldRepositoryStore(h.db), dependencies = teamDependencyStore(h.db)
+    const risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' }), repo = { repoId: 2, fullName: 'org/kept' }
+    const toldKeys = ['', '\0weeks', '\0stasis'].map(kind => [viewed.userId, 2, kind].join('\0'))
+    const dependencyKey = JSON.stringify([1, viewed.userId, 'triage', 2, (await h.db.getRepoDependencyReviews([2])).get(2), false, false])
+    await told.write(toldKeys[0], { commit: { sha: 'a'.repeat(40), subject: 'Kept', authorName: 'A', authorLogin: null, authorId: null, committedAt: 1 } }, now)
+    await told.write(toldKeys[1], { weeks: { since: 1, counts: Array.from({ length: 52 }, () => 1) } }, now)
+    await told.write(toldKeys[2], { configs: ['stasis.config.json'] }, now)
+    await dependencies.write(dependencyKey, { branch: { review: {} }, pulls: { items: [{ number: 5, title: 'Kept' }], more: false }, dependencies: [] }, now)
+    await risk.write(repo, { name: 'org/kept', lines: [{ type: 'repo', id: 2, commit: 'c', lockfiles: [] }], refs: [] }, now)
+    const kept = async () => [await told.readMany(toldKeys), await dependencies.read(dependencyKey), await risk.read([repo])]
+    const before = await kept()
+    assert.deepEqual([before[0].size, before[1]?.at, before[2].size], [3, now, 1])
+    t.mock.method(globalThis, 'fetch', input => Promise.resolve(access === 'public' && new URL(typeof input === 'string' ? input : input.url).pathname === '/repos/org/kept'
+      ? Response.json({ id: 2, full_name: 'org/kept', private: false, visibility: 'public', default_branch: 'main' }) : Response.json({ message: 'Not Found' }, { status: 404 })))
+    t.mock.method(console, 'warn', () => {})
+
+    const link = async options => (await h.request('/api/teams', options)).body.teams.find(team => team.id === 'team').repos.find(({ repoId }) => repoId === 2)
+    const viewing = await h.view('viewed')
+    const { lastCommit, commitWeeks, stasisConfigs } = await link(viewing)
+    assert.deepEqual([lastCommit, commitWeeks, stasisConfigs], [undefined, undefined, undefined])
+    for (const read of ['last-commit', 'commit-weeks', 'stasis-configs']) await h.request(`/api/admin/repositories/${read}?repoId=2&fresh=true`, viewing)
+    const lines = async (path, { cookies }) => (await readLines(t, h.handler, path, cookies.join('; '))).lines
+    assert.ok(!(await lines('/api/teams/team/dependencies?kept=1', viewing)).some(line => line.kept !== undefined))
+    assert.ok(!(await lines('/api/admin/repositories/risk?kept=1', await h.view('second'))).some(line => line.kept !== undefined))
+    assert.deepEqual(await kept(), before)
+    const theirs = await link(h.own('viewed'))
+    assert.deepEqual([theirs.lastCommit.subject, theirs.commitWeeks.since, theirs.stasisConfigs], ['Kept', 1, ['stasis.config.json']])
+  })
+}
 
 test('a view refuses every write before reading it, whichever CSRF token it carries', async t => {
   const h = await fixture(t)
