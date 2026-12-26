@@ -140,3 +140,16 @@ test('the arrow keys leave the findings behind an open source viewer popup as th
     assert.equal(arrow(), true, `${view.viewMode}: closed, they step through the findings`)
   }
 })
+
+test('a "Reported by" chip opens its report from the source viewer popup, which closes, as from the Code tab', () => {
+  const viewer = { currentView: 'bundles', bundleSourceFile: 'src/a.js', bundleSourceFindingIdx: 0 }
+  Object.assign(state, { ...viewer, bundleDetailsTab: 'issues' })
+  click(popup, '[data-bundle-issue-report]', { bundleIssueReport: 'other.json' })
+  assert.deepEqual(callsOf('switchToFile'), [['other.json']])
+  assert.deepEqual([state.bundleSourceFile, state.bundleSourceFindingIdx], [null, null])
+
+  Object.assign(state, { ...viewer, bundleDetailsTab: 'code' })
+  click(report, '[data-bundle-issue-report]', { bundleIssueReport: 'other.json' })
+  assert.deepEqual(callsOf('switchToFile'), [['other.json'], ['other.json']])
+  assert.equal(state.bundleSourceFile, 'src/a.js', 'the Code tab keeps its file')
+})

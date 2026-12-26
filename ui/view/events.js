@@ -363,6 +363,12 @@ const SOURCE_CLICKS = [
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
+  // The popup would stay over the report.
+  [near('[data-bundle-issue-report]'), (el) => {
+    if (!el.dataset.bundleIssueReport) return
+    if (bundleSourceModalShown()) selectBundleTab(state.bundleDetailsTab)
+    switchToFile(el.dataset.bundleIssueReport)
+  }],
   // The same gutter dot again dismisses the side panel.
   [near('[data-bundle-source-finding]'), (el) => {
     const idx = parseInt(el.dataset.bundleSourceFinding, 10)
@@ -587,7 +593,6 @@ const REPORT_CLICKS = [
     retryBundleAdvisories(state.bundleDetails, render).catch(() => {})
     render()
   }],
-  [near('[data-bundle-issue-report]'), (el) => { if (el.dataset.bundleIssueReport) switchToFile(el.dataset.bundleIssueReport) }],
   ...SOURCE_CLICKS,
   // Cycles the side panel through the open file's findings in line order, wrapping.
   [near('[data-bundle-code-issue-step]'), (el) => {
