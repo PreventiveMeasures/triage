@@ -353,6 +353,35 @@ test('cancelled content selections and local/session changes cannot start upload
   }
 })
 
+test('leaving the window stops a read of local data, not the dialogs and uploads after it', async t => {
+  const p = page(), { value } = contentSource(p, 'bundle')
+  p.dispatchEvent = () => {}
+  const signals = []
+  p.confirmContentImport = ({ signal }) => { p._blur(); signals.push(signal.aborted); return { confirmed: true, selected: [value] } }
+  p.showTriageComparison = ({ signal }) => { p._blur(); signals.push(signal.aborted) }
+  t.mock.method(globalThis, 'fetch', (path, options) => {
+    if (path === '/api/admin/uploads/key') return new Response('', { status: 404 })
+    if (!options.body) return Response.json({ bundles: [] })
+    p._blur()
+    signals.push(options.signal.aborted)
+    return Response.json({ id: 'stored', repoId: null })
+  })
+  await p._importLocalContent('bundle')
+  assert.deepEqual(signals, [false, false])
+  assert.equal(p._message, 'Imported 1 bundle.')
+
+  p.localImportSource.list = () => []
+  p.localDeps = triageDeps(() => ({}))
+  await p._compareLocalTriage()
+  assert.deepEqual(signals, [false, false, false])
+  assert.equal(p._error, '')
+
+  p.localDeps = triageDeps(() => { p._blur(); return {} })
+  await p._compareLocalTriage()
+  assert.equal(signals.length, 3, 'a stopped read opens no comparison')
+  assert.match(p._error, /^Local data changed or was locked/u)
+})
+
 test('Compare triage reads shared findings without writes or changes to a pending import', async t => {
   const p = page(), pendingPlan = { name: 'Pending' }
   const { listeners } = contentSource(p, 'report')

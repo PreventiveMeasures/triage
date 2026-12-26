@@ -114,9 +114,11 @@ class WorkspaceImport extends ManagedPage {
     await this._action(async signal => {
       const reader = localWorkspaceReader(this.localDeps)
       if (!(await this._unlock(reader, signal))) return
+      let data
       this._readingLocal = true
-      try { await this._prepare(await reader.read(id, { signal }), signal) }
+      try { data = await reader.read(id, { signal }) }
       finally { this._readingLocal = false }
+      await this._prepare(data, signal)
     })
   }
   async _import() {
@@ -143,7 +145,8 @@ class WorkspaceImport extends ManagedPage {
     if (!this._plan && !this._error) await this._nextFile()
   }
   // `work` on the local data of `source`, once unlocked, stopped by a change to
-  // that data. An import names the `families` it writes, and adds what it stored to
+  // that data. It clears `_readingLocal` once done reading, as leaving the window
+  // stops it no more. An import names the `families` it writes, and adds what it stored to
   // `imported`: earlier batches may have committed even if a later one failed or
   // the session was cancelled before its response arrived.
   async _localWork(again, source, work, families = null) {
@@ -186,7 +189,9 @@ class WorkspaceImport extends ManagedPage {
       let comparison
       try {
         comparison = await prepareLocalTriageComparison({ source, signal,
-          readTriage: () => reader.read({ signal }), api: this._api(signal),
+          // Read last, after the reports.
+          readTriage: async () => { const triage = await reader.read({ signal }); this._readingLocal = false; return triage },
+          api: this._api(signal),
           progress: message => { this._message = message },
         })
       } finally { this._message = '' }
@@ -199,6 +204,8 @@ class WorkspaceImport extends ManagedPage {
     await this._localWork('Choose files again to continue.', source, async (signal, imported) => {
       const api = this._api(signal)
       const plan = await prepareLocalContentImport(kind, { source, deps: this.localDeps, api, signal })
+      // The import reads each file again, and refuses one that changed.
+      this._readingLocal = false
       const decision = await this.confirmContentImport({ plan, signal })
       signal.throwIfAborted()
       if (!decision?.confirmed) return
