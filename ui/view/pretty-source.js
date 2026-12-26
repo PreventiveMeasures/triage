@@ -10,7 +10,7 @@ import { viewerKind, viewerPrintable } from '../../common/pretty-kinds.js'
 import { layoutBlankList, needsPrettyPrint, prettyExtension, printableSize, runRangeList } from '../../common/pretty-print.js'
 import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges, fetchPrettyNpmFile, fetchPrettyNpmFiles } from './client-managed.js'
 import { npmFileReadabilityRead } from './file-readability.js'
-import { keep } from './kept-entries.js'
+import { keep, remembered } from './kept-entries.js'
 import { fileHash, renameDiffable } from './rename-diff.js'
 import { aborted, droppedAborted, evict, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
@@ -77,12 +77,8 @@ const comparisons = new Map()
 // Files formatted here, by details and path.
 const viewerFiles = new WeakMap()
 
-function viewerFile(details, kind, path, content) {
-  const files = keep(viewerFiles, details, () => new Map())
-  let file = files.get(path)
-  if (file?.content !== content) files.set(path, file = { content, printable: viewerPrintable(kind, content), copies: new Map(), folds: null })
-  return file
-}
+const viewerFile = (details, kind, path, content) => remembered(keep(viewerFiles, details, () => new Map()), path, [content],
+  () => ({ printable: viewerPrintable(kind, content), copies: new Map(), folds: null }))
 
 // A file's copy in `layout`, made here once: ready, or an error where it would read otherwise
 // than the file; null where it can't be.
