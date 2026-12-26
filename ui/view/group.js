@@ -2,7 +2,7 @@ import { automaticFixFor } from './managed-issues.js'
 import { sharedFindingTriage, usesReportIgnore } from '../../client/ignored-triage.js'
 import { duplicatesOf, getPackagesIndex, isManagedUiMode, isReportIgnored, patchEntry, state } from '#client/index.js'
 import { stampSecurityGroups } from '@preventive/report'
-import { SEVERITY_ORDER, canDropRevalidation, depsDirName, displayedSeverity, isRevalidation, isRuledOut } from './format.js'
+import { SEVERITY_ORDER, canDropRevalidation, depsDirName, displayedSeverity, isModule, isRevalidation, isRuledOut } from './format.js'
 // filters.js imports this module too. The cycle is benign: both sides only
 // call across inside function bodies, never during module evaluation.
 import { matchesRunTab } from './filters.js'
@@ -186,12 +186,17 @@ export function findingRepoTarget(f) {
 // package the finding advises against is the report's (common/finding-repo.js).
 export function findingRepo(f) {
   if (f._repoIgnored || ignoresOwnRepo(f, findingRepoFallback(f))) return findingRepoFallback(f) || null
-  for (const bucket of getPackagesIndex().values()) {
-    if (bucket.files.has(f.file)) {
-      return bucket.repos?.size === 1 ? [...bucket.repos][0] : null
+  if (f.repo?.github) return f.repo.github
+  // The index covers every stored report: only a dependency's path means the
+  // same package in each of them.
+  if (isModule(f.file)) {
+    for (const bucket of getPackagesIndex().values()) {
+      if (bucket.files.has(f.file)) {
+        return bucket.repos?.size === 1 ? [...bucket.repos][0] : null
+      }
     }
   }
-  return f.repo?.github || findingRepoFallback(f) || null
+  return findingRepoFallback(f) || null
 }
 
 // The members a group's triage speaks for: never the upstream code beneath the
