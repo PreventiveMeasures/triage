@@ -121,8 +121,9 @@ function stopped<L extends Listed<unknown>>(list: L): L {
 // until all since `need` are read; a list kept short of a further `need` is read
 // on from where it stopped, those updated since read first, or, where it kept no
 // cursor, from the newest.
-// Once a page is read, one GitHub fails, but not refuses, ends the answer: the
-// next goes on from there.
+// Once a page of the year is read, one GitHub fails, but not refuses, ends the
+// answer: the next goes on from there. Of those updated since the newest read none
+// is kept then, as going on later would tell them without those updated meanwhile.
 async function readList<Node extends Updated, Row extends { number: number; updatedAt: number | null }>(spec: ListSpec<Node, Row>,
   fullName: string, token: string, since: number, given: Listed<Row> | null, fetchImpl: typeof fetch, need: number, topped = false): Promise<Listed<Row>> {
   const kept = given && !topped ? stopped(given) : given
@@ -181,7 +182,7 @@ async function readList<Node extends Updated, Row extends { number: number; upda
       if (back > since && to !== null && to < back) return result(Math.max(from ?? stop, kept?.through ?? Number.NEGATIVE_INFINITY), null, to, whole, cursor)
     }
   } catch (err) {
-    if (after === start || !failed(err)) throw err
+    if (after === start || stop > since || !failed(err)) throw err
   }
   return result(kept?.through ?? null, { after: after!, from: from ?? stop, stop, read, ...to === null ? {} : { to } }, kept?.reach)
 }

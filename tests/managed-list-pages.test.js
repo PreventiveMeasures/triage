@@ -239,8 +239,6 @@ test('a list read while it moves ends as one read once it no longer does', async
     moving = false
     let still = null
     do list = await readPulls('org/repo', 'token', since, list, fetch); while (list.next)
-    // Those updated since one left unfinished began.
-    do list = await readPulls('org/repo', 'token', since, list, fetch); while (list.next)
     do still = await readPulls('org/repo', 'token', since, still, fetch); while (still.next)
     // Those told otherwise than they are.
     const [as, is] = [told(list), had(items).filter(([, at]) => at >= since)].map(rows => rows.map(String))

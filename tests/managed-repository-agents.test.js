@@ -346,24 +346,30 @@ test('the latest issues as kept for the Pulse too, where they hold as many, or a
   assert.equal(queries(asked, 'issues(first: 100, orderBy').length, 1)
 })
 
-test('the latest issues, GitHub failing a page of those updated since they were kept: read as ever, not told as they were', async t => {
+test('the latest issues, GitHub failing a page of those updated since they were kept: told as they were, as stale, then as they are', async t => {
+  t.mock.method(console, 'warn', () => {})
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
   const request = await fixture(t)
   const listed = (number, at) => ({ number, title: `Issue ${number}`, state: 'OPEN', createdAt: null, updatedAt: new Date(Date.now() - at * 1000).toISOString(), author: null })
-  let issues = Array.from({ length: 150 }, (_, at) => listed(150 - at, at))
+  let failing = false, issues = Array.from({ length: 60 }, (_, at) => listed(60 - at, at))
   mockGraphql(t, ({ query, variables: { after = null, first = 100 } }) => {
-    if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 150, nodes: issues.slice(0, 1) } })
+    if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 60, nodes: issues.slice(0, 1) } })
     const from = Number(after ?? 0)
-    return from > 0 ? TIMED_OUT : { data: { repository: { issues: { pageInfo: { hasNextPage: true, endCursor: String(first) }, nodes: issues.slice(0, first) } } } }
+    return failing && from > 0 ? TIMED_OUT
+      : { data: { repository: { issues: { pageInfo: { hasNextPage: from + first < 60, endCursor: String(from + first) }, nodes: issues.slice(from, from + first) } } } }
   })
-  const told = async () => { const { body } = await request({ repoId: '1', part: 'issues' }); await request.settled(); return body.issues.map(({ number }) => number) }
-  const latest = () => issues.slice(0, 100).map(({ number }) => number)
-  assert.deepEqual(await told(), latest())
+  const told = async () => { const { body } = await request({ repoId: '1', part: 'issues' }); await request.settled(); return [body.issues.map(({ number }) => number), 'stale' in body] }
+  const numbers = () => issues.map(({ number }) => number), were = numbers()
+  assert.deepEqual(await told(), [were, false])
   // Thirty updated since, the oldest of them.
   t.mock.timers.setTime(Date.now() + 3 * 60_000)
   issues = [...issues.slice(-30).map(({ number }, at) => listed(number, at)), ...issues.slice(0, -30)]
+  failing = true
   await told()
-  assert.deepEqual(await told(), latest())
+  assert.deepEqual(await told(), [were, true])
+  failing = false
+  await told()
+  assert.deepEqual(await told(), [numbers(), false])
 })
 
 test('the branches the Commits tab kept, and the default branch\'s head, read again first where no longer fresh: an agent\'s branch pushed since among them', async t => {
@@ -452,59 +458,53 @@ test('a read of the pull requests the Pulse left not finished, those kept no lon
   assert.deepEqual([value.next?.after, value.next?.read, 'reach' in value], ['600', 600, false], 'five pages on, the year still read whole')
 })
 
-test('the pull requests kept, once GitHub refuses a page of those updated since, are kept no longer, though it answered one before it', async t => {
+test('the pull requests kept stay as they were once GitHub fails a page of those updated since, are kept no longer once it refuses one, though it answered one before it', async t => {
   t.mock.method(console, 'warn', () => {})
   const request = await fixture(t)
   const now = Math.floor(Date.now() / 60_000) * 60_000
   const pulls = Array.from({ length: 150 }, (_, at) => pullNode(150 - at, { updatedAt: new Date(now - at * 60_000).toISOString() }))
   const listing = pullPages(pulls, graphql)
-  let refused = null
-  mockGraphql(t, body => refused && body.query.includes(PULLS_LISTED) && body.variables.after ? { errors: [{ type: refused }] } : listing(body))
+  let failure = TIMED_OUT
+  mockGraphql(t, body => body.query.includes(PULLS_LISTED) && body.variables.after ? failure : listing(body))
   const store = pullListStore(request.db)
-  const kept = { rows: [], since: pulseSince(52, now), through: now - 100 * 60_000, next: null }
-  await keepPulls(request, kept, Date.now() - 3 * 60_000)
-  refused = 'RATE_LIMITED'
+  await keepPulls(request, { rows: [], since: pulseSince(52, now), through: now - 100 * 60_000, next: null }, now - 3 * 60_000)
+  const kept = await store.read(PULLS_KEPT)
   assert.equal((await request({ repoId: '1', part: 'pulls' })).status, 200)
   await request.settled()
-  const { value, at } = await store.read(PULLS_KEPT)
-  assert.deepEqual([value.rows.length, value.next.after], [10, '10'], 'failed, those read before it kept')
-  await store.remove(PULLS_KEPT)
-  await keepPulls(request, kept, at - 3 * 60_000)
-  refused = 'FORBIDDEN'
+  assert.deepEqual(await store.read(PULLS_KEPT), kept)
+  failure = { errors: [{ type: 'FORBIDDEN' }] }
   assert.equal((await request({ repoId: '1', part: 'pulls' })).status, 200)
   await request.settled()
   assert.equal(await store.read(PULLS_KEPT), null)
 })
 
-test('those updated since the pull requests were read, GitHub failing a page of them: the next to open reads the rest of them alone, the year still read whole', async t => {
+test('those updated since the pull requests were read, GitHub limiting a page of them: all kept are told, as stale, till they are read, one opened meanwhile too', async t => {
   t.mock.method(console, 'warn', () => {})
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
   const request = await fixture(t)
   const later = ms => { t.mock.timers.setTime(Date.now() + ms) }
   const listed = (at, number, apart) => pullNode(number, { updatedAt: new Date(Date.now() - at * apart).toISOString(), headRefName: 'codex/work' })
-  const pulls = Array.from({ length: 1000 }, (_, at) => listed(at, 1000 - at, 3_600_000))
+  const pulls = Array.from({ length: 125 }, (_, at) => listed(at, 125 - at, 3_600_000))
   const listing = pullPages(pulls, graphql)
   let limited = false
   const asked = mockGraphql(t, body => limited && body.variables.after === '10' ? { errors: [{ type: 'RATE_LIMITED' }] } : listing(body))
   const pages = () => queries(asked.splice(0), 'mergedAt').map(({ variables: { first, after } }) => [first, Number(after ?? 0)])
-  let body = null
-  do body = (await request({ repoId: '1', part: 'pulls', ...body ? { pulls: body.after } : {} })).body
-  while (body.reading)
-  assert.equal(pages().length, 10)
-  later(2 * DAY)
-  pulls.unshift(...pulls.splice(-150).map(({ number }, at) => listed(at, number, 60_000)))
-  const open = async () => {
-    const { body: { read, reading } } = await request({ repoId: '1', part: 'pulls' })
+  const ask = async again => {
+    const { body } = await request({ repoId: '1', part: 'pulls', ...again ? { again: '1' } : {} })
     await request.settled()
-    return [read, reading, pages()]
+    return [body.pulls.length, body.reading, 'stale' in body, pages()]
   }
+  for (let body = null; !body || body.reading;) ({ body } = await request({ repoId: '1', part: 'pulls', ...body ? { pulls: body.after } : {} }))
+  asked.length = 0
+  later(2 * DAY)
+  pulls.unshift(...pulls.splice(-25).map(({ number }, at) => listed(at, number, 60_000)))
   limited = true
-  assert.deepEqual(await open(), [1000, false, [[10, 0], [100, 10]]])
+  assert.deepEqual(await ask(), [125, false, true, [[10, 0], [100, 10]]])
+  assert.deepEqual(await ask(true), [125, false, true, []], 'GitHub asked nothing till it allows it')
   limited = false
-  later(5 * 60_000)
-  // Told as far as they are read, then all.
-  assert.deepEqual((await open())[2], [[100, 10], [100, 110]])
-  assert.deepEqual(await open(), [1000, false, []])
+  later(DAY)
+  pulls.unshift(listed(0, 126, 0))
+  assert.deepEqual(await ask(true), [126, false, false, [[10, 0], [100, 10]]])
 })
 
 test('a commit\'s message\'s marks kept with the history as it is read; Claude\'s address, an agent\'s account told of it as it is answered; none where none is', () => {

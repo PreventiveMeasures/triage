@@ -707,7 +707,7 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
   assert.equal((await store.read('1\0pulse-year-last')).at, recounted, 'read again, nothing changed, not counted again')
 })
 
-test('a pull request merged a moment after the Agents tab read those kept is told once what is stale is read again, not an hour later, its commit with its agent', async t => {
+test('a pull request merged a moment after the Agents tab read those kept, or while more updated since than an answer reads are read, is told once what is stale is read again, not an hour later, its commit with its agent', async t => {
   let now = Date.parse('2026-10-16T12:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })
   const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
@@ -734,32 +734,43 @@ test('a pull request merged a moment after the Agents tab read those kept is tol
   later(3 * 60)
   await ask()
   assert.deepEqual(await ask(), [2, 1])
+  later(20 * 60)
+  pulls.unshift(...Array.from({ length: 1000 }, (_, at) => ({ ...pull(100 + at, []), updatedAt: new Date(now - at * 1000).toISOString(), mergedAt: null })))
+  await ask()
+  later(40)
+  pulls.unshift(pull(2, ['codex']))
+  await ask()
+  later(3 * 60)
+  await ask()
+  assert.equal((await ask())[1], 2)
 })
 
-test('the merged pull requests read again only in part, GitHub failing a page of them: the next to ask reads on, the year counted again by all of them', async t => {
+test('the merged pull requests read again, GitHub failing a page of them: the year told as last counted, then counted again by all of them, one merged meanwhile among them', async t => {
   t.mock.method(console, 'warn', () => {})
+  let now = Date.parse('2026-10-16T12:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
   const request = await fixture(t)
-  const commits = chain(50, Date.now())
-  const at = Date.now()
-  const pull = (merge, updated, headRefName = 'fix/x') => mergedPull(merge, { updatedAt: new Date(at + updated).toISOString(), mergedAt: new Date(at).toISOString(), headRefName })
-  const pulls = [pull(3, 0)]
+  const pull = (merge, headRefName = 'fix/x') => mergedPull(merge, { updatedAt: new Date(now).toISOString(), mergedAt: new Date(now).toISOString(), headRefName })
+  const pulls = [pull(3)]
   let failing = false
-  github(t, { commits, graphql: body => failing && body.variables.after ? { errors: [{ type: 'RATE_LIMITED' }] } : mergedPulls(pulls)(body) })
+  github(t, { commits: chain(50, now), graphql: body => failing && body.variables.after ? { errors: [{ type: 'RATE_LIMITED' }] } : mergedPulls(pulls)(body) })
   const agents = async () => {
     const { body } = await request({ repoId: '1' })
     await request.settled()
     return [yearTotal(body, 'agentDays'), 'stale' in body]
   }
   assert.deepEqual(await agents(), [0, false])
-  // Twenty updated since, an agent's the last of them, no longer fresh.
-  pulls.unshift(...Array.from({ length: 20 }, (_, index) => pull(100 + index, 2000 - index)), pull(4, 1000, 'codex/fix'))
-  await age(repositoryViewStore(request.db), MERGES_KEPT)
-  await age(pullListStore(request.db), PULLS_KEPT)
+  later(3 * 60)
+  // Twenty updated since, an agent's the last of them.
+  pulls.unshift(...Array.from({ length: 20 }, (_, index) => pull(100 + index)), pull(4, 'codex/fix'))
   failing = true
   assert.deepEqual(await agents(), [0, true])
   failing = false
-  assert.deepEqual(await agents(), [0, true], 'the year as kept, those left read on behind it')
-  assert.deepEqual(await agents(), [1, false])
+  later(3 * 60)
+  pulls.unshift(pull(5, 'codex/more'))
+  assert.deepEqual(await agents(), [0, true], 'the year as kept, those updated since read behind it')
+  assert.deepEqual(await agents(), [2, false])
 })
 
 test('two reads of the pull requests merged bring the same commits, the agents\' and every one\'s, whatever order each read them in', () => {
