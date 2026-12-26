@@ -1,5 +1,5 @@
 import { type LinkReportStore, linkReportMethods, linkRevision, linkRevisionOf } from './link-reports.ts'
-import { type RepositoryAliasStore, repositoryAliasMethods } from './repository-aliases.ts'
+import { type RepositoryAliasStore, repositoryAliasMethods, takeRepositoryName } from './repository-aliases.ts'
 import { type ScanScheduleStore, scanScheduleMethods } from './scan-schedules.ts'
 import { type DependencyReviewStore, dependencyReviewMethods } from './dependency-reviews.ts'
 import { type RepositoryDependencyReviewStore, repositoryDependencyReviewMethods } from './repository-dependency-reviews.ts'
@@ -1077,9 +1077,11 @@ function prepareStatements(db: ManagedSql) {
 type RepoRow = Stored<SelectedRepo, 'private'>
 
 // Split out to keep createManagedMethods within the per-function line budget.
-function selectedRepoMethods(stmts: ReturnType<typeof prepareStatements>) {
+function selectedRepoMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedSql) {
   return {
     async selectRepo(repo: SelectedRepoInput, now: number): Promise<void> {
+      const had = (await stmts.selectRepoFullNameStmt.get(repo.repoId)) as { fullName: string } | undefined
+      if (had?.fullName.toLowerCase() !== repo.fullName.toLowerCase()) await takeRepositoryName(db, repo.repoId, repo.fullName)
       await stmts.upsertRepoStmt.run(
         repo.repoId, repo.fullName, repo.private ? 1 : 0, repo.installationId,
         repo.defaultBranch, repo.htmlUrl, repo.addedBy, now, now,
@@ -1658,7 +1660,7 @@ export function createManagedMethods(db: ManagedSql, options: ManagedDbOptions =
     ...githubMetadataMethods(db),
     ...githubCommitMethods(db),
     ...managedIssueMethods(db),
-    ...selectedRepoMethods(stmts),
+    ...selectedRepoMethods(stmts, db),
     ...activity,
     ...comments,
     async getAnnotations(ids) {
