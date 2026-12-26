@@ -154,6 +154,9 @@
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
 /* Its hidden check box stays by its track. */
 .switch { position: relative; color: var(--muted); font-size: .75rem; white-space: nowrap; }
+/* A theme that shows the check box shows it at its size, not as a search
+   field grows (common.css .collection-toolbar input). */
+.switch input { flex: none; min-width: 0; }
 .switch .n { align-self: flex-start; margin: -1px 0 0 -.3rem; font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600; }
 /* The shadow root has no link colors of its own: links take the accent, a
    package's name the text's, never the browser's visited color. */
