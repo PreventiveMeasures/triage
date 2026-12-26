@@ -303,6 +303,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   function updateZoomLabel() {
     if (!dependenciesOn()) {
       if (zoomEl) zoomEl.textContent = `${Math.round(viewport.k * 100)}%`
+      // The buttons outlive a layout switch: undo what Dependencies disabled.
+      for (const button of [zIn, zOut]) if (button) button.disabled = false
       return
     }
     const metrics = graphZoomMetrics(viewport.k, computeFit().k, true)
