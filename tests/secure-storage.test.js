@@ -290,6 +290,7 @@ describe('secure-storage: rehydrate under an unlocked vault', () => {
     while (vault.isUnlocked()) await new Promise((resolve) => { setImmediate(resolve) })
     await ss.mutate(WORKSPACES, (current) => `${current}+w2`)
     assert.equal(ss.getItem(SESSIONS), 's1')
+    assert.equal(await ss.hydrateKey(SESSIONS), 's1')
     release()
     await disabled
     assert.equal(ss.getItem(WORKSPACES), 'w1+w2')

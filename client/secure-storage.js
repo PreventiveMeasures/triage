@@ -186,6 +186,7 @@ async function hydrateKeys(keys, notify) {
         // Locked: no data. With the vault off, a disable is still rewriting
         // these values as plaintext, and what was read of them holds.
         if (isEncryptionEnabled()) cache.delete(key)
+        else if (cache.has(key)) values.set(key, getItem(key))
         continue
       }
       try {
