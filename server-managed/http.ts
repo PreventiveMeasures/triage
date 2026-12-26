@@ -116,7 +116,7 @@ import { COAUTHORS_READ, coauthorsOf } from './commit-coauthors.ts'
 import { type AllHeads, type HistoryCommit, type HistoryPages, MAX_HISTORY_PAGE, historyFrom, historyStarts, openPullHeads,
   repositoryAllHeads, repositoryAllHistory, repositoryHistory, repositoryLastCommit, repositoryRefTips } from './repository-history.ts'
 import { type KeptSquash, type KnownMerges, type SquashedPull, type Squashes, squashedPulls } from './repository-squashes.ts'
-import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, latestIssues, namedAgents, pullsReadTo,
+import { AGENTS_READ_VERSION, type AuthoredCommit, type BranchTip, type BranchTips, COMMITS_CURSOR, type CommitPulls, agentBranches, authoredCommits, latestIssues, namedAgents, pullsReadTo,
   repositoryAgents } from './repository-agents.ts'
 import { AGENT_PARTS, type AgentPart, agentCommitsPart, agentPullsPart } from './agent-parts.ts'
 import { DEPENDENCIES_LABEL, ISSUES_CURSOR, ISSUES_READ_VERSION, OPEN_PULLS_READ, OPEN_PULLS_SIZES, repositoryIssues, repositoryItem, repositoryLabel, repositoryOpenPulls } from './repository-issues.ts'
@@ -124,7 +124,7 @@ import { repositoryPull } from './repository-pull.ts'
 import { type DirectoryDependencies, type GithubAsked, type ListedLockfile, type LockfileRead, type LockfileStore, MAX_LOCKED, PULL_DEPENDENCIES_READ, type PullCommits,
   type PullDependencies,
   type PullDependencyStore, type PullRefs, lockfileFormat, pullDependenciesAt, pullKey, pullRefs } from './pull-dependencies.ts'
-import { eachOf, inTurns, perOwner, sharedRead } from './queue.ts'
+import { alone, eachOf, inTurns, perOwner, sharedRead } from './queue.ts'
 import { isBusy, notBusy } from './repository-risk-assess.ts'
 import { lockedAt, lockedIn, lockfilesAt } from './commit-lockfiles.ts'
 import { MAX_REQUIRED_REVIEWS, type PublishedReview, type RepoDependencyReview } from './repository-dependency-reviews.ts'
@@ -1957,7 +1957,7 @@ function commitPulls(deps: ManagedHttpDeps, repoId: number): CommitPulls {
 const branchTips = (deps: ManagedHttpDeps, repoId: number): BranchTips =>
   keptEach(branchTipStore<BranchTip>(deps.db, deps.config.debug), `${repoId}\0${AGENT_MARKS_READ}\0`, Boolean)
 
-const authoredCommits = (deps: ManagedHttpDeps, repoId: number) =>
+const authoredLists = (deps: ManagedHttpDeps, repoId: number) =>
   keptUnder(authoredCommitStore<AuthoredCommit[]>(deps.db, deps.config.debug), `${repoId}\0${AGENT_MARKS_READ}\0`, Array.isArray)
 
 // Shorter than keptAnswer's freshness, so one list read serves all its readers.
@@ -2207,6 +2207,8 @@ async function agentPartAnswer(deps: ManagedHttpDeps, repoId: number, fullName: 
   }
   const read = await keptAnswer(deps, key, async () => {
     const [{ sha: head }, pulls] = await Promise.all([defaultTip(deps, repoId, fullName, token, { current: true }), pullLists(deps).read(pullListKey(repoId))])
+    // Beside the walk, which may fail first.
+    const authored = alone(head === null ? Promise.resolve([]) : authoredCommits(fullName, token, head, authoredLists(deps, repoId), globalThis.fetch))
     // Those the pull requests kept brought, GitHub not asked of them.
     const merged = new Set((pulls?.value.rows ?? []).flatMap(row => row.merged ? [row.merged.sha, ...row.merged.own ?? []] : []))
     const first = pulseSince(52, Date.now())
@@ -2214,8 +2216,8 @@ async function agentPartAnswer(deps: ManagedHttpDeps, repoId: number, fullName: 
     const known = await walk.read()
     const year = head === null ? null : await yearCommits(fullName, token, head, first, walk.pages, globalThis.fetch, first, () => {}, known)
     if (year) await walk.write(known, year.walked, first)
-    return agentCommitsPart(fullName, token, { head, walked: year?.walked ?? [], reading: year && !year.complete && !year.tooMany ? year.read : null, merged },
-      commitPulls(deps, repoId), authoredCommits(deps, repoId))
+    return agentCommitsPart(fullName, token, { walked: year?.walked ?? [], reading: year && !year.complete && !year.tooMany ? year.read : null, merged, authored: await authored },
+      commitPulls(deps, repoId))
   }, { stamp, view: true, unfinished: value => value.reading !== null })
   return { value: { ...read.value, more: read.value.after !== null, ...toldStale(read) }, kept: read.kept }
 }
@@ -2234,7 +2236,7 @@ const handleRepositoryAgents = wholeRead((deps, repoId, query) => {
         pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
         head: async () => (await defaultTip(deps, repoId, fullName, token, { current: true })).sha,
         heads: async () => (await allHeads(deps, repoId, fullName, token, { current: true })).value,
-        tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
+        tips: branchTips(deps, repoId), authored: authoredLists(deps, repoId),
       }), { stamp: stampOf(deps, repoId, fullName, token) })
     if (part === null) return page()
     if (cursors.commits !== null) {

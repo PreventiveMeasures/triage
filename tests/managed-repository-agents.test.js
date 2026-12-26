@@ -584,6 +584,27 @@ test('the default branch\'s head and agents\' branches kept are read again where
   }
 })
 
+test('the commits agents\' own accounts authored are asked for beside the walk of the default branch\'s, and may both fail', async t => {
+  const request = await fixture(t)
+  const events = []
+  let failing = true
+  mockGraphql(t, async body => {
+    const kind = body.query.includes(AUTHORED) ? 'authored' : body.query.includes(HISTORY) ? 'walk' : null
+    if (kind !== null) {
+      events.push(`${kind} asked`)
+      for (let turns = 0; turns < 5; turns++) await setImmediate()
+      events.push(`${kind} told`)
+    }
+    return failing && !body.query.includes('defaultBranchRef { target { oid } }') ? { errors: [{ message: 'Something went wrong while executing your query.' }] } : graphql(body)
+  })
+  assert.equal((await request({ repoId: '1', part: 'commits' })).status, 502)
+  failing = false
+  events.length = 0
+  const { body } = await request({ repoId: '1', part: 'commits' })
+  assert.ok(events.indexOf('authored asked') < events.indexOf('walk told'), events.join(', '))
+  assert.ok(body.commits.some(commit => commit.oid === 'f'.repeat(40)), 'one it alone tells')
+})
+
 test('the default branch\'s year of commits is told as far as it is read, how many so far, and read on behind each answer', async t => {
   const request = await fixture(t)
   const now = Date.now()
