@@ -265,6 +265,30 @@ test('whole-repository bundles stay scoped and directory shares expose only cite
   assert.equal((await h.request('/api/bundles/bundle/download', { token: whole })).status, 404)
 })
 
+test('a hidden bundle\'s source is read by no public link, as by no viewer', async t => {
+  const h = await fixture(t), tokens = [await h.mint(), await h.mint('whole')]
+  let opened = 0, during = () => {}
+  h.deps.reportSourcesCache = { async open() {
+    opened++
+    await during()
+    return { stream: Readable.from(['{}']), size: 2, repo: { github: 'org/repo1' } }
+  } }
+  const read = async as => (await h.request('/api/reports/visible/sources?team=whole', as)).status
+  const shared = async token => (await h.request('/api/reports/visible/sources', { token })).status
+  for (const token of tokens) assert.equal(await shared(token), 200)
+  assert.equal(await read({ role: 'view' }), 200)
+  await h.db.setBundleVisible('bundle', false)
+  opened = 0
+  for (const token of tokens) assert.equal(await shared(token), 204)
+  assert.equal(await read({ role: 'view' }), 204)
+  assert.equal(opened, 0)
+  assert.equal(await read({ role: 'manage' }), 200, 'its managers keep theirs')
+  // Hidden while its source is read.
+  await h.db.setBundleVisible('bundle', true)
+  during = () => h.db.setBundleVisible('bundle', false)
+  assert.equal(await shared(tokens[0]), 404)
+})
+
 test('revocation and live role, membership, publication and scope changes invalidate public reads', async t => {
   for (const change of ['revoke', 'role', 'membership', 'publication', 'scope', 'delete', 'flag']) {
     const h = await fixture(t), token = await h.mint()
