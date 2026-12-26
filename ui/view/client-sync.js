@@ -4,6 +4,7 @@
 
 import { getSecureItem, readCachedServerInfo, state } from '#client/index.js'
 import { applyDefaultSyncHost } from '#client/sync-host.js'
+import { loadPresenceCache } from '../../client/sync/presence-cache.js'
 
 let realModule = null
 let loadPromise = null
@@ -66,67 +67,37 @@ function drainPending() {
   }
 }
 
-// The unsubscriber cancels a queued subscription, or unsubscribes a live one.
-function deferSubscription(cb, register) {
-  const sub = { cancelled: false, unsub: null }
-  deferApply((mod) => {
-    if (sub.cancelled) return
-    sub.unsub = register(mod, cb)
-  })
+// Subscriptions queue without loading: no events while sync is off. The
+// unsubscriber cancels a queued one, or unsubscribes a live one.
+const subscription = (method, of = (mod) => mod) => (cb) => {
+  let cancelled = false
+  let unsub = null
+  deferApply((mod) => { if (!cancelled) unsub = of(mod)[method](cb) })
   return () => {
-    sub.cancelled = true
-    sub.unsub?.()
+    cancelled = true
+    unsub?.()
   }
 }
+const triageSubscription = (method) => subscription(method, (mod) => mod.triageSync)
+export const onAutoDownloaded = subscription('onAutoDownloaded')
+export const onBundleAutoDownloaded = subscription('onBundleAutoDownloaded')
+export const onChange = subscription('onChange')
 
-// "No remote" until the module lands; templates re-check every render.
-export function isInRemote(workspaceId, fileName) {
-  return realModule ? realModule.isInRemote(workspaceId, fileName) : false
-}
-export function isBundleInRemote(workspaceId, integrity) {
-  return realModule ? realModule.isBundleInRemote(workspaceId, integrity) : false
-}
-// Also the persisted presence cache (client/sync/objstore-presence.js's schema): the live
-// answer is false for a workspace whose session isn't open, and leaving it out of a
-// delete's fan-out resurrects the file on its next open.
-const PRESENCE_CACHE_PREFIX = 'deepview.objstore-presence.'
-function readPresenceCache(workspaceId) {
-  try {
-    const raw = localStorage.getItem(PRESENCE_CACHE_PREFIX + workspaceId)
-    if (!raw) return null
-    const obj = JSON.parse(raw)
-    return obj && typeof obj === 'object' ? obj : null
-  } catch { return null }
-}
-export function isInRemoteOrCached(workspaceId, fileName) {
-  if (realModule?.isInRemote(workspaceId, fileName)) return true
-  const cache = readPresenceCache(workspaceId)
-  if (!cache || typeof cache.names !== 'object') return false
-  return Object.values(cache.names).includes(fileName)
-}
-export function isBundleInRemoteOrCached(workspaceId, integrity) {
-  if (realModule?.isBundleInRemote(workspaceId, integrity)) return true
-  const cache = readPresenceCache(workspaceId)
-  if (!cache || typeof cache.bundles !== 'object') return false
-  return Object.values(cache.bundles).includes(integrity)
-}
-export function remoteCount(workspaceId) {
-  return realModule ? realModule.remoteCount(workspaceId) : 0
-}
-export function differingReports(workspaceId) {
-  return realModule ? realModule.differingReports(workspaceId) : []
-}
+// `none` ("no remote") until the module lands; templates re-check every render.
+const remoteRead = (method, none) => (...args) => realModule ? realModule[method](...args) : none
+export const isInRemote = remoteRead('isInRemote', false)
+export const isBundleInRemote = remoteRead('isBundleInRemote', false)
+export const remoteCount = remoteRead('remoteCount', 0)
+export const differingReports = remoteRead('differingReports', [])
 
-// Subscriptions queue without loading: no events while sync is off.
-export function onAutoDownloaded(cb) {
-  return deferSubscription(cb, (m, fn) => m.onAutoDownloaded(fn))
-}
-export function onBundleAutoDownloaded(cb) {
-  return deferSubscription(cb, (m, fn) => m.onBundleAutoDownloaded(fn))
-}
-export function onChange(cb) {
-  return deferSubscription(cb, (m, fn) => m.onChange(fn))
-}
+// Also the persisted presence cache: the live answer is false for a workspace whose
+// session isn't open, and leaving it out of a delete's fan-out resurrects the file on
+// its next open.
+const isCached = (workspaceId, field, value) => Object.values(loadPresenceCache(workspaceId)?.[field] ?? {}).includes(value)
+export const isInRemoteOrCached = (workspaceId, fileName) =>
+  isInRemote(workspaceId, fileName) || isCached(workspaceId, 'names', fileName)
+export const isBundleInRemoteOrCached = (workspaceId, integrity) =>
+  isBundleInRemote(workspaceId, integrity) || isCached(workspaceId, 'bundles', integrity)
 
 // The module's single-slot setters, queued without loading; the last call wins.
 function deferredSetter(method) {
@@ -234,16 +205,8 @@ export const triageSync = {
   getServerUrl() { return realModule ? realModule.triageSync.getServerUrl() : null },
   notify() { deferCall('notify', []) },
 
-  onStatusChange(cb) {
-    return deferSubscription(cb, (m, fn) => m.triageSync.onStatusChange(fn))
-  },
-  onServerInfo(cb) {
-    return deferSubscription(cb, (m, fn) => m.triageSync.onServerInfo(fn))
-  },
-  onPersistenceDegraded(cb) {
-    return deferSubscription(cb, (m, fn) => m.triageSync.onPersistenceDegraded(fn))
-  },
-  onProxyAuthRequired(cb) {
-    return deferSubscription(cb, (m, fn) => m.triageSync.onProxyAuthRequired(fn))
-  },
+  onStatusChange: triageSubscription('onStatusChange'),
+  onServerInfo: triageSubscription('onServerInfo'),
+  onPersistenceDegraded: triageSubscription('onPersistenceDegraded'),
+  onProxyAuthRequired: triageSubscription('onProxyAuthRequired'),
 }
