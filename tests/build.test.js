@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { cp, readFile, readdir, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,6 +47,8 @@ test('each lazy entry is under a name of what it holds, which view.js asks for i
   assert.deepEqual(Object.keys(named).toSorted(), await lazyEntries())
   for (const [path, file] of Object.entries(named)) {
     assert.ok(files.includes(file.slice(2)), file)
+    // The names of the chunks it imports are in what is hashed.
+    assert.equal(file.match(/-(\w+)\.js$/u)[1], createHash('sha256').update(await read(file)).digest('hex').slice(0, 10), file)
     assert.equal((await read(path)).trim(), `export * from '${file}'`)
     for (const chunk of await loaded(file)) assert.match(chunk, /^chunk-[A-Z\d]+\.js$/u, `${file} imports by content alone`)
   }
