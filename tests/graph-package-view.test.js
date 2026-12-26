@@ -83,11 +83,12 @@ describe('fourth dependency view files/packages switch', () => {
     })
     const files = dependencyNetwork(graph, false), packages = dependencyNetwork(graph, true)
     assert.equal(files.nodeByFile.get('src/helper.js'), graph.nodeByFile.get('src/helper.js'))
-    assert.deepEqual(files.directedEdges, [
-      { from: 'src/index.js', to: 'src/helper.js' },
-      { from: 'src/index.js', to: 'node_modules/dep/index.js' },
+    assert.deepEqual([...files.importsOf], [
+      ['src/index.js', ['src/helper.js', 'node_modules/dep/index.js']],
+      ['src/helper.js', []],
+      ['node_modules/dep/index.js', []],
     ])
-    assert.deepEqual(packages.directedEdges, [{ from: '__own__', to: 'dep' }])
+    assert.deepEqual([...packages.importsOf], [['__own__', ['dep']], ['dep', []]])
     assert.equal(dependencyNetwork(graph, false), files, 'toggling back reuses the file graph')
     assert.equal(graph.nodes.length, 3, 'the original graph and its package toggle are unchanged')
   })
