@@ -315,6 +315,13 @@ describe('a script\'s findings, graded', () => {
     }
   })
 
+  it('however many: one a line of a script, and a Dockerfile\'s instruction, as long as is read', () => {
+    const many = 150_000, workflow = `on: push\njobs:\n  a:\n    steps:\n      - run: ${JSON.stringify('yarn\n'.repeat(many))}\n`
+    assert.equal(scanWorkflow('workflow', workflow).findings.length, many)
+    assert.equal(dockerfileFindings(`FROM scratch\nRUN make \\\n${'\\\n'.repeat(many)}  && pip install flask`).length, 1)
+    assert.equal(dockerfileFindings(`FROM node:20 \\\n${'\\\n'.repeat(many)}  AS build`).length, 1)
+  })
+
   it('on its own lines where it is a `|` block scalar, else on its key\'s', () => {
     assert.deepEqual(ids(scriptFindings({ script: 'a\nb\ncurl x | sh', line: 4, start: null }, { locked: () => false, installed: () => false, external: false, triggers: [] })), ['remote-script/high@4'])
   })

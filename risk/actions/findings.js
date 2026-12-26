@@ -137,9 +137,10 @@ function jobFindings(job, triggers, { owner, lockfiles, external, own }) {
       const directory = dir => directoryOf(step.run.workingDirectory, dir)
       const locked = (name, dir) => !external && lockedIn(lockfiles, directory(dir), name)
       const before = (dev, dir) => { const from = directory(dir); return [...installed].some(each => each.some(({ at, prod }) => within(at, from) && !(prod && dev))) }
-      found.push(...scriptFindings(step.run, { locked, installed: before, external, triggers }))
+      // Not spread, as a call takes only so many arguments.
+      for (const each of scriptFindings(step.run, { locked, installed: before, external, triggers })) found.push(each)
     }
-    found.push(...stepFindings(step, triggers, own))
+    for (const each of stepFindings(step, triggers, own)) found.push(each)
     installed.add(installs(step, own))
   }
   return found

@@ -88,11 +88,12 @@ function runCommand(text) {
 // A Docker action's Dockerfile: each `FROM` by a tag, a build argument's
 // yellow, and each `RUN` read as a script's (scripts/grade.js).
 export function dockerfileFindings(text) {
+  // Not spread below, as a call takes only so many arguments.
   const findings = [], script = [], stages = new Set()
   for (const { start, lines } of instructions(text)) {
     const first = /^\s*(FROM|RUN)\s+(.*)$/iu.exec(lines[0])
-    if (first?.[1].toUpperCase() === 'RUN') { script.push(...runLines([first[2], ...lines.slice(1)])); continue }
-    script.push(...lines.map(() => ''))
+    if (first?.[1].toUpperCase() === 'RUN') { for (const line of runLines([first[2], ...lines.slice(1)])) script.push(line); continue }
+    for (let at = 0; at < lines.length; at++) script.push('')
     if (!first) continue
     const words = lines.join(' ').replaceAll('\\', ' ').trim().split(/\s+/u).slice(1).filter(word => !word.startsWith('--'))
     const [image, as, stage] = words
@@ -104,7 +105,7 @@ export function dockerfileFindings(text) {
     else if (!read?.digest) findings.push({ ...imageFinding(image, read), line: start + 1 })
   }
   const run = { script: script.join('\n'), line: 1, start: 1 }
-  findings.push(...scriptFindings(run, { locked: () => false, installed: () => false, external: true, triggers: [] }))
+  for (const each of scriptFindings(run, { locked: () => false, installed: () => false, external: true, triggers: [] })) findings.push(each)
   return findings.toSorted((a, b) => a.line - b.line)
 }
 
@@ -263,7 +264,7 @@ async function codeOf(uses, info, commit, source) {
   const findings = workflowFindings(read, { owner: name.split('/')[0], external: true }).map(finding => ({ ...finding, file }))
   const dockerfile = read.dockerfile && `${dir}${read.dockerfile.path}`
   const docker = dockerfile && !dockerfile.split('/').includes('..') ? await source.file(name, dockerfile, commit) : null
-  if (docker !== null) findings.push(...dockerfileFindings(docker).map(finding => ({ ...finding, file: dockerfile })))
+  if (docker !== null) for (const finding of dockerfileFindings(docker)) findings.push({ ...finding, file: dockerfile })
   const nested = workflowUses(read).map(each => each.kind === 'local' ? (each.self || each.job) && selfRef(each, info, commit) : each)
   return { findings, uses: nested.filter(each => each?.kind === 'action' || each?.kind === 'workflow').map(usesKey) }
 }
