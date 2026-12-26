@@ -155,24 +155,21 @@ export function npmInstallCommands(path, text) {
 // past a few other words, up to where the code starts.
 const EVALUATES = new RegExp(String.raw`(?<![\w.-])(?:node(?:js)?|bun)(?:\.exe)?(?:[^\S\n]+[^\s"'|;&]{1,200}){0,8}?[^\S\n]+(?:-(?:e|p|pe|ep)|--eval|--print)(?:=|[^\S\n]+)`, 'gu')
 // A shell word's pieces: quoted, escaped or bare, a quote left open read to the end.
-const wordPiece = ends => new RegExp(String.raw`'(?<single>${stretched(String.raw`[^']`)})(?:'|(?![\s\S]))|"(?<double>${stretched(String.raw`[^"\\]|\\[\s\S]`)})(?:"|${TEXT_ENDS})`
-  + String.raw`|\\(?<escaped>[\s\S])|(?<bare>[^\s'"\\;|&${ends}]${stretched(String.raw`[^\s'"\\;|&${ends}]`)})`, 'uy')
-// Code handed to node keeps its brackets, though unquoted, as Windows' does.
-const WORD_PIECE = wordPiece('')
-const COMMAND_PIECE = wordPiece('()\\u0060')
+const WORD_PIECE = new RegExp(String.raw`'(?<single>${stretched(String.raw`[^']`)})(?:'|(?![\s\S]))|"(?<double>${stretched(String.raw`[^"\\]|\\[\s\S]`)})(?:"|${TEXT_ENDS})`
+  + String.raw`|\\(?<escaped>[\s\S])|(?<bare>[^\s'"\\;|&]${stretched(String.raw`[^\s'"\\;|&]`)})`, 'uy')
 // What a shell takes a `\` off in double quotes.
 const QUOTED_ESCAPE = /\\(["\\$\u0060]|\r?\n)/gu
 
 // The shell word at `from`, its quotes and escapes taken off, and where it
 // ends; null where none starts there.
-function wordAt(command, from, piece = WORD_PIECE) {
+function wordAt(command, from) {
   const pieces = []
   for (let end = from; ;) {
-    piece.lastIndex = end
-    const { groups } = piece.exec(command) ?? {}
+    WORD_PIECE.lastIndex = end
+    const { groups } = WORD_PIECE.exec(command) ?? {}
     if (groups === undefined) return pieces.length > 0 ? { word: pieces.join(''), end } : null
     pieces.push(groups.double === undefined ? groups.single ?? groups.escaped ?? groups.bare : groups.double.replaceAll(QUOTED_ESCAPE, (_, char) => char.endsWith('\n') ? '' : char))
-    end = piece.lastIndex
+    end = WORD_PIECE.lastIndex
   }
 }
 
@@ -203,85 +200,102 @@ const RUNS_NONE = /^(?:echo|printf|cat|cp|mv|rm|mkdir|touch|chmod|ln|ls|grep|tes
 const HANDED_ON = /(?<!\|)\|(?!\|)|(?<!>)>(?!>?\s*(?:&\s*\d|\/dev\/(?:null|stdout|stderr|tty)(?![^\s;|&])|nul(?![^\s;|&])))/iu
 // A shell's `-c`, before the command it is handed.
 const COMMAND_NEXT = /^-[a-z]*c$/u
-const SPACES = /[^\S\n]+/uy
 const CD = /^cd$/u
 
 // What takes the words after a command's name `word`, neither node nor a shell.
 const namedBy = (word, handed) => SOURCE.test(word) ? SHELL : CD.test(word) ? CD : RUNS_NONE.test(word) && !handed ? RUNS_NONE : null
 
-// Where a quoted word next opens a command, or its end.
-const SUBSTITUTES = /(?<=\$)\(|`/gu
-function substitutedFrom(word, from) {
-  SUBSTITUTES.lastIndex = from
-  return SUBSTITUTES.exec(word)?.index ?? word.length
-}
+// A command's next piece, outside double quotes and within them: `opens` starts
+// a substitution (`$(…)`, `<(…)`), and `ticked` is one in backticks, which end
+// at the next whatever is between. None: what ends the command.
+const TICKED = String.raw`\u0060(?<ticked>${stretched(String.raw`[^\\\u0060]|\\[\s\S]`)})(?:\u0060|${TEXT_ENDS})`
+const UNQUOTED = new RegExp(String.raw`(?<space>[^\S\n]+)|'(?<single>${stretched(String.raw`[^']`)})(?:'|(?![\s\S]))|(?<quote>")|\\(?<escaped>\r?\n|[\s\S])|(?<opens>[$<]\()|${TICKED}`
+  + String.raw`|(?<bare>[^\s'"\\;|&()\u0060]${stretched(String.raw`(?![$<]\()[^\s'"\\;|&()\u0060]`)})`, 'uy')
+const QUOTED = new RegExp(String.raw`(?<quote>")|\\(?<escaped>\r?\n|[\s\S])|(?<opens>\$\()|${TICKED}|(?<bare>[^"\\\u0060]${stretched(String.raw`(?!\$\()[^"\\\u0060]`)})`, 'uy')
+const ESCAPED_IN_QUOTES = /^["\\$\u0060]$/u
 
-// The state past what ends a command `at` its offset, no word: the next starts
-// afresh. So does one in brackets or backticks, kept on `outer` until they
-// close, when the directory is again as it was. A substitution (`$(…)`, `<(…)`)
-// is a word of the command around it, which goes on after it, and what it
-// prints may be run.
-function atBreak(command, at, state, outer) {
-  const char = command[at], ends = outer.at(-1)?.ends
-  const next = { ...state, before: '', naming: true, quoted: false, runs: null }
-  if (outer.length > 0 && char === ends) {
-    const { substitutes, was } = outer.pop()
-    return substitutes ? was : { ...next, dir: was.dir, handed: was.handed }
-  }
-  if (char !== '(' && char !== '`') return next
-  const substitutes = char === '`' || (at > 0 && '$<'.includes(command[at - 1]))
-  outer.push({ ends: char === '(' ? ')' : '`', substitutes, was: state })
-  return substitutes ? { ...next, handed: true } : next
-}
+// The text of a piece as the shell passes it: a `\` before a line's end joins
+// the lines, and in double quotes one before most characters stays.
+const textOf = ({ single, escaped, bare = '' }, quoted) => single ?? (escaped === undefined ? bare : escaped.endsWith('\n') ? '' : quoted && !ESCAPED_IN_QUOTES.test(escaped) ? `\\${escaped}` : escaped)
 
-// Reads a command's next word into its `state`, telling `add` the file it names.
-function take(word, state, add, after) {
-  const { before, runs } = state
+// What a substitution prints, in a word: a path it is part of isn't followed.
+const PRINTED = '\0'
+
+// Where a command starts: the word before, the directory a `cd` left, whether
+// what it prints is handed on, whether its name is yet to come, whether in
+// double quotes, what takes the next words (NODE or SHELL their file), and the
+// word read so far.
+const started = (dir, handed) => ({ before: '', dir, handed, naming: true, quoted: false, runs: null, word: null })
+
+// Reads a command's next word into its `state`, telling `add` the file it names
+// and `within` the command.
+function take(word, state, add, within) {
+  const { before, handed, naming, runs } = state
+  if (runs === RUNS_NONE) return
   if (runs === CD) {
     state.dir = `${state.dir}${word}/`
     state.runs = RUNS_NONE
+  } else if (runs === SHELL && COMMAND_NEXT.test(before)) {
+    within(word, handed || HANDED_ON.test(word))
+    state.runs = null
   } else if (runs === null) {
-    state.runs = [NODE, SHELL].find(of => of.test(word)) ?? (state.naming ? namedBy(word, state.handed) : null)
+    // Quoted, as one printed for a shell is (`echo "node x" | sh`).
+    if (handed && /[\s\u0060]|\$\(/u.test(word)) within(word, true)
+    state.handed ||= naming && word === 'eval'
+    state.runs = [NODE, SHELL].find(of => of.test(word)) ?? (naming ? namedBy(word, handed) : null)
     // What is printed to be run starts a command too (`echo . ./env | sh`).
     state.naming &&= BEFORE_NAME.test(word) || RUNS_NONE.test(word)
   } else if (word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
   else {
     add(word.replace(/^</u, ''), runs === SHELL)
-    // `<` names its file next, but a process (`<(…)`) is one.
-    if ((word !== '<' || after === '(') && word !== 'run' && (!before.startsWith('-') || before.includes('='))) state.runs = null
+    if (word !== '<' && word !== 'run' && (!before.startsWith('-') || before.includes('='))) state.runs = null
   }
 }
 
 // The files a command runs by path (`node ./lib/data.txt`, `sh setup`), `{ path,
 // shell }`, past a `cd`. The word after an option may be its value or the file
 // to run (`-r ./hook`, `-C dev`), so each word is told up to the first that
-// can only be that file. `handed`: what it prints is handed on; `quoted`: it is
-// a word in quotes, of which only substitutions run.
-export function npmCommandFiles(command, handed = HANDED_ON.test(command), quoted = false) {
+// can only be that file. `handed`: what it prints is handed on.
+export function npmCommandFiles(command, handed = HANDED_ON.test(command)) {
+  // The commands around one in brackets, kept until those close.
   const files = [], outer = []
-  // The word before, the directory a `cd` left, what takes the next words
-  // (NODE or SHELL their file), and whether the command's name is yet to come.
-  let state = { before: '', dir: '', handed, naming: true, quoted, runs: null }
-  const add = (path, shell) => { if (path !== '') files.push({ path: `${state.dir}${path}`, shell }) }
+  let state = started('', handed)
+  const add = (path, shell) => { if (path !== '' && !`${state.dir}${path}`.includes(PRINTED)) files.push({ path: `${state.dir}${path}`, shell }) }
   const within = (...code) => { for (const { path, shell } of npmCommandFiles(...code)) add(path, shell) }
-  for (let at = 0; at < command.length;) {
-    SPACES.lastIndex = at
-    if (state.quoted) at = substitutedFrom(command, at)
-    else if (SPACES.test(command)) at = SPACES.lastIndex
-    const next = wordAt(command, at, COMMAND_PIECE)
-    // Not a word: `&&`, `|`, `;`, a bracket or a line's end.
-    if (next === null) state = atBreak(command, at, state, outer)
-    at = next?.end ?? at + 1
-    if (next === null) continue
-    const { word } = next, { before, runs } = state
-    if (runs === SHELL && COMMAND_NEXT.test(before)) {
-      within(word, state.handed || HANDED_ON.test(word))
-      state.runs = null
-    } else {
-      if (substitutedFrom(word, 0) < word.length) within(word, true, true)
-      if (word !== '' && runs !== RUNS_NONE) take(word, state, add, command[at])
-    }
+  const endWord = () => {
+    const { word } = state
+    if (word === null) return
+    if (word !== '') take(word, state, add, within)
     state.before = word
+    state.word = null
   }
+  for (let at = 0; at < command.length;) {
+    const pieces = state.quoted ? QUOTED : UNQUOTED
+    pieces.lastIndex = at
+    const piece = pieces.exec(command)?.groups
+    if (!piece) {
+      endWord()
+      const { dir, handed: on } = state
+      // A subshell leaves the directory as it was.
+      if (command[at] === '(') outer.push(started(dir, on))
+      state = command[at] === ')' && outer.length > 0 ? outer.pop() : started(dir, on)
+      at++
+      continue
+    }
+    at = pieces.lastIndex
+    if (piece.space) {
+      endWord()
+      continue
+    }
+    // A substitution is a word, or a part of one, and may be run.
+    if (piece.ticked) within(piece.ticked.replaceAll(QUOTED_ESCAPE, '$1'), true)
+    state.word = `${state.word ?? ''}${piece.opens || piece.ticked !== undefined ? PRINTED : textOf(piece, state.quoted)}`
+    if (piece.quote) state.quoted = !state.quoted
+    if (piece.opens) {
+      outer.push(state)
+      state = started(state.dir, true)
+    }
+  }
+  endWord()
   return files
 }

@@ -278,6 +278,7 @@ The managed server's repository scan does so for each package whose result is ov
     A gyp file's commands count only where the version runs an install script, its own or a bundled package's, as nothing else builds it.
     What a command only prints, or takes as text or paths, is none (`echo node x.txt`, `cp -r . dist`), but where a pipe or a file may hand it on (`echo node x.txt | sh`).
     A command in brackets or backticks is read by itself (`(cd lib && node x.txt)`, `echo "$(node x.txt)"`), and what it prints may be run where it stands for a word.
+    Quotes are read as a shell reads them: `echo '$(node x.txt)'` runs nothing, but `eval 'node x.txt'` and `echo 'node x.txt' | sh` do.
     A command risk doesn't know may run the one it is given, as a wrapper does (`xvfb-run node x.txt`), so that is read.
     A command that builds its path, or copies the file first, is not followed, nor is a script it runs by name (`npm run setup`).
   - Text that a script of the version names by a relative path, written out whole as a string anywhere in its text, whatever takes it (`require(('./x.txt'))`, `module.require`, a template's `${…}`, a comment or another string too, as code can be written to have its tokens read wrong).
