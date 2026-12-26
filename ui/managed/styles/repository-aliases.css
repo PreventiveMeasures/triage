@@ -23,16 +23,7 @@ th {
 td:not(.actions, .empty) {
   overflow-wrap: anywhere;
 }
-input {
-  width: 100%;
-  min-width: 7rem;
-  padding: .3rem .45rem;
-  border: 1px solid var(--border);
-  border-radius: .375rem;
-  background: var(--bg);
-  color: var(--text);
-  font: inherit;
-}
+input { width: 100%; }
 .actions {
   white-space: nowrap;
   text-align: right;
