@@ -8,7 +8,7 @@ export const STASIS_CONFIG = 'stasis.config.json'
 export const MAX_STASIS_CONFIG_BYTES = 256 * 1024
 
 // `entry` as a path from `directory` ('.' for itself); null where it leaves it.
-export function configEntryKey(directory: string, entry: string): string | null {
+export function configEntryKey(directory, entry) {
   if (entry.startsWith('/')) return null
   const base = directory ? directory.split('/') : []
   const parts = [...base]
@@ -24,25 +24,22 @@ export function configEntryKey(directory: string, entry: string): string | null 
 // Only a `*` within a name is globbed here: other syntax alone (`app/[id].ts`)
 // names its literal path, as Stasis takes a pattern matching nothing; a `**`, or
 // other syntax beside a `*` (`src/*.{js,ts}`), is skipped, kept in `unexpanded`.
-export type ConfigEntry = { entry: string; key: string; pattern: boolean }
-export type ConfigEntries = { file: string; entries: ConfigEntry[]; unexpanded: string[] }
-
 // A trailing `/` would match directories alone.
-function patternKind(entry: string): 'path' | 'pattern' | 'none' {
+function patternKind(entry) {
   if (!isGlobPattern(entry) || !entry.includes('*')) return 'path'
   return /\*\*|[?[{]|[!+@*]\(/u.test(entry) || entry.endsWith('/') ? 'none' : 'pattern'
 }
 
 // Null where the config has no `entries`; throws where Stasis couldn't read them.
-export function parseStasisConfig(text: string, directory = ''): ConfigEntries | null {
+export function parseStasisConfig(text, directory = '') {
   const file = directory ? `${directory}/${STASIS_CONFIG}` : STASIS_CONFIG
-  let config: unknown
+  let config
   try { config = JSON.parse(text) } catch (cause) { throw new Error(`${file} is not valid JSON`, { cause }) }
   const entries = isObject(config) ? config['entries'] : undefined
   if (entries === undefined) return null
   if (!isObject(entries)) throw new Error(`${file}: entries must be an object of each entry's stasis bundle options`)
-  const named = new Map<string, string>()
-  const told: ConfigEntry[] = [], unexpanded: string[] = []
+  const named = new Map()
+  const told = [], unexpanded = []
   for (const entry of Object.keys(entries)) {
     const what = `${file}: entries ${JSON.stringify(entry)}`
     const key = configEntryKey(directory, entry)
@@ -62,33 +59,31 @@ export function parseStasisConfig(text: string, directory = ''): ConfigEntries |
 
 // A name as a pattern's part matches it, as Node's glob does: each `*` any
 // run of characters, but a leading one never a leading `.`.
-function partMatcher(part: string): (name: string) => boolean {
+function partMatcher(part) {
   if (!part.includes('*')) return name => name === part
   const text = part.split('*').map(literal => literal.replaceAll(/[$()*+./?[\\\]^{|}]/gu, '\\$&')).join('.*')
   const matcher = new RegExp(`^${part.startsWith('*') ? '(?!\\.)' : ''}${text}$`, 'su')
   return name => matcher.test(name)
 }
 
-const matchesPath = (pattern: string, path: string) => {
+const matchesPath = (pattern, path) => {
   const parts = path.split('/'), patternParts = pattern.split('/')
-  return !hasNodeModulesSegment(path) && parts.length === patternParts.length && patternParts.every((part, i) => partMatcher(part)(parts[i]!))
+  return !hasNodeModulesSegment(path) && parts.length === patternParts.length && patternParts.every((part, i) => partMatcher(part)(parts[i]))
 }
 
-const twice = (file: string, { entry }: ConfigEntry, { entry: first }: ConfigEntry, path: string) =>
+const twice = (file, { entry }, { entry: first }, path) =>
   new Error(`${file}: entries ${JSON.stringify(entry)} names the same entry as ${JSON.stringify(first)}: ${path}`)
 
 // Stasis refuses a config naming an entry twice, so a path named by two
 // entries throws.
-export function namesEntry({ file, entries }: ConfigEntries, path: string): boolean {
+export function namesEntry({ file, entries }, path) {
   const naming = entries.filter(({ key, pattern }) => pattern ? matchesPath(key, path) : key === path)
-  if (naming.length > 1) throw twice(file, naming[1]!, naming[0]!, path)
+  if (naming.length > 1) throw twice(file, naming[1], naming[0], path)
   return naming.length > 0
 }
 
-export type ConfigListing = readonly { name: string; directory: boolean }[]
-
 // Sorted as Stasis sorts them; the last part may match a directory too.
-async function globbed(pattern: string, list: (directory: string) => Promise<ConfigListing | null>): Promise<string[]> {
+async function globbed(pattern, list) {
   const parts = pattern.split('/')
   let found = ['']
   for (const [i, part] of parts.entries()) {
@@ -102,8 +97,8 @@ async function globbed(pattern: string, list: (directory: string) => Promise<Con
 
 // Patterns expand in place through `list` ('' for the config's own directory,
 // null for none); a path named twice throws, as in Stasis.
-export async function configEntries({ file, entries }: ConfigEntries, list: (directory: string) => Promise<ConfigListing | null>): Promise<string[]> {
-  const named = new Map<string, ConfigEntry>()
+export async function configEntries({ file, entries }, list) {
+  const named = new Map()
   for (const told of entries) {
     for (const path of told.pattern ? await globbed(told.key, list) : [told.key]) {
       const first = named.get(path)
@@ -117,8 +112,8 @@ export async function configEntries({ file, entries }: ConfigEntries, list: (dir
 // Whether the stasis.config.json whose text is `text` names the lockfiles Stasis
 // lays out (`lockfiles`), beside which it takes no package manager; false where
 // Stasis can't read it, for the build to say why.
-export function namesLockfiles(text: string): boolean {
-  let config: unknown
+export function namesLockfiles(text) {
+  let config
   try { config = JSON.parse(text) } catch { return false }
   return isObject(config) && config['lockfiles'] !== undefined
 }

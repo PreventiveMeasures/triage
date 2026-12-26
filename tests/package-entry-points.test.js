@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { MAX_PACKAGE_BYTES, configEntryPoints, packageEntryPoints, readConfigEntryPoints, readPackageEntryPoints } from '../server-managed/package-entry-points.ts'
-import { MAX_STASIS_CONFIG_BYTES } from '../server-managed/stasis-config.ts'
+import { MAX_STASIS_CONFIG_BYTES } from '../server-managed/stasis-config.js'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 
 test('package declarations support main, nested conditional exports, arrays, and binary maps', () => {

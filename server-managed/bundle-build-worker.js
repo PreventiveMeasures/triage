@@ -1,3 +1,5 @@
+// Installed from npm, this thread has no type stripping (the bins' hook is theirs
+// alone), so all it loads is .js.
 import { parentPort, workerData } from 'node:worker_threads'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
@@ -9,11 +11,11 @@ import { buildGitHubBundle, bundleFileBytes, setCacheDir } from '@exodus/stasis/
 import { brotliOptions } from '@exodus/stasis-core/brotli'
 import { LOCK_FILE, dependencyEcosystem, integrityHex } from '@exodus/stasis-core/util'
 import { HttpError, createClient } from '@preventive/upstream/github.js'
-import { githubBundleFilename } from './bundle-build.ts'
-import { isDirectoryPackage } from '../common/managed/directory-packages.ts'
-import { auditedKey, auditedModule } from './bundle-advisory-inventory.ts'
+import { isDirectoryPackage } from '../common/managed/directory-packages.js'
+import { auditedKey, auditedModule } from './audited-module.js'
 import { bundleBuildDiagnostic } from './bundle-build-diagnostics.js'
-import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesEntry, namesLockfiles, parseStasisConfig } from './stasis-config.ts'
+import { githubBundleFilename } from './bundle-filename.js'
+import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG, namesEntry, namesLockfiles, parseStasisConfig } from './stasis-config.js'
 
 // A bundle's JSON before compression, at most: what a build's heap is sized for
 // (bundle-build.ts buildHeapLimitMib).
