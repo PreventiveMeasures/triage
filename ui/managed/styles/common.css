@@ -513,6 +513,25 @@ input[type=checkbox] {
     width: var(--wco-right-toolbar, 0px);
     height: var(--wco-titlebar-height);
   }
+  /* The halo around the window controls (styles/theme.css), over the background
+     the header hides it with. */
+  .manage-header::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(
+      ellipse calc(var(--wco-right-toolbar) * 2.3) calc(var(--wco-titlebar-height) * 2.7)
+        at calc(100vw - var(--wco-right-toolbar) / 2) calc(var(--wco-titlebar-height) / 2),
+      var(--theme-bar) 30%,
+      rgb(from var(--theme-bar) r g b / .72) 46%,
+      rgb(from var(--theme-bar) r g b / .38) 62%,
+      rgb(from var(--theme-bar) r g b / .15) 78%,
+      rgb(from var(--theme-bar) r g b / .04) 90%,
+      transparent
+    );
+    background-attachment: fixed;
+  }
   .manage-nav {
     width: max-content;
     max-width: 100%;
