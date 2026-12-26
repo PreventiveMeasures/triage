@@ -188,6 +188,8 @@ function openEntry(workspaceId) {
     // tag → tail of the per-tag write queue (`withTagLock`).
     tagLocks: new Map(),
     inFlight: new Map(),
+    // A download failed, and nothing has tried it again.
+    interrupted: false,
     // How many deletes it is open for alone (`openTemporarily`).
     temporary: 0,
     err: null, disposed: false, ready: null,
@@ -292,14 +294,7 @@ function openEntry(workspaceId) {
       // Writes back the pruned cache (only live tags were copied above).
       if (cacheMutated || cached) savePresenceCache(workspaceId, entry)
       notify()
-      ensureRemoteNames(entry)
-      // Catch up on replaces made while offline. Tags without a baseline
-      // are left to discovery, which compares rather than overwrites.
-      for (const tag of entry.remoteTags) {
-        if (remoteMovedPast(entry.baselines.get(tag), entry.remoteMeta.get(tag))) {
-          maybeApplyRemoteReplace(entry, tag).catch(() => {})
-        }
-      }
+      catchUp(entry)
       // Flag local changes made while this session was closed.
       scanLocalCopies(entry).catch(() => {})
     } catch (err) {
@@ -368,11 +363,26 @@ export function closeWorkspace(workspaceId) {
   notify()
 }
 
-// The relay is back: reopen what failed to open without it.
+// Fetches what this browser doesn't have, or has an older copy of.
+function catchUp(entry) {
+  entry.interrupted = false
+  ensureRemoteNames(entry)
+  // Replaces made while offline. Tags without a baseline are left to
+  // discovery, which compares rather than overwrites.
+  for (const tag of entry.remoteTags) {
+    if (remoteMovedPast(entry.baselines.get(tag), entry.remoteMeta.get(tag))) {
+      maybeApplyRemoteReplace(entry, tag).catch(() => {})
+    }
+  }
+}
+
+// The relay is back: reopen what failed to open without it, and go on with
+// the downloads its loss interrupted.
 triageSync.onStatusChange((status) => {
   if (status !== 'online') return
   for (const entry of [...sessions.values()]) {
     if (entry.err) openWorkspace(entry.workspaceId)
+    else if (entry.interrupted) catchUp(entry)
   }
 })
 
@@ -815,7 +825,7 @@ async function ensureRemoteNames(entry) {
           await maybeAutoDownload(entry, tag, got)
           return null
         },
-        () => { entry.inFlight.delete(tag); return retryIfMoved() },
+        () => { entry.inFlight.delete(tag); entry.interrupted = true; return retryIfMoved() },
       )
       entry.inFlight.set(tag, p)
     }
@@ -958,6 +968,7 @@ async function maybeApplyRemoteReplace(entry, tag, attempt = 0) {
     let got
     try { got = await entry.session.fetchByTag(tag) }
     catch (err) {
+      entry.interrupted = true
       console.warn(`replace-refetch: fetchByTag failed for tag in workspace "${entry.workspaceId}":`, err)
       return
     }

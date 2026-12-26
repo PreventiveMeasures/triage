@@ -2515,6 +2515,66 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
+  // Loses the connection as the next object is downloaded, resolving once it
+  // is lost. `setProtocolLocked(false)` brings it back.
+  function dropConnectionOnDownload(t) {
+    const { fetch } = globalThis
+    const { promise: dropped, resolve: drop } = Promise.withResolvers()
+    const mocked = t.mock.method(globalThis, 'fetch', (url, init) => {
+      if (init?.method !== 'GET') return fetch(url, init)
+      mocked.mock.restore()
+      triageSync.setProtocolLocked(true)
+      drop()
+      return Promise.reject(new TypeError('Failed to fetch'))
+    })
+    return dropped
+  }
+
+  it('a Replace whose download the connection interrupted lands once sync is back online', async (t) => {
+    const fileName = 'interrupted-replace.json'
+    const newer = reportJson('newer')
+    const { ws, put } = await openSyncedReport('presence-interrupted-replace', fileName, reportJson('synced'))
+    const peer = await openPeerSession(ws)
+    try {
+      const dropped = dropConnectionOnDownload(t)
+      assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(newer)), prev: put.meta })).ok, true)
+      await dropped
+      await localChecksFinished(ws.id)
+      triageSync.setProtocolLocked(false)
+      assert.equal(await waitForLocalText(fileName, newer), newer)
+      assert.deepEqual(differingReports(ws.id), [])
+    } finally {
+      triageSync.setProtocolLocked(false)
+      peer.close()
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      await deleteFile(fileName).catch(() => {})
+    }
+  })
+
+  it('the downloads of a first open the connection interrupted go on once sync is back online', async (t) => {
+    const names = ['interrupted-open-1.json', 'interrupted-open-2.json']
+    const ws = await createWorkspaceWithReports('presence-interrupted-open', [])
+    const peer = await openPeerSession(ws)
+    try {
+      for (const fileName of names) {
+        assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson(fileName))), prev: null })).ok, true)
+      }
+      const dropped = dropConnectionOnDownload(t)
+      openWorkspace(ws.id)
+      await dropped
+      await Promise.all(__test__.getEntry(ws.id).inFlight.values())
+      triageSync.setProtocolLocked(false)
+      for (const fileName of names) assert.equal(await waitForLocalText(fileName, reportJson(fileName)), reportJson(fileName))
+    } finally {
+      triageSync.setProtocolLocked(false)
+      peer.close()
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      for (const fileName of names) await deleteFile(fileName).catch(() => {})
+    }
+  })
+
   it('a cloud Replace does not overwrite a local copy that was never compared with the cloud', async (t) => {
     // The discovery fetch that would compare them fails, so there's no
     // baseline when the peer's Replace arrives.
