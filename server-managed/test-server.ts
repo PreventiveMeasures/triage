@@ -1546,7 +1546,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|stasis-configs|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|stasis-configs|changes|tree|issues|agents|item|pulse(?:\/items)?)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))

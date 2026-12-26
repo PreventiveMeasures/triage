@@ -29,6 +29,9 @@ test('managed preview triage persists in memory and stays scoped to the requeste
   assert.equal(results.results.every(result => results.bundles.some(bundle => bundle.id === result.bundleId)), true)
   assert.equal(results.results.some(result => exported.reports.some(report => report.id === result.id)), false)
   assert.equal((await fetch(`http://127.0.0.1:${server.address().port}//`)).status, 404, 'a path that reads as no URL is refused, the server going on')
+  const pulse = await (await fetch(new URL('/api/admin/repositories/pulse/items?repoId=101&weeks=4', base))).json()
+  assert.equal(pulse.weeks, 4)
+  for (const list of ['merged', 'opened', 'closed', 'created']) assert.ok(Array.isArray(pulse[list]?.items), `a narrowed Pulse lists what was ${list}`)
   await t.test('preview history filters repositories and users before pagination', async () => {
     const get = params => read(`/api/admin/history?${params}`)
     const first = await get('repo=example%2Fmanaged-fixtures&limit=1&page=2')
