@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import './_polyfills.js'
 // Before the document stub: Lit would take it for a browser's.
 import 'lit'
+import { templateText } from './_lit.js'
 
 const calls = []
 const called = name => (...args) => { calls.push([name, ...args]) }
@@ -47,6 +48,8 @@ mock.module('../ui/view/ingest.js', { exports: {
   ...none('beginViewNavigation bundleKind currentViewGeneration goHome leaveWorkspace switchToManagedTeam switchToWorkspace switchToWorkspaceContent'),
 } })
 const { state } = await import('../client/state.ts')
+const { treeAnchor } = await import('../ui/view/file-counts.js')
+const { renderTreeView } = await import('../ui/view/render-files.js')
 await import('../ui/view/events.js')
 
 const initial = { ...state }
@@ -88,10 +91,11 @@ test('the graph\'s Files button selects the file in the table, past a search hid
 
 test('the graph\'s Files button scrolls to the file\'s card in the list, its search kept where it shows the file', async () => {
   Object.assign(state, { currentView: 'findings', viewMode: 'graph', filesViewMode: 'list', filesSearch: ' SRC ' })
-  place('#tree-src_a_js')
+  const card = `#${treeAnchor('src/a.js')}`
+  place(card)
   click(report, '[data-g2-jump-file]', { g2JumpFile: 'src/a.js' })
   await frame()
-  assert.deepEqual(callsOf('scrolled'), [['#tree-src_a_js', 'start']])
+  assert.deepEqual(callsOf('scrolled'), [[card, 'start']])
   assert.equal(state.filesSearch, ' SRC ')
 })
 
@@ -105,3 +109,19 @@ test('the graph\'s Files button selects the file in managed mode before its rout
   await frame()
   assert.deepEqual(callsOf('scrolled'), [['.tree-table-row.selected', 'nearest']])
 })
+
+for (const [mode, target] of [['table', '.tree-table-row.selected'], ['list', `#${treeAnchor('src/b.js')}`]]) {
+  test(`an import's link on the Files tab's ${mode} shows that file, its fragment never followed`, async () => {
+    Object.assign(state, managed, { currentView: 'files', filesViewMode: mode, filesSelectedFile: 'src/a.js', filesSearch: 'a.js' })
+    const drawn = templateText(renderTreeView({ 'src/a.js': { imports: ['src/b.js', 'node:fs'] }, 'src/b.js': {} }, new Map()))
+    assert.deepEqual(drawn.match(/<a [^>]*>/gu)?.map(tag => /data-tree-link=([^ >]*)/u.exec(tag)?.[1]), ['src/b.js'])
+    place(target)
+    const event = click(report, '[data-tree-link]', { treeLink: 'src/b.js' })
+    await frame()
+    // In managed mode a followed fragment leaves for the home page (managed-history.js).
+    assert.equal(event.defaultPrevented, true)
+    const [[shown]] = callsOf('render')
+    assert.deepEqual([shown.currentView, shown.filesSelectedFile, shown.filesSearch], ['files', 'src/b.js', ''])
+    assert.deepEqual(callsOf('scrolled'), [[target, mode === 'table' ? 'nearest' : 'start']])
+  })
+}

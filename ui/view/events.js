@@ -904,6 +904,12 @@ const REPORT_CLICKS = [
     state.filesSelectedFile = state.filesSelectedFile === file ? null : file
     render()
   }],
+  [near('[data-tree-link]'), (el, e) => {
+    e.preventDefault()
+    selectTreeFile(el.dataset.treeLink)
+    render()
+    revealTreeFile(el.dataset.treeLink)
+  }],
   [near('[data-tree-deselect]'), () => {
     state.filesSelectedFile = null
     render()
