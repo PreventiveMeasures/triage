@@ -77,6 +77,14 @@ export class ManagedPage extends LitElement {
     }
   }
 
+  // `work` with `slot` set to `busy` meanwhile; nothing where it is set already.
+  async _whileBusy(slot, busy, work) {
+    const idle = this[slot]
+    if (idle) return
+    this[slot] = busy
+    try { await work() } finally { this[slot] = idle }
+  }
+
   _nav() { return adminNavigation(this.constructor.view, this._role, this.allowShare) }
 
   _emit(type, detail) { emit(this, type, detail) }
