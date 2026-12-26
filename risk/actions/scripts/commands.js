@@ -88,7 +88,7 @@ const atVersion = (text, exact) => {
 }
 // uv's own way to name a tool's version, `ruff@0.5.0`, else as pip does.
 const uvPackage = text => {
-  const read = pythonPackage(text), version = /^@([\w.!+-]+)$/u.exec(read?.spec ?? '')?.[1]
+  const read = pythonPackage(text), version = /^@(\S.*)$/u.exec(read?.spec ?? '')?.[1]
   return version ? { ...read, spec: version, exact: /^\d/u.test(version) } : read
 }
 

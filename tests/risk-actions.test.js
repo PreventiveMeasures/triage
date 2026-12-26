@@ -135,8 +135,8 @@ describe('what a script runs past a pin', () => {
   })
 
   it('a version as uv and gem write one beside a name, exact or not', () => {
-    assert.deepEqual(finds('uvx ruff@0.5.0 check\nuv tool install ruff[x]@0.5.0\nuvx ruff@latest\nuvx --from ruff==0.5.0 ruff\ngem install bundler:2.4.22 rake\ngem install rake:">= 13"\ngem install rails -v 7.1.0').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
-      ['uvx', 'ruff', '0.5.0', true], ['uv tool install', 'ruff', '0.5.0', true], ['uvx', 'ruff', 'latest', false], ['uvx', 'ruff', '==0.5.0', true],
+    assert.deepEqual(finds('uvx ruff@0.5.0 check\nuv tool install ruff[x]@0.5.0\nuvx ruff@latest\nuvx ruff@${{ env.RUFF }}\nuvx --from ruff==0.5.0 ruff\ngem install bundler:2.4.22 rake\ngem install rake:">= 13"\ngem install rails -v 7.1.0').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
+      ['uvx', 'ruff', '0.5.0', true], ['uv tool install', 'ruff', '0.5.0', true], ['uvx', 'ruff', 'latest', false], ['uvx', 'ruff', '$EXPRESSION', false], ['uvx', 'ruff', '==0.5.0', true],
       ['gem install', 'bundler', '2.4.22', true], ['gem install', 'rake', null, false], ['gem install', 'rake', '>= 13', false], ['gem install', 'rails', '7.1.0', true],
     ])
   })
