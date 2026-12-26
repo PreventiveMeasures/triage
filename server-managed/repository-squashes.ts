@@ -39,13 +39,13 @@ const mergedPullsQuery = (count: number) => commitsQuery(count, 'c', 'associated
 // Each pull request's head when merged and its latest commits, `p<n>` the `n`th's.
 const squashedQuery = (count: number) => `query($owner: String!, $name: String!, ${variablesOf('n', count, 'Int!')}) {
   repository(owner: $owner, name: $name) {
-    ${Array.from({ length: count }, (_, at) => `p${at}: pullRequest(number: $n${at}) { headRefOid commits(last: ${MAX_SQUASHED}) { totalCount nodes { commit { ...historyCommit } } } }`).join('\n    ')}
+    ${Array.from({ length: count }, (_, at) => `p${at}: pullRequest(number: $n${at}) { headRefOid commits(last: ${MAX_SQUASHED}) { totalCount nodes { commit { ...historyCommit changedFilesIfAvailable } } } }`).join('\n    ')}
   }
 }
 ${COMMIT_FRAGMENT}`
 
 type MergedPulls = Record<string, { associatedPullRequests?: { nodes?: ({ number?: unknown; mergeCommit?: { oid?: unknown } | null } | null)[] } } | null>
-type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: GraphCommit | null } | null)[] } } | null>
+type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: (GraphCommit & { changedFilesIfAvailable?: unknown }) | null } | null)[] } } | null>
 
 // `pull`, merged as `merge`; null where it was rebased, its commits copied onto the branch (matched by
 // subject along first parents), told once as many are listed as it has.
@@ -150,12 +150,14 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
     for (const [at, { commit, number }] of batch.entries()) {
       const node = repository?.[`p${at}`]
       if (!node) continue
-      const own = (node.commits?.nodes ?? []).flatMap(item => graphCommit(item?.commit) ?? [])
+      const nodes = node.commits?.nodes ?? []
+      const own = nodes.flatMap(item => graphCommit(item?.commit) ?? [])
       const head = isSha(node.headRefOid) ? node.headRefOid : own.at(-1)?.sha
       // Fast-forwarded: its last commit the merge's own.
       const forwarded = head === commit.sha || own.some(item => item.sha === commit.sha)
+      const empty = nodes.flatMap(item => isSha(item?.commit?.oid) && item.commit.changedFilesIfAvailable === 0 ? [item.commit.oid] : [])
       told.push([commit.sha, head === undefined || own.length === 0 || forwarded ? null
-        : squashOf({ merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length }, commit, listed)])
+        : squashOf({ merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length }, empty, commit, listed)])
     }
     await squashes.writeMany(told)
   })
