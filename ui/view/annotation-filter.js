@@ -28,28 +28,23 @@ const SECURITY_GLYPH = html`<svg viewBox="0 0 16 16" width="12" height="12" aria
   <path d="M8 1.5 13 3.5v4c0 3-2.1 5.5-5 7-2.9-1.5-5-4-5-7v-4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
 </svg>`
 
+// `group="context"` has the chips of that group, the other the rest.
 const CHIPS = [
-  { key: 'comment', glyph: commentIcon(12), label: 'commented findings', stateKey: 'filterComment', hasKey: 'hasComment' },
-  { key: 'issue',   glyph: issueIcon(12),   label: 'findings with an issue', stateKey: 'filterIssue', hasKey: 'hasIssue' },
-  { key: 'fix',     glyph: fixIcon(12),     label: 'fixed findings',     stateKey: 'filterFix',     hasKey: 'hasFix' },
-  { key: 'flag',    glyph: flagIcon(12),    label: 'flagged findings',   stateKey: 'filterFlagged', hasKey: 'hasFlagged' },
-  { key: 'duplicates', glyph: DUPLICATES_GLYPH, label: 'rows with duplicates in other reports', stateKey: 'filterDuplicates', hasKey: 'hasDuplicates' },
-  { key: 'cross-context', glyph: CROSS_CONTEXT_GLYPH, label: 'rows across multiple repos or packages', stateKey: 'filterCrossContext', hasKey: 'hasCrossContext' },
-  { key: 'app-stacked', glyph: APP_STACKED_GLYPH, label: 'stacked App rows', stateKey: 'filterAppStacked', hasKey: 'hasAppStacked' },
-  { key: 'security', glyph: SECURITY_GLYPH, label: 'security-related rows', stateKey: 'filterSecurity', hasKey: 'hasSecurityContrast' },
+  { field: 'filterComment', glyph: commentIcon(12), label: 'commented findings' },
+  { field: 'filterIssue',   glyph: issueIcon(12),   label: 'findings with an issue' },
+  { field: 'filterFix',     glyph: fixIcon(12),     label: 'fixed findings' },
+  { field: 'filterFlagged', glyph: flagIcon(12),    label: 'flagged findings' },
+  { field: 'filterDuplicates',   group: 'context', glyph: DUPLICATES_GLYPH,    label: 'rows with duplicates in other reports' },
+  { field: 'filterCrossContext', group: 'context', glyph: CROSS_CONTEXT_GLYPH, label: 'rows across multiple repos or packages' },
+  { field: 'filterAppStacked',   group: 'context', glyph: APP_STACKED_GLYPH,   label: 'stacked App rows' },
+  { field: 'filterSecurity',     group: 'context', glyph: SECURITY_GLYPH,      label: 'security-related rows' },
 ]
-const CONTEXT_KEYS = new Set(['duplicates', 'cross-context', 'app-stacked', 'security'])
 
 class AnnotationFilter extends ToolbarControl {
   static properties = {
     group: { type: String },
-    ...Object.fromEntries(CHIPS.map(({ hasKey }) => [hasKey, { attribute: false }])),
-  }
-
-  constructor() {
-    super()
-    this.group = 'marks'
-    for (const { hasKey } of CHIPS) this[hasKey] = false
+    // By filter field, whether some finding carries it.
+    present: { attribute: false },
   }
 
   get groupLabel() {
@@ -57,17 +52,15 @@ class AnnotationFilter extends ToolbarControl {
   }
 
   render() {
-    const visible = CHIPS.filter((c) => (this.group === 'context') === CONTEXT_KEYS.has(c.key))
-      .filter((c) => c.key === 'security' ? this.hasSecurityContrast : c.key === 'duplicates'
-        ? !state.currentWorkspace && (this.hasDuplicates || state[c.stateKey])
-        : this[c.hasKey] || state[c.stateKey])
+    const visible = CHIPS.filter(({ field, group }) => group === this.group && (this.present[field] || state[field])
+      && !(field === 'filterDuplicates' && state.currentWorkspace))
     if (visible.length === 0) return nothing
-    return html`${visible.map(({ key, glyph, label, stateKey }) => {
-      const sel = state[stateKey]
+    return html`${visible.map(({ field, glyph, label }) => {
+      const sel = state[field]
       const title = sel === 'with' ? `Showing only ${label} — click to exclude them`
         : sel === 'without' ? `Excluding ${label} — click to clear`
         : `Show only ${label}`
-      return pressButton('annotation-chip', sel !== '', () => this.emit('annotation-filter-toggle', { key }), glyph,
+      return pressButton('annotation-chip', sel !== '', () => this.emit('annotation-filter-toggle', { field }), glyph,
         { label: title, on: `sel-${sel}` })
     })}`
   }
