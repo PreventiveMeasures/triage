@@ -278,7 +278,8 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   if (fileless) {
     let at = commit
     if (!at) {
-      showOpening(opening)
+      // A whole repository's view shows while the commit its route names is read.
+      showOpening({ ...opening, historyOnly: REVISIONLESS_TABS.has(tab) })
       managedHistory?.showing(route)
       renderSidebar()
       try {

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText, templates } from './_lit.js'
+import { keyedValue, templateText, templates } from './_lit.js'
 
 // A repository's directory, its files open, on the tabs reading none of them.
 mock.module('../ui/view/render.js', { exports: { render() {} } })
@@ -109,6 +109,26 @@ test('a directory too large to open, or opening, draws its Treemap from its file
     assert.match(text, /role="status">Opening org\/repo(?: at aaaaaaa)?…/u, shown.tab)
     assert.doesNotMatch(text, /<repository-treemap/u, shown.tab)
   }
+})
+
+test('a whole repository\'s view draws while the commit is read, its header saying it opens till then, an element a repository; one refused says why', () => {
+  const draw = opening => {
+    state.repositoryCodeOpening = opening
+    return renderRepositoryCodeOpening(opening)
+  }
+  const keyOf = drawn => templates(drawn).flatMap(part => part.values).find(keyedValue).values[0]
+  const pulse = { repoId: 7, repo: 'org/repo', commit: null, ref: null, path: '', tab: 'pulse', revision: null, error: null, historyOnly: true }
+  const opening = templateText(draw(pulse))
+  assert.match(opening, /role="progressbar" aria-label=Opening org\/repo[^]*<repository-pulse /u)
+  assert.doesNotMatch(opening, /role="status">Opening/u)
+  const opened = templateText(draw({ ...pulse, commit: 'a'.repeat(40) }))
+  assert.match(opened, /<repository-pulse /u)
+  assert.doesNotMatch(opened, /role="progressbar"/u)
+  assert.deepEqual([pulse, { ...pulse, commit: 'a'.repeat(40) }, { ...pulse, repoId: 8 }].map(each => keyOf(draw(each))), [7, 7, 8], 'kept as the commit arrives')
+  const refused = templateText(draw({ ...pulse, historyOnly: false, error: 'This repository is not available to you.' }))
+  assert.match(refused, /<p role="alert">Couldn't open org\/repo: This repository is not available to you\.<\/p>/u)
+  assert.doesNotMatch(refused, /<repository-pulse|role="progressbar"/u)
+  state.repositoryCodeOpening = null
 })
 
 test('while a directory opens, each of its tabs opens it on that tab, none disabled; one opening in place of the one shown names its own tab, its tabs opening it', () => {

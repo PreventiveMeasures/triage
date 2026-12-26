@@ -433,6 +433,27 @@ test('Issues, Pull requests, Agents, Pulse and Replay, reading none of the direc
   assert.equal(parse(`/repo/7/${commit}/issues/2`), null, 'only Code names a file')
 })
 
+test('Issues, Pull requests, Agents and Pulse, the whole repository\'s, show before the commit is read, Commits and Replay once it is; one that can\'t be read replaces them', async () => {
+  const opening = () => { const { commit: read, error, historyOnly = false, tab } = state.repositoryCodeOpening; return { read, error, historyOnly, tab } }
+  for (const tab of ['issues', 'pulls', 'agents', 'pulse', 'commits', 'replay']) {
+    const early = !['commits', 'replay'].includes(tab)
+    const listed = Promise.withResolvers()
+    contents = () => listed.promise
+    const opened = open(at(tab, { commit: null }))
+    assert.deepEqual(opening(), { read: null, error: null, historyOnly: early, tab })
+    assert.deepEqual(showings.at(-1)[2], state.repositoryCodeOpening, 'its address with it')
+    listed.resolve({ commit, entries: [] })
+    assert.deepEqual(await opened, at(tab))
+    assert.deepEqual(opening(), { read: commit, error: null, historyOnly: true, tab })
+  }
+  for (const [answered, error] of [[Promise.reject(new Error('This repository is not available to you.')), 'This repository is not available to you.'],
+    [Promise.resolve({ entries: [] }), 'The server answered with no commit.']]) {
+    contents = () => answered
+    assert.deepEqual(await open(at('pulse', { commit: null })), at('pulse', { commit: null }))
+    assert.deepEqual(opening(), { read: null, error, historyOnly: false, tab: 'pulse' })
+  }
+})
+
 test('Risk, reading none of the directory\'s files, opens alone at a route of its own, asking for no Activity view\'s read', async () => {
   const route = at('risk')
   assert.equal(managedRoutePath(route), `/repo/7/${commit}/risk`)

@@ -11,9 +11,11 @@ export function loadActivityWhenIdle() {
   if (!withRepositoryActivity.loaded()) whenIdle(() => { withRepositoryActivity.load().catch(() => {}) })
 }
 
-// Starts the view's first read while the bundle downloads; once loaded, the view reads for itself.
-// Not a directory's (`path`) commits, listed from a commit not known yet.
+// Starts the bundle's download and the view's first read together; once loaded, the view reads for itself.
+// Not a directory's (`path`) commits' read, listed from a commit not known yet.
 export function prefetchActivityView(repoId, tab, path) {
-  if (withRepositoryActivity.loaded() || (tab === 'commits' && path)) return
+  if (withRepositoryActivity.loaded()) return
+  void withRepositoryActivity.start()
+  if (tab === 'commits' && path) return
   void prefetchActivity(repoId, tab, { state: activitySubtab(tab) === 'closed' ? 'closed' : 'open', weeks: pulseWeeks() })
 }

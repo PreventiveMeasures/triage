@@ -21,7 +21,7 @@ The header picks the repository (among those the reader may browse), the revisio
 It also links the commit's tree on GitHub, and each file links to itself on GitHub at that commit.
 Switching revision keeps the directory and the tab.
 The tabs work while a directory's files are still loading: Activity's views show at once, since they read no files, and the files keep loading behind them, so going back to Code, Search, Compare or the Treemap picks up the same download instead of starting again.
-Issues, Pull requests, Agents and Pulse cover the whole repository, so they show no revision or directory.
+Issues, Pull requests, Agents and Pulse cover the whole repository, so they show no revision or directory, and don't wait for the commit that the route will name.
 Activity's code loads as soon as the page is idle once a repository is opened, so its views open even where the app was updated since.
 A part of the app not loaded before an update that replaced it says that the app was updated and offers **Reload**.
 

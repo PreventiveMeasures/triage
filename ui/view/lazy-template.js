@@ -8,7 +8,9 @@ export function lazyTemplate(path) {
   const entry = lazyEntry(path, { quiet: true })
   let loading = false
   let error = null
-  async function load() {
+  // Ahead of the first draw too; one failed waits for its Retry.
+  async function start() {
+    if (loading || error || entry.module) return
     loading = true
     try { await entry.load() } catch (err) { error = err }
     loading = false
@@ -22,10 +24,11 @@ export function lazyTemplate(path) {
     if (error) {
       return html`<div class="bundles-slide-placeholder is-error">Couldn’t load: ${String(error.message ?? error)} <button type="button" @click=${() => { error = null; render() }}>Retry</button></div>`
     }
-    if (!loading) void load()
+    void start()
     return html`<div class="bundles-slide-placeholder">Loading…</div>`
   }
   shown.loaded = () => entry.module !== null
   shown.load = entry.load
+  shown.start = start
   return shown
 }

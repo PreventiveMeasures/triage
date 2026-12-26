@@ -60,10 +60,11 @@ export const PULSE_PERIODS = [[1, 'Week', 'the week before'], [4, 'Month', 'the 
 export const pulseWeeks = () => PULSE_PERIODS.find(([, name]) => name.toLowerCase() === activitySubtab('pulse'))?.[0] ?? 4
 
 // `subtab` of view `tab` picked for the directory shown: shown, and its
-// address an entry of its own.
+// address an entry of its own. One still opening has no commit to name yet:
+// the address it opens at names the pick.
 export function pickActivitySubtab({ repoId, commit, path }, tab, subtab) {
   showActivitySubtab(tab, subtab)
-  managedHistory?.pushRoute({ view: 'repository-code', repoId, commit, path, bundleTab: tab, ...activitySubtabField(tab) })
+  if (commit) managedHistory?.pushRoute({ view: 'repository-code', repoId, commit, path, bundleTab: tab, ...activitySubtabField(tab) })
 }
 
 // The views' picker, `tab` the one shown.
