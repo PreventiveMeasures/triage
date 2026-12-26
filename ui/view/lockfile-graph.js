@@ -5,6 +5,7 @@ import { LitElement, css, html } from 'lit'
 import { attachGraphLayout, loadGraph, loadedGraphMod } from './graph-attach.js'
 import { cleanupGraph2, graph2 } from './graph/state.js'
 import { lockfileGraphPrep } from './lockfile-graph-inputs.js'
+import { whileConnected } from './while-connected.js'
 
 // Layers and Size flow weigh packages by bytes, which a lockfile doesn't record.
 export const LOCKFILE_LAYOUTS = ['graph', 'matrix', 'dependencies', 'package-flow']
@@ -29,16 +30,10 @@ class LockfileGraph extends LitElement {
     this._bundleLayout = null
     this.addEventListener('click', (e) => this._click(e))
     this.addEventListener('input', (e) => this._input(e))
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    if (this.hasUpdated && this._prep) void this._attach()
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._detach()
+    whileConnected(this, () => {
+      if (this.hasUpdated && this._prep) void this._attach()
+      return () => this._detach()
+    })
   }
 
   willUpdate(changed) {

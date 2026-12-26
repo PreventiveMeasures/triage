@@ -8,6 +8,7 @@ import { emit } from './emit.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { toggled } from './toggled.js'
 import { installShadowTooltipListener } from './tooltip.js'
+import { whileConnected } from './while-connected.js'
 
 export const commitIcon = html`<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1 8h4m6 0h4"/></svg>`
 
@@ -166,22 +167,13 @@ export class RevisionSelect extends LitElement {
     // keyboard either, until a key is pressed.
     this._keyboard = false
     this._pointer = false
-    this._onViewport = () => this.position()
     this._onKey = () => { this._pointer = false }
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    globalThis.addEventListener('resize', this._onViewport)
-    globalThis.addEventListener('scroll', this._onViewport, true)
-    globalThis.addEventListener('keydown', this._onKey, true)
-  }
-
-  disconnectedCallback() {
-    globalThis.removeEventListener('resize', this._onViewport)
-    globalThis.removeEventListener('scroll', this._onViewport, true)
-    globalThis.removeEventListener('keydown', this._onKey, true)
-    super.disconnectedCallback()
+    whileConnected(this, signal => {
+      const onViewport = () => this.position()
+      globalThis.addEventListener('resize', onViewport, { signal })
+      globalThis.addEventListener('scroll', onViewport, { capture: true, signal })
+      globalThis.addEventListener('keydown', this._onKey, { capture: true, signal })
+    })
   }
 
   firstUpdated() { installShadowTooltipListener(this.renderRoot) }
