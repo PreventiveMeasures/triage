@@ -170,6 +170,34 @@ test('last seen migration: only known session creation is backfilled, and reopen
   assert.equal(await lastSeen(known), 300)
 })
 
+test('an upgrade cut short between adding a column and filling it from what was there fills it on the next open', async t => {
+  const path = join(await tempDir(t), 'managed.sqlite')
+  let db = openSqliteManagedDb(path)
+  t.after(() => db.close())
+  const user = await db.upsertUser(identity(1, 'ann', 'Ann'), 100)
+  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 200)
+  await db.insertReport({ id: 'report', filename: 'r.json', contentType: 'application/json', byteSize: 1, sha256: 'x', uploadedBy: user, repoId: null, visible: true }, 100)
+  for (const [table, column, filled] of [['managed_user', 'github_name', 'Ann'], ['managed_user', 'last_seen_at', 200], ['managed_report', 'visible', 1]]) {
+    await db.close()
+    const raw = new DatabaseSync(path)
+    raw.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
+    raw.close()
+    const mocks = ['exec', 'prepare'].map(method => {
+      const real = DatabaseSync.prototype[method]
+      return t.mock.method(DatabaseSync.prototype, method, function (sql) {
+        if (sql.startsWith(`UPDATE ${table} SET ${column} = `)) throw new Error('cut short')
+        return real.call(this, sql)
+      })
+    })
+    assert.throws(() => openSqliteManagedDb(path), /cut short/u)
+    for (const { mock } of mocks) mock.restore()
+    db = openSqliteManagedDb(path)
+    const read = new DatabaseSync(path)
+    assert.equal(read.prepare(`SELECT ${column} AS value FROM ${table}`).get().value, filled, column)
+    read.close()
+  }
+})
+
 test('session: create → read → expire → end', async t => {
   const db = openDb(t)
   const now = Date.now()
