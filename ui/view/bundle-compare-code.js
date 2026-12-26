@@ -650,11 +650,7 @@ export class BundleCompareCode extends LitElement {
       }
       return [{ path, ...contents }]
     })
-    const align = (a, b, blocks, block) => {
-      let held = this._aligned.get(blocks)
-      if (!held) this._aligned.set(blocks, held = { a, b, blocks })
-      return alignedBlock(held, blocks.indexOf(block))
-    }
+    const align = (a, b, blocks, block) => alignedBlock(keep(this._aligned, blocks, () => ({ a, b, blocks })), blocks.indexOf(block))
     const result = { ...searchCompareFiles(files, buildSearchMatcher(this._query, false, false), blocksOf, { split: prefs.layout === 'split', align }), unsigned }
     if (complete) this._found = { key, entries: this._entries, result }
     else this._later('_searchLater')

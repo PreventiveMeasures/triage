@@ -3,6 +3,7 @@
 import { html, nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { bundleSourcePackageInfo } from './bundle-source-package.js'
+import { keep } from './kept-entries.js'
 import { sourcePackageIcon } from './source-file-icon.js'
 
 const VENDORED_ECOSYSTEMS = new Set(['cargo', 'composer', 'soldeer'])
@@ -26,15 +27,12 @@ export function buildBundleSourceTree(paths, originals = paths, modules = null) 
     let node = root
     const originalParts = originals[index].split('/')
     for (const [partIndex, name] of parts.slice(0, -1).entries()) {
-      if (!node.dirs.has(name)) {
-        node.dirs.set(name, {
-          path: parts.slice(0, partIndex + 1).join('/'),
-          sourcePath: originalParts.slice(0, -(parts.length - partIndex - 1)).join('/'),
-          files: new Map(),
-          dirs: new Map(),
-        })
-      }
-      node = node.dirs.get(name)
+      node = keep(node.dirs, name, () => ({
+        path: parts.slice(0, partIndex + 1).join('/'),
+        sourcePath: originalParts.slice(0, -(parts.length - partIndex - 1)).join('/'),
+        files: new Map(),
+        dirs: new Map(),
+      }))
     }
     node.files.set(parts.at(-1), originals[index])
   }
@@ -131,9 +129,7 @@ function presentDependencyDirectories(node, packageModules, sourcePaths) {
       if (!match) continue
       pkg.package = { ...pkg.package, version: match[1] }
       node.dirs.set(storeId, pkg)
-      const label = sourceDirectoryLabel(storeId, pkg)
-      if (!variants.has(label)) variants.set(label, [])
-      variants.get(label).push(pkg)
+      keep(variants, sourceDirectoryLabel(storeId, pkg), () => []).push(pkg)
     }
     // Number equal name/version installs deterministically before filtering.
     // Their complete peer/hash contexts remain in the physical-path tooltip.
@@ -239,13 +235,11 @@ export const DEFAULT_OPEN_ROWS = 40
 // Where dependencies install, as isOwnSourcePath (bundle-pkg-of.js) reads it.
 const DEPENDENCY_ROOT = /^(?:node_modules|dependencies|vendor)$/u
 
-// The directories a file tree opens by default: each next level as long as the rows it
-// shows stay within `rows`. Where dependencies would take a level past them, its own
+// The directories a file tree opens by default: each next level as long as the rows it shows
+// stay within DEFAULT_OPEN_ROWS. Where dependencies would take a level past them, its own
 // directories alone open, the dependencies staying shut from then on.
 const defaultsByTree = new WeakMap()
-export function defaultOpenDirectories(tree, rows = DEFAULT_OPEN_ROWS) {
-  const kept = defaultsByTree.get(tree)
-  if (kept?.rows === rows) return kept.open
+export const defaultOpenDirectories = tree => keep(defaultsByTree, tree, () => {
   const open = new Set()
   const rowsOf = node => node.dirs.size + node.files.size
   const below = (node, depth, deps) => [...node.dirs].map(([name, child]) => ({ child, depth, deps: deps || DEPENDENCY_ROOT.test(name), name }))
@@ -254,15 +248,14 @@ export function defaultOpenDirectories(tree, rows = DEFAULT_OPEN_ROWS) {
     const opened = level.map(entry => ({ ...entry, inner: compactSourceDirectory(entry.name, entry.child, entry.depth).node }))
     const cost = entries => entries.reduce((sum, { inner }) => sum + rowsOf(inner), 0)
     const own = opened.filter(entry => !entry.deps)
-    const chosen = shown + cost(opened) <= rows ? opened : own.length < opened.length && shown + cost(own) <= rows ? own : null
+    const chosen = shown + cost(opened) <= DEFAULT_OPEN_ROWS ? opened : own.length < opened.length && shown + cost(own) <= DEFAULT_OPEN_ROWS ? own : null
     if (!chosen) break
     shown += cost(chosen)
     for (const { child } of chosen) open.add(child.path)
     level = chosen.flatMap(({ inner, depth, deps }) => below(inner, depth + 1, deps))
   }
-  defaultsByTree.set(tree, { rows, open })
   return open
-}
+})
 
 // Native summary/button semantics keep Enter, Space, and Tab working.
 // Arrow keys navigate only visible rows; opening a file remains explicit.
