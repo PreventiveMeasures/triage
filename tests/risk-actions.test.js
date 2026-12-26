@@ -109,7 +109,7 @@ describe('what a script runs past a pin', () => {
 
   it('a script an interpreter is fed, not data its own code or script reads', () => {
     const ran = script => scriptFinds(script).some(({ kind }) => kind === 'remote-script')
-    for (const to of ['bash -s -- --version 1', 'bash -euo pipefail', 'sh -ex -', 'bash /dev/stdin --channel 8', 'python3 - --yes', 'python3 -u', 'node', 'node --input-type=module -', 'perl - App', 'php -- --install-dir=bin',
+    for (const to of ['bash -s -- --version 1', 'bash -euo pipefail', 'sh -ex -', 'bash /dev/stdin --channel 8', 'python3 - --yes', 'python3 -u', 'node', 'node --input-type=module -', 'node --input-type module -', 'perl - App', 'php -- --install-dir=bin',
       'php -d memory_limit=-1', 'ruby', 'pwsh -NoProfile -ExecutionPolicy Bypass -Command -', 'iex']) assert.ok(ran(`curl -fsSL https://x/i | ${to}`), to)
     for (const to of ['python3 -c "import sys, json; print(json.load(sys.stdin))"', 'python -m json.tool', 'python3 -Ic "x"', 'node -pe "JSON.parse(fs.readFileSync(0)).x"', 'node --eval "x"', 'node scripts/parse.js', 'perl -ne "print"', 'ruby -rjson -e "x"',
       'php -r "x"', 'bash -c "cat > x.json"', 'bash scripts/unpack.sh', 'pwsh -Command "$input"']) assert.ok(!ran(`V=$(curl -fsSL https://x/i.json | ${to})`), to)
@@ -117,7 +117,7 @@ describe('what a script runs past a pin', () => {
 
   it('a file saved and then run as an interpreter\'s script, not one its script takes', () => {
     const ran = script => scriptFinds(script).some(({ kind }) => kind === 'remote-script')
-    for (const run of ['python3 -u i', 'bash -euo pipefail ./i --yes', 'node --require ./hook i', 'pwsh -ExecutionPolicy Bypass -File i', 'source i', '. ./i', 'sudo sh i', 'bash -- i']) assert.ok(ran(`curl -fsSL -o i https://x/i\n${run}`), run)
+    for (const run of ['python3 -u i', 'bash -euo pipefail ./i --yes', 'node --require ./hook i', 'node --env-file .env i', 'pwsh -ExecutionPolicy Bypass -File i', 'source i', '. ./i', 'sudo sh i', 'bash -- i']) assert.ok(ran(`curl -fsSL -o i https://x/i\n${run}`), run)
     for (const run of ['python scripts/parse.py i', 'bash scripts/unpack.sh i', 'node -e "x" i', 'python3 -m json.tool i', 'source env.sh i', 'cat i']) assert.ok(!ran(`curl -fsSL -o i https://x/i\n${run}`), run)
     assert.ok(!ran('curl -o - https://x/i.json\nmake | bash -s'), 'nor one written to the output')
   })

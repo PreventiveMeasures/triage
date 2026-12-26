@@ -43,7 +43,7 @@ const local = path => path.replace(/^\.\/?/u, '')
 // and those taking a value; a shell's by default.
 const INTERPRETERS = [
   { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm]/u, valued: /^-[WX]$/u },
-  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print)(?:=.*)?)$/u, valued: /^(?:-[rC]|--(?:require|import|conditions|loader|experimental-loader))$/u },
+  { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print)(?:=.*)?)$/u, valued: /^(?:-[rC]|--(?:require|import|conditions|loader|experimental-loader|input-type|env-file|env-file-if-exists))$/u },
   { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE]/u, valued: /^-I$/u },
   { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e/u, valued: /^-[CIr]$/u },
   { program: /^php$/u, code: /^-[rBR]/u, valued: /^-[cdz]$/u, fed: /^--$/u },
