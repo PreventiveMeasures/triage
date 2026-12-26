@@ -4,6 +4,7 @@
 import { condense } from './graph/strong-components.js'
 
 const mapValues = (record, map) => Object.fromEntries(Object.entries(record).map(([key, value]) => [key, map(value)]))
+const listed = ({ name, version }, dependencies) => ({ name, version, dependencies })
 const targets = (...lists) => lists.flatMap(list => Object.values(list))
 const unique = list => [...new Set(list)]
 const edgeTargets = edges => Object.values(edges).map(edge => edge.target).filter(target => target !== undefined)
@@ -28,6 +29,8 @@ function manifestObject(manifest) {
     return null
   }
 }
+// The keys of each of `json`'s `fields` that is an object.
+const namesIn = (json, fields) => fields.flatMap(field => json?.[field] && typeof json[field] === 'object' ? Object.keys(json[field]) : [])
 
 // The project, where a lockfile names nothing it asks for: it asks for what
 // nothing else does, and for each package of a cycle nothing outside asks for,
@@ -84,8 +87,7 @@ function yarnProject(manifest) {
 function npmLegacyProject(manifest, packages, links, fields = ['dependencies', 'devDependencies', 'optionalDependencies']) {
   const project = manifestObject(manifest)
   if (!project) return null
-  const names = fields.flatMap(field => project[field] && typeof project[field] === 'object' ? Object.keys(project[field]) : [])
-  return unique(names.map(name => `node_modules/${name}`).flatMap(at => {
+  return unique(namesIn(project, fields).map(name => `node_modules/${name}`).flatMap(at => {
     if (Object.hasOwn(packages, at)) return [at]
     return Object.hasOwn(links, at) ? [`link:${links[at]}`] : []
   }))
@@ -117,8 +119,7 @@ async function yarn4(text, manifest, yarnrc, withDev) {
   for (const [key, pkg] of Object.entries(packages)) if (!keys.has(pkg)) keys.set(pkg, key)
   const nodeOf = target => dirs.has(packages[target]) ? `link:${dirs.get(packages[target])}` : keys.get(packages[target])
   const dependencies = pkg => Object.values(pkg.dependencies).map(nodeOf)
-  const names = field => root?.[field] && typeof root[field] === 'object' ? Object.keys(root[field]) : []
-  const devs = new Set(names('devDependencies')), needed = new Set([...names('dependencies'), ...names('optionalDependencies')])
+  const devs = new Set(namesIn(root, ['devDependencies'])), needed = new Set(namesIn(root, ['dependencies', 'optionalDependencies']))
   const projectDev = pkg => {
     const entries = Object.entries(pkg.dependencies), isDev = name => devs.has(name) && !needed.has(name)
     return devOnly(withDev, entries.filter(([name]) => isDev(name)).map(([, target]) => nodeOf(target)),
@@ -128,22 +129,15 @@ async function yarn4(text, manifest, yarnrc, withDev) {
     importers: Object.fromEntries(Object.entries(workspaces).map(([dir, key]) => [dir, {
       ...dir === '.' && typeof root?.version === 'string' && { version: root.version }, dependencies: dependencies(packages[key]),
       ...dir === '.' && root && projectDev(packages[key]) }])),
-    packages: Object.fromEntries([...keys].filter(([pkg]) => !dirs.has(pkg)).map(([pkg, key]) => [key, { name: pkg.name, version: pkg.version, dependencies: dependencies(pkg) }])),
+    packages: Object.fromEntries([...keys].filter(([pkg]) => !dirs.has(pkg)).map(([pkg, key]) => [key, listed(pkg, dependencies(pkg))])),
   }
 }
 
 // The packages locked that meet composer.json's requirements, dev included
 // (`meeting`, by lowercase name); null without one that reads.
 function composerRequires(manifest, meeting) {
-  if (typeof manifest !== 'string') return null
-  try {
-    const json = JSON.parse(manifest)
-    const names = [json?.require, json?.['require-dev']].flatMap(requires =>
-      requires && typeof requires === 'object' && !Array.isArray(requires) ? Object.keys(requires) : [])
-    return unique(names.flatMap(name => meeting(name.toLowerCase())))
-  } catch {
-    return null
-  }
+  const json = manifestObject(manifest)
+  return json && unique(namesIn(json, ['require', 'require-dev']).flatMap(name => meeting(name.toLowerCase())))
 }
 
 // By lockfileFormat's names. Versions go unchecked against ranges, as only
@@ -160,8 +154,8 @@ const READERS = {
         name: pkg.name ?? at.slice(at.lastIndexOf('node_modules/') + 'node_modules/'.length), version: pkg.version, dependencies: edgeTargets(pkg.requires),
         ...devPackage(withDev, pkg) }]))
       const named = fields => npmLegacyProject(manifest, read.packages, read.links, fields)
-      const listed = named()
-      const project = listed ? { dependencies: listed, ...devOnly(withDev, named(['devDependencies']), named(['dependencies', 'optionalDependencies'])) }
+      const asked = named()
+      const project = asked ? { dependencies: asked, ...devOnly(withDev, named(['devDependencies']), named(['dependencies', 'optionalDependencies'])) }
         : npmLegacyInferred(packages, at => read.packages[at].dev, withDev)
       return { importers: { ...mapValues(read.importers, importer => ({ dependencies: edgeTargets(importer.requires) })),
         '.': { ...read.version !== undefined && { version: read.version }, ...project } }, packages }
@@ -170,7 +164,7 @@ const READERS = {
     return {
       importers: mapValues(read.importers, importer => ({ version: importer.version, dependencies: edgeTargets(importer.edges),
         ...devOnly(withDev, edgesOf(importer.edges, true), edgesOf(importer.edges, false)) })),
-      packages: mapValues(read.packages, pkg => ({ name: pkg.name, version: pkg.version, dependencies: edgeTargets(pkg.edges), ...devPackage(withDev, pkg) })),
+      packages: mapValues(read.packages, pkg => ({ ...listed(pkg, edgeTargets(pkg.edges)), ...devPackage(withDev, pkg) })),
     }
   },
 
@@ -185,16 +179,14 @@ const READERS = {
         dependencies: targets(importer.dependencies, importer.devDependencies, importer.optionalDependencies),
         ...devOnly(withDev, targets(importer.devDependencies), targets(importer.dependencies, importer.optionalDependencies)),
       })),
-      packages: mapValues(lockfile?.packages ?? {}, pkg => ({
-        name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies, pkg.optionalDependencies), ...devPackage(withDev, pkg),
-      })),
+      packages: mapValues(lockfile?.packages ?? {}, pkg => ({ ...listed(pkg, targets(pkg.dependencies, pkg.optionalDependencies)), ...devPackage(withDev, pkg) })),
     }
     if (!withEnv || !env) return read
     const envKey = key => `env:${key}`, project = env.importers?.['.'] ?? {}
     read.importers['.'] = { ...read.importers['.'], dependencies: [...read.importers['.']?.dependencies ?? [],
       ...targets(project.configDependencies ?? {}, project.packageManagerDependencies ?? {}).map(envKey)] }
     for (const [key, pkg] of Object.entries(env.packages ?? {})) {
-      read.packages[envKey(key)] = { name: pkg.name, version: pkg.version, dependencies: targets(pkg.dependencies ?? {}, pkg.optionalDependencies ?? {}).map(envKey) }
+      read.packages[envKey(key)] = listed(pkg, targets(pkg.dependencies ?? {}, pkg.optionalDependencies ?? {}).map(envKey))
     }
     return read
   },
@@ -244,14 +236,12 @@ const READERS = {
     const { parseCargoLock } = await import('@preventive/lockfile/cargo.js')
     const entries = Object.entries(parseCargoLock(text).packages)
     const local = entries.filter(([, pkg]) => pkg.source === undefined)
-    const named = new Map()
-    for (const [, pkg] of local) named.set(pkg.name, (named.get(pkg.name) ?? 0) + 1)
-    const dirs = new Map(local.map(([key, pkg]) => [key, named.get(pkg.name) > 1 ? key : pkg.name]))
+    const named = Map.groupBy(local, ([, pkg]) => pkg.name)
+    const dirs = new Map(local.map(([key, pkg]) => [key, named.get(pkg.name).length > 1 ? key : pkg.name]))
     const target = key => dirs.has(key) ? `link:${dirs.get(key)}` : key
     return {
       importers: Object.fromEntries(local.map(([key, pkg]) => [dirs.get(key), { version: pkg.version, dependencies: pkg.dependencies.map(target) }])),
-      packages: Object.fromEntries(entries.filter(([key]) => !dirs.has(key)).map(([key, pkg]) =>
-        [key, { name: pkg.name, version: pkg.version, dependencies: pkg.dependencies.map(target) }])),
+      packages: Object.fromEntries(entries.filter(([key]) => !dirs.has(key)).map(([key, pkg]) => [key, listed(pkg, pkg.dependencies.map(target))])),
     }
   },
 
@@ -272,8 +262,7 @@ const READERS = {
   async composer(text, manifest) {
     const { parseComposerLock } = await import('@preventive/lockfile/composer.js')
     const locked = parseComposerLock(text).packages
-    const packages = mapValues(locked, pkg => ({ name: pkg.name, version: pkg.version,
-      dependencies: unique(Object.values(pkg.require).flatMap(require => require.targets)) }))
+    const packages = mapValues(locked, pkg => listed(pkg, unique(Object.values(pkg.require).flatMap(require => require.targets))))
     // As Composer does: by the package of its name, else by each that
     // provides it (psr/log-implementation) or replaces it (illuminate/*).
     const providers = new Map()
@@ -299,7 +288,7 @@ const READERS = {
       return Object.entries(pkg.dependencies).filter(([name, deps]) => deps.some(dep => !dep.optional) || turnedOn.has(pythonName(name)))
         .map(([name, deps]) => ({ to: byName.get(pythonName(name)) ?? [], extras: unique(deps.flatMap(dep => dep.extras)) }))
     })
-    const packages = Object.fromEntries(keys.map((key, i) => [key, { name: list[i].name, version: list[i].version, dependencies: dependencies.get(key) }]))
+    const packages = Object.fromEntries(keys.map((key, i) => [key, listed(list[i], dependencies.get(key))]))
     return { importers: inferredProject(packages), packages }
   },
 
@@ -317,8 +306,7 @@ const READERS = {
       return [...pkg.dependencies, ...extra].map(dep => ({ to: [dep.package], extras: dep.extras }))
     })
     const target = key => own.has(key) ? `link:${own.get(key)}` : key
-    const packages = Object.fromEntries(keys.filter(key => !own.has(key)).map(key =>
-      [key, { name: locked[key].name, version: locked[key].version, dependencies: dependencies.get(key).map(target) }]))
+    const packages = Object.fromEntries(keys.filter(key => !own.has(key)).map(key => [key, listed(locked[key], dependencies.get(key).map(target))]))
     const importers = Object.fromEntries(members.map(key => [own.get(key), { version: locked[key].version, dependencies: dependencies.get(key).map(target) }]))
     return { importers: members.length > 0 ? importers : inferredProject(packages), packages }
   },
@@ -329,16 +317,14 @@ const READERS = {
     const { parsePylock } = await import('@preventive/lockfile/pylock.js')
     const list = parsePylock(text).packages
     const keys = pythonKeys(list)
-    const packages = Object.fromEntries(keys.map((key, i) =>
-      [key, { name: list[i].name, version: list[i].version, dependencies: unique(list[i].dependencies.map(at => keys[at])) }]))
+    const packages = Object.fromEntries(keys.map((key, i) => [key, listed(list[i], unique(list[i].dependencies.map(at => keys[at])))]))
     return { importers: inferredProject(packages), packages }
   },
 
   // Soldeer installs what the project asks for alone, none of their own.
   async soldeer(text) {
     const { parseSoldeerLockfile } = await import('@preventive/lockfile/soldeer.js')
-    const packages = Object.fromEntries(Object.values(parseSoldeerLockfile(text).dependencies).map(dep =>
-      [`${dep.name}@${dep.version}`, { name: dep.name, version: dep.version, dependencies: [] }]))
+    const packages = Object.fromEntries(Object.values(parseSoldeerLockfile(text).dependencies).map(dep => [`${dep.name}@${dep.version}`, listed(dep, [])]))
     return { importers: { '.': { dependencies: Object.keys(packages) } }, packages }
   },
 
