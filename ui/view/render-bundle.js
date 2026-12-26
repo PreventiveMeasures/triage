@@ -87,7 +87,7 @@ import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, 
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
 import { grouped, plainPlural } from './count.js'
-import { keep, memoized, remembered } from './kept-entries.js'
+import { keep, memoized, readKept, remembered, trimKept } from './kept-entries.js'
 
 // The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
 let _currentBundlePrep = null
@@ -514,7 +514,7 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
   const digits = String(lineCount).length
   const lang = langForPath(path, stasisFormat(details, path), content)
   const cacheKey = `${details?.integrity ?? ''}\0${path}${pretty ? '\0pretty' : ''}`
-  const kept = _bundleHighlightCache.get(cacheKey)
+  const kept = readKept(_bundleHighlightCache, cacheKey)
   const colored = kept?.content === content
   // Highlighted in the background on first sight of this text; a result for another text under
   // the key (the toggle went on meanwhile) is highlighted again as it lands.
@@ -524,17 +524,12 @@ function renderBundleSourceLines(content, path, details, lineFindings, matchLine
       const highlightedHtml = await prismHighlight(content, lang, bundleSourceLinkResolver(details, path))
       _bundleHighlightCache.delete(cacheKey)
       _bundleHighlightCache.set(cacheKey, { content, html: typeof highlightedHtml === 'string' ? controlMarkup(highlightedHtml) : null })
-      if (_bundleHighlightCache.size > BUNDLE_HIGHLIGHTS_KEPT) _bundleHighlightCache.delete(_bundleHighlightCache.keys().next().value)
+      trimKept(_bundleHighlightCache, BUNDLE_HIGHLIGHTS_KEPT)
       _bundleHighlightPending.delete(cacheKey)
       if (shownSource(path)) render()
     })()
   }
   const highlighted = colored ? kept.html : null
-  // Read again last, as the files opened last are kept.
-  if (colored) {
-    _bundleHighlightCache.delete(cacheKey)
-    _bundleHighlightCache.set(cacheKey, kept)
-  }
   // The gutter is redrawn only where anything a row shows changed: a large file has many
   // thousand rows.
   const findingIdx = state.bundleSourceFindingIdx
