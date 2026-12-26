@@ -83,7 +83,8 @@ header h3 {
   margin: 0 0 .8rem;
   color: var(--muted); font-size: .82rem; line-height: 1.5;
 }
-.nwd-actions {
+.nwd-actions,
+.actions {
   display: flex; align-items: center; gap: .4rem;
   margin-top: .8rem;
   padding-top: .7rem;
