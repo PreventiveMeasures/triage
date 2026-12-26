@@ -1,5 +1,6 @@
 import { html, render as litRender, nothing } from 'lit'
-import { literal, html as staticHtml } from 'lit/static-html.js'
+// Not named as html: the build's minifier can't read a `<${tag}`.
+import { literal, html as staticTemplate } from 'lit/static-html.js'
 import { classMap } from 'lit/directives/class-map.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
@@ -266,23 +267,15 @@ function openRecheckFor(workspaceId, mode, fileNames) {
 // an informational `<span>`, out of the tab order like the workspace's
 // non-clickable chunks.
 function badgeChipButton({ status, label, title, onClick }) {
-  const labelTpl = html`<span class="sync-badge-label">${label}</span>`
-  if (typeof onClick !== 'function') {
-    return html`<span
-      class="report-sync-badge"
-      data-status=${status}
-      data-tooltip=${title}
-      aria-label=${`report sync status: ${label}`}
-    >${SYNC_ICONS[status]}${labelTpl}</span>`
-  }
-  return html`<button
-    type="button"
-    class="report-sync-badge report-sync-badge-clickable"
+  const tag = onClick ? literal`button` : literal`span`
+  return staticTemplate`<${tag}
+    type=${onClick ? 'button' : nothing}
+    class=${onClick ? 'report-sync-badge report-sync-badge-clickable' : 'report-sync-badge'}
     data-status=${status}
     data-tooltip=${title}
     aria-label=${`report sync status: ${label}`}
     @click=${onClick}
-  >${SYNC_ICONS[status]}${labelTpl}</button>`
+  >${SYNC_ICONS[status]}<span class="sync-badge-label">${label}</span></${tag}>`
 }
 
 // The upload dialog lists bundles by their sidebar names (from the bundle
@@ -517,7 +510,7 @@ function navTemplate(hook, count, atStart, atEnd) {
 }
 // `hook` is the attribute events.js finds the button by, `way` its value.
 const navButton = (cls, hook, way, disabled, label, icon) =>
-  staticHtml`<button type="button" class=${cls} ${hook}=${way} ?disabled=${disabled} aria-label=${label}>${icon}</button>`
+  staticTemplate`<button type="button" class=${cls} ${hook}=${way} ?disabled=${disabled} aria-label=${label}>${icon}</button>`
 
 // The Code panel's plain text, kept for the next render of the same file:
 // looking for control characters to box takes a while over a large one.
