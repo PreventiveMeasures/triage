@@ -87,7 +87,7 @@ import { CODE_MODE_ICON, COLLAPSE_DIRS_ICON, COPY_ICON, GITHUB_ICON, NEXT_ICON, 
 import { focusTerminal } from './terminal-attach.js'
 import { openAdminPage } from '../managed/navigation.js'
 import { grouped, plainPlural } from './count.js'
-import { keep } from './kept-entries.js'
+import { keep, memoized, remembered } from './kept-entries.js'
 
 // The Graph tab's prep, which the refresh helpers below hand lazy ui/graph.js again.
 let _currentBundlePrep = null
@@ -306,9 +306,7 @@ function openBundleWhy(details, query) {
 // and `dist`, each package's known size and why-dialog query. Kept by the files' array, as an npm
 // answer arriving renders the Overview again.
 const _overviewFiles = new WeakMap()
-function overviewFiles(sources, sizes, packageDirs, details) {
-  const kept = _overviewFiles.get(sources)
-  if (kept && kept.packageDirs === packageDirs && kept.details === details && kept.sizes.length === sizes.length && kept.sizes.every((size, i) => size === sizes[i])) return kept
+const overviewFiles = (sources, sizes, packageDirs, details) => remembered(_overviewFiles, sources, [packageDirs, details, ...sizes], () => {
   const { prefix, stripped } = stripCommonPathPrefix(sources)
   const pkgs = sources.map((path) => bundlePkgOf(path, { packageDir: packageDirs?.get(path) }))
   const byName = stripped.map((_, i) => i).toSorted((a, b) => stripped[a].localeCompare(stripped[b]))
@@ -320,10 +318,8 @@ function overviewFiles(sources, sizes, packageDirs, details) {
     if (!dist.whyQueries.has(pkgs[i])) dist.whyQueries.set(pkgs[i], bundleWhyQuery(details, packageDirs?.get(path)))
     dist.total += sizes[i]
   })
-  const facts = { sizes: [...sizes], packageDirs, details, prefix, stripped, packages: new Set(pkgs), byName, bySize, dist }
-  _overviewFiles.set(sources, facts)
-  return facts
-}
+  return { prefix, stripped, packages: new Set(pkgs), byName, bySize, dist }
+})
 
 // A report's chip, opening it (events.js), with its group's sticker from `icons`.
 const reportChip = (name, className, icons = REPORT_LOGOS, after = nothing) => html`<button type="button" class="${className}" data-bundle-issue-report=${name}>${appMarkup(icons[groupOf(name)] ?? icons.default)}<span class="report-chip-label" data-tooltip-truncated data-tooltip=${name}>${displayName(name)}</span>${after}</button>`
@@ -485,28 +481,23 @@ function _topSeverityOf(findings) {
 // Plain text for the source viewer as Chromium can show it (source-text.js): text nodes of at most
 // TEXT_NODE_MAX, a line over LONG_LINE wrapped in a block of its own, control characters as boxes.
 // Kept for the next render of the same file: scanning a large one takes a while.
-let _plainSource = { content: '', parts: '' }
-function plainSource(content) {
-  if (_plainSource.content === content) return _plainSource.parts
-  let parts = content
-  if (content.length > TEXT_NODE_MAX || hasControls(content)) {
-    const text = slice => [sourceText(slice)].flat()
-    parts = []
-    let plain = 0
-    for (let from = 0; from < content.length;) {
-      const at = content.indexOf('\n', from)
-      const end = at === -1 ? content.length : at + 1
-      if ((at === -1 ? end : at) - from > LONG_LINE) {
-        parts.push(...text(content.slice(plain, from)), html`<span class="bundle-source-long-line">${text(content.slice(from, end))}</span>`)
-        plain = end
-      }
-      from = end
+const plainSource = memoized(content => {
+  if (content.length <= TEXT_NODE_MAX && !hasControls(content)) return content
+  const text = slice => [sourceText(slice)].flat()
+  const parts = []
+  let plain = 0
+  for (let from = 0; from < content.length;) {
+    const at = content.indexOf('\n', from)
+    const end = at === -1 ? content.length : at + 1
+    if ((at === -1 ? end : at) - from > LONG_LINE) {
+      parts.push(...text(content.slice(plain, from)), html`<span class="bundle-source-long-line">${text(content.slice(from, end))}</span>`)
+      plain = end
     }
-    parts.push(...text(content.slice(plain)))
+    from = end
   }
-  _plainSource = { content, parts }
+  parts.push(...text(content.slice(plain)))
   return parts
-}
+})
 
 // A gutter row with no finding, as most are: a lean template of its own, as a file holds one for
 // each of its lines while shown.
@@ -832,13 +823,9 @@ function renderBundleSourceTree(node, currentPath, depth = 0, issueIndex = null,
 // The rail's Files mode: the tree, or the tree a query filters, kept for the query. Redrawn only
 // where anything it shows changed: a large bundle's has thousands of rows, closed directories'
 // too, which find in page looks through.
-let _filteredSourceTree = { tree: null, query: '', prefix: '', filtered: null }
+const filteredSourceTree = memoized(filterBundleSourceTree)
 function renderBundleCodeFilesPanel(tree, currentPath, query, issueIndex, prefix = '', formats = null, sources = null) {
-  const kept = _filteredSourceTree
-  if (query && !(kept.tree === tree && kept.query === query && kept.prefix === prefix)) {
-    _filteredSourceTree = { tree, query, prefix, filtered: filterBundleSourceTree(tree, query, prefix) }
-  }
-  const shown = query ? _filteredSourceTree.filtered : tree
+  const shown = query ? filteredSourceTree(tree, query, prefix) : tree
   return guard([shown, currentPath, bundleIssuesKey(issueIndex), formats, sources, _bundleTreeOpenings], () => shown
     // A filtered tree holds matches alone, each directory for one inside:
     // all open, so every hit shows at once.
@@ -1145,16 +1132,11 @@ function renderBundleCodeFileNav(history) {
 
 // A text's lines and size for the Code tab's bar. Kept for the last two, the file and its
 // pretty-printed copy, as counting a large one takes a while.
-const _textStats = []
-function textStats(text) {
-  const kept = _textStats.find(entry => entry.text === text)
-  if (kept) return kept.stats
+const _textStats = new Map()
+const textStats = text => remembered(_textStats, text, [], () => {
   const lines = bundleSourceLines(text)
-  const stats = `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ${formatBytes(utf8ByteLength(text))}`
-  _textStats.unshift({ text, stats })
-  _textStats.length = Math.min(_textStats.length, 2)
-  return stats
-}
+  return `${lines.toLocaleString()} ${lines === 1 ? 'line' : 'lines'} · ${formatBytes(utf8ByteLength(text))}`
+}, 2)
 
 // The Code tab's file pane. The stepper's (idx, line) pairs ride in a JSON attribute, so events.js
 // steps without working out the findings again. With a pretty-print toggle, the stats keep room
@@ -1356,20 +1338,15 @@ const bundleSearchPrefix = sources => keep(searchPrefixCache, sources, () => str
 // The lines of `path` the search matches, for the sidebar's gutter: null where the query can't
 // say (empty, no content, a bad regex). Kept for the file and the search, so the guarded gutter
 // gets the same Set while neither changes.
-let _searchMatchLines = { content: null, path: null, query: '', useRegex: false, caseSensitive: false, lines: null }
-function searchMatchLines(details, sources, path, query, useRegex, caseSensitive) {
+const searchMatchLines = memoized((details, sources, path, query, useRegex, caseSensitive) => {
   const content = sources.get(path)
   if (!query || typeof content !== 'string') return null
-  const kept = _searchMatchLines
-  if (kept.content === content && kept.path === path && kept.query === query && kept.useRegex === useRegex && kept.caseSensitive === caseSensitive) return kept.lines
   const result = runBundleSearch(details.integrity ?? '', sources, query, useRegex, caseSensitive, bundleSearchOrder(details, sources))
   if (result.error) return null
   const matcher = result.truncated ? buildSearchMatcher(query, useRegex, caseSensitive) : null
-  const out = new Set(matcher ? content.split('\n').flatMap((line, i) => matcher.ranges(line).length > 0 ? [i + 1] : [])
+  return new Set(matcher ? content.split('\n').flatMap((line, i) => matcher.ranges(line).length > 0 ? [i + 1] : [])
     : result.fileResults.find(file => file.path === path)?.hits.map(({ ln }) => ln))
-  _searchMatchLines = { content, path, query, useRegex, caseSensitive, lines: out }
-  return out
-}
+})
 
 // The Search tab's sidebar: the clicked result's source, its matched lines marked.
 function renderBundleSearchSide(details, sources, matchLines, entry) {

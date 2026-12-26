@@ -538,11 +538,7 @@ const navButton = (cls, hook, way, disabled, label, icon) =>
 
 // The Code panel's plain text, kept for the next render of the same file:
 // looking for control characters to box takes a while over a large one.
-let focusPlain = { content: '', parts: '' }
-function focusPlainText(content) {
-  if (focusPlain.content !== content) focusPlain = { content, parts: sourceText(content) }
-  return focusPlain.parts
-}
+const focusPlainText = memoized(content => sourceText(content))
 
 // Every line of the cited range is `.focus-code-line-active`; the panel's
 // post-render scroll (events.js) brings the first into view, so a span opens
