@@ -1631,8 +1631,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       const kept = starts ? null : await repositoryViewStore(deps.db, deps.config.debug).readMany([headsKey, gluedKey(repoId)])
       const stored = kept?.get(headsKey) ?? null, whole = kept?.get(gluedKey(repoId))?.value as Glued | undefined
       const every = async () => {
-        const heads = await allHeads(deps, repoId, repo, token,
-          { stored, ...pullsAlone ? {} : { fresh, asker, behind: (read: AllHeads) => repositoryAllHistory(repo, token, read, pages) } })
+        const heads = await allHeads(deps, repoId, repo, token, { stored, ...pullsAlone ? {} : { fresh, asker } })
         const tops = allStarts(heads.value)
         const same = whole?.starts.join() === tops.join() && (await pagesAlong(pages, whole)).size === 0 ? whole : null
         // Read once for all asking of the same branches meanwhile, as one first told a part does.
@@ -2082,22 +2081,11 @@ const keptIssues = (deps: ManagedHttpDeps, repoId: number, fullName: string, tok
   keptList(issueListStore<IssueList>(deps.db, deps.config.debug), `${repoId}\0${ISSUES_LIST_READ_VERSION}`,
     (since, kept, asked, topped) => readIssues(fullName, token, since, kept, globalThis.fetch, asked, topped), need, true, madeOf) as Promise<IssueList>
 
-// The repository's branches and tags, as every tab keeps them: read now where `fresh`, or where stale and
-// `current`. Where one read behind an answer is at a commit none was, they are gone on from by `behind`,
-// for the next to find it done.
+// The repository's branches and tags, as every tab keeps them: read now where `fresh`, or stale and `current`.
 async function allHeads(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string,
-  { fresh = false, behind, madeOf = () => {}, ...options }: Pick<KeptOptions<AllHeads>, 'stored' | 'fresh' | 'current' | 'asker' | 'staleMs'>
-    & { behind?: (heads: AllHeads) => Promise<unknown>; madeOf?: MadeOf } = {}) {
-  const key = `${repoId}\0heads`, stamp = refsStampOf(deps, repoId, fullName, token)
-  const read = async (_madeOf: MadeOf, held: AllHeads | null) => {
-    const heads = await repositoryAllHeads(fullName, token, held)
-    if (held && !fresh && behind) {
-      const were = new Set(held.heads.map(head => head.sha))
-      if (heads.heads.some(head => !were.has(head.sha))) trackBehind(deps, behind(heads).catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
-    }
-    return heads
-  }
-  const answer = await keptAnswer(deps, key, read, { ...options, fresh, stamp: fresh ? null : stamp, view: true })
+  { fresh = false, madeOf = () => {}, ...options }: Pick<KeptOptions<AllHeads>, 'stored' | 'fresh' | 'current' | 'asker' | 'staleMs'> & { madeOf?: MadeOf } = {}) {
+  const answer = await keptAnswer(deps, `${repoId}\0heads`, (_madeOf, held: AllHeads | null) => repositoryAllHeads(fullName, token, held),
+    { ...options, fresh, stamp: fresh ? null : refsStampOf(deps, repoId, fullName, token), view: true })
   madeOf(answer.at)
   return answer
 }

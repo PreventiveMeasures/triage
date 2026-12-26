@@ -699,7 +699,7 @@ test('the branches and open pull requests\' heads kept are read again where the 
   assert.deepEqual(await later(3), again, 'an hour on from when they were read whole')
 })
 
-test('branches moved are told by the next answer with their history, both read behind the one before it; where their pages ended is told no one', async t => {
+test('branches moved, read behind an answer, are told by the next with their history; where their pages ended is told no one', async t => {
   let now = Date.parse('2026-10-19T00:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })
   const request = await fixture(t, { tokens: userTokens })
@@ -716,31 +716,13 @@ test('branches moved are told by the next answer with their history, both read b
   t.mock.timers.setTime(now += 3 * 60_000)
   state.refs.two = c
   assert.deepEqual((await ask()).branches, first.branches)
-  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1, history: 1 })
+  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 }, 'their history left to the next, which may wait for them already')
   const { branches, commits } = await ask()
   assert.deepEqual([branches.find(({ name }) => name === 'two').sha, commits.map(({ sha }) => sha)], [c, [a, b, c]])
-  assert.deepEqual(read(), {})
-  // Another tab's reads of them alone read no history.
-  t.mock.timers.setTime(now += 3 * 60_000)
-  state.refs.one = d
-  state.moved.pushedAt = '2026-10-19T01:00:00Z'
-  await request({ repoId: '1', ref: 'heads/main' })
-  await request.settled()
-  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 })
-  // Nor does one that finds none moved, a pull request alone updated.
-  await ask()
-  const pages = ['getUpstreamCacheEntries', 'getFirstUpstreamCacheEntries'].map(name => t.mock.method(request.db, name))
-  const reads = () => pages.flatMap(({ mock }) => { const { calls } = mock; mock.resetCalls(); return calls }).filter(call => call.arguments[0][0]?.startsWith('repository/history/')).length
-  await ask()
-  reads()
-  t.mock.timers.setTime(now += 3 * 60_000)
-  state.moved.pulls++
-  read()
-  await ask()
-  assert.deepEqual([read(), reads()], [{ stamp: 1, heads: 2, openPulls: 1 }, 0])
+  assert.deepEqual(read(), { history: 1 })
 })
 
-test('branches moved are told one asking again with their history, both read once, behind the answer before it or by its own', async t => {
+test('branches moved are told one asking again with their history, both read once', async t => {
   let now = Date.parse('2026-10-19T00:00:00Z')
   t.mock.timers.enable({ apis: ['Date'], now })
   const request = await fixture(t, { tokens: userTokens })
