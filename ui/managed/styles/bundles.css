@@ -125,6 +125,7 @@
 
 .bundle-actions { display: flex; align-items: center; gap: .5rem; }
 .bundle-open { padding: 0; border: 0; background: none; color: inherit; text-align: left; }
-.bundle-open:hover { color: var(--accent); }
+/* A hidden bundle's too, muted at rest (common.css .content-hidden .filename). */
+.bundle-row .bundle-open:hover { color: var(--accent); }
 
 .bundle-row > .location-editor { grid-column: 1 / -1; }
