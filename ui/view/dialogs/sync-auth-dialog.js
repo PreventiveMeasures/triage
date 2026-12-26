@@ -15,10 +15,7 @@ class SyncAuthDialog extends FieldDialog {
   _onKeydown = onEnter(this._onSubmit)
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Sync server password</h3>
-      </header>
+    return this.frame('Sync server password', html`
       <p class="nwd-intro">${this.retry
         ? 'That password didn\'t match. Try again, or cancel to leave the workspace unsynced for now.'
         : 'This sync server requires a password before it accepts a new workspace. Enter it to create the workspace on the server.'}</p>
@@ -27,7 +24,7 @@ class SyncAuthDialog extends FieldDialog {
       })}
       ${actions(html`${button('Cancel', this._onCancel)}
         ${button(this.retry ? 'Retry' : 'Authenticate', this._onSubmit, { kind: 'primary', disabled: !this._value })}`)}
-    </dialog>`
+    `)
   }
 }
 

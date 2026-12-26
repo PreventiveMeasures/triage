@@ -18,13 +18,9 @@ class AdvisoryDetailsDialog extends ScopedDialog {
   track() { this._body = this._current ? renderHighlighted(flowText(this.markdown)) : nothing }
 
   render() {
-    return html`<dialog aria-labelledby="advisory-title" @close=${this._onClose}>
-      <header>
-        <h3 id="advisory-title">${severityBadge(this.severity === 'unknown' ? 'unrated' : this.severity)}<span>${this.heading}</span></h3>
-        <button type="button" aria-label="Close advisory details" @click=${this._onClose}>×</button>
-      </header>
-      <div class="advisory-description" tabindex="0">${this._body}</div>
-    </dialog>`
+    const title = html`${severityBadge(this.severity === 'unknown' ? 'unrated' : this.severity)}<span>${this.heading}</span>`
+    const close = html`<button type="button" aria-label="Close advisory details" @click=${this._onClose}>×</button>`
+    return this.frame(title, html`<div class="advisory-description" tabindex="0">${this._body}</div>`, { titleId: 'advisory-title', extra: close })
   }
 }
 

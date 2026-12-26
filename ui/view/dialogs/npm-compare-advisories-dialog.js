@@ -13,16 +13,13 @@ class NpmCompareAdvisoriesDialog extends ScopedDialog {
   static properties = { heading: { attribute: false }, groups: { attribute: false } }
 
   render() {
-    return html`<dialog aria-labelledby="compare-advisories-title" @close=${this._onClose}>
-      <header>
-        <h3 id="compare-advisories-title"><span>${this.heading}</span></h3>
-        <button type="button" aria-label="Close advisories" @click=${this._onClose}>×</button>
-      </header>
+    const close = html`<button type="button" aria-label="Close advisories" @click=${this._onClose}>×</button>`
+    return this.frame(html`<span>${this.heading}</span>`, html`
       <div class="compare-advisories" tabindex="0">${this._current ? this.groups.map(group => html`<section class=${`compare-advisory-group is-${group.status}`}>
         <h4>${group.heading} <span class="compare-advisory-count">${group.rows.length}</span></h4>
         <ul class="bundle-advisories-rows">${group.rows}</ul>
       </section>`) : nothing}</div>
-    </dialog>`
+    `, { titleId: 'compare-advisories-title', extra: close })
   }
 }
 

@@ -35,11 +35,7 @@ class CommentDialog extends FieldDialog {
 
   render() {
     const hasInitial = this.initial.length > 0
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>${hasInitial ? 'Edit comment' : 'Add comment'}</h3>
-        ${findingContext(this.finding)}
-      </header>
+    return this.frame(hasInitial ? 'Edit comment' : 'Add comment', html`
       <textarea
         class="dlg-field"
         rows="6"
@@ -50,7 +46,7 @@ class CommentDialog extends FieldDialog {
       ></textarea>
       ${actions(html`${button('Cancel', this._onCancel)}${button('Save', this._onSave, { kind: 'primary' })}`,
         hasInitial ? button('Clear', () => this._finish(''), { kind: 'danger' }) : nothing)}
-    </dialog>`
+    `, { extra: findingContext(this.finding) })
   }
 }
 

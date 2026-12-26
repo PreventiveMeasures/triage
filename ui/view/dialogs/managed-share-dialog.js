@@ -61,8 +61,7 @@ class ManagedShareDialog extends AppDialog {
   }
   render() {
     const url = this.urls.get(this.selectedId)
-    return html`<dialog @close=${this._onClose}>
-      <header><h3>Share ${this.team?.name}</h3></header>
+    return this.frame(html`Share ${this.team?.name}`, html`
       <p class="nwd-intro ui-hint">Anyone with this link can read this workspace’s published reports, comments, triage, and available source files without signing in.<br>New published reports will also be included.</p>
       <label class="share-field">Public links
         <select class="nwd-input" ?disabled=${this.busy} @change=${event => this.select(event.target.value)}>
@@ -84,7 +83,7 @@ class ManagedShareDialog extends AppDialog {
         ${button('Close', () => this._finish(null))}
       `, this.selectedId ? button('Revoke link', () => this.change(true), { kind: 'danger', disabled: this.busy }) : nothing)}
       ${this.links.length > 0 ? html`<button class="revoke-all" ?disabled=${this.busy} @click=${() => this.change(true, true)}>Revoke all links for this workspace</button>` : nothing}
-    </dialog>`
+    `)
   }
 }
 customElements.define('managed-share-dialog', ManagedShareDialog)

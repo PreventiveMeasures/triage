@@ -10,10 +10,7 @@ class ProxyAuthDialog extends AppDialog {
   _onReload = () => this._finish({ shown: true, reload: true })
 
   render() {
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>Sign in to keep syncing</h3>
-      </header>
+    return this.frame('Sign in to keep syncing', html`
       <p class="nwd-intro ui-hint">
         Triage can't reach the sync server — the connection is being redirected to an
         <strong>authentication proxy</strong> (for example Cloudflare Access). This
@@ -24,7 +21,7 @@ class ProxyAuthDialog extends AppDialog {
         reloading won't lose anything — or keep working offline and reload later.
       </p>
       ${actions(html`${button('Not now', this._onClose)}${button('Reload page', this._onReload, { kind: 'primary' })}`)}
-    </dialog>`
+    `)
   }
 }
 

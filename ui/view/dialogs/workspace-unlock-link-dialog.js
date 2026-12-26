@@ -106,14 +106,9 @@ class WorkspaceUnlockLinkDialog extends PasswordDialog {
     const heading = this._stage === 'password'
       ? 'Attach shared workspace'
       : (this._existingById ? 'Workspace already attached' : 'Name the workspace')
-    return html`<dialog @close=${this._onClose}>
-      <header>
-        <h3>${heading}</h3>
-      </header>
-      ${this._stage === 'password'
-        ? this.passwordStage('Someone shared a workspace with you. Enter the password they sent separately to attach it to this browser.', 'dv-share-link-unlock')
-        : this._nameStage()}
-    </dialog>`
+    return this.frame(heading, this._stage === 'password'
+      ? this.passwordStage('Someone shared a workspace with you. Enter the password they sent separately to attach it to this browser.', 'dv-share-link-unlock')
+      : this._nameStage())
   }
 }
 
