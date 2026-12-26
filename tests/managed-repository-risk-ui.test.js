@@ -8,7 +8,7 @@ import { packageFindingTip } from '../ui/managed/repository-risk-package-finding
 import { advisorySourceIcon } from '../ui/view/advisory-parts.js'
 import { DEPENDABOT_ICON_SVG, GITHUB_ICON_SVG } from '../ui/view/icons.js'
 import { findingsCell } from '../ui/managed/repository-risk-actions.js'
-import { templateText, templates } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 import { riskLinePacker } from '../common/managed/risk-lines.js'
 import { canScanRepositoryRisk } from '../common/managed/roles.ts'
 import { forgetGithubUsers } from '../ui/view/github-users.js'
@@ -488,6 +488,17 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
   assert.deepEqual([page._state, page._repos.size], ['done', 1])
   page._choose('team', 't3')
   assert.deepEqual([page._state, page._repos.size], ['idle', 0])
+})
+
+test('the list of teams shows the one scanned whichever was picked in it before, as Back goes to another', () => {
+  const page = new (customElements.get('managed-admin-repo-risk'))()
+  page._choices = { teams: Array.from({ length: 6 }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: false })), repos: [] }
+  // The list's own option, of none, then each team's.
+  const shown = () => templates(page._teamPicker(false, '')).map(template => liveAt(template, '.selected'))
+  page._choose('team', 't1')
+  assert.deepEqual(shown(), [false, false, true, false, false, false, false])
+  page._choose('team')
+  assert.deepEqual(shown(), [true, false, false, false, false, false, false])
 })
 
 test('teams are offered those with the most repositories first, a repository counted once however many of its directories a team holds', () => {

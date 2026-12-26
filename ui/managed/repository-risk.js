@@ -2,6 +2,7 @@
 // npm lockfiles, packages, advisories (Dependabot's alerts blended in), Stasis
 // builds and GitHub Actions of connected repositories (repository-risk.ts).
 import { html, nothing, unsafeCSS } from 'lit'
+import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
@@ -1484,8 +1485,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${team.name}</button>`)}</div>`
     }
     return html`<select aria-label="Which team" ?disabled=${running} @change=${event => this._pick('team', event.target.value)}>
-      <option value="" ?selected=${!this._target}>${loading || 'Choose a team…'}</option>
-      ${teams.map(team => html`<option value=${team.id} ?selected=${team.id === this._target}>${team.name}</option>`)}
+      <option value="" .selected=${live(!this._target)}>${loading || 'Choose a team…'}</option>
+      ${teams.map(team => html`<option value=${team.id} .selected=${live(team.id === this._target)}>${team.name}</option>`)}
     </select>`
   }
 
