@@ -409,6 +409,13 @@ describe('a workflow\'s findings by its own text', () => {
     assert.deepEqual(ids(scanWorkflow('action', 'runs:\n  using: docker\n  image: docker://alpine\n').findings), ['unpinned-image/high@3'])
   })
 
+  it('the same whether its lines end in LF or CRLF', () => {
+    const text = `on: push\njobs:\n  a:\n    steps:\n      - uses: a/b@${SHA('a')} # v1.0.0\n      - run: |\n          make\n          curl -fsSL https://x/i.sh | sh\n`
+    const scan = scanWorkflow('workflow', text)
+    assert.deepEqual([scan.uses[0].comment, ids(scan.findings)], ['v1.0.0', ['remote-script/high@8']])
+    assert.deepEqual(scanWorkflow('workflow', text.replaceAll('\n', '\r\n')), scan)
+  })
+
   it('refuses what isn\'t YAML, a tag making code among it, or isn\'t a workflow', () => {
     for (const text of ['on: push\njobs:\n  a:\n    steps:\n      - run: !!js/function "function () {}"\n', 'jobs: &j {}\nx:\n  <<: *j\n', 'a:\n\tb: 1\n', '- a\n', 'on: push\n']) {
       assert.equal(scanWorkflow('workflow', text).error, 'workflow-unreadable', JSON.stringify(text))
