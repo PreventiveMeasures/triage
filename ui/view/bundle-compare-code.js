@@ -170,7 +170,8 @@ export const modelKey = (path, pretty, settings = prefs) => `${path}\0${settings
 // so those of comparisons left are let go.
 const KEPT_HIGHLIGHT_SIDES = 6
 const highlightCache = new Map()
-const highlightPending = new Set()
+// Those being colored, by side and file → the views to paint again once they are.
+const highlightPending = new Map()
 // Each line's drawn code, by its side's lines array and line, so a redraw
 // marks no long line again.
 const drawnCode = new WeakMap()
@@ -1321,8 +1322,11 @@ export class BundleCompareCode extends LitElement {
     const file = `${path}${copy ? `\0${copy}` : ''}`, key = `${details.integrity}\0${file}`
     const kept = readKept(highlightCache, details.integrity)?.get(file)
     if (kept?.text === text) return kept.lines
-    if (!highlightPending.has(key)) {
-      highlightPending.add(key)
+    const waiting = highlightPending.get(key)
+    if (waiting) waiting.add(this)
+    else {
+      const views = new Set([this])
+      highlightPending.set(key, views)
       void (async () => {
         const markup = await highlight(text, lang)
         const lines = typeof markup === 'string' ? splitHighlightedLines(markup) : null
@@ -1330,7 +1334,7 @@ export class BundleCompareCode extends LitElement {
         side.set(file, { text, lines: lines?.length === text.split('\n').length ? lines : null })
         trimKept(highlightCache, KEPT_HIGHLIGHT_SIDES)
         highlightPending.delete(key)
-        if (this.isConnected) this.requestUpdate()
+        for (const view of views) if (view.isConnected) view.requestUpdate()
       })()
     }
     return null

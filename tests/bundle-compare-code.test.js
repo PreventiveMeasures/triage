@@ -2872,6 +2872,22 @@ test('a side is colored as the text it shows: one printed again under the same n
   assert.deepEqual(await colored('var b = 2;\ng(b);\n'), ['<b>var b = 2;</b>', '<b>g(b);</b>', '<b></b>'], 'its own, once colored')
 })
 
+test('every view waiting for a side to be colored is painted again once it is, the one that asked first gone or not', async t => {
+  highlighting.markup = code => code
+  t.after(() => { highlighting.markup = null })
+  const element = view(), painted = []
+  const viewers = ['gone', 'shown', 'beside'].map(name => {
+    const asking = new CompareCode()
+    Object.defineProperty(asking, 'isConnected', { value: name !== 'gone' })
+    asking.requestUpdate = () => { painted.push(name) }
+    return asking
+  })
+  const ask = asking => asking._highlighted(element.other, 'dist/waited.js', 'var a = 1;\n')
+  assert.deepEqual([...viewers, viewers[1]].map(ask), [null, null, null, null])
+  for (let i = 0; i < 100 && ask(element) === null; i++) await new Promise(resolve => { setTimeout(resolve, 1) })
+  assert.deepEqual(painted, ['shown', 'beside'], 'each once')
+})
+
 test('a view gone is not painted again as a rename diff it asked for comes, so asks for none again', async t => {
   t.after(() => { state.bundleSourcePretty = false })
   const element = view('dist/gone.min.js', [{ 'dist/gone.min.js': `var Y=function(){};${'q(Y);'.repeat(250)}module.exports=1;\n` }, { 'dist/gone.min.js': `var X=function(){};${'q(X);'.repeat(250)}module.exports=2;\n` }])
