@@ -14,7 +14,7 @@ import { ISSUES_LIST_READ_VERSION, readPulls } from '../server-managed/repositor
 import { releaseChanges, releaseCommits } from '../server-managed/release-commits.ts'
 import { keptPages, keptRows } from './_managed-kept.js'
 import { config, mockGithub, userTokens } from './_managed-repository.js'
-import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages } from './_managed-repository-graphql.js'
+import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, stampAnswer } from './_managed-repository-graphql.js'
 import { repositoryRoute } from './_managed-repository-routes.js'
 
 const HOUR = 3_600_000
@@ -704,6 +704,35 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
   await request.settled()
   assert.equal(await agents(), 0)
   assert.equal((await store.read('1\0pulse-year-last')).at, recounted, 'read again, nothing changed, not counted again')
+})
+
+test('a pull request merged a moment after the Agents tab read those kept is told once what is stale is read again, not an hour later, its commit with its agent', async t => {
+  let now = Date.parse('2026-10-16T12:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
+  const request = await fixture(t)
+  const pull = (merge, labels) => mergedPull(merge, { state: 'MERGED', updatedAt: new Date(now).toISOString(), mergedAt: new Date(now).toISOString(), labels })
+  const pulls = [pull(4, [])]
+  github(t, { commits: chain(50, now), graphql: mergedPulls(pulls, ({ query }) => query.includes('pushedAt')
+    ? stampAnswer({ pullRequests: { totalCount: pulls.length, nodes: [{ updatedAt: pulls[0].updatedAt }] } }) : { data: { repository: { issues: { nodes: [] } } } }) })
+  const ask = async () => {
+    const { body } = await request({ repoId: '1' })
+    await request.settled()
+    return [body.merged.count, yearTotal(body, 'agentDays')]
+  }
+  await ask()
+  later(3 * 60)
+  await ask()
+  assert.deepEqual(await ask(), [1, 0])
+  later(3 * 60)
+  await request({ repoId: '1', part: 'pulls' }, { path: 'agents' })
+  await request.settled()
+  later(10)
+  pulls.unshift(pull(3, ['codex']))
+  await ask()
+  later(3 * 60)
+  await ask()
+  assert.deepEqual(await ask(), [2, 1])
 })
 
 test('the merged pull requests read again only in part, GitHub failing a page of them: the next to ask reads on, the year counted again by all of them', async t => {

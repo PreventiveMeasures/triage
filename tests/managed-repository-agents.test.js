@@ -674,6 +674,62 @@ test('the default branch\'s head and agents\' branches kept are read again where
   }
 })
 
+test('a part read again of what was kept before the repository changed isn\'t kept as of the change: it is read again once it is stale, not an hour later', async t => {
+  let now = Date.parse('2026-10-16T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
+  const request = await fixture(t)
+  let changes = 0
+  const change = () => { changes++; later(10) }
+  const main = () => ({ name: 'main', target: { oid: String(changes).padStart(40, 'a'), committedDate: '2026-10-15T00:00:00Z' } })
+  mockGraphql(t, ({ query, variables }) => {
+    if (query.includes('pushedAt')) return stampAnswer({ pushedAt: changes, issues: { totalCount: changes, nodes: [{ updatedAt: changes }] } })
+    if (query.includes('defaultBranchRef { target { oid } }')) return { data: { repository: { defaultBranchRef: main() } } }
+    if (query.includes(HEADS)) {
+      return { data: { repository: { defaultBranchRef: main(), tags: { nodes: [] }, branches: { nodes: [main(), ...Array.from({ length: changes }, (_, at) => ({ ...main(), name: `claude/${at + 1}` }))] } } } }
+    }
+    if (query.includes('issues(')) {
+      const nodes = Array.from({ length: changes }, (_, at) => ({ number: at + 1, title: 'Issue', state: 'OPEN', createdAt: null, updatedAt: new Date(now - (changes - at) * 1000).toISOString(), author: null }))
+      return { data: { repository: { issues: { nodes: nodes.toReversed() } } } }
+    }
+    if (query.includes(AUTHORED)) return { data: { repository: { object: { history: { nodes: [] } } } } }
+    if (query.includes(HISTORY)) return { data: { repository: answerEach(variables, 'b', oid => ({ history: { nodes: [commitNode(oid, `By ${oid.slice(-1)}\n\nClaude-Session: ${session}`, { parents: { nodes: [] } })] } })) } }
+    return query.includes('pullRequests(states') ? { data: { repository: { pullRequests: { nodes: [] } } } } : graphql({ query, variables })
+  })
+  const ask = async (query, path) => { const { body } = await request({ repoId: '1', ...query }, { path }); await request.settled(); return body }
+  const parts = { branches: ({ branches }) => branches.length, commits: ({ commits }) => Number(commits[0].title.at(-1)), issues: ({ issues }) => issues.length }
+  for (const [part, changed] of Object.entries(parts)) {
+    await ask({ part })
+    later(3 * 60)
+    // What it is made of, read as another tab opens, a moment before the change.
+    await ask(...part === 'issues' ? [{}] : [{ all: 'true', fresh: 'true' }, 'history'])
+    change()
+    await ask({ part })
+    later(3 * 60)
+    await ask({ part })
+    assert.equal(changed(await ask({ part })), changes, part)
+  }
+})
+
+test('a part is not kept as unchanged by a stamp told before where GitHub fails the next', async t => {
+  let now = Date.parse('2026-10-16T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t)
+  let failing = false
+  const asked = mockGraphql(t, body => body.query.includes('pushedAt') ? failing ? TIMED_OUT : stampAnswer() : graphql(body))
+  const later = async () => {
+    t.mock.timers.setTime(now += 3 * 60_000)
+    asked.length = 0
+    await request({ repoId: '1', part: 'branches' })
+    await request.settled()
+    return queries(asked, 'branches: refs').length > 0
+  }
+  await later()
+  assert.deepEqual([await later(), await later()], [true, false])
+  failing = true
+  assert.equal(await later(), true)
+})
+
 test('the commits agents\' own accounts authored are asked for beside the walk of the default branch\'s, and may both fail', async t => {
   const request = await fixture(t)
   const events = []

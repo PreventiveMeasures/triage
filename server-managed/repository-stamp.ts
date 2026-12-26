@@ -5,7 +5,7 @@ import { GithubApiError } from './github-errors.ts'
 import { repositoryGraphql } from './github-graphql.ts'
 
 // Part of a stamp's key, so stamps read under other rules never match (http.ts stampOf).
-export const STAMP_READ = 2
+export const STAMP_READ = 3
 
 const STAMP_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {

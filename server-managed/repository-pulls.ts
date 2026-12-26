@@ -39,8 +39,8 @@ export type KeptIssue = AgentIssue & { bot?: true; closedAt: number | null; reas
 // `through`: when the newest read was updated (null till all are read once);
 // `reach`: the oldest update read where reading stopped short of `since`, and
 // `below` the cursor it stopped at; `next`: a read not finished, going on
-// `after` a cursor down to `stop`.
-export interface Listed<Row> { rows: Row[]; since: number; through: number | null; reach?: number; below?: string; all?: true
+// `after` a cursor down to `stop`; `newest`: when reading the newest began.
+export interface Listed<Row> { rows: Row[]; since: number; through: number | null; reach?: number; below?: string; all?: true; newest?: number
   next: { after: string; from: number; stop: number; read: number; to?: number } | null }
 export type PullList = Listed<KeptPull>
 export type IssueList = Listed<KeptIssue>

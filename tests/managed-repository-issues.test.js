@@ -453,6 +453,7 @@ test('branches another instance asked afresh for before a push, told it after th
   while (!asked.slice(before).some(({ query }) => query.includes('branches: refs'))) await setImmediate()
   // The request itself, tracked too, waited for apart.
   const settled = request.settled()
+  later(0.01)
   tip = pushed
   await refreshed()
   assert.equal(await told(), pushed)
