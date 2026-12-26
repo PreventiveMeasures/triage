@@ -30,7 +30,8 @@ mock.module('../ui/view/client-managed.js', { exports: {
 } })
 // The Activity views' first reads asked for as their bundle loads.
 const prefetches = []
-mock.module('../ui/view/activity-load.js', { exports: { prefetchActivityView(...args) { prefetches.push(args) } } })
+let idleLoads = 0
+mock.module('../ui/view/activity-load.js', { exports: { loadActivityWhenIdle() { idleLoads++ }, prefetchActivityView(...args) { prefetches.push(args) } } })
 const { openRepositoryCodeRoute, openRepositoryCodeTab, repositoryRefs, repositoryCodeDetails, repositoryCodeEntries, repositoryCodeEntry, repositoryCodePending, repositoryCodeRoute, shownRevision } = await import('../ui/view/repository-code.js')
 const { bundleFileGithub } = await import('../ui/view/bundle-file-github.js')
 const { repositoryCompareSource } = await import('../ui/view/repository-compare.js')
@@ -460,6 +461,17 @@ test('an Activity view\'s route opening asks for its first read as its bundle lo
   await open(at('pulse'))
   await open(at('code'))
   assert.equal(prefetches.length, 6, 'Code reads its files')
+})
+
+test('Activity\'s code loads once the page is idle, whichever tab a repository opens on, its files too large to open or not', async () => {
+  idleLoads = 0
+  await open(at('risk'))
+  assert.equal(idleLoads, 1)
+  await open(at('code'))
+  assert.equal(idleLoads, 2)
+  answer = () => Promise.reject(Object.assign(new Error('Too large.'), { code: 'directory-too-large' }))
+  await open(at('code', { commit: develop }))
+  assert.equal(idleLoads, 3)
 })
 
 test('an Activity view\'s sub-tab past its first is in its route, kept as another view or directory opens, and picked, an entry of its own', async () => {

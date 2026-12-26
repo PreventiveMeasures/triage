@@ -15,6 +15,7 @@ import { installSyncAuthResolver } from './view/sync-auth.js'
 import { runLegacyOriginCheck } from './view/origin-check.js'
 import { render } from './view/render.js'
 import { openWorkspaceUnlockLinkDialog } from './view/lazy-dialogs.js'
+import { nameLazyFiles } from './view/lazy-entry.js'
 import './view/encryption-toggle.js'
 import './view/lock-overlay.js'
 import './view/events.js'
@@ -60,6 +61,10 @@ import './view/api.js'
 import './view/brotli-decompress.js'
 import './view/drop-supported-icons.js'
 import './view/scan-navigation.js'
+
+// The names build.js gives this build's lazy entries, before any is loaded; unbuilt, there are none.
+// oxlint-disable-next-line no-undef
+if (typeof LAZY_FILES !== 'undefined') nameLazyFiles(LAZY_FILES)
 
 // client/ doesn't import ui/: these hooks repaint on remote and sibling-tab
 // triage changes (the imperatively rendered kanban, counts and buckets don't

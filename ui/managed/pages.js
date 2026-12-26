@@ -31,6 +31,7 @@ import bundlesStyles from './styles/bundles.css'
 import locationStyles from './styles/location.css'
 import teamsStyles from './styles/teams.css'
 import teamAvatarStyles from '../styles/team-avatar.css'
+import { isAppUpdated } from '../view/lazy-entry.js'
 import { loadScanPage } from '../view/scan-load.js'
 import './create-bundle.js'
 import '../view/mode-switch.js'
@@ -1273,7 +1274,7 @@ customElements.define('managed-admin-bundles', ManagedAdminBundles)
 // Manage supplies its own navigation and authenticated model transport.
 class ManagedAdminScans extends ManagedPage {
   static view = 'manage-scans'
-  static properties = { selection: { attribute: false }, _source: initially(null) }
+  static properties = { selection: { attribute: false }, _source: initially(null), _updated: initially(false) }
   static styles = unsafeCSS(commonStyles)
   static collection = ['bundles', 'bundles', fetchBundles]
 
@@ -1310,7 +1311,7 @@ class ManagedAdminScans extends ManagedPage {
   // `<deepview-scan-page>` comes with Scans' own bundle and upgrades once it
   // arrives, keeping the properties already set on it.
   _load() {
-    loadScanPage().catch(err => { this._error = String(err?.message ?? err) })
+    loadScanPage().catch(err => { this._error = String(err?.message ?? err); this._updated = isAppUpdated(err) })
     return super._load()
   }
 
@@ -1318,7 +1319,9 @@ class ManagedAdminScans extends ManagedPage {
 
   render() {
     return html`<div class="wrap">${this._nav()}
-      ${this._error ? html`<p class="msg error" role="alert">Couldn’t load scan sources: ${this._error} <button type="button" class="btn" @click=${() => void this._load()}>Retry</button></p>` : nothing}
+      ${this._error ? html`<p class="msg error" role="alert">Couldn’t load scan sources: ${this._error} ${this._updated
+        ? html`<button type="button" class="btn" @click=${() => location.reload()}>Reload</button>`
+        : html`<button type="button" class="btn" @click=${() => void this._load()}>Retry</button>`}</p>` : nothing}
       <deepview-scan-page hide-heading .selection=${this.selection} .source=${this._source} .sourceLoading=${this._loading && this._source == null} .loadBundle=${loadManagedScanBundle} .loadModels=${this._loadModels} .loadReportSources=${this._loadReportSources} .schedules=${['admin', 'manage'].includes(this._role) ? this._schedules : null} .createBundleHref=${repoId => Number.isSafeInteger(repoId) && repoId > 0 ? managedRoutePath({ view: 'manage-bundles', createRepoId: repoId }) : null}></deepview-scan-page>
     </div>`
   }

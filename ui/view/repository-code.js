@@ -16,7 +16,7 @@ import { managedHistory } from './managed-history.js'
 import { showOpenedView, showView } from './open-view.js'
 import { render } from './render.js'
 import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
-import { prefetchActivityView } from './activity-load.js'
+import { loadActivityWhenIdle, prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
 import { shallowestNamed } from './bundle-source-tree.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
@@ -247,6 +247,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   const { repoId, commit = null, path = '' } = route
   const tab = REPOSITORY_CODE_TABS.has(route.bundleTab) ? route.bundleTab : 'code'
   showActivitySubtab(tab, route.subtab)
+  loadActivityWhenIdle()
   const routeAt = at => ({ view: 'repository-code', repoId, commit: at, path, bundleTab: tab, ...activitySubtabField(tab), ...(tab === 'risk' ? riskViewFields(route) : {}) })
   sessionData()
   const shown = state.currentView === 'bundles' && state.bundles?.[0]?.repository && state.bundleDetails?.integrity === state.bundles[0].integrity ? state.bundles[0] : null

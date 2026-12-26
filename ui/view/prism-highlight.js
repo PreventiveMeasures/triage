@@ -4,7 +4,8 @@ export { langForPath } from '../../common/code-language.js'
 import { utf8ByteLength } from '../../common/utf8.js'
 import { lazyEntry } from './lazy-entry.js'
 
-const prism = lazyEntry('./prism.js')
+// Code it doesn't load for stays plain.
+const prism = lazyEntry('./prism.js', { quiet: true })
 
 // Sources over 1.5 MiB stay plain: Prism tokenizes on the main thread at about a second per
 // MiB, into markup several times the source's size. The length bounds the bytes from below.

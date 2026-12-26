@@ -448,6 +448,7 @@ team-dependencies,
    content to the start instead of clipping its top. */
 .bundles-slide-placeholder { align-items: safe center; overflow-y: auto; }
 .bundles-slide-placeholder.is-error { color: var(--critical); }
+.bundles-slide-placeholder > button { margin-left: .5rem; }
 
 .bundles-slide-body-overview { font-size: .78rem; }
 .bundles-overview-summary {

@@ -2,7 +2,8 @@
 // (for shadow DOM via unsafeCSS) while `ui/*.css` entries bundle as stylesheets,
 // which one `--loader:.css=...` flag can't express.
 import * as esbuild from 'esbuild'
-import { readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, resolve as resolvePath, dirname } from 'node:path'
 import { createServer, request as httpRequest } from 'node:http'
 import { connect as netConnect } from 'node:net'
@@ -55,6 +56,9 @@ const minifyLitTemplates = {
   },
 }
 
+// The scripts pages name in their HTML; every other of ui/*.js is a lazy entry (ui/view/lazy-entry.js).
+const PAGE_SCRIPTS = new Set(['view.js', 'logs.js', 'github-issue-authorized.js'])
+
 const mode = process.argv[2] ?? 'build'
 if (mode === 'build') {
   // Chunk names carry a content hash, so a rebuild adds files rather than
@@ -102,11 +106,24 @@ if (mode === 'build') {
   }
   // oxc-minify compresses esbuild's output further (~2.6% under Brotli). Chunk
   // names stay esbuild's hashes, which is fine: static servers revalidate by ETag.
-  await Promise.all(Object.keys(outputs).filter(path => path.endsWith('.js')).map(async path => {
-    const { code, errors } = await oxcMinify(path, await readFile(path, 'utf8'), { module: true, codegen: { legalComments: 'inline' } })
+  const minify = async (path, head = '') => {
+    const { code, errors } = await oxcMinify(path, head + await readFile(path, 'utf8'), { module: true, codegen: { legalComments: 'inline' } })
     if (errors.length) throw new Error(`oxc-minify failed on ${path}: ${errors.map(e => e.message).join('; ')}`)
     await writeFile(path, escapedControls(code))
-  }))
+  }
+  await Promise.all(Object.keys(outputs).filter(path => path.endsWith('.js') && path !== 'out/view.js').map(path => minify(path)))
+  // A lazy entry's file is named by what it holds, the names of the chunks it imports with it, so
+  // a page open since another build asks for that build's and never mixes in this one's. Named as
+  // chunks are, for package.json `files`; its plain name stays for pages that ask by it.
+  const lazyFiles = Object.fromEntries(await Promise.all(scripts.map(path => basename(path)).filter(name => !PAGE_SCRIPTS.has(name)).map(async name => {
+    const hash = createHash('sha256').update(await readFile(`out/${name}`)).digest('hex').slice(0, 10)
+    const file = `chunk-${basename(name, '.js')}-${hash}.js`
+    await rename(`out/${name}`, `out/${file}`)
+    await writeFile(`out/${name}`, `export * from './${file}'\n`)
+    return [`./${name}`, `./${file}`]
+  })))
+  // view.js itself is told the names (`LAZY_FILES` there): a chunk's own name wouldn't change with them.
+  await minify('out/view.js', `const LAZY_FILES = ${JSON.stringify(lazyFiles)};`)
   // Preload view.js's chunks beside it so they download in parallel (the
   // static server lifts these into a Link header).
   const chunks = metafile.outputs['out/view.js'].imports.filter(i => i.kind === 'import-statement').map(i => basename(i.path))
