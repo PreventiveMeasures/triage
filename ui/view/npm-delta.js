@@ -106,7 +106,7 @@ function readOf(asked) {
   }
   return fetchNpmDeltas(asked.map(ask => ask.asked), told => {
     const all = lines(told)
-    settle(keyOf(told.name, told.version, told.otherVersion, told.patchHash, told.otherName ?? told.name), typeof told.error === 'string' ? failed(told.error)
+    settle(keyOf(told.name, told.version, told.otherVersion, told.patchHash, told.otherName ?? told.name), typeof told.message === 'string' ? failed(told.message)
       : all ? ready(all, told) : failed('The server answered with no lines.'))
   }).then(() => {
     for (const key of [...left.keys()]) settle(key, failed('The server answered with none of it.'))

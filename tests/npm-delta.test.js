@@ -56,7 +56,7 @@ test('a row\'s lines are read once it nears the viewport, those asked within a f
   assert.equal(asked.length, 1, 'held, not asked again')
 
   request.tell({ name: 'a', version: '1.0.0', otherVersion: '(empty)', additions: 5, deletions: 0 })
-  request.tell({ name: 'b', version: '1.0.0', otherVersion: '(empty)', error: 'Counting its lines took too long.' })
+  request.tell({ name: 'b', version: '1.0.0', otherVersion: '(empty)', message: 'Counting its lines took too long.' })
   request.resolve()
   await setImmediate()
   const whole = Object.assign(new Delta(), { name: 'a', version: '1.0.0', base: '(empty)' })
@@ -239,7 +239,7 @@ test('a row with a tooltip of its own tells its lines there, its element none of
   near.get(failedRow)(true)
   failedRow.render()
   await frame()
-  pending.at(-1).tell({ name: 'row-bad', version: '1.0.0', otherVersion: '(empty)', error: 'Counting its lines took too long.' })
+  pending.at(-1).tell({ name: 'row-bad', version: '1.0.0', otherVersion: '(empty)', message: 'Counting its lines took too long.' })
   assert.equal(templateText(failed.render()), '<div class="compare-tip-head">Lines not counted</div><div>Counting its lines took too long.</div>')
   assert.equal(templateText(failedRow.render()), '<span class="npm-delta is-error" data-tooltip= .tooltipContent=>?</span>', 'its row telling why')
   pending.at(-1).resolve()
