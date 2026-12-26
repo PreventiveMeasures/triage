@@ -5,7 +5,8 @@ import { prettyExtension, runRangeList } from '../../common/pretty-print.js'
 import { bundleFilesAsMap } from '../../common/bundle-sources.js'
 import { fetchBundleTypeOnly, fetchNpmTypeOnly } from './client-managed.js'
 import { fileHash, renameDiffable } from './rename-diff.js'
-import { droppedAborted, evict, retrier, retryable, touch } from './server-asks.js'
+import { trimKept } from './kept-entries.js'
+import { droppedAborted, retrier, retryable, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 const KEPT_COMPARISONS = 2
@@ -56,7 +57,7 @@ async function load(key, comparison, base, other, scope) {
   Object.assign(comparison, { files, ended: true })
   retried(key, failed, () => comparisons.get(key) === comparison && comparisons.delete(key), () => comparison.notify)
   comparison.notify?.()
-  evict(comparisons, KEPT_COMPARISONS, ended => ended.ended)
+  trimKept(comparisons, KEPT_COMPARISONS, held => !held.ended)
 }
 
 // What the server proved of a compared file: `true` where it changed in types
