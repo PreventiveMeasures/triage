@@ -113,7 +113,10 @@ function queueFor(key, report, teamId) {
   return pending.get(key)
 }
 
+// In one report's queue alone: an older value left in another's could be sent
+// after it.
 function capture(q, id, wire) {
+  for (const other of pending.values()) if (other !== q) other.changes.delete(id)
   q.changes.set(id, wire)
   captured.set(id, wireKey(wire))
 }

@@ -400,6 +400,20 @@ test('a failed edit is not sent again over a newer one made in another report ca
   assert.deepEqual(pushes(), [push('A', { x: { color: 'red' } }), push('B', { x: { color: 'green' } })])
 })
 
+test('an edit made again in another report is sent once, whichever of the two was edited first', async () => {
+  const [a, b] = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: 'x' }], [{ id: `of-${id}` }]] }))
+  state.managedReports = [{ id: 'A' }, { id: 'B' }]
+  state.reports = [a, b]
+  await hydrateManagedReportTriage('A')
+  await hydrateManagedReportTriage('B')
+  await edit('of-B', { color: 'red' })
+  await edit('x', { color: 'red' })
+  state.reports = [b]
+  await edit('x', { color: 'green' })
+  await drain()
+  assert.deepEqual(pushes(), [push('B', { 'of-B': { color: 'red' }, x: { color: 'green' } })])
+})
+
 test('an edit whose push failed transiently stays shown when its report is opened again, and lands', async () => {
   serverEntries = { B: { y: { color: 'blue' }, w: { color: 'blue' } } }
   await open('B', ['y', 'w'])
