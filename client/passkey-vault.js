@@ -72,11 +72,7 @@ function readOrCreateUserId() {
       if (bytes.length === 16) return bytes
     }
   } catch {}
-  const fresh = crypto.getRandomValues(new Uint8Array(16))
-  try {
-    localStorage.setItem(USER_ID_KEY, fresh.toBase64({ alphabet: 'base64url', omitPadding: true }))
-  } catch {}
-  return fresh
+  return crypto.getRandomValues(new Uint8Array(16))
 }
 
 // Stored in metadata at registration, so later calls keep the bound RP.
@@ -298,6 +294,8 @@ export function enableEncryption({ migrate, userName, rpName, signal, acknowledg
     sessionIdentityTag = userIdB64
     sessionCredentialId = reg.credentialId
     writeMetadata(meta)
+    // Not before: left by a cancelled registration, it would read as a lost vault.
+    try { localStorage.setItem(USER_ID_KEY, userIdB64) } catch {}
     if (typeof migrate === 'function') {
       const sealForKey = (bytes, aad) => sealEnvelope(key, bytes, aad)
       await migrate({ seal: sealForKey })
