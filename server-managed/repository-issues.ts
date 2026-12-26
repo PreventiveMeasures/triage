@@ -166,7 +166,8 @@ export async function repositoryLabel(fullName: string, token: string, label: st
 }
 
 // Open pull requests' `commits`, and the `size` a page of pull requests was
-// answered at, are never told to the code viewer (http.ts handleRepositoryIssues).
+// answered at where fewer than ISSUES_PAGE, are never told to the code viewer
+// (http.ts handleRepositoryIssues).
 export function repositoryIssues(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, size: number = ISSUES_PAGE,
   fetchImpl: typeof fetch = globalThis.fetch) {
   const page = (first: number) => issuesPage(fullName, token, kind, state, after, first, fetchImpl)
@@ -184,7 +185,7 @@ async function issuesPage(fullName: string, token: string, kind: IssuesKind, sta
   return {
     items: tiles.map(({ node, tile }) => open ? { ...tile, reviews: pullReviews(node, tile.author) } : tile),
     counts: { open: count(repository.open?.totalCount), closed: count(repository.closed?.totalCount) },
-    more: next !== null, after: next, ...kind === 'pulls' ? { size } : {},
+    more: next !== null, after: next, ...size < ISSUES_PAGE ? { size } : {},
     ...open ? { commits: tiles.flatMap(({ node, tile }) => commitsOf(tile.number, node)) } : {},
   }
 }

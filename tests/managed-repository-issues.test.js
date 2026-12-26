@@ -170,20 +170,22 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
 test('a page of pull requests GitHub is too slow for asks for fewer, as do its next reads and the pages after it, all again once a day has passed; issues as many as ever', async t => {
   t.mock.method(console, 'warn', () => {})
   const nodes = Array.from({ length: 90 }, (_, at) => ({ number: 90 - at, title: `Pull ${90 - at}`, state: 'OPEN', isDraft: false, labels: labels(), commits: { nodes: [] } }))
-  let most = 20
+  // How many GitHub answers in its time, of the pages after the first and of it.
+  let further = 20, most = 20
   const asked = []
   mockGraphql(t, ({ query, variables: { after } }) => {
     if (query.includes('pushedAt')) return { data: { repository: null } }
     const first = Number(/page: \w+\(states: \[OPEN\], first: (\d+)/u.exec(query)[1]), from = Number(after ?? 0)
     asked.push(first)
-    return first > most ? TIMED_OUT : page(nodes.slice(from, from + first), { hasNextPage: from + first < nodes.length, endCursor: String(from + first) })
+    return first > (after === null ? most : further) ? TIMED_OUT : page(nodes.slice(from, from + first), { hasNextPage: from + first < nodes.length, endCursor: String(from + first) })
   })
   const request = await fixture(t)
   const pulls = { repoId: '1', kind: 'pulls' }
   const { status, body } = await request(pulls)
-  assert.deepEqual([status, body.items.length, body.items.at(-1).number, body.more, body.after, 'size' in body], [200, 20, 71, true, '20', false])
+  assert.deepEqual([status, body.items.length, body.items.at(-1).number, body.more, body.after, 'slow' in body], [200, 20, 71, true, '20', false])
   assert.deepEqual(asked.splice(0), [50, 20])
-  assert.deepEqual((await request({ ...pulls, after: body.after })).body.items.map(item => item.number), nodes.slice(20, 40).map(item => item.number))
+  const next = { ...pulls, after: body.after }
+  assert.deepEqual((await request(next)).body.items.map(item => item.number), nodes.slice(20, 40).map(item => item.number))
   assert.deepEqual(asked.splice(0), [20])
   let now = Date.now()
   t.mock.timers.enable({ apis: ['Date'], now })
@@ -193,13 +195,17 @@ test('a page of pull requests GitHub is too slow for asks for fewer, as do its n
     await request.settled()
     return asked.splice(0)
   }
-  const [minutes, day] = [3 * 60_000, 24 * 60 * 60_000]
+  const [minutes, hours] = [3 * 60_000, 5 * 60 * 60_000]
   assert.deepEqual([await later(minutes), await later(minutes)], [[20], [20]], 'read again behind each')
+  further = 5
+  assert.deepEqual([await later(minutes, next), await later(minutes, next), await later(minutes)], [[20, 5], [5], [20]], 'the page after it by what it was answered itself')
   most = 5
   assert.deepEqual([await later(minutes), await later(minutes)], [[20, 5], [5]])
+  // However often it is read meanwhile, a day after GitHub was too slow for them; then a day after it was again.
+  assert.deepEqual([await later(hours), await later(hours), await later(hours), await later(hours), await later(hours)], [[5], [5], [5], [5], [50, 20, 5]])
   most = 50
-  assert.deepEqual([await later(minutes), await later(day), await later(minutes)], [[5], [50], [50]])
-  most = 1
+  assert.deepEqual([await later(hours), await later(hours), await later(hours), await later(hours), await later(hours), await later(minutes)], [[5], [5], [5], [5], [50], [50]])
+  most = further = 1
   assert.deepEqual(await request({ ...pulls, state: 'open', after: '90' }), { status: 502, body: { error: 'github-timeout' } })
   assert.deepEqual(asked.splice(0), [50, 20, 5])
   assert.equal((await request({ repoId: '1', kind: 'issues' })).status, 502)

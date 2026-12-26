@@ -2162,23 +2162,26 @@ const handleRepositoryIssues = wholeRead((deps, repoId, query) => {
     // A pull request's tile shows its checks, which move without its update
     // time, so only issues trust the change stamp.
     const read = await keptAnswer(deps, issuesKey(repoId, kind, state, after), async () => {
-      const size = kind === 'pulls' ? await pullsAnswered(deps, repoId, state, after) : undefined
-      return { kind, state, ...await repositoryIssues(fullName, token, kind, state, after, size) }
+      const slow = kind === 'pulls' ? await slowPulls(deps, repoId, state, after) : null
+      const { size, ...page } = await repositoryIssues(fullName, token, kind, state, after, slow?.size)
+      return { kind, state, ...page, ...size === undefined ? {} : { slow: { size, since: slow?.since ?? Date.now() } satisfies SlowPulls } }
     }, { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null })
-    const { commits: _commits, size: _size, ...page } = read.value
+    const { commits: _commits, slow: _slow, ...page } = read.value
     return { value: { ...page, readAt: read.at, ...after === null ? toldStale(read) : {} }, kept: read.kept }
   }
 })
 const issuesKey = (repoId: number, kind: string, state: string, after: string | null) => `${repoId}\0issues\0${ISSUES_READ_VERSION}\0${kind}\0${state}\0${after ?? ''}`
-// How many pull requests GitHub last answered in its time of this page, else of
-// the first: no more are asked for within a day, each try too slow taking it ten
-// seconds.
-const PULLS_ANSWERED_MS = 24 * 60 * 60_000
-async function pullsAnswered(deps: ManagedHttpDeps, repoId: number, state: string, after: string | null) {
+// How many pull requests GitHub answers of a page it is too slow for the whole
+// of, kept with it, and `since` when: a try too slow takes ten seconds, so the
+// whole is asked for again only a day later, however often it is read meanwhile.
+interface SlowPulls { size: number; since: number }
+const SLOW_PULLS_MS = 24 * 60 * 60_000
+// Of this page, else of the first.
+async function slowPulls(deps: ManagedHttpDeps, repoId: number, state: string, after: string | null) {
   const kept = (after === null ? null : await repositoryReadStore(deps.db, deps.config.debug).read(issuesKey(repoId, 'pulls', state, after)))
     ?? await repositoryViewStore(deps.db, deps.config.debug).read(issuesKey(repoId, 'pulls', state, null))
-  const size = (kept?.value as { size?: unknown } | undefined)?.size
-  return kept && Date.now() - kept.at < PULLS_ANSWERED_MS && typeof size === 'number' ? size : undefined
+  const slow = (kept?.value as { slow?: SlowPulls } | undefined)?.slow
+  return slow && Date.now() - slow.since < SLOW_PULLS_MS ? slow : null
 }
 // A team's Dependencies keeps its own, smaller pages of open pull requests.
 const openPullsKey = (repoId: number, after: string | null, label: string | null) =>
