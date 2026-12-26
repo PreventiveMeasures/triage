@@ -3383,7 +3383,7 @@ test('a declaration file folded by its printed lines that run is colored as its 
 })
 
 test('a search is made again as type-only changes are hidden, signed where that has a file drawn as published', async t => {
-  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false })
+  t.after(() => { prefs.ignoreTypes = false; state.bundleSourcePretty = false })
   const element = view('types/s.d.ts', [{ 'types/s.d.ts': 'declare const s: A\nexport default s\n' }, { 'types/s.d.ts': 'declare const s: B\nexport default s;\n' }])
   element.base.managedId = 'b109'
   element.other.managedId = 'b110'
@@ -3401,14 +3401,14 @@ test('a search is made again as type-only changes are hidden, signed where that 
     return [files.flatMap(file => file.hits.map(hit => `${hit.sign ?? '?'}${hit.side}${hit.line}`)), [...unsigned.values()]]
   }
   assert.deepEqual(found(), [['?b1'], ['printed']], 'drawn pretty-printed')
-  element._setTypes(true)
+  prefs.ignoreTypes = true
   assert.deepEqual(found(), [['−a1', '+b1'], []], 'as its diff now shows them')
-  element._setTypes(false)
+  prefs.ignoreTypes = false
   assert.deepEqual(found(), [['?b1'], ['printed']])
 })
 
 test('a search lists no file whose changes, in types alone, are hidden, as published or as printed', async t => {
-  t.after(() => { element._setTypes(false); state.bundleSourcePretty = false })
+  t.after(() => { prefs.ignoreTypes = false; state.bundleSourcePretty = false })
   const element = view('types/q.d.ts', [
     { 'types/p.d.ts': 'export interface P { a: string }\n', 'types/q.d.ts': 'declare const q: { a: string }\nexport default q\n', 'types/run.d.ts': 'export interface R {}\n', 'old/gone.d.ts': 'export interface G {}\n' },
     { 'types/p.d.ts': 'export interface P { a: number }\n', 'types/q.d.ts': 'declare const q: { a: number }\nexport default q;\n', 'types/run.d.ts': 'export interface R {}\nconsole.log(1);\n' }])
@@ -3417,7 +3417,7 @@ test('a search lists no file whose changes, in types alone, are hidden, as publi
   // Printed, what runs in it reads alike.
   printedCopies([['b111:types/q.d.ts', 'declare const q: { a: string };\nexport default q;\n', [[1, 2]]],
     ['b112:types/q.d.ts', 'declare const q: { a: number };\nexport default q;\n', [[1, 2]]]])
-  element._setTypes(true)
+  prefs.ignoreTypes = true
   element._mode = 'code'
   element._query = 'e'
   const found = () => {
@@ -3431,7 +3431,7 @@ test('a search lists no file whose changes, in types alone, are hidden, as publi
   state.bundleSourcePretty = 'indented'
   assert.match(renderText(element.render()), /Only types changed in this file\./u)
   assert.deepEqual(found(), ['types/run.d.ts'])
-  element._setTypes(false)
+  prefs.ignoreTypes = false
   assert.deepEqual(found(), ['old/gone.d.ts', 'types/p.d.ts', 'types/q.d.ts', 'types/run.d.ts'])
 })
 

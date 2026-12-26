@@ -1088,7 +1088,7 @@ test('Review against another package\'s version asks risk of nothing by that ver
   assert.equal(newHosts, null, 'none told as new since a version that isn\'t the base')
   assert.deepEqual(dependencies.added.map(({ name, flags }) => [name, flags]), [['anew', []]])
   assert.match(chips, /data-tooltip=Advisories affecting 1\.5\.0: 2, 2\.0\.0: 1\s[^]*0 new · 1 fixed/u)
-  templates(badges).find(({ strings }) => strings.some(string => string.includes('aria-haspopup'))).values.find(value => typeof value === 'function')()
+  templates(badges).find(({ values }) => values.includes('Advisories affecting 1.5.0: 2, 2.0.0: 1')).values.find(value => typeof value === 'function')()
   const { heading, groups } = comparedAdvisories.at(-1)
   assert.equal(heading, 'Advisories · upstream 1.5.0 → forked 2.0.0')
   assert.deepEqual(groups.map(({ status, rows }) => [status, rows.length]), [['kept', 1], ['fixed', 1]])
