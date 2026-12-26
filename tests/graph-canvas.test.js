@@ -18,22 +18,23 @@ function graphOf(tree) {
   return graph
 }
 
-// Every circle filled and label written in the last frame, with its opacity.
+// Every circle filled, curve stroked and label written in the last frame.
 function recordingContext() {
   const saved = []
-  let arc = null
+  let arc = null, curve = false
   const ctx = {
-    circles: [], labels: [], globalAlpha: 1, frames: 0,
+    circles: [], curves: [], labels: [], globalAlpha: 1,
     save() { saved.push(this.globalAlpha) }, restore() { this.globalAlpha = saved.pop() },
-    beginPath() { arc = null }, arc(x, y, r) { arc = { x, y, r } },
-    fill() { if (arc) ctx.circles.push({ ...arc, alpha: this.globalAlpha, style: this.fillStyle }) },
-    fillRect() { ctx.circles = []; ctx.labels = []; ctx.frames++ },
+    beginPath() { arc = null; curve = false }, arc(x, y, r) { arc = { x, y, r } },
+    quadraticCurveTo() { curve = true }, stroke() { if (curve) ctx.curves.push(this.strokeStyle) },
+    fill() { if (arc) ctx.circles.push({ ...arc, alpha: this.globalAlpha }) },
+    fillRect() { ctx.circles = []; ctx.curves = []; ctx.labels = [] },
     fillText(text, x, y) { ctx.labels.push({ text, x, y, alpha: this.globalAlpha }) },
     measureText: text => ({ width: text.length * 6 }),
     createLinearGradient: () => ({ addColorStop() {} }), createRadialGradient: () => ({ addColorStop() {} }),
   }
-  for (const name of ['setTransform', 'translate', 'scale', 'rect', 'clip', 'moveTo', 'lineTo', 'quadraticCurveTo', 'bezierCurveTo',
-    'closePath', 'stroke', 'strokeText', 'strokeRect', 'setLineDash', 'drawImage']) ctx[name] = () => {}
+  for (const name of ['setTransform', 'translate', 'scale', 'rect', 'clip', 'moveTo', 'lineTo', 'bezierCurveTo',
+    'closePath', 'strokeText', 'strokeRect', 'setLineDash', 'drawImage']) ctx[name] = () => {}
   return ctx
 }
 
@@ -100,12 +101,12 @@ function stubStage(t, state = {}) {
       body.toggle('report-fullscreen')
       bodyChanged([{ oldValue }])
     },
-    // A node's fill in the last frame, by the label under it.
-    nodeAt(label) {
-      const { x } = ctx.labels.find(l => l.text === label)
-      return ctx.circles.find(c => Math.abs(c.x - x) < 1e-6 && typeof c.style === 'string')
+    // A node in the last frame, by the label centered under it.
+    nodeAlpha(label) {
+      const { x, y } = ctx.labels.find(l => l.text === label)
+      return ctx.circles.find(c => Math.hypot(c.x - x, c.y + c.r + 4 - y) < 1e-6).alpha
     },
-    labelAlpha: label => ctx.labels.find(l => l.text === label)?.alpha,
+    labelAlpha: label => ctx.labels.find(l => l.text === label).alpha,
   }
 }
 
@@ -134,4 +135,27 @@ test('zoom buttons Dependencies disabled at its limits work again in another lay
   canvas.attach(graphOf(TREE))
   assert.equal(zoomIn.disabled, false)
   assert.equal(zoomOut.disabled, false)
+})
+
+const FILES = ['index.js', 'b.js', 'c.js', 'd.js']
+const PACKAGE = Object.fromEntries(Object.entries(TREE).filter(([file]) => file.startsWith('node_modules/')))
+
+test('a focused package dims the files its filters miss, though never the selected one, and the imports between them', t => {
+  const canvas = stubStage(t, { focusedPkg: 'dep' })
+  canvas.attach(graphOf(PACKAGE))
+  // Its two imports, index.js's of b.js and c.js's of d.js, by their opacity.
+  const curves = () => canvas.ctx.curves.map(style => Math.round(parseInt(style.slice(-2), 16) / 2.55) / 100)
+  assert.deepEqual(FILES.map(canvas.nodeAlpha), [1, 1, 1, 1])
+  assert.deepEqual(curves(), [0.66, 0.66])
+
+  graph2.pathFilter = 'index'
+  graph2.graphState.requestDraw(); canvas.frame()
+  assert.deepEqual(FILES.map(canvas.nodeAlpha), [1, 0.1, 0.1, 0.1])
+  assert.deepEqual(FILES.map(canvas.labelAlpha), [1, 0.2, 0.2, 0.2], 'a name stays legible')
+  assert.deepEqual(curves(), [0.66, 0.05], 'one matching end keeps an import legible')
+
+  graph2.selected = dep('c')
+  graph2.graphState.requestDraw(); canvas.frame()
+  assert.equal(canvas.nodeAlpha('c.js'), 1)
+  assert.equal(canvas.labelAlpha('c.js'), 1)
 })

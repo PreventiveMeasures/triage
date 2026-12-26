@@ -718,12 +718,16 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   }
 
   // A focused package's files in one hue: curved edges with arrowheads,
-  // labels on every node, hover dimming what's unconnected.
+  // labels on every node, hover dimming what's unconnected, filters what misses.
   function drawPackageView(T, selected, sel) {
     const color = pkgColor(graph2.focusedPkg)
     const hubRing = T.hubRing(0.55)
     const connected = neighborsOf(fileGraph, hovered).add(hovered)
     const active = selected || hovered
+    // Hover and selection at full opacity; otherwise the out-of-neighborhood
+    // dim stacks with the filter dim.
+    const dimOf = (n) => n.file === selected || n.file === hovered ? 1
+      : Math.min(active && !connected.has(n.file) ? 0.15 : 1, nodeIsDimmed(n) ? 0.1 : 1)
 
     for (const e of fileGraph.edges) {
       const na = fileGraph.nodeByFile.get(e.a)
@@ -732,9 +736,10 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       const { a, b, bidi } = directed(e, na, nb)
       const isHov = hovered && (e.a === hovered || e.b === hovered)
       const isSel = selected && (e.a === selected || e.b === selected)
-      const isDim = active && !isHov && !isSel
+      const bothDimmed = nodeIsDimmed(na) && nodeIsDimmed(nb)
+      const isDim = active && !isHov && !isSel || bothDimmed
       const c = curve(a, b, focusNodeRadius(a), focusNodeRadius(b))
-      const alpha = isSel ? 0.9 : isHov ? 0.85 : isDim ? 0.05 : Math.min(0.85, EDGE_OPACITY * 3)
+      const alpha = bothDimmed ? 0.05 : isSel ? 0.9 : isHov ? 0.85 : isDim ? 0.05 : Math.min(0.85, EDGE_OPACITY * 3)
       ctx.strokeStyle = color + alphaHex(alpha)
       ctx.lineWidth = isSel || isHov ? 1.5 : 0.85
       strokeCurve(c)
@@ -746,7 +751,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       const r = focusNodeRadius(n)
       const isHov = n.file === hovered
       const isSel = n.file === selected
-      const dim = active && !connected.has(n.file) && !isSel ? 0.15 : 1
+      const dim = dimOf(n)
       ctx.globalAlpha = dim
       // Halos weigh selection, hover and hubs without changing the radius
       // (which would shift the edges' rim anchors).
@@ -764,7 +769,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
     drawRichLabels(T, fileGraph.nodes, selected, focusNodeRadius,
       (n) => n.file === selected ? 3 : n.file === hovered ? 2 : (n.isHub ? 1 : 0),
-      (n) => active && !connected.has(n.file) && n.file !== selected ? 0.2 : 1)
+      (n) => Math.max(0.2, dimOf(n)))
 
     drawSelectionRing(T, sel, focusNodeRadius, 4, 1.8)
   }
