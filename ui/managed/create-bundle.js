@@ -103,24 +103,30 @@ export class ManagedCreateBundle extends LitElement {
     super.disconnectedCallback()
   }
 
+  // What `route` answers `show`n, or its error `failed`, under the request held
+  // as `slot` until the next aborts and replaces it; `loading` set meanwhile.
+  async _browse(slot, loading, route, params, show, failed) {
+    this[slot]?.abort()
+    const { signal } = this[slot] = new AbortController()
+    this[loading] = true
+    try {
+      const data = await browseRepository(route, params, signal)
+      if (!signal.aborted) show(data)
+    } catch (error) {
+      if (!signal.aborted) failed(error)
+    } finally {
+      if (!signal.aborted) this[loading] = false
+    }
+  }
+
   async loadRepositories() {
-    this._reposRequest?.abort()
     void this.selectRepository(null)
     this._repos = []
     this._reposError = ''
-    this._loadingRepos = true
-    const request = new AbortController()
-    this._reposRequest = request
-    try {
-      const data = await browseRepository('browsable', {}, request.signal)
-      if (request.signal.aborted) return
-      this._repos = data.repos
-      if (this._repos.some(repo => repo.repoId === this.initialRepoId)) void this.selectRepository(this.initialRepoId)
-    } catch {
-      if (!request.signal.aborted) this._reposError = 'Could not load repositories. Try again.'
-    } finally {
-      if (!request.signal.aborted) this._loadingRepos = false
-    }
+    await this._browse('_reposRequest', '_loadingRepos', 'browsable', {}, ({ repos }) => {
+      this._repos = repos
+      if (repos.some(repo => repo.repoId === this.initialRepoId)) void this.selectRepository(this.initialRepoId)
+    }, () => { this._reposError = 'Could not load repositories. Try again.' })
   }
 
   // A directory's entry point suggestions, none while one loads (`data`
@@ -150,12 +156,7 @@ export class ManagedCreateBundle extends LitElement {
     this.resetFiles()
     Object.assign(this, { _repoId: repoId, _refs: { branches: [], tags: [] }, _refsError: '', _refKind: 'branch', _refName: '' })
     if (repoId == null) { this._loadingRefs = false; return }
-    const request = new AbortController()
-    this._refsRequest = request
-    this._loadingRefs = true
-    try {
-      const { defaultContents, configContents, ...refs } = await browseRepository('refs', { repoId, withDefault: 'true' }, request.signal)
-      if (request.signal.aborted) return
+    await this._browse('_refsRequest', '_loadingRefs', 'refs', { repoId, withDefault: 'true' }, ({ defaultContents, configContents, ...refs }) => {
       this._refs = refs
       this._refName = refs.defaultBranch || refs.branches[0] || ''
       if (defaultContents) {
@@ -164,11 +165,7 @@ export class ManagedCreateBundle extends LitElement {
         // the dependency review names, opened as if browsed to from the root.
         if (configContents?.commit === defaultContents.commit && configContents.path) this.useDirectory(configContents, configContents.path)
       } else if (this._refName) void this.loadDirectory('')
-    } catch (error) {
-      if (!request.signal.aborted) this._refsError = error.message
-    } finally {
-      if (!request.signal.aborted) this._loadingRefs = false
-    }
+    }, error => { this._refsError = error.message })
   }
 
   changeRevision(kind, name) {
@@ -209,8 +206,6 @@ export class ManagedCreateBundle extends LitElement {
     if (this._repoId == null || !this._refName.trim()) return
     if (fresh) this.resetFiles()
     this._request?.abort()
-    const request = new AbortController()
-    this._request = request
     Object.assign(this, { _path: path, _entries: null, _error: '', _limited: false })
     this.showDirectory(null)
     this._loading = false
@@ -232,19 +227,10 @@ export class ManagedCreateBundle extends LitElement {
       this.showDirectory(cached)
       return
     }
-    this._loading = true
-    try {
-      const data = await browseRepository('contents', { repoId: this._repoId, ref, path }, request.signal)
-      if (request.signal.aborted) return
-      this.useDirectory(data, path)
-    } catch (error) {
-      if (!request.signal.aborted) {
-        this._directories.clear()
-        this._error = error.message
-      }
-    } finally {
-      if (!request.signal.aborted) this._loading = false
-    }
+    await this._browse('_request', '_loading', 'contents', { repoId: this._repoId, ref, path }, data => this.useDirectory(data, path), error => {
+      this._directories.clear()
+      this._error = error.message
+    })
   }
 
   // A directory read selects the entry points it suggests (not those dismissed)
