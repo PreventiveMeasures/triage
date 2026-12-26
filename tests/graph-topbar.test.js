@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { live } from 'lit/directives/live.js'
 import './_polyfills.js'
+import { templates } from './_lit.js'
 
 const { renderStage, renderTopBar } = await import('../ui/view/graph/render.js')
 const { graph2 } = await import('../ui/view/graph/state.js')
@@ -74,4 +76,17 @@ test('the findings graph leads with its view modes, All files and the status sel
 test('the stage footer counts issues only when the graph shows them', () => {
   assert.match(renderText(renderStage(graph)), /<b>1<\/b> issues/u)
   assert.doesNotMatch(renderText(renderStage({ ...graph, issuesHidden: true })), / issues</u)
+})
+
+test('the path filter box follows its filter even where only typing changed it since the last render', t => {
+  t.after(() => { graph2.pathFilter = '' })
+  // Typing redraws without a render, so a filter cleared by a report switch
+  // is the value Lit wrote last: only `live` compares with the box itself.
+  for (const pathFilter of ['', 'src/']) {
+    graph2.pathFilter = pathFilter
+    const box = templates(renderTopBar(graph, {})).find(({ strings }) => strings.some(part => part.includes('id="g2-path-filter"')))
+    const value = box.values[box.strings.findIndex(part => part.endsWith('.value='))]
+    assert.equal(value['_$litDirective$'], live('')['_$litDirective$'])
+    assert.deepEqual(value.values, [pathFilter])
+  }
 })
