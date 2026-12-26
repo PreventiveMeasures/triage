@@ -14,6 +14,7 @@ import { extensionOf } from '../../common/code-language.js'
 import { GITHUB_AGENTS } from '../../common/managed/github-agents.ts'
 import { readKept, trimKept } from './kept-entries.js'
 import { styleMap } from './style-map.js'
+import { Resizes, whileConnected } from './while-connected.js'
 import { BEAM_S, FADE_S, FILE_DOT, GLOW_S, IDLE_S, MAX_GAP, REMOVE_S, REPLAY_COUNTS, SPACE, advanceScene, assignColors, clusterRadius, createScene,
   fileChanges, layoutScene, moveScene, playCommit, playTimes, playable, playedCommits, sceneBounds, settleCommit, snapScene, treeChanges } from './replay-model.js'
 
@@ -251,38 +252,28 @@ class RepositoryReplay extends Shown {
     this._last = 0
     this._camera = null
     this._colors = null
-    this._themes = null
-    this._resize = null
     this._restless = 0
     this._laidOut = Number.NEGATIVE_INFINITY
     this._pointer = null
     this._hovered = null
     this._shownNext = -1
-  }
-
-  connectedCallback() {
-    super.connectedCallback()
-    watchHistories(this)
-    // A theme picked, drawn in its colors at once, as the other graphs are.
-    this._themes = new AbortController()
-    globalThis.addEventListener('deepview-theme-changed', () => this.themeChanged(), { signal: this._themes.signal })
     // Resized, drawn again on the next frame however still it is, so the
     // canvas is never left stretched.
-    this._resize = globalThis.ResizeObserver ? new ResizeObserver(() => { this.restless() }) : null
-    this._resize?.observe(this)
-    this._last = performance.now()
-    this._frame = requestAnimationFrame(time => this.frame(time))
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    unwatchHistories(this)
-    this._themes?.abort()
-    this._resize?.disconnect()
-    cancelAnimationFrame(this._frame)
-    this._frame = null
-    // Paused where it was, to play on from there when shown again.
-    if (this.replay && ![...shownReplays].some(element => element.replay === this.replay)) this.replay.playing = false
+    new Resizes(this, () => this.restless()).watch(this)
+    whileConnected(this, signal => {
+      watchHistories(this)
+      // A theme picked, drawn in its colors at once, as the other graphs are.
+      globalThis.addEventListener('deepview-theme-changed', () => this.themeChanged(), { signal })
+      this._last = performance.now()
+      this._frame = requestAnimationFrame(time => this.frame(time))
+      return () => {
+        unwatchHistories(this)
+        cancelAnimationFrame(this._frame)
+        this._frame = null
+        // Paused where it was, unless another shows it, to play on from there when shown again.
+        if (this.replay && ![...shownReplays].some(element => element !== this && element.replay === this.replay)) this.replay.playing = false
+      }
+    })
   }
 
   // Its commits once its history is read that far (a page failing waits for

@@ -12,6 +12,7 @@ import { bundlePkgOf, pkgLabel } from '../../common/bundle-pkg-of.js'
 import { treemapGroups } from './treemap-groups.js'
 import './bundle-scope-selector.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { Resizes } from './while-connected.js'
 
 // After single-child collapse, six nested levels is plenty to drill; past
 // them (or once a box is too small) a node aggregates.
@@ -259,21 +260,10 @@ class BundleTreemap extends LitElement {
   firstUpdated() {
     this._plot = this.querySelector('.bundle-treemap-plot')
     this._tooltip = this.querySelector('.bundle-treemap-tooltip')
-    if (!this._plot || typeof ResizeObserver === 'undefined') return
-    this._ro = new ResizeObserver((entries) => {
-      const cr = entries[0]?.contentRect
-      if (!cr) return
-      const w = Math.floor(cr.width)
-      const h = Math.floor(cr.height)
-      if (w !== this._w || h !== this._h) { this._w = w; this._h = h }
-    })
-    this._ro.observe(this._plot)
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    this._ro?.disconnect()
-    this._ro = null
+    new Resizes(this, ([{ contentRect }]) => {
+      this._w = Math.floor(contentRect.width)
+      this._h = Math.floor(contentRect.height)
+    }).watch(this._plot)
   }
 
   // Rendered into imperatively, so hovering never runs the layout's render().
