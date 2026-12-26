@@ -201,7 +201,7 @@ test('windows of time GitHub fails to read, the year read a page at a time: a fe
   assert.deepEqual([rest.complete, rest.commits.length], [true, 901])
 })
 
-test('what a walk found gone on from, no page kept: one cut short read on where it stopped; one from a head moved on, only what is new; one from a rewritten branch, none it no longer reaches', async t => {
+test('what a walk found gone on from, its pages kept or not: one cut short read on where it stopped; one from a head moved on, only what is new; one from a rewritten branch, none it no longer reaches', async t => {
   const now = Date.UTC(2026, 9, 15, 12)
   const commits = chain(700, now, DAY)
   const asked = github(t, { commits, windows: false })
@@ -216,6 +216,12 @@ test('what a walk found gone on from, no page kept: one cut short read on where 
   commits.unshift(...newer)
   const moved = await walkYear(now - 600 * DAY, { head: newer[0].oid, known })
   assert.deepEqual([moved.complete, moved.commits.length, graphQueries(asked)], [true, 604, 8])
+  // Its pages kept, none of them looked for one after another.
+  const pages = keptPages()
+  for (let at = 0; at < 600; at += 100) pages.kept.set(shaOf(at), rest.walked.slice(at, at + 100))
+  const reads = t.mock.method(pages, 'read').mock
+  const paged = await walkYear(now - 600 * DAY, { head: newer[0].oid, known, pages })
+  assert.deepEqual([paged.complete, paged.commits.length, reads.callCount()], [true, 604, 1])
   // Rewritten: a commit beneath its new head none of those walked.
   commits.splice(0, 4, { ...newer[0], parents: { nodes: [{ oid: shaOf(1) }] } })
   const rewritten = await walkYear(now - 600 * DAY, { head: newer[0].oid, known })

@@ -2,7 +2,7 @@
 // Commits tab reads and keeps its pages (yearCommits), what a walk found kept for the next (keptWalk).
 import { windowsOn } from './history-windows.ts'
 import type { KeptStore } from './npm-kept.ts'
-import { type HistoryCommit, type HistoryPages, historyFrom } from './repository-history.ts'
+import { HISTORY_GLUED, HISTORY_PAGE, type HistoryCommit, type HistoryPages, historyFrom } from './repository-history.ts'
 
 const DAY_MS = 24 * 60 * 60_000
 // A year of more commits than this is counted by GitHub's statistics: read a page at a time, it
@@ -72,7 +72,9 @@ export async function yearCommits(fullName: string, token: string, head: string,
       queries += next?.queries ?? 0
       const batch = (next?.batch ?? starts).slice(0, YEAR_STARTS)
       for (const sha of batch) tried.add(sha)
-      const got = batch.length > 0 ? await historyFrom(fullName, token, batch, pages, fetchImpl) : { commits: [], read: 0 }
+      // The head's own page alone where a walk is known, for the rest to be taken from it.
+      const most = found.size === 0 && known.size > 0 ? HISTORY_PAGE : HISTORY_GLUED
+      const got = batch.length > 0 ? await historyFrom(fullName, token, batch, pages, fetchImpl, most) : { commits: [], read: 0 }
       if (got.read > 0) queries++
       for (const commit of got.commits) if (!found.has(commit.sha)) found.set(commit.sha, commit)
     }
