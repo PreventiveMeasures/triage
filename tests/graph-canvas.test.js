@@ -80,20 +80,16 @@ function stubStage(t, state = {}) {
   const root = { querySelector: selector => elements[selector] ?? null }
   const frame = () => { const pending = frames; frames = []; for (const callback of pending) callback?.() }
   const stage = elements['.graph2-stage'], tooltip = elements['#g2-tooltip']
-  // The pointer at a point of the stage, or of the page outside it.
-  const point = (type, x, y, over = stage) => {
-    const e = Object.assign(new Event(type), { clientX: STAGE.left + x, clientY: STAGE.top + y, button: 0, target: over, composedPath: () => [over, globalThis.window] })
-    Object.defineProperty(e, 'target', { value: Object.assign(over, { closest: () => null }) })
-    return e
-  }
+  // The pointer at a point of the stage, or over what covers the page beside it.
+  const pointer = (type, x, y, over = stage) => Object.assign(new Event(type),
+    { clientX: STAGE.left + x, clientY: STAGE.top + y, button: 0, composedPath: () => [over, globalThis.window] })
   return {
     ctx, elements, tooltip, stage, frame,
     attach(graph) {
       attachGraph2Interaction({ querySelector: () => ({ shadowRoot: root }) }, graph, () => {})
       frame()
     },
-    move(x, y, over) { globalThis.window.dispatchEvent(point('mousemove', x, y, over)); frame() },
-    leave() { stage.dispatchEvent(new Event('mouseleave')); frame() },
+    move(x, y, over) { globalThis.window.dispatchEvent(pointer('mousemove', x, y, over)); frame() },
     click(selector) { elements[selector].dispatchEvent(new Event('click')); frame() },
     toggleFullscreen() {
       const { classList: body } = globalThis.document.body
@@ -158,4 +154,14 @@ test('a focused package dims the files its filters miss, though never the select
   graph2.graphState.requestDraw(); canvas.frame()
   assert.equal(canvas.nodeAlpha('c.js'), 1)
   assert.equal(canvas.labelAlpha('c.js'), 1)
+})
+
+test('a focused package keeps what the selected file imports lit, as what the pointed one does', t => {
+  const canvas = stubStage(t, { focusedPkg: 'dep', selected: dep('index') })
+  canvas.attach(graphOf(PACKAGE))
+  assert.deepEqual(FILES.map(canvas.nodeAlpha), [1, 1, 0.15, 0.15])
+  assert.deepEqual(FILES.map(canvas.labelAlpha), [1, 1, 0.2, 0.2])
+  const { x, y } = canvas.ctx.labels.find(l => l.text === 'd.js')
+  canvas.move(x, y - 8)
+  assert.deepEqual(FILES.map(canvas.nodeAlpha), [1, 1, 1, 1], 'the pointed file\'s neighbors join them')
 })

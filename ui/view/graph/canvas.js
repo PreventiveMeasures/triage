@@ -718,11 +718,12 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   }
 
   // A focused package's files in one hue: curved edges with arrowheads,
-  // labels on every node, hover dimming what's unconnected, filters what misses.
+  // labels on every node, hover and selection dimming what's unconnected,
+  // filters what misses.
   function drawPackageView(T, selected, sel) {
     const color = pkgColor(graph2.focusedPkg)
     const hubRing = T.hubRing(0.55)
-    const connected = neighborsOf(fileGraph, hovered).add(hovered)
+    const connected = new Set([hovered, selected].flatMap((file) => [file, ...neighborsOf(fileGraph, file)]))
     const active = selected || hovered
     // Hover and selection at full opacity; otherwise the out-of-neighborhood
     // dim stacks with the filter dim.
