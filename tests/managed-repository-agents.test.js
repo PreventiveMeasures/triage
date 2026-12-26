@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { AGENT_BRANCH_PREFIXES, AGENT_MARKS_READ, APP_AGENTS } from '../server-managed/app-agents.ts'
 import { COAUTHORS_READ } from '../server-managed/commit-coauthors.ts'
 import { branchTipStore, historyPageStore, issueListStore, pullListStore, repositoryReadStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
@@ -345,16 +346,26 @@ test('the latest issues as kept for the Pulse too, where they hold as many, or a
 
 test('the branches the Commits tab kept, and the default branch\'s head, read again first where no longer fresh: an agent\'s branch pushed since among them', async t => {
   const request = await fixture(t)
-  const asked = mockGraphql(t, graphql)
+  const pages = []
+  const asked = mockGraphql(t, async body => {
+    if (body.query.includes('branches: refs')) {
+      const { after } = body.variables
+      pages.push(`${after} asked`)
+      await setImmediate()
+      pages.push(`${after} told`)
+    }
+    return graphql(body)
+  })
   const store = repositoryViewStore(request.db)
   // Kept three minutes ago, before the agents' branches were pushed.
-  await store.write('1\0heads', { heads: [{ name: 'main', sha: a, at: Date.parse('2026-10-15T01:00:00Z') }], defaultBranch: 'main', tags: [], cut: false },
-    Date.now() - 3 * 60_000)
+  await store.write('1\0heads', { heads: [{ name: 'main', sha: a, at: Date.parse('2026-10-15T01:00:00Z') }], defaultBranch: 'main', tags: [], cut: false,
+    cursors: ['h_2'] }, Date.now() - 3 * 60_000)
   await store.write('1\0pulse-head', { sha: b }, Date.now() - 3 * 60_000)
   const { body } = await request({ repoId: '1' })
   assert.ok(body.branches.some(branch => branch.name === 'claude/zzz-newest'), 'the branch pushed since')
   assert.equal(queries(asked, HEADS).filter(({ query }) => !query.includes('pushedAt')).length, 2,
     'every page read again, not behind, its repository\'s stamp asked first')
+  assert.deepEqual(pages, ['null asked', 'h_2 asked', 'null told', 'h_2 told'], 'at once, from where the pages kept ended')
   assert.ok(body.commits.some(commit => commit.oid === a), 'the history from the head as it is now')
 })
 

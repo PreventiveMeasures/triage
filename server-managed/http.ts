@@ -1622,8 +1622,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       if (!token) { sendJson(res, 403, { error: 'github-token-required' }); return }
       // Heads asked for afresh but answered as kept tell the client when to
       // ask again (`retryIn`).
-      const heads = starts ? null : await keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token),
-        { fresh, stamp: fresh ? null : refsStampOf(deps, repoId, repo, token), view: true })
+      const heads = starts ? null : await allHeads(deps, repoId, repo, token, { fresh, behind: read => repositoryAllHistory(repo, token, read, pages) })
       const retryIn = heads && fresh && heads.kept ? heads.at + REPOSITORY_READ_FLOOR_MS - Date.now() : 0
       body = starts ? { all: true, page, commits: (await historyFrom(repo, token, starts, pages)).commits, more: page < MAX_HISTORY_PAGE }
         : { all: true, ...await repositoryAllHistory(repo, token, heads!.value, pages), ...retryIn > 0 ? { retryIn } : {}, ...toldStale(heads!) }
@@ -1631,7 +1630,7 @@ async function handleRepositoryHistory({ res, deps, cookie, query, s }: DataAske
       const commit = await reader.commit(ref)
       // Without a token, only GitHub's first page of branches and of tags.
       const naming = () => token
-        ? keptAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(repo, token), { stamp: refsStampOf(deps, repoId, repo, token), view: true }).then(({ value }) => ({
+        ? allHeads(deps, repoId, repo, token).then(({ value }) => ({
           branches: value.heads.map(({ name, sha }) => ({ name, sha })), tags: value.tags }))
         : keptAnswer(deps, `${repoId}\0refs`, () => repositoryRefTips(repo, token)).then(answer => answer.value)
       const tips = page === 1 ? naming() : null
@@ -1859,7 +1858,7 @@ interface KeptOptions<T> {
 interface KeptAnswer<T> { value: T; kept: boolean; at: number; stale: boolean }
 // A repository read shared by every reader (whose access is checked before):
 // stale-while-revalidate past REPOSITORY_READ_FRESH_MS.
-async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>,
+async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: (held: T | null) => Promise<T>,
   { keepThrough = () => false, fresh = false, stamp = null, view = false, within = view ? REPOSITORY_VIEW_KEPT_MS : REPOSITORY_READ_KEPT_MS,
     unfinished = () => false }: KeptOptions<T> = {}): Promise<KeptAnswer<T>> {
   const store = (view ? repositoryViewStore : repositoryReadStore)(deps.db, deps.config.debug)
@@ -1870,7 +1869,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   // `began` is the stamp read before reading, kept with the value.
   const readKept = async (began: string | null = null): Promise<KeptAnswer<T>> => {
     try {
-      const value = await read()
+      const value = await read(held?.value as T | undefined ?? null)
       const stale = unfinished(value)
       const at = stale ? Date.now() - REPOSITORY_READ_FRESH_MS : Date.now()
       await store.write(key, value, at)
@@ -1999,9 +1998,22 @@ const keptIssues = (deps: ManagedHttpDeps, repoId: number, fullName: string, tok
     (since, kept, asked, topped) => readIssues(fullName, token, since, kept, globalThis.fetch, asked, topped), need) as Promise<IssueList>
 
 // Like keptAnswer of what the views keep, but a stale answer is read again now rather than behind it.
-async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: () => Promise<T>, stamp: Stamp) {
+async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: (held: T | null) => Promise<T>, stamp: Stamp) {
   const stored = await repositoryViewStore(deps.db, deps.config.debug).read(key)
   return keptAnswer(deps, key, read, { fresh: !stored || Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS, stamp, view: true })
+}
+
+// The repository's branches and tags, as every tab keeps them: read now where `fresh`, or where stale and
+// `current`. Those read behind an answer are gone on from by `behind`, for the next to find it done.
+function allHeads(deps: ManagedHttpDeps, repoId: number, fullName: string, token: string,
+  { fresh = false, current = false, behind }: { fresh?: boolean; current?: boolean; behind?: (heads: AllHeads) => Promise<unknown> } = {}): Promise<KeptAnswer<AllHeads>> {
+  const key = `${repoId}\0heads`, stamp = refsStampOf(deps, repoId, fullName, token)
+  const read = async (held: AllHeads | null) => {
+    const heads = await repositoryAllHeads(fullName, token, held)
+    if (held && !fresh && behind) trackBehind(deps, behind(heads).catch((err: unknown) => { console.warn('managed: repository read failed:', err) }))
+    return heads
+  }
+  return current ? currentAnswer(deps, key, read, stamp) : keptAnswer(deps, key, read, { fresh, stamp: fresh ? null : stamp, view: true })
 }
 
 // From the Commits tab's fresh branch heads where there are some, else read
@@ -2184,7 +2196,7 @@ async function agentPartAnswer(deps: ManagedHttpDeps, repoId: number, fullName: 
   const key = `${repoId}\0agents\0${AGENTS_READ_VERSION}\0${part}`
   if (part === 'branches') {
     const read = await keptAnswer(deps, key, async () => {
-      const heads = await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), stamp)
+      const heads = await allHeads(deps, repoId, fullName, token, { current: true })
       return { branches: await agentBranches(fullName, token, heads.value, branchTips(deps, repoId)) }
     }, { stamp, view: true })
     return { value: { ...read.value, ...toldStale(read) }, kept: read.kept }
@@ -2221,7 +2233,7 @@ const handleRepositoryAgents = wholeRead((deps, repoId, query) => {
       () => repositoryAgents(fullName, token, cursors, historyPages(deps, repoId, true, true), commitPulls(deps, repoId), {
         pulls: () => keptPulls(deps, repoId, fullName, token, null), issues: () => keptIssues(deps, repoId, fullName, token, null),
         head: async () => (await defaultTip(deps, repoId, fullName, token, { current: true })).sha,
-        heads: async () => (await currentAnswer<AllHeads>(deps, `${repoId}\0heads`, () => repositoryAllHeads(fullName, token), refsStampOf(deps, repoId, fullName, token))).value,
+        heads: async () => (await allHeads(deps, repoId, fullName, token, { current: true })).value,
         tips: branchTips(deps, repoId), authored: authoredCommits(deps, repoId),
       }), { stamp: stampOf(deps, repoId, fullName, token) })
     if (part === null) return page()

@@ -4,7 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { COAUTHORS_READ, coauthorsOf } from '../server-managed/commit-coauthors.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 import { historyPageStore, historySquashStore, repositoryViewStore } from '../server-managed/npm-kept.ts'
-import { HISTORY_GLUED, historyFrom, inBatches, repositoryHistory } from '../server-managed/repository-history.ts'
+import { HISTORY_GLUED, historyFrom, inBatches, repositoryAllHeads, repositoryHistory } from '../server-managed/repository-history.ts'
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
@@ -21,12 +21,18 @@ const restCommit = (sha, parents, message, login = 'octo') => ({
 })
 
 // What GitHub's GraphQL API answers the history: a commit; a page of one;
-// and a page of its branches and tags, `tip` its default branch's, `main`.
+// and a page of its branches and tags, `tip` its default branch's, `main`,
+// where it ended told of the last page too; and of `branches`, by name, the
+// `size` after the cursor `after`.
 const node = (oid, parents, message, more = {}) => ({ oid, message, committedDate: '2026-10-01T00:00:00Z', author: null, parents: { nodes: parents.map(parent => ({ oid: parent })) }, ...more })
 const page = (nodes, hasNextPage = false) => ({ history: { pageInfo: { hasNextPage }, nodes } })
 const branch = (name, oid, committedDate = null) => ({ name, target: { oid, committedDate } })
 const refsPage = (tip, { main = 'main', at = '2026-10-01T00:00:00Z', branches = [], next = null, tags = [] } = {}) => ({ defaultBranchRef: branch(main, tip, at),
-  branches: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes: branches }, tags: { nodes: tags } })
+  branches: { pageInfo: { hasNextPage: next !== null, endCursor: next ?? branches.at(-1)?.name ?? null }, nodes: branches }, tags: { nodes: tags } })
+const refsAfter = (after, size, tip, { branches, ...more }) => {
+  const listed = branches.filter(({ name }) => after === null || name > after), shown = listed.slice(0, size)
+  return refsPage(tip, { branches: shown, next: listed.length > size ? shown.at(-1).name : null, ...more })
+}
 // Its answer to each query, by the variables asked: `refs`, the pull requests
 // that brought commits (`brought`), one's own commits (`pull`), those `open`,
 // else a page from each commit (`history`).
@@ -577,13 +583,53 @@ test('all branches names the branches it didn\'t read, newest first, and reads o
   assert.equal((await request({ repoId: '1', all: 'true', page: '100', from: c })).body.more, false, 'page 101 is no page to read')
 })
 
+test('branches read again are read at once from where their pages last ended, five at a time, and told as pages read one after another tell them', async () => {
+  const names = Array.from({ length: 16 }, (_, index) => `b-${String(index).padStart(2, '0')}`)
+  let asked = 0, asking = 0, most = 0
+  const fetchImpl = async (url, options) => {
+    const { variables: { after, first } } = JSON.parse(options.body)
+    asked++
+    most = Math.max(most, ++asking)
+    // The first page answers before those asked beside it.
+    for (let turns = after === null ? 1 : 5; turns > 0; turns--) await setImmediate()
+    asking--
+    return Response.json({ data: { repository: refsAfter(after, 2, a, { main: names[0], branches: names.map(name => branch(name, a)),
+      tags: first ? [{ name: 'v1', target: { __typename: 'Commit', oid: b } }] : [] }) } })
+  }
+  const reading = async was => {
+    asked = most = 0
+    const read = await repositoryAllHeads('org/repo', 'token', was, fetchImpl)
+    return { read, asked, most }
+  }
+  const first = await reading(null)
+  assert.deepEqual([first.read.heads.map(head => head.name), first.asked, first.most], [names, 8, 1])
+  const { cursors: _cursors, ...older } = first.read
+  assert.deepEqual(await reading(older), first, 'one kept before its cursors were')
+  assert.deepEqual(await reading(first.read), { ...first, most: 5 })
+  // None begun once a page ended elsewhere, but those begun by then.
+  names.unshift('a-new')
+  const moved = await reading(first.read), serial = await reading(null)
+  assert.deepEqual([moved.read, moved.read.heads.length], [serial.read, 17])
+  assert.ok(moved.asked <= serial.asked + 5, `${moved.asked} asked`)
+  names.push('c-new', 'd-new')
+  assert.deepEqual((await reading(moved.read)).read, (await reading(null)).read, 'more pages than there were')
+  names.length = 3
+  const fewer = await reading(moved.read)
+  assert.deepEqual([fewer.read, fewer.read.heads.length], [(await reading(null)).read, 3])
+})
+
 test('all branches says where branches past the fifty pages it lists are left out', async t => {
   const graphql = graphqlOf({ refs: ({ after }) => refsPage(a, { branches: [branch(`b-${after}`, a)], next: `p${after ?? 0}+` }), history: () => ({ b0: page([]) }) })
   const request = await fixture(t, { tokens: userTokens })
   const asked = github(t, { graphql })
   const { body } = await request({ repoId: '1', all: 'true' })
+  const pages = () => queries(asked, 'branches: refs').length
   assert.equal(body.cut, true)
-  assert.equal(queries(asked, 'refs/heads/').length, 50)
+  assert.equal(pages(), 50)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60_000 })
+  await request({ repoId: '1', all: 'true' })
+  await request.settled()
+  assert.equal(pages(), 100, 'nor a page past them read again')
 })
 
 // GitHub with branches on commits of their own, `refs` each name's tip, listed `size` a page, and what
@@ -592,10 +638,8 @@ function branchesGithub(t, { refs = { main: a }, size = 100 } = {}) {
   const state = { refs, moved: { pushedAt: '2026-10-19T00:00:00Z', main: 'main', issues: 1, pulls: 1 } }
   const updated = at => ({ totalCount: 5, nodes: [{ updatedAt: `2026-10-19T00:00:0${at}Z` }] })
   const answers = graphqlOf({
-    refs: ({ after }) => {
-      const listed = Object.keys(state.refs).toSorted().filter(name => after === null || name > after), shown = listed.slice(0, size), { main } = state.moved
-      return refsPage(state.refs[main], { main, branches: shown.map(name => branch(name, state.refs[name], '2026-10-01T00:00:00Z')), next: listed.length > size ? shown.at(-1) : null })
-    },
+    refs: ({ after }) => refsAfter(after, size, state.refs[state.moved.main], { main: state.moved.main,
+      branches: Object.keys(state.refs).toSorted().map(name => branch(name, state.refs[name], '2026-10-01T00:00:00Z')) }),
     brought: variables => answerEach(variables, 'c', () => ({ associatedPullRequests: { nodes: [] } })),
     history: variables => answerEach(variables, 'b', oid => page([node(oid, [], `Work ${oid[0]}`, { additions: 1, deletions: 0 })])),
   })
@@ -639,6 +683,36 @@ test('the branches and open pull requests\' heads kept are read again where the 
   state.moved.issues++
   assert.deepEqual(await later(57), { stamp: 1 })
   assert.deepEqual(await later(3), again, 'an hour on from when they were read whole')
+})
+
+test('branches moved are told by the next answer with their history, both read behind the one before it; where their pages ended is told no one', async t => {
+  let now = Date.parse('2026-10-19T00:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const request = await fixture(t, { tokens: userTokens })
+  const { state, read } = branchesGithub(t, { refs: { main: a, one: b, two: b }, size: 2 })
+  const ask = async () => {
+    const { body } = await request({ repoId: '1', all: 'true' })
+    await request.settled()
+    return body
+  }
+  const first = await ask()
+  assert.equal(typeof (await repositoryViewStore(request.db).read('1\0heads')).value.cursors[0], 'string')
+  assert.equal('cursors' in first, false)
+  assert.deepEqual(read(), { heads: 2, openPulls: 1, history: 1 })
+  t.mock.timers.setTime(now += 3 * 60_000)
+  state.refs.two = c
+  assert.deepEqual((await ask()).branches, first.branches)
+  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1, history: 1 })
+  const { branches, commits } = await ask()
+  assert.deepEqual([branches.find(({ name }) => name === 'two').sha, commits.map(({ sha }) => sha)], [c, [a, b, c]])
+  assert.deepEqual(read(), {})
+  // Another tab's reads of them alone read no history.
+  t.mock.timers.setTime(now += 3 * 60_000)
+  state.refs.one = d
+  state.moved.pushedAt = '2026-10-19T01:00:00Z'
+  await request({ repoId: '1', ref: 'heads/main' })
+  await request.settled()
+  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 })
 })
 
 test('a history that names no page, all branches of a directory, or reads on from what is no commit, is a bad request', async t => {
