@@ -1151,6 +1151,15 @@ test('the pulse\'s pull requests and issues narrowed to a day or a week and a co
   assert.equal(searches().length, read, 'kept')
   await items({ from: '2026-09-20' })
   assert.equal(searches().at(-1).variables.merged, 'repo:org/repo is:pr is:merged merged:>=2026-09-20 sort:updated-desc', 'another narrowing read apart')
+  // Kept a while ago: told so, for the reader to ask again shortly for what is read behind it.
+  const readAt = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now: readAt })
+  await items({ from: '2026-09-21' })
+  t.mock.timers.setTime(readAt + 3 * 60_000)
+  const { body: { stale, merged } } = await items({ from: '2026-09-21' })
+  assert.deepEqual([stale, merged.count], [readAt, 1])
+  await request.settled()
+  assert.equal('stale' in (await items({ from: '2026-09-21' })).body, false)
   for (const query of [{}, { from: '2026-9-28' }, { from: '2026-09-28', to: '2026-09-27' }, { from: '2026-09-28', to: '' }, { from: '2026-09-28', authors: 'a b' },
     { from: '2026-09-28', authors: Array.from({ length: 11 }, (_, at) => `user${at}`).join(',') }, { from: '2026-09-28', weeks: '2' }]) {
     assert.equal((await items(query)).status, 400, JSON.stringify(query))

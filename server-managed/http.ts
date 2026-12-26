@@ -1842,6 +1842,8 @@ interface KeptOptions<T> {
   keepThrough?: (err: unknown) => boolean
   // Read now (unless read within the floor), falling back to the kept answer.
   fresh?: boolean
+  // The same once past REPOSITORY_READ_FRESH_MS, for what no one asks for again.
+  current?: boolean
   stamp?: Stamp | null
   // Kept with what the Activity views open with (repositoryViewStore), so shown however long since.
   view?: boolean
@@ -1850,12 +1852,13 @@ interface KeptOptions<T> {
   // A part of a longer read, which its next reads on: kept as already stale.
   unfinished?: (value: T) => boolean
 }
+// `kept`: told as kept at once, nothing waited for, so the access checked before it still stands.
 // `stale`: told from before REPOSITORY_READ_FRESH_MS and being read again behind, so worth asking again shortly.
 interface KeptAnswer<T> { value: T; kept: boolean; at: number; stale: boolean }
 // A repository read shared by every reader (whose access is checked before):
 // stale-while-revalidate past REPOSITORY_READ_FRESH_MS.
 async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: (held: T | null) => Promise<T>,
-  { keepThrough = () => false, fresh = false, stamp = null, view = false, within = view ? REPOSITORY_VIEW_KEPT_MS : REPOSITORY_READ_KEPT_MS,
+  { keepThrough = () => false, fresh = false, current = false, stamp = null, view = false, within = view ? REPOSITORY_VIEW_KEPT_MS : REPOSITORY_READ_KEPT_MS,
     unfinished = () => false }: KeptOptions<T> = {}): Promise<KeptAnswer<T>> {
   const store = (view ? repositoryViewStore : repositoryReadStore)(deps.db, deps.config.debug)
   // Expired entries linger until pruned as others are written.
@@ -1881,20 +1884,20 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
       // A stamp kept at another time than what is held tells nothing of it: another instance read it whole
       // meanwhile, or with no stamp (`fresh`). What is held, kept as of now, is written over nothing newer.
       const at = Date.now()
-      const [told, current] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
+      const [told, latest] = await Promise.all([store.read(stampKey), stamp().catch(() => null)])
       const was = told?.at === held.at ? told.value as { stamp?: unknown; read?: unknown } : null
-      if (current !== null && !unfinished(held.value as T) && was?.stamp === current && typeof was.read === 'number'
+      if (latest !== null && !unfinished(held.value as T) && was?.stamp === latest && typeof was.read === 'number'
         && Date.now() - was.read < STAMP_TRUSTED_MS) {
         await store.writeMany([[key, held.value], [stampKey, was]], at)
-        return { value: held.value as T, at, kept: true, stale: false }
+        return { value: held.value as T, at, kept: false, stale: false }
       }
-      return readKept(current)
+      return readKept(latest)
     }
     return readKept()
   }
   const reread = () => sharedRead(repositoryRereads, key, refresh) as Promise<KeptAnswer<T>>
   const age = held ? Date.now() - held.at : Infinity
-  const now = fresh && age >= REPOSITORY_READ_FLOOR_MS
+  const now = age >= (fresh ? REPOSITORY_READ_FLOOR_MS : current ? REPOSITORY_READ_FRESH_MS : Infinity)
   if (held && !now) {
     const stale = age >= REPOSITORY_READ_FRESH_MS
     if (stale && !repositoryRereads.has(key)) {
@@ -1906,7 +1909,7 @@ async function keptAnswer<T extends object>(deps: ManagedHttpDeps, key: string, 
   try {
     return await reread()
   } catch (err) {
-    if (held && ((now && !refusedRead(err)) || keepThrough(err))) return { value: held.value as T, kept: true, at: held.at, stale: false }
+    if (held && ((now && !refusedRead(err)) || keepThrough(err))) return { value: held.value as T, kept: false, at: held.at, stale: false }
     throw err
   }
 }
@@ -1996,12 +1999,6 @@ const keptIssues = (deps: ManagedHttpDeps, repoId: number, fullName: string, tok
   keptList(issueListStore<IssueList>(deps.db, deps.config.debug), `${repoId}\0${ISSUES_LIST_READ_VERSION}`,
     (since, kept, asked, topped) => readIssues(fullName, token, since, kept, globalThis.fetch, asked, topped), need) as Promise<IssueList>
 
-// Like keptAnswer of what the views keep, but a stale answer is read again now rather than behind it.
-async function currentAnswer<T extends object>(deps: ManagedHttpDeps, key: string, read: (held: T | null) => Promise<T>, stamp: Stamp) {
-  const stored = await repositoryViewStore(deps.db, deps.config.debug).read(key)
-  return keptAnswer(deps, key, read, { fresh: !stored || Date.now() - stored.at >= REPOSITORY_READ_FRESH_MS, stamp, view: true })
-}
-
 // The repository's branches and tags, as every tab keeps them: read now where `fresh`, or where stale and
 // `current`. Where one read behind an answer is at a commit none was, they are gone on from by `behind`,
 // for the next to find it done.
@@ -2016,7 +2013,7 @@ function allHeads(deps: ManagedHttpDeps, repoId: number, fullName: string, token
     }
     return heads
   }
-  return current ? currentAnswer(deps, key, read, stamp) : keptAnswer(deps, key, read, { fresh, stamp: fresh ? null : stamp, view: true })
+  return keptAnswer(deps, key, read, { fresh, current, stamp: fresh ? null : stamp, view: true })
 }
 
 // From the Commits tab's fresh branch heads where there are some, else read
@@ -2026,9 +2023,8 @@ async function defaultTip(deps: ManagedHttpDeps, repoId: number, fullName: strin
   const all = heads && Date.now() - heads.at < REPOSITORY_READ_FRESH_MS ? heads.value as AllHeads : null
   const tip = all?.heads.find(head => head.name === all.defaultBranch)?.sha
   if (isSha(tip)) return { sha: tip, kept: true, stale: false, at: heads!.at }
-  const head = async () => ({ sha: await defaultHead(fullName, token) })
-  const stamp = refsStampOf(deps, repoId, fullName, token)
-  const read = await (current ? currentAnswer(deps, `${repoId}\0pulse-head`, head, stamp) : keptAnswer(deps, `${repoId}\0pulse-head`, head, { stamp, view: true, within }))
+  const read = await keptAnswer(deps, `${repoId}\0pulse-head`, async () => ({ sha: await defaultHead(fullName, token) }),
+    { current, stamp: refsStampOf(deps, repoId, fullName, token), view: true, within })
   return { ...read, sha: read.value.sha }
 }
 
@@ -2165,7 +2161,7 @@ const handleRepositoryIssues = wholeRead((deps, repoId, query) => {
       const slow = kind === 'pulls' ? await slowPulls(deps, repoId, state, after) : null
       const { size, ...page } = await repositoryIssues(fullName, token, kind, state, after, slow?.size)
       return { kind, state, ...page, ...size === undefined ? {} : { slow: { size, since: slow?.since ?? Date.now() } satisfies SlowPulls } }
-    }, { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null })
+    }, { stamp: kind === 'issues' ? stampOf(deps, repoId, fullName, token) : null, view: after === null, current: after !== null })
     const { commits: _commits, slow: _slow, ...page } = read.value
     return { value: { ...page, readAt: read.at, ...after === null ? toldStale(read) : {} }, kept: read.kept }
   }
@@ -2271,7 +2267,7 @@ const handleRepositoryItem = wholeRead((deps, repoId, query) => {
   const number = itemNumber(query.get('number'))
   if (number === null) return null
   return async (fullName, token) => {
-    const { value, kept, at } = await keptAnswer(deps, `${repoId}\0item\0${ISSUES_READ_VERSION}\0${number}`, () => repositoryItem(fullName, token, number))
+    const { value, kept, at } = await keptAnswer(deps, `${repoId}\0item\0${ISSUES_READ_VERSION}\0${number}`, () => repositoryItem(fullName, token, number), { current: true })
     return { value: { ...value, readAt: at }, kept }
   }
 })
@@ -2959,7 +2955,7 @@ const handleRepositoryPulseItems = wholeRead((deps, repoId, query) => {
     const narrowing = { from, to, authors }
     const items = await keptAnswer(deps, `${repoId}\0pulse-items\0${weeks}\0${from}\0${to ?? ''}\0${narrowing.authors.join(',')}`,
       () => pulseActivity(deps, repoId, fullName, token, weeks, narrowing), { stamp: stampOf(deps, repoId, fullName, token, today()) })
-    return { value: { weeks, ...items.value }, kept: items.kept }
+    return { value: { weeks, ...items.value, ...toldStale(items) }, kept: items.kept }
   }
 })
 

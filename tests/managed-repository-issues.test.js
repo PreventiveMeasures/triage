@@ -276,6 +276,55 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   assert.equal((await first({ repoId: '1', kind: 'pulls' })).body.items[0].title, 'After', 'the next to ask has what was read behind it')
 })
 
+test('a later page of issues or pull requests, and an item\'s popup, asked for once each, are read again before they are told where kept over two minutes, and told as kept where GitHub fails', async t => {
+  let failing = null, meanwhile = null, title = 'Kept'
+  const asked = mockGraphql(t, async ({ query }) => {
+    if (query.includes('pushedAt')) return stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: title }] } })
+    await meanwhile?.()
+    if (failing) return failing
+    return query.includes('item: ') ? { data: { repository: { item: { __typename: 'Issue', number: 2, title, issueState: 'OPEN' } } } } : listing(title)
+  })
+  const reads = () => asked.filter(({ query }) => !query.includes('pushedAt')).length
+  const request = await fixture(t)
+  let now = Date.now()
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const later = minutes => t.mock.timers.setTime(now += minutes * 60_000)
+  const asks = [[{ repoId: '1', kind: 'issues', after: cursor }], [{ repoId: '1', kind: 'pulls', after: cursor }], [{ repoId: '1', number: '2' }, { path: 'item' }]]
+  const told = () => Promise.all(asks.map(async ([query, options]) => {
+    const { status, body } = await request(query, options)
+    return [status, body.items ? body.items[0].title : body.title ?? body.error, body.readAt, 'stale' in body]
+  }))
+  const each = answer => asks.map(() => answer)
+  assert.deepEqual(await told(), each([200, 'Kept', now, false]))
+  const first = now
+  later(1)
+  title = 'Changed'
+  assert.deepEqual(await told(), each([200, 'Kept', first, false]), 'a minute on, as kept')
+  assert.equal(reads(), 3)
+  later(20 * 60)
+  assert.deepEqual(await told(), each([200, 'Changed', now, false]))
+  assert.equal(reads(), 6)
+  const second = now
+  later(3)
+  failing = TIMED_OUT
+  t.mock.method(console, 'warn', () => {})
+  title = 'Not told'
+  assert.deepEqual(await told(), each([200, 'Changed', second, false]), 'GitHub too slow: as kept, said when it was read')
+  // Told only one who may still read it once GitHub has failed.
+  const other = await another(request)
+  meanwhile = () => request.db.setUserRole(other.userId, 'none')
+  for (const [query, options] of asks) {
+    await request.db.setUserRole(other.userId, 'admin')
+    assert.deepEqual(await request(query, { ...options, as: other }), { status: 403, body: { error: 'forbidden' } })
+  }
+  meanwhile = null
+  failing = { data: null, errors: [{ type: 'FORBIDDEN' }] }
+  assert.deepEqual(await told(), each([502, 'github-status-403', undefined, false]), 'refused')
+  failing = null
+  title = 'Allowed'
+  assert.deepEqual(await told(), each([200, 'Allowed', now, false]), 'none of it kept past the refusal')
+})
+
 test('a page of issues kept is read again behind its readers only where its repository\'s stamp moved since it was read whole, or an hour on; one of pull requests, their checks with them, each time', async t => {
   let issueAt = '2026-10-19T00:00:00Z'
   const asked = mockGraphql(t, ({ query }) => query.includes('pushedAt') ? stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: issueAt }] } }) : listing('Kept'))
