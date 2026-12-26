@@ -732,7 +732,7 @@ class ManagedAdminRepos extends ManagedPage {
         ${read.status === 'loading' ? html`<p class="dependency-review-hint" role="status">Reading the default branch’s lockfiles…</p>`
           : read.status === 'error' ? html`<p class="dependency-review-hint is-warning" role="alert">Its lockfiles couldn’t be read (${read.error}); name them below.</p>` : nothing}
         ${listed.length > 0 ? html`<ul class="dependency-review-lockfile-list">${listed.map(path => html`<li><label>
-          <input type="checkbox" .checked=${paths.includes(path)} @change=${event => set({ mode, paths: event.target.checked ? [...paths, path].toSorted() : paths.filter(one => one !== path) })}>
+          <input type="checkbox" .checked=${live(paths.includes(path))} @change=${event => set({ mode, paths: event.target.checked ? [...paths, path].toSorted() : paths.filter(one => one !== path) })}>
           <code>${path}</code>${read.status === 'ready' && !listedThere.has(path) ? html`<span>${path.endsWith('/') ? 'every lockfile under it' : 'not on the default branch'}</span>` : nothing}
         </label></li>`)}</ul>` : read.status === 'ready' ? html`<p class="dependency-review-hint">Its default branch has no lockfile its review reads.</p>` : nothing}
         ${paths.some(isStasisConfig) ? html`<p class="dependency-review-hint">A <code>stasis.config.json</code> holds the review to the versions its entries reach, in place of

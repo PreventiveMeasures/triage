@@ -239,6 +239,18 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
   assert.match(text, /aria-label="Lockfiles reviewed" \.value=include /u, 'as saved')
 })
 
+test('a lockfile a dependency review is held to stays ticked as one listed before it, unticked, is gone', async (t) => {
+  const page = createPage(Repositories)
+  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ head: 'a'.repeat(40), lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], configs: [] })))
+  const boxes = paths => templates(page._lockfileScope(repo, { adding: '', scope: { mode: 'exclude', paths } }, false))
+    .filter(template => template.strings[0].startsWith('<li>')).map(template => [template.values.find(value => typeof value === 'string'), liveAt(template, '.checked')])
+  boxes([])
+  await setImmediate()
+  assert.deepEqual(boxes(['old/yarn.lock', 'web/yarn.lock']), [['old/yarn.lock', true], ['web/yarn.lock', true]])
+  assert.deepEqual(boxes(['web/yarn.lock']), [['web/yarn.lock', true]], 'put back in the box just unticked')
+  assert.deepEqual(boxes([]), [['web/yarn.lock', false]])
+})
+
 test('a team\'s change reads its repositories again, which teams count reviews for, and pull requests\' reviews read before', async (t) => {
   const page = createPage(customElements.get('managed-admin-teams'))
   const mutate = t.mock.method(page.appState, 'mutate', work => work())
