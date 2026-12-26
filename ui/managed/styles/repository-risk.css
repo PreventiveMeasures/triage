@@ -38,20 +38,23 @@
 }
 .risk-files-toggle:hover, .risk-files-toggle[aria-expanded=true] { color: var(--text); }
 .risk-files-toggle:hover { background: var(--surface-active); }
-.risk-files-toggle .n {
-  position: absolute;
-  top: 1px;
-  right: 1px;
+/* Count bubbles, as toolbar.css's .sev-chip .n. */
+:is(.risk-files-toggle, .risk-scope, .risk-tabs) .n {
   min-width: 11px;
   padding: 0 3px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--critical) 14%, var(--bg));
-  color: var(--critical);
   font-size: 8.5px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   line-height: 11px;
   text-align: center;
+}
+.risk-files-toggle .n {
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  background: color-mix(in srgb, var(--critical) 14%, var(--bg));
+  color: var(--critical);
 }
 .risk-files-chevron { width: 1.35rem; height: 1.35rem; transition: transform .15s; }
 .risk-files-toggle[aria-expanded=true] .risk-files-chevron { transform: rotate(180deg); }
@@ -334,21 +337,12 @@ table, table :is(.mono, code) { cursor: default; }
 }
 /* Under the pointer, the pressed one looks as the others. */
 .risk-scope button:hover:not(:disabled) { background: var(--surface-active); color: var(--text); }
-/* The count bubble of toolbar.css .sev-chip .n, in flow, lifted to the
-   button's top edge and pulled tight to its label. */
+/* In flow, lifted to the button's top edge and pulled tight to its label. */
 .risk-scope .n, .risk-tabs .n {
   align-self: flex-start;
   margin: -1px -5px 0;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  font-size: 8.5px;
-  font-weight: 600;
   background: var(--bg);
-  border-radius: 999px;
-  padding: 0 3px;
-  min-width: 11px;
-  text-align: center;
-  line-height: 11px;
 }
 .risk-scope button[aria-pressed=true] .n, .risk-tabs button[aria-selected=true] .n { color: inherit; }
 /* A few teams can be chosen as the scope: they wrap. */
