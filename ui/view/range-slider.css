@@ -3,7 +3,8 @@
   align-items: center;
   width: 8.5rem;
   height: 16px;
-  /* Hooks a host or ancestor may override. */
+  /* Hooks a host or ancestor may override, as they may a thumb's own width,
+     height, radius, background and shadow (--rs-thumb-*). */
   --rs-thumb-size: 14px;
   --rs-track-height: 3px;
   --rs-rail: rgb(from currentcolor r g b / .25);
@@ -49,19 +50,19 @@ input[type='range'] {
 input[type='range']::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
   pointer-events: auto;
-  width: var(--rs-thumb-size); height: var(--rs-thumb-size);
-  border-radius: 50%;
-  background: var(--rs-fill);
+  width: var(--rs-thumb-width, var(--rs-thumb-size)); height: var(--rs-thumb-height, var(--rs-thumb-size));
+  border-radius: var(--rs-thumb-radius, 50%);
+  background: var(--rs-thumb-bg, var(--rs-fill));
   border: 0;
-  box-shadow: 0 1px 3px rgb(0 0 0 / .5);
+  box-shadow: var(--rs-thumb-shadow, 0 1px 3px rgb(0 0 0 / .5));
 }
 input[type='range']::-moz-range-thumb {
   pointer-events: auto;
-  width: var(--rs-thumb-size); height: var(--rs-thumb-size);
-  border-radius: 50%;
-  background: var(--rs-fill);
+  width: var(--rs-thumb-width, var(--rs-thumb-size)); height: var(--rs-thumb-height, var(--rs-thumb-size));
+  border-radius: var(--rs-thumb-radius, 50%);
+  background: var(--rs-thumb-bg, var(--rs-fill));
   border: 0;
-  box-shadow: 0 1px 3px rgb(0 0 0 / .5);
+  box-shadow: var(--rs-thumb-shadow, 0 1px 3px rgb(0 0 0 / .5));
 }
 input[type='range']::-webkit-slider-runnable-track {
   background: transparent; height: var(--rs-thumb-size);
@@ -72,28 +73,11 @@ input[type='range']::-webkit-slider-runnable-track {
 :host-context(body.theme-w95) {
   height: 22px;
   --rs-thumb-size: 22px;
+  --rs-track-height: 4px;
+  --rs-rail: #fff;
+  --rs-fill: var(--w95-title);
+  --rs-thumb-width: 11px; --rs-thumb-height: 21px; --rs-thumb-radius: 0;
+  --rs-thumb-bg: var(--w95-face); --rs-thumb-shadow: var(--w95-raised);
 
-  & .track {
-    height: 4px;
-    box-shadow: var(--w95-sunken);
-    background:
-      linear-gradient(to right,
-        #fff 0,
-        #fff var(--low, 0%),
-        var(--w95-title) var(--low, 0%),
-        var(--w95-title) var(--high, 100%),
-        #fff var(--high, 100%));
-  }
-  & input[type='range']::-webkit-slider-thumb {
-    width: 11px; height: 21px;
-    border-radius: 0;
-    background: var(--w95-face);
-    box-shadow: var(--w95-raised);
-  }
-  & input[type='range']::-moz-range-thumb {
-    width: 11px; height: 21px;
-    border-radius: 0;
-    background: var(--w95-face);
-    box-shadow: var(--w95-raised);
-  }
+  & .track { box-shadow: var(--w95-sunken); }
 }
