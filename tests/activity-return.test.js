@@ -138,6 +138,27 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
       assert.deepEqual(how(), again(2))
     }
   })
+
+  test(`${view}: told as of hours ago, nothing newer to be had, still is as it is come back to and that fails again`, async t => {
+    clocked(t)
+    const stale = Date.now() - 3 * hour
+    tells({ stale, readAt: stale })
+    const element = await opened(t, view)
+    const givenUp = async () => {
+      for (let second = 0; second < 80; second++) {
+        t.mock.timers.tick(1000)
+        element.render()
+        await setImmediate()
+      }
+      return /As of [^<]*/u.exec(templateText(element.render()))?.[0]
+    }
+    const asOf = await givenUp()
+    assert.notEqual(asOf, undefined)
+    tellsFailing()
+    await away(t, 61_000)
+    assert.match(templateText(element.render()), /Updating…/u)
+    assert.equal(await givenUp(), asOf)
+  })
 }
 
 test('one left and opened again asks as one looked at again; one on no page asks for nothing', async t => {

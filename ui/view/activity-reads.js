@@ -97,12 +97,13 @@ export function askedAgain(entry, stale, held, repaint, further = false) {
 // What `held` is asked for with, by the elements showing it (shownElements
 // `showing`): one asked for again, for the server to wait for what is new, let
 // go of as the last of them goes. One that landed `renewMs` before its reader
-// came to it is, as one told stale then: once each time, while its page is
-// looked at and no more of it is being read.
+// came to it is, as one told stale since it landed, or since before where it
+// was told so: once each time, while its page is looked at and no more of it
+// is being read.
 export function askedWith(held, showing, renewMs = RENEW_MS) {
   if (held?.status === 'ready' && showing.since - held.landed >= renewMs && held.renewedFor !== showing.since && !globalThis.document?.hidden
     && !held.updating && !held.loadingMore && !held.refreshing && !held.asking) {
-    Object.assign(held, { renewedFor: showing.since, until: 0, stale: held.landed, updating: true, tries: 1 })
+    Object.assign(held, { renewedFor: showing.since, until: 0, stale: held.stale ?? held.landed, updating: true, tries: 1 })
   }
   return held?.updating ? { again: true, signal: showing.signal } : {}
 }
