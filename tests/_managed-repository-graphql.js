@@ -36,10 +36,11 @@ export function answerInstead(t, instead) {
 }
 
 // GitHub's answers from now on to the queries `picked` by their bodies, held till
-// what this returns is called; `held`, those bodies. holdGraphql's are all but a
-// repository's stamp.
+// what this returns is called, or `t` ends, for no test after to wait on them;
+// `held`, those bodies. holdGraphql's are all but a repository's stamp.
 export function holdQueries(t, picked) {
   const { promise, resolve } = Promise.withResolvers(), held = []
+  t.after(() => { resolve() })
   answerInstead(t, body => {
     if (!picked(body)) return null
     held.push(body)

@@ -801,7 +801,7 @@ async function chainOf(t, length, brought = () => []) {
 test('the default branch\'s own page told alone is one page, however many of its are kept', async t => {
   const { ask, older } = await chainOf(t, 300)
   await older(0)
-  assert.deepEqual([(await ask({ now: '1' })).commits.length, (await ask({ again: '1' })).commits.length], [100, 300])
+  assert.deepEqual([(await ask({ now: '1' })).commits.length, (await ask({ now: '1', again: '1' })).commits.length], [100, 300])
 })
 
 test('what every branch opens with is kept in one row once the pull requests squashed into it are told, and told from it as from its pages', async t => {

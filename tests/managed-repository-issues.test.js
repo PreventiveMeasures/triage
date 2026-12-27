@@ -344,6 +344,7 @@ test('a page of issues kept is read again behind its readers only where its repo
 // `asked`, once it is, and what is asked beside it.
 function tellLate(t, part) {
   const asked = Promise.withResolvers(), late = Promise.withResolvers()
+  t.after(() => { late.resolve() })
   let answered = null
   answerInstead(t, ({ query }, answer) => {
     if (answered || !query.includes(part)) return null
