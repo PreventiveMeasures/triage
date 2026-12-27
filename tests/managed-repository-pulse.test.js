@@ -987,13 +987,21 @@ test('a head moved on, its year read anew, what was walked before gone on from a
   }
 })
 
-test('a month counted once its weeks and as many before are read, the rest of the year read only as a longer period asks, so said', async t => {
+test('a month counted once its weeks and as many before are read, the rest of the year read only as a longer period asks, so said, or that GitHub fails it', async t => {
+  t.mock.method(console, 'warn', () => {})
   const request = await fixture(t)
   const commits = chain(400, Date.now(), DAY)
   const asked = github(t, { commits })
   const month = await request({ repoId: '1' })
   assert.deepEqual([month.body.reading, yearTotal(month.body), month.body.stats.from, graphQueries(asked)], [null, 100, pulseSince(8, Date.now()), 1],
     'a page read, its last commit\'s parent the only one not, whole as far back as its releases are read, eight weeks')
+  const answer = globalThis.fetch
+  const failing = t.mock.method(globalThis, 'fetch', (input, options = {}) =>
+    String(options.body ?? '').includes('history(first:') ? new Response('', { status: 502 }) : answer(input, options))
+  for (const weeks of ['13', '52']) assert.equal((await request({ repoId: '1', weeks, again: '1' })).status, 502, `${weeks} weeks`)
+  assert.equal((await request({ repoId: '1', again: '1' })).status, 200)
+  await request.settled()
+  failing.mock.restore()
   const year = await request({ repoId: '1', weeks: '52' })
   assert.deepEqual([year.body.reading, 'from' in year.body.stats, graphQueries(asked), windowPages(asked)], [null, false, 3, 3],
     'two pages read on from the page kept, the rest at once')

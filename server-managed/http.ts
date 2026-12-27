@@ -2983,10 +2983,10 @@ const handleRepositoryPulse = wholeRead((deps, repoId, query) => {
     const asker = askerOf(token, query)
     const last = lastPulseYear(deps, repoId, pulseSince(52, Date.now()))
     const year = pulseYearRead(deps, repoId, fullName, weeks, last, asker)
-    // As last counted where GitHub fails, but not refuses.
+    // As last counted, where that holds the whole period, if GitHub fails, but not if it refuses.
     const counting = year.reading.catch(async (err: unknown) => {
       const kept = await last
-      if (!kept || refusedRead(err)) throw err
+      if (!kept || (kept.stats.from ?? 0) >= pulseSince(weeks, Date.now()) || refusedRead(err)) throw err
       return { stats: kept.stats, reading: null, pulls: null, pending: false, kept: false, stale: kept.at }
     })
     const [period, counted] = await Promise.all([
