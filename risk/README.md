@@ -275,6 +275,8 @@ The managed server's repository scan does so for each package whose result is ov
   Such files are:
   - A file an install's command runs by path (`node lib/data.txt`, `node -r ./hook.txt x.js`, past a `cd`), and one the code it hands `node -e` requires.
     A file it hands a shell (`sh setup`) is read as a shell script.
+    One whose contents node or a shell is handed counts as one it runs: by a pipe (`cat lib/data.txt | node`), in place of a word (`eval "$(cat setup)"`, `sh <(cat setup)`) or as its input (`sh < setup`).
+    Any word of a command so piped may be such a file, whatever the command, as many print one (`tail -n +2 setup | sh`).
     A gyp file's commands count only where the version runs an install script, its own or a bundled package's, as nothing else builds it.
     What a command only prints, or takes as text or paths, is none (`echo node x.txt`, `cp -r . dist`), but where a pipe or a file may hand it on (`echo node x.txt | sh`).
     A command in brackets or backticks is read by itself (`(cd lib && node x.txt)`, `echo "$(node x.txt)"`), and what it prints may be run where it stands for a word.

@@ -207,6 +207,19 @@ const COMMAND_NEXT = /^-[a-z]*c$/u
 const CD = /^cd$/u
 // `function f { … }`: its name, before a command.
 const FUNCTION = /^function$/u
+// Ends a block, whose output is that of the commands in it (`{ cat x; } | sh`).
+const BLOCK_END = /^(?:\}|fi|done|esac)$/u
+
+// Named as the script, these have it read from the standard input, as does a
+// shell's `-s`, and as node or a shell given none reads it.
+const INPUT = /^(?:-|\/dev\/(?:stdin|fd\/0)|\/proc\/self\/fd\/0)$/u
+const INPUT_NEXT = /^-[a-z]*s[a-z]*$/u
+// node's code, in place of a script; and options whose next word is their value.
+const CODE_NEXT = /^(?:-(?:e|p|pe|ep)|--eval|--print)(?:=|$)/u
+const VALUE_NEXT = /^(?:-[rCoO]|--(?:require|import|loader|experimental-loader|conditions|input-type|title|unhandled-rejections|stack-trace-limit|disable-warning|rcfile|init-file))$/u
+const ASSIGNS = /^[a-z_]\w*\+?=/iu
+// An address, which is no file (`curl https://x.example/i.sh | sh`).
+const ADDRESS = /^[a-z][a-z\d+.-]*:\/\//iu
 
 // What takes the words after a command's name `word`, neither node nor a shell.
 const namedBy = (word, handed) => SOURCE.test(word) ? SHELL : [CD, FUNCTION].find(of => of.test(word)) ?? (RUNS_NONE.test(word) || (PRINTS.test(word) && !handed) ? RUNS_NONE : null)
@@ -228,74 +241,166 @@ const textOf = ({ single, escaped, bare = '' }, quoted) => single ?? (escaped ==
 // What a substitution prints, in a word: a path it is part of isn't followed.
 const PRINTED = '\0'
 
-// Where a command starts: the word before, the directory a `cd` left, whether
-// what it prints is handed on, whether its name is yet to come, whether in
-// double quotes, the redirect before the word, what takes the next words (NODE
-// or SHELL their file), and the word read so far.
-const started = (dir, handed) => ({ before: '', dir, handed, naming: true, quoted: false, redirect: null, runs: null, word: null })
+// Both lists' files, in the longer of them, which takes the other's.
+function merged(some, others) {
+  const [into, from] = some.length < others.length ? [others, some] : [some, others]
+  for (const file of from) into.push(file)
+  return into
+}
 
-// Reads a command's next word into its `state`, telling `add` the file it names
-// and `within` the command.
-function take(word, state, add, within) {
-  const { before, handed, naming, runs } = state
-  if (runs === RUNS_NONE) return
-  if (runs === CD) {
+// Where a command starts:
+// - `before`: the word before
+// - `dir`: the directory a `cd` left
+// - `frame`: what holds the files printed so far within the same brackets
+// - `handed`: whether what it prints is handed on
+// - `held`: the files whose contents the word read so far holds (`"$(cat x)"`)
+// - `input`: the files whose contents it reads, and may print
+// - `naming`: whether its name is yet to come
+// - `names`: whether its words may be files it prints, as `cat`'s are
+// - `passes`: whether it prints what it reads, as all but node and a shell may
+// - `quoted`: whether in double quotes
+// - `reader`: NODE or SHELL, where it is to read its script from its input
+// - `redirect`: the redirect before the word
+// - `runs`: what takes the next words, NODE or SHELL their file
+// - `texts`: what `<<<` gives it to read
+// - `word`: the word read so far
+const started = (dir, handed, frame, input = []) => ({ before: '', dir, frame, handed, held: [], input, names: true, naming: true, passes: true, quoted: false, reader: null, redirect: null, runs: null, texts: [], word: null })
+
+// Reads a command's next word into its `state`, where no node or shell takes it.
+function takeWord(word, state, { ran, within }) {
+  const { handed, held, naming } = state
+  // Quoted, as one printed for a shell is (`echo "node x" | sh`).
+  if (handed && /[\s\u0060]|\$\(/u.test(word)) {
+    const printed = within(word.replaceAll(String.raw`\n`, '\n'), true)
+    if (state.names) state.input = merged(state.input, printed)
+  }
+  // A file's contents as the command (`eval "$(cat x)"`), or among its words.
+  if (naming && state.names && !ASSIGNS.test(word)) ran(held, SHELL)
+  else state.input = merged(state.input, held)
+  state.handed ||= naming && word === 'eval'
+  const runner = [NODE, SHELL].find(of => of.test(word)) ?? null
+  state.runs = runner ?? (naming ? namedBy(word, handed) : null)
+  if (runner !== null || state.runs === SHELL) [state.names, state.passes, state.reader] = [false, false, runner]
+  else if (naming && PRINTS.test(word)) state.names = false
+  else if (naming && BLOCK_END.test(word)) {
+    state.input = merged(state.input, state.frame.printed)
+    state.frame.printed = []
+  } else if (!naming) mayPrint(word, state)
+  // What is printed to be run starts a command too (`echo . ./env | sh`).
+  state.naming = word === '{' || (naming && (BEFORE_NAME.test(word) || PRINTS.test(word)))
+}
+
+// A word of a command that may print it as a file, or an option's (`if=x`).
+function mayPrint(word, { dir, input, names }) {
+  if (!names) return
+  const named = word.startsWith('-') ? [] : [word]
+  if (word.includes('=')) named.push(word.slice(word.indexOf('=') + 1))
+  for (const path of named) if (!ADDRESS.test(path)) input.push(`${dir}${path}`)
+}
+
+// Reads a command's next word into its `state`, telling `add` the file it names,
+// `ran` those whose contents it runs, and `within` the command.
+function take(word, state, tell) {
+  const { before, handed, held, runs } = state
+  if (runs === RUNS_NONE) {
+    mayPrint(word, state)
+    state.input = merged(state.input, held)
+  } else if (runs === CD) {
     // `cd -P lib`, `cd -- lib`.
     if (word.startsWith('-')) return
     state.dir = `${state.dir}${word}/`
     state.runs = RUNS_NONE
+    state.names = false
   } else if (runs === FUNCTION) [state.naming, state.runs] = [true, null]
+  else if (runs === null) takeWord(word, state, tell)
   else if (runs === SHELL && COMMAND_NEXT.test(before)) {
-    within(word, handed || handsOn(word))
-    state.runs = null
-  } else if (runs === null) {
-    // Quoted, as one printed for a shell is (`echo "node x" | sh`).
-    if (handed && /[\s\u0060]|\$\(/u.test(word)) within(word.replaceAll(String.raw`\n`, '\n'), true)
-    state.handed ||= naming && word === 'eval'
-    state.runs = [NODE, SHELL].find(of => of.test(word)) ?? (naming ? namedBy(word, handed) : null)
-    // What is printed to be run starts a command too (`echo . ./env | sh`).
-    state.naming = word === '{' || (naming && (BEFORE_NAME.test(word) || PRINTS.test(word)))
-  } else if (word.startsWith('-')) add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
-  else {
-    add(word, runs === SHELL)
-    if (word !== 'run' && (!before.startsWith('-') || before.includes('='))) state.runs = null
+    tell.ran(held, SHELL)
+    state.input = merged(state.input, tell.within(word, handed || handsOn(word)))
+    Object.assign(state, { passes: true, reader: null, runs: null })
+  } else if (INPUT.test(word) || (runs === SHELL && INPUT_NEXT.test(word) && !COMMAND_NEXT.test(word))) [state.reader, state.runs] = [runs, null]
+  else if (word.startsWith('-')) {
+    tell.add(word.includes('=') ? word.slice(word.indexOf('=') + 1) : '', runs === SHELL)
+    if (runs === NODE && CODE_NEXT.test(word)) state.reader = null
+  } else {
+    tell.add(word, runs === SHELL)
+    tell.ran(held, runs)
+    if (word === 'run') return
+    if (!before.startsWith('-') || before.includes('=')) state.runs = null
+    // `node --no-warnings x` may be given its script.
+    if (!VALUE_NEXT.test(before)) state.reader = null
   }
 }
 
-// The files a command runs by path (`node ./lib/data.txt`, `sh setup`), `{ path,
-// shell }`, past a `cd`. The word after an option may be its value or the file
-// to run (`-r ./hook`, `-C dev`), so each word is told up to the first that
-// can only be that file. `handed`: what it prints is handed on.
-export function npmCommandFiles(command, handed = handsOn(command)) {
+// The files a command runs by path (`node ./lib/data.txt`, `sh setup`), or by
+// their contents (`cat lib/data.txt | node`), `{ path, shell }`, past a `cd`.
+// The word after an option may be its value or the file to run (`-r ./hook`,
+// `-C dev`), so each word is told up to the first that can only be that file.
+export const npmCommandFiles = command => readCommand(command, handsOn(command)).files
+
+// Those files, and those whose contents the command may print (`printed`).
+// `handed`: what it prints is handed on.
+function readCommand(command, handed) {
   // The commands around one in brackets, kept until those close.
   const files = [], outer = []
-  let state = started('', handed)
-  const add = (path, shell) => { if (path !== '' && !`${state.dir}${path}`.includes(PRINTED)) files.push({ path: `${state.dir}${path}`, shell }) }
-  const within = (...code) => { for (const { path, shell } of npmCommandFiles(...code)) add(path, shell) }
+  let state = started('', handed, { printed: [] })
+  const ran = (paths, runs) => { for (const path of paths) if (!path.includes(PRINTED)) files.push({ path, shell: runs === SHELL }) }
+  const add = (path, shell) => { if (path !== '') ran([`${state.dir}${path}`], shell ? SHELL : NODE) }
+  const within = (code, on) => {
+    const { dir } = state, inner = readCommand(code, on)
+    for (const { path, shell } of inner.files) add(path, shell)
+    return inner.printed.map(path => `${dir}${path}`)
+  }
   const endWord = () => {
-    const { redirect, runs, word } = state
+    const { held, redirect, word } = state
     if (word === null) return
-    state.redirect = state.word = null
-    if (redirect !== null) {
-      // What node or a shell reads, as a script (`node < x`, `sh <<< "node x"`).
-      if (runs === SHELL && redirect === '<<<') within(word, true)
-      else if ((runs === NODE || runs === SHELL) && redirect === '<') add(word, runs === SHELL)
-      return
+    if (redirect === null) {
+      if (word !== '') take(word, state, { add, ran, within })
+      state.before = word
+    } else if (redirect === '<' || redirect === '<<<') {
+      if (redirect === '<') state.input.push(`${state.dir}${word}`)
+      else state.texts.push(word)
+      state.input = merged(state.input, held)
     }
-    if (word !== '') take(word, state, add, within)
-    state.before = word
+    Object.assign(state, { held: [], redirect: null, word: null })
+  }
+  // Ends the command, for the files a pipe hands the next.
+  const endCommand = piped => {
+    endWord()
+    const { frame, handed: on, input, passes, reader, texts } = state
+    if (reader !== null) ran(input, reader)
+    let printed = passes ? input : []
+    // Read by a shell, or passed on to one (`cat <<< "node x" | sh`).
+    if (passes ? on : reader === SHELL) for (const text of texts) printed = merged(printed, within(text, true))
+    if (piped) return printed
+    frame.printed = merged(frame.printed, printed)
+    return []
+  }
+  // At what ends a command: how many characters it takes.
+  const breakAt = at => {
+    const { dir, frame, handed: on } = state, char = command[at], doubled = char === '|' && /[|&]/u.test(command[at + 1] ?? '')
+    if (char === '(') {
+      endWord()
+      // A subshell leaves the directory as it was, and reads what is piped to it.
+      outer.push(started(dir, on, frame))
+      state = started(dir, on, { printed: [] }, state.input)
+    } else if (char === ')' && outer.length > 0) {
+      endCommand(false)
+      const { printed } = state.frame, around = outer.pop(), into = around.word === null ? 'input' : 'held'
+      around[into] = merged(around[into], printed)
+      state = around
+    } else if (char !== '\n' || state.before !== '' || state.word !== null) {
+      // A line's end after a `|` ends nothing.
+      const next = endCommand(char === '|' && command[at + 1] !== '|')
+      state = started(state.dir, on, frame, next)
+    }
+    return doubled ? 2 : 1
   }
   for (let at = 0; at < command.length;) {
     const pieces = state.quoted ? QUOTED : UNQUOTED
     pieces.lastIndex = at
     const piece = pieces.exec(command)?.groups
     if (!piece) {
-      endWord()
-      const { dir, handed: on } = state
-      // A subshell leaves the directory as it was.
-      if (command[at] === '(') outer.push(started(dir, on))
-      state = command[at] === ')' && outer.length > 0 ? outer.pop() : started(dir, on)
-      at++
+      at += breakAt(at)
       continue
     }
     at = pieces.lastIndex
@@ -309,14 +414,14 @@ export function npmCommandFiles(command, handed = handsOn(command)) {
       continue
     }
     // A substitution is a word, or a part of one, and may be run.
-    if (piece.ticked) within(piece.ticked.replaceAll(QUOTED_ESCAPE, '$1'), true)
+    if (piece.ticked) state.held = merged(state.held, within(piece.ticked.replaceAll(QUOTED_ESCAPE, '$1'), true))
     state.word = `${state.word ?? ''}${piece.opens || piece.ticked !== undefined ? PRINTED : textOf(piece, state.quoted)}`
     if (piece.quote) state.quoted = !state.quoted
     if (piece.opens) {
       outer.push(state)
-      state = started(state.dir, true)
+      state = started(state.dir, true, { printed: [] })
     }
   }
-  endWord()
-  return files
+  endCommand(false)
+  return { files, printed: state.frame.printed }
 }
