@@ -34,6 +34,7 @@ mock.module('../ui/view/lazy-dialogs.js', { exports: { openRepositoryItemDialog(
 mock.module('../ui/view/lazy-render.js', { exports: { watchNearViewport() {}, unwatchNearViewport() {} } })
 for (const view of ['agents', 'history', 'issues', 'pulse']) await import(`../ui/view/repository-${view}.js`)
 const { showActivitySubtab } = await import('../ui/view/repository-activity.js')
+const { shownElements } = await import('../ui/view/activity-reads.js')
 // What Commits hears of the printer from.
 globalThis.window = new EventTarget()
 
@@ -161,6 +162,25 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     assert.equal(await givenUp(), asOf)
   })
 }
+
+// Nothing under Node loses the focus as it is moved: `update` stands in for a browser that takes it.
+test('what loses the focus as an update moves it is given it back, but not what is gone, nor what has it still', t => {
+  t.after(() => { delete page.activeElement })
+  const body = {}, focused = []
+  const tile = { focus(options) { focused.push(options) } }
+  let holds = true, takes = true
+  const { Shown } = shownElements(class {
+    contains(element) { return holds && element === tile }
+    update() { if (takes) page.activeElement = body }
+  })
+  for (const [had, given] of [[{}, 1], [{ holds: false }, 0], [{ takes: false }, 0]]) {
+    ({ holds, takes } = { holds: true, takes: true, ...had })
+    page.activeElement = tile
+    focused.length = 0
+    new Shown().update()
+    assert.deepEqual(focused, Array.from({ length: given }, () => ({ preventScroll: true })))
+  }
+})
 
 test('one left and opened again asks as one looked at again; one on no page asks for nothing', async t => {
   clocked(t)

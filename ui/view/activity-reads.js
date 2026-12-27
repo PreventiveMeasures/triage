@@ -229,6 +229,14 @@ export function shownElements(Base) {
       this._end = null
     }
 
+    // What has the focus and is moved, as a tile updated since is to the top, loses
+    // it to the page: given back.
+    update(changed) {
+      const focused = globalThis.document?.activeElement
+      super.update(changed)
+      if (focused && focused !== globalThis.document.activeElement && this.contains(focused)) focused.focus({ preventScroll: true })
+    }
+
     // `nears()` as `end`, the list's last element, nears the viewport; none where null.
     // Call after every update, so nearness is current.
     watchEnd(end, nears) {
