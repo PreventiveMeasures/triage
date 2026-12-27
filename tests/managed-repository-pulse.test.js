@@ -13,10 +13,10 @@ import { agentCommits, agentMerges, directCommits, sameMerges } from '../server-
 import { ISSUES_LIST_READ_VERSION, readPulls } from '../server-managed/repository-pulls.ts'
 import { releaseChanges, releaseCommits } from '../server-managed/release-commits.ts'
 import { keptPages, keptRows } from './_managed-kept.js'
-import { config, mockGithub, userTokens } from './_managed-repository.js'
-import { PULLS_KEPT, PULLS_LISTED, STARTS, answerEach, askedOf, holdGraphql, keptPull, mockGraphql, pullPages, stampAnswer } from './_managed-repository-graphql.js'
-import { deniedMeanwhile, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
-import { signIn } from './_managed-server.js'
+import { mockGithub, userTokens } from './_managed-repository.js'
+import { BRANCHES, HEAD, PULLS_KEPT, PULLS_LISTED, STAMP, STARTS, answerEach, answerInstead, askedOf, headsAnswer, holdGraphql, holdQueries, keptPull, mockGraphql, pullPages, stampAnswer, turns }
+  from './_managed-repository-graphql.js'
+import { FORBIDDEN, MINUTE, deniedMeanwhile, mockClock, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -58,7 +58,7 @@ function github(t, { answer = kind => Response.json(stats[kind]), commits = [], 
   const asked = []
   const answerGraphql = body => {
     const { query, variables } = body
-    if (query.includes('defaultBranchRef { target { oid } }')) return { data: { repository: { defaultBranchRef: commits.length > 0 ? { target: { oid: commits[0].oid } } : null } } }
+    if (query.includes(HEAD)) return { data: { repository: { defaultBranchRef: commits.length > 0 ? { target: { oid: commits[0].oid } } : null } } }
     // A window's commits, those made since its start (none, any time)
     // and until its end, a hundred after its cursor (a position here).
     if (query.includes('since: $s0')) {
@@ -123,6 +123,8 @@ const made = (sha, more = {}) => ({ sha, parents: ['p'], subject: '', authorName
 const mergedPull = (merge, { parents = 1, own = [], labels = [], ...more } = {}) => ({ updatedAt: new Date(FIRST + DAY).toISOString(), mergedAt: new Date(FIRST + DAY).toISOString(),
   headRefName: 'fix/x', labels: { nodes: labels.map(name => ({ name })) }, mergeCommit: { oid: shaOf(merge), parents: { totalCount: parents } },
   commits: { nodes: own.map(commit => ({ commit })) }, ...more })
+// One updated and merged just now.
+const mergedNow = (merge, more) => mergedPull(merge, { updatedAt: new Date().toISOString(), mergedAt: new Date().toISOString(), ...more })
 
 // `pulls` as they are when listed (pullPages), one with no number given its
 // merge commit's.
@@ -143,9 +145,7 @@ const readMerges = async (since, kept = null, need = since, topped = false) => {
   return { ...agentMerges(list, since), list }
 }
 
-// Requests of the pulse, its reader signed in as long as the tests move on.
-const fixture = (t, { serverless = false, ...options } = {}) =>
-  repositoryRoute(t, 'pulse', { tokens: userTokens, config: { ...config, sessionTtlMs: 60 * DAY, serverless }, ...options })
+const fixture = (t, options) => repositoryRoute(t, 'pulse', { tokens: userTokens, ...options })
 // What the weeks of the year answered count, all told: its commits, their
 // `additions`, or by the day those with agents (`agentDays`) or releases.
 const yearTotal = (body, what = 'commits') => body.stats.weeks.flatMap(week => week[what]).reduce((sum, count) => sum + count, 0)
@@ -156,6 +156,26 @@ async function age(store, key) {
   await store.remove(key)
   await store.write(key, value, Date.now() - 3 * 60_000)
 }
+// The pull requests kept, and what those merged tell, so.
+async function ageMerges({ db }) {
+  await age(repositoryViewStore(db), MERGES_KEPT)
+  await age(pullListStore(db), PULLS_KEPT)
+}
+
+// A repository of 118 commits, twelve hours apart, two more once `push`ed, and as
+// many pull requests merged as `now` says. `ask` tells its year's pulse (`told`),
+// once what is read behind it is; `commitsTab` reads its branches again.
+async function yearOf118(t) {
+  const later = mockWaits(t), request = await fixture(t)
+  const all = chain(120, Date.now(), 12 * HOUR), commits = all.slice(2), now = { merged: 3 }
+  const asked = github(t, { commits, graphql: ({ query }) => query.includes(BRANCHES) ? headsAnswer(commits[0].oid) : mergedCount(now.merged)() })
+  return { request, later, commits, now, asked, push: () => { commits.unshift(...all.slice(0, 2)) },
+    ask: async more => told(await request.done({ repoId: '1', weeks: '52', ...more })),
+    commitsTab: () => request.done({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' }) }
+}
+// Of a pulse: the commits it counts, how many merged, how many commits are read
+// so far, and whether it is stale; or the status it failed with.
+const told = ({ status, body }) => status === 200 ? [body.stats && yearTotal(body), body.merged.count, body.reading, 'stale' in body] : status
 
 test('a commit read with GraphQL tells the lines it adds and removes, and when its author made it in their own time zone', async t => {
   const now = Date.UTC(2026, 9, 15, 12)
@@ -668,7 +688,7 @@ test('a period\'s pull requests and issues told of those the tabs keep, read for
   assert.deepEqual([narrowed.body.merged.count, narrowed.body.closed.count], [1, 0], 'its contributor\'s alone')
   const searched = () => queries(asked, 'search(').length
   assert.equal(searched(), 0, 'none searched for')
-  assert.equal(queries(asked, 'defaultBranchRef { target { oid } }').length, 0, 'the head not read again')
+  assert.equal(queries(asked, HEAD).length, 0, 'the head not read again')
   // Narrowed to a day further back than those kept were read: searched for.
   const back = await request({ repoId: '1', weeks: '4', from: new Date(now - 20 * WEEK).toISOString().slice(0, 10) }, { path: 'pulse/items' })
   assert.deepEqual([back.body.merged.count, searched()], [99, 1])
@@ -685,28 +705,23 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
   const asked = github(t, { commits, graphql: mergedPulls(pulls) })
   const agents = async () => yearTotal((await request({ repoId: '1' })).body, 'agentDays')
   const store = repositoryViewStore(request.db)
-  // What the merged pull requests tell, and the pull requests, no longer fresh.
-  const ageMerges = async () => {
-    await age(store, MERGES_KEPT)
-    await age(pullListStore(request.db), PULLS_KEPT)
-  }
   assert.equal(await agents(), 0)
   pulls[0] = pull(1000, ['codex'])
   const before = mergedQueries(asked)
   assert.equal(await agents(), 0, 'those read fresh, not read again')
   assert.equal(mergedQueries(asked), before)
-  await ageMerges()
+  await ageMerges(request)
   assert.equal(await agents(), 0, 'the year as kept answered while they are read again behind it')
   await request.settled()
   assert.equal(mergedQueries(asked), before + 1)
   assert.equal(await agents(), 1, 'labelled, its commit with agents, the head where it was')
   pulls[0] = pull(2000, [])
-  await ageMerges()
+  await ageMerges(request)
   await agents()
   await request.settled()
   assert.equal(await agents(), 0, 'its label taken off, none')
   const recounted = (await store.read('1\0pulse-year-last')).at
-  await ageMerges()
+  await ageMerges(request)
   await agents()
   await request.settled()
   assert.equal(await agents(), 0)
@@ -714,85 +729,68 @@ test('a pull request labelled for an agent, or no longer, after its year was cou
 })
 
 test('a pull request merged a moment after the Agents tab read those kept, or while more updated since than an answer reads are read, is told once what is stale is read again, not an hour later, its commit with its agent', async t => {
-  let now = Date.parse('2026-10-16T12:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
-  const request = await fixture(t)
-  const pull = (merge, labels) => mergedPull(merge, { state: 'MERGED', updatedAt: new Date(now).toISOString(), mergedAt: new Date(now).toISOString(), labels })
-  const pulls = [pull(4, [])]
-  github(t, { commits: chain(50, now), graphql: mergedPulls(pulls, ({ query }) => query.includes('pushedAt')
+  const later = mockClock(t, Date.parse('2026-10-16T12:00:00Z')), request = await fixture(t)
+  const pull = (merge, ...labels) => mergedNow(merge, { state: 'MERGED', labels })
+  const pulls = [pull(4)]
+  github(t, { commits: chain(50, Date.now()), graphql: mergedPulls(pulls, ({ query }) => query.includes(STAMP)
     ? stampAnswer({ pullRequests: { totalCount: pulls.length, nodes: [{ updatedAt: pulls[0].updatedAt }] } }) : { data: { repository: { issues: { nodes: [] } } } }) })
-  const ask = async () => {
-    const { body } = await request({ repoId: '1' })
-    await request.settled()
+  const askAfter = async minutes => {
+    later(minutes * MINUTE)
+    const { body } = await request.done({ repoId: '1' })
     return [body.merged.count, yearTotal(body, 'agentDays')]
   }
-  await ask()
-  later(3 * 60)
-  await ask()
-  assert.deepEqual(await ask(), [1, 0])
-  later(3 * 60)
-  await request({ repoId: '1', part: 'pulls' }, { path: 'agents' })
-  await request.settled()
-  later(10)
-  pulls.unshift(pull(3, ['codex']))
-  await ask()
-  later(3 * 60)
-  await ask()
-  assert.deepEqual(await ask(), [2, 1])
-  later(20 * 60)
-  pulls.unshift(...Array.from({ length: 1000 }, (_, at) => ({ ...pull(100 + at, []), updatedAt: new Date(now - at * 1000).toISOString(), mergedAt: null })))
-  await ask()
-  later(40)
-  pulls.unshift(pull(2, ['codex']))
-  await ask()
-  later(3 * 60)
-  await ask()
-  assert.equal((await ask())[1], 2)
+  await askAfter(0)
+  await askAfter(3)
+  assert.deepEqual(await askAfter(0), [1, 0])
+  later(3 * MINUTE)
+  await request.done({ repoId: '1', part: 'pulls' }, { path: 'agents' })
+  later(10_000)
+  pulls.unshift(pull(3, 'codex'))
+  await askAfter(0)
+  await askAfter(3)
+  assert.deepEqual(await askAfter(0), [2, 1])
+  later(20 * MINUTE)
+  pulls.unshift(...Array.from({ length: 1000 }, (_, at) => ({ ...pull(100 + at), updatedAt: new Date(Date.now() - at * 1000).toISOString(), mergedAt: null })))
+  await askAfter(0)
+  later(40_000)
+  pulls.unshift(pull(2, 'codex'))
+  await askAfter(0)
+  await askAfter(3)
+  assert.equal((await askAfter(0))[1], 2)
 })
 
 test('the merged pull requests read again, GitHub failing a page of them: the year told as last counted, then counted again by all of them, one merged meanwhile among them', async t => {
   t.mock.method(console, 'warn', () => {})
-  let now = Date.parse('2026-10-16T12:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const later = seconds => t.mock.timers.setTime(now += seconds * 1000)
-  const request = await fixture(t)
-  const pull = (merge, headRefName = 'fix/x') => mergedPull(merge, { updatedAt: new Date(now).toISOString(), mergedAt: new Date(now).toISOString(), headRefName })
-  const pulls = [pull(3)]
+  const later = mockClock(t, Date.parse('2026-10-16T12:00:00Z')), request = await fixture(t)
+  const pulls = [mergedNow(3)]
   let failing = false
-  github(t, { commits: chain(50, now), graphql: body => failing && body.variables.after ? { errors: [{ type: 'RATE_LIMITED' }] } : mergedPulls(pulls)(body) })
+  github(t, { commits: chain(50, Date.now()), graphql: body => failing && body.variables.after ? { errors: [{ type: 'RATE_LIMITED' }] } : mergedPulls(pulls)(body) })
   const agents = async () => {
-    const { body } = await request({ repoId: '1' })
-    await request.settled()
+    const { body } = await request.done({ repoId: '1' })
     return [yearTotal(body, 'agentDays'), 'stale' in body]
   }
   assert.deepEqual(await agents(), [0, false])
-  later(3 * 60)
+  later(3 * MINUTE)
   // Twenty updated since, an agent's the last of them.
-  pulls.unshift(...Array.from({ length: 20 }, (_, index) => pull(100 + index)), pull(4, 'codex/fix'))
+  pulls.unshift(...Array.from({ length: 20 }, (_, index) => mergedNow(100 + index)), mergedNow(4, { headRefName: 'codex/fix' }))
   failing = true
   assert.deepEqual(await agents(), [0, true])
   failing = false
-  later(3 * 60)
-  pulls.unshift(pull(5, 'codex/more'))
+  later(3 * MINUTE)
+  pulls.unshift(mergedNow(5, { headRefName: 'codex/more' }))
   assert.deepEqual(await agents(), [0, true], 'the year as kept, those updated since read behind it')
   assert.deepEqual(await agents(), [2, false])
 })
 
 test('a year of pull requests read for a shorter period, since when it has begun, is told as it is now once read again', async t => {
   const now = Date.parse('2026-10-16T12:00:00Z')
-  const first = pulseSince(52, now)
-  t.mock.timers.enable({ apis: ['Date'], now })
+  const first = pulseSince(52, now), later = mockClock(t, now)
   const request = await fixture(t)
   github(t, { commits: chain(50, now), graphql: mergedPulls([]) })
   await pullListStore(request.db).write(PULLS_KEPT, { rows: [], since: first - WEEK, through: now - HOUR, reach: first - 3 * DAY, below: 'c', next: null }, now - HOUR)
-  const stale = async () => {
-    const { body } = await request({ repoId: '1', weeks: '52' })
-    await request.settled()
-    return 'stale' in body
-  }
+  const stale = async () => 'stale' in (await request.done({ repoId: '1', weeks: '52' })).body
   assert.equal(await stale(), false)
-  t.mock.timers.setTime(now + 3 * 60_000)
+  later(3 * MINUTE)
   assert.deepEqual([await stale(), await stale()], [true, false])
 })
 
@@ -995,12 +993,9 @@ test('a month counted once its weeks and as many before are read, the rest of th
   const month = await request({ repoId: '1' })
   assert.deepEqual([month.body.reading, yearTotal(month.body), month.body.stats.from, graphQueries(asked)], [null, 100, pulseSince(8, Date.now()), 1],
     'a page read, its last commit\'s parent the only one not, whole as far back as its releases are read, eight weeks')
-  const answer = globalThis.fetch
-  const failing = t.mock.method(globalThis, 'fetch', (input, options = {}) =>
-    String(options.body ?? '').includes('history(first:') ? new Response('', { status: 502 }) : answer(input, options))
+  const failing = answerInstead(t, ({ query }) => query.includes('history(first:') ? new Response('', { status: 502 }) : null)
   for (const weeks of ['13', '52']) assert.equal((await request({ repoId: '1', weeks, again: '1' })).status, 502, `${weeks} weeks`)
-  assert.equal((await request({ repoId: '1', again: '1' })).status, 200)
-  await request.settled()
+  assert.equal((await request.done({ repoId: '1', again: '1' })).status, 200)
   failing.mock.restore()
   const year = await request({ repoId: '1', weeks: '52' })
   assert.deepEqual([year.body.reading, 'from' in year.body.stats, graphQueries(asked), windowPages(asked)], [null, false, 3, 3],
@@ -1087,178 +1082,112 @@ test('a pulse opened days after is told at once as it was kept, as of when that 
 test('a pulse answers its period\'s pull requests and issues without waiting on its year past a moment, how many of its commits are read so far told; asked again meanwhile, that read answering, none begun anew', async t => {
   const request = await fixture(t)
   const asked = github(t, { commits: chain(50, Date.now()), graphql: mergedCount(3) })
-  // The year's commits held till released, each query asked counted.
-  const held = Promise.withResolvers()
-  const answer = globalThis.fetch
-  let histories = 0
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => {
-    if (!String(options.body ?? '').includes('history(first:')) return answer(input, options)
-    histories++
-    return held.promise.then(() => answer(input, options))
-  })
+  // The year's commits held till released.
+  const release = holdQueries(t, ({ query }) => query.includes('history(first:'))
   const early = await request({ repoId: '1', weeks: '1' })
   assert.deepEqual([early.status, early.body.merged.count, early.body.stats, early.body.reading, early.body.behind], [200, 3, null, 0, true],
     'the period told, the year reading behind it')
-  assert.equal(histories, 1)
+  assert.equal(release.held.length, 1)
   const again = await request({ repoId: '1', weeks: '1' })
   assert.deepEqual([again.body.stats, again.body.reading], [null, 0])
-  assert.equal(histories, 1, 'the read under way answering, none begun anew')
-  held.resolve()
+  assert.equal(release.held.length, 1, 'the read under way answering, none begun anew')
+  release()
   await request.settled()
   const counted = await request({ repoId: '1', weeks: '1' })
   assert.deepEqual([counted.body.reading, counted.body.behind], [null, undefined])
   assert.ok(yearTotal(counted.body) > 0, 'the year read behind it, counted')
-  assert.equal(histories, 1)
+  assert.equal(release.held.length, 1)
   assert.equal(graphQueries(asked), 1)
 })
 
 test('a pulse asked for again waits for its year and period to be read as they are now, the read behind the answer before it that told them as kept followed by one more; five seconds on, told how far it is', async t => {
-  mockWaits(t, Date.now())
-  const request = await fixture(t)
-  const read = Date.now()
-  const all = chain(120, read + DAY, 12 * HOUR), commits = all.slice(2)
-  let merged = 3
-  const asked = github(t, { commits, graphql: body => mergedCount(merged)(body) })
-  const ask = async more => {
-    const { body } = await request({ repoId: '1', weeks: '52', ...more })
-    return [body.stats && yearTotal(body), body.merged.count, body.reading, body.stale !== undefined]
-  }
+  const { request, later, commits, now, asked, push, ask } = await yearOf118(t)
   await ask()
-  await request.settled()
-  t.mock.timers.setTime(read + DAY)
-  commits.unshift(...all.slice(0, 2))
-  merged = 4
+  later(DAY)
+  push()
+  now.merged = 4
   asked.length = 0
   // The first tells the year as kept, its head read behind it.
   assert.deepEqual(await Promise.all([ask(), ask({ again: '1' }), ask({ again: '1' })]), [[118, 3, null, true], [120, 4, null, false], [120, 4, null, false]])
-  await request.settled()
   // But for the stamp and tags, which the read behind the first answer may ask for too.
   const bodies = asked.map(body => JSON.stringify(body)).filter(body => !/pushedAt|refs.tags/u.test(body))
   assert.deepEqual(bodies.filter((body, at) => bodies.indexOf(body) !== at), [], 'the head, lists and commits asked of GitHub once')
   // A head moved on, its commits long to read.
-  t.mock.timers.setTime(read + 2 * DAY)
-  commits.unshift({ ...commits[0], oid: shaOf(500), committedDate: new Date(read + 2 * DAY).toISOString(), parents: { nodes: [{ oid: commits[0].oid }] } })
-  const asking = Promise.withResolvers(), held = Promise.withResolvers()
-  const answer = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => {
-    if (!String(options.body ?? '').includes('history(first:')) return answer(input, options)
-    asking.resolve()
-    return held.promise.then(() => answer(input, options))
-  })
-  const waiting = ask({ again: '1' })
-  await asking.promise
-  for (let turn = 0; turn < 50; turn++) await setImmediate()
+  later(DAY)
+  commits.unshift({ ...commits[0], oid: shaOf(500), committedDate: new Date().toISOString(), parents: { nodes: [{ oid: commits[0].oid }] } })
+  const release = holdQueries(t, ({ query }) => query.includes('history(first:'))
+  const waiting = request({ repoId: '1', weeks: '52', again: '1' })
+  while (release.held.length === 0) await turns(1)
+  await turns()
   t.mock.timers.tick(5000)
-  assert.deepEqual(await waiting, [120, 4, null, true])
-  held.resolve()
+  assert.deepEqual(told(await waiting), [120, 4, null, true])
+  release()
   await request.settled()
   assert.deepEqual(await ask({ again: '1' }), [121, 4, null, false])
 })
 
 test('one waiting for a pulse who may no longer read it is told so, five seconds gone by or once it is read, where all but whose its commits are was read lately', async t => {
-  mockWaits(t, Date.now())
+  mockWaits(t)
   const request = await fixture(t)
-  const other = await signIn(request.db, 'other', { role: 'admin', tokens: userTokens, githubUserId: 2 })
   github(t, { commits: chain(50, Date.now()), graphql: mergedPulls([mergedPull(3)]) })
-  await request({ repoId: '1' })
-  await request.settled()
-  for (const ends of [() => t.mock.timers.tick(5000), release => { release() }]) {
-    await age(repositoryViewStore(request.db), MERGES_KEPT)
-    await age(pullListStore(request.db), PULLS_KEPT)
+  await request.done({ repoId: '1' })
+  for (const ends of [() => t.mock.timers.tick(5000), null]) {
+    await ageMerges(request)
     const release = holdGraphql(t)
-    assert.deepEqual(await deniedMeanwhile(request, other, [{ repoId: '1', again: '1' }], () => ends(release)), [{ status: 403, body: { error: 'forbidden' } }])
+    assert.deepEqual(await deniedMeanwhile(request, [[{ repoId: '1', again: '1' }]], ends ?? release), [FORBIDDEN])
     release()
     await request.settled()
   }
 })
 
 test('a pulse counted from the branches the Commits tab read is told as counted from those again, not from a head read before them', async t => {
-  mockWaits(t, Date.now())
-  const request = await fixture(t)
-  const read = Date.now()
-  const all = chain(120, read, 12 * HOUR), commits = all.slice(2)
-  const main = () => ({ name: 'main', target: { oid: commits[0].oid, committedDate: commits[0].committedDate } })
-  github(t, { commits, graphql: ({ query }) => query.includes('branches: refs') ? { data: { repository: { defaultBranchRef: main(), tags: { nodes: [] },
-    branches: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [main()] } } } } : { data: {} } })
-  const ask = async more => {
-    const { body } = await request({ repoId: '1', weeks: '52', ...more })
-    return [body.stats && yearTotal(body), body.stale !== undefined]
-  }
-  assert.deepEqual(await ask(), [118, false])
-  await request.settled()
-  t.mock.timers.setTime(read + 3 * 60_000)
-  commits.unshift(...all.slice(0, 2))
-  await request({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' })
-  await request.settled()
-  assert.deepEqual(await ask({ again: '1' }), [120, false])
-  await request.settled()
-  t.mock.timers.setTime(read + 6 * 60_000)
-  assert.deepEqual(await ask(), [120, true])
+  const { later, push, ask, commitsTab } = await yearOf118(t)
+  assert.deepEqual(await ask(), [118, 3, null, false])
+  later(3 * MINUTE)
+  push()
+  await commitsTab()
+  assert.deepEqual(await ask({ again: '1' }), [120, 3, null, false])
+  later(3 * MINUTE)
+  assert.deepEqual(await ask(), [120, 3, null, true])
 })
 
 test('where GitHub fails, a pulse whose head Commits alone read is told as last counted, as stale, whether or not that moved; where it refuses, or to who may no longer read it, not', async t => {
   t.mock.method(console, 'warn', () => {})
-  mockWaits(t, Date.now())
-  const request = await fixture(t)
-  const later = minutes => { t.mock.timers.setTime(Date.now() + minutes * 60_000) }
-  const all = chain(120, Date.now(), 12 * HOUR), commits = all.slice(2)
-  const main = () => ({ name: 'main', target: { oid: commits[0].oid, committedDate: commits[0].committedDate } })
-  github(t, { commits, graphql: ({ query }) => query.includes('branches: refs') ? { data: { repository: { defaultBranchRef: main(), tags: { nodes: [] },
-    branches: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [main()] } } } } : { data: {} } })
-  let failing = 'query', failure = null
-  const answer = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => failure && String(options.body ?? '').includes(failing) ? failure() : answer(input, options))
-  const ask = async more => {
-    const { status, body } = await request({ repoId: '1', weeks: '52', ...more })
-    await request.settled()
-    return [status, body.stats && yearTotal(body), body.stale !== undefined]
-  }
+  const { request, later, push, ask, commitsTab } = await yearOf118(t)
+  let failing = '', failure = null
+  answerInstead(t, ({ query }) => failure && query.includes(failing) ? failure() : null)
   const opened = async () => [await ask(), await ask({ again: '1' })]
-  const commitsRead = () => request({ repoId: '1', all: 'true', fresh: 'true' }, { path: 'history' })
-  await commitsRead()
-  await request.settled()
-  assert.deepEqual(await ask({ again: '1' }), [200, 118, false])
+  await commitsTab()
+  assert.deepEqual(await ask({ again: '1' }), [118, 3, null, false])
+  const kept = [118, 3, null, true]
   for (failure of [() => new Response('', { status: 502 }), () => new Response('{}', { status: 429, headers: { 'retry-after': '60' } })]) {
-    later(12)
-    assert.deepEqual(await opened(), [[200, 118, true], [200, 118, true]])
+    later(12 * MINUTE)
+    assert.deepEqual(await opened(), [kept, kept])
   }
-  later(12)
+  later(12 * MINUTE)
   // Two pushed, whose head Commits reads, not what they are.
-  commits.unshift(...all.slice(0, 2));
+  push();
   [failing, failure] = ['history(first:', () => new Response('', { status: 502 })]
-  await commitsRead()
-  await request.settled()
-  assert.deepEqual(await opened(), [[200, 118, true], [200, 118, true]])
+  await commitsTab()
+  assert.deepEqual(await opened(), [kept, kept])
   // Who may no longer read it as that failure lands is told so.
-  const held = Promise.withResolvers(), other = await signIn(request.db, 'other', { role: 'admin', tokens: userTokens, githubUserId: 2 })
+  const held = Promise.withResolvers()
   failure = () => held.promise
-  assert.deepEqual(await deniedMeanwhile(request, other, [{ repoId: '1', weeks: '52' }], () => held.resolve(new Response('', { status: 502 }))),
-    [{ status: 403, body: { error: 'forbidden' } }])
+  assert.deepEqual(await deniedMeanwhile(request, [[{ repoId: '1', weeks: '52' }]], () => held.resolve(new Response('', { status: 502 }))), [FORBIDDEN])
   await request.settled()
   // The year's read alone refused.
   failure = () => Response.json({}, { status: 403 })
-  assert.equal((await ask({ again: '1' }))[0], 502)
+  assert.equal(await ask({ again: '1' }), 502)
 })
 
 test('a pulse its reader comes back to, asked for again, is told with a commit pushed since, its branches read half a minute before', async t => {
-  mockWaits(t, Date.now())
-  const request = await fixture(t)
-  const read = Date.now()
-  const all = chain(120, read, 12 * HOUR), commits = all.slice(2)
-  let merged = 3
-  github(t, { commits, graphql: body => mergedCount(merged)(body) })
-  const ask = async more => {
-    const { body } = await request({ repoId: '1', weeks: '52', ...more })
-    return [body.stats && yearTotal(body), body.merged.count, body.stale !== undefined]
-  }
+  const { later, now, push, ask } = await yearOf118(t)
   await ask()
-  await request.settled()
-  t.mock.timers.setTime(read + 40_000)
-  commits.unshift(...all.slice(0, 2))
-  merged = 4
-  assert.deepEqual(await ask(), [118, 3, false])
-  await request.settled()
-  assert.deepEqual(await ask({ again: '1' }), [120, 4, false])
+  later(40_000)
+  push()
+  now.merged = 4
+  assert.deepEqual(await ask(), [118, 3, null, false])
+  assert.deepEqual(await ask({ again: '1' }), [120, 4, null, false])
 })
 
 test('a week\'s pulse reads the releases of what it counts, not the year\'s', async t => {
@@ -1373,10 +1302,9 @@ test('the pulse\'s pull requests and issues narrowed to a day or a week and a co
   await items({ from: '2026-09-20' })
   assert.equal(searches().at(-1).variables.merged, 'repo:org/repo is:pr is:merged merged:>=2026-09-20 sort:updated-desc', 'another narrowing read apart')
   // Kept a while ago: told so, for the reader to ask again shortly for what is read behind it.
-  const readAt = Date.now()
-  t.mock.timers.enable({ apis: ['Date'], now: readAt })
+  const later = mockClock(t), readAt = Date.now()
   await items({ from: '2026-09-21' })
-  t.mock.timers.setTime(readAt + 3 * 60_000)
+  later(3 * MINUTE)
   const { body: { stale, merged } } = await items({ from: '2026-09-21' })
   assert.deepEqual([stale, merged.count], [readAt, 1])
   await request.settled()

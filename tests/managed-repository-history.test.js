@@ -8,10 +8,9 @@ import { HISTORY_GLUED, historyFrom, inBatches, repositoryAllHeads, repositoryHi
 import { PULSE_YEAR_VERSION } from '../server-managed/repository-pulse.ts'
 import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
-import { config, mockGithub, userTokens } from './_managed-repository.js'
-import { TIMED_OUT, answerEach, askedOf, stampAnswer } from './_managed-repository-graphql.js'
-import { appUser, deniedMeanwhile, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
-import { signIn } from './_managed-server.js'
+import { mockGithub, userTokens } from './_managed-repository.js'
+import { BRANCHES, HEAD, STAMP, TIMED_OUT, answerEach, answerInstead, askedOf, holdQueries, stampAnswer, turns } from './_managed-repository-graphql.js'
+import { FORBIDDEN, MINUTE, appUser, deniedMeanwhile, mockClock, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
 
@@ -37,7 +36,7 @@ const refsAfter = (after, size, tip, { branches, ...more }) => {
 // Its answer to each query, by the variables asked: `refs`, the default branch's
 // commit alone (`head`), the pull requests that brought commits (`brought`),
 // one's own commits (`pull`), those `open`, else a page from each commit (`history`).
-const BROUGHT = 'associatedPullRequests', HEAD = 'defaultBranchRef { target { oid } }', OPEN = 'pullRequests(states: OPEN'
+const BROUGHT = 'associatedPullRequests', OPEN = 'pullRequests(states: OPEN'
 const graphqlOf = ({ refs, head, brought, pull, open = () => ({ pullRequests: { nodes: [] } }), history }) => ({ query, variables }) => {
   const answer = query.includes('refs/heads/') ? refs : query.includes(HEAD) ? head : query.includes(BROUGHT) ? brought : query.includes('pullRequest(number') ? pull : query.includes(OPEN) ? open : history
   return { data: { repository: answer?.(variables) ?? {} } }
@@ -72,8 +71,7 @@ function github(t, { graphql = () => null, full = false } = {}) {
 // What every branch opens with, where kept in one row.
 const keptWhole = request => repositoryViewStore(request.db).read(`1\0glued\0${COAUTHORS_READ}`)
 
-// Its reader signed in as long as the tests move on.
-const fixture = (t, options) => repositoryRoute(t, 'history', { config: { ...config, sessionTtlMs: 86_400_000 }, ...options })
+const fixture = (t, options) => repositoryRoute(t, 'history', options)
 
 test('open pull heads start alongside history and their failure does not discard the history', async t => {
   const request = await fixture(t, { tokens: userTokens })
@@ -594,13 +592,12 @@ test('branches read again are read at once from where their pages last ended, fi
     asked++
     most = Math.max(most, ++asking)
     // The first page answers before those asked beside it.
-    for (let turns = after === null ? 1 : 5; turns > 0; turns--) await setImmediate()
+    await turns(after === null ? 1 : 5)
     asking--
     if (refused) return Response.json({ message: 'Bad credentials' }, { status: 401 })
     return Response.json({ data: { repository: refsAfter(after, 2, a, { main: names[0], branches: names.map(name => branch(name, a)),
       tags: first ? [{ name: 'v1', target: { __typename: 'Commit', oid: b } }] : [] }) } })
   }
-  const settled = async () => { for (let turns = 0; turns < 50; turns++) await setImmediate() }
   const reading = async was => {
     asked = most = 0
     const read = await repositoryAllHeads('org/repo', 'token', was, fetchImpl)
@@ -622,11 +619,11 @@ test('branches read again are read at once from where their pages last ended, fi
   const fewer = await reading(moved.read)
   assert.deepEqual([fewer.read, fewer.read.heads.length], [(await reading(null)).read, 3])
   // Nor any once one is refused, but the one begun as it was answered.
-  await settled()
+  await turns()
   refused = true
   assert.equal(moved.read.cursors.length, 8)
   await assert.rejects(reading(moved.read), { status: 401 })
-  await settled()
+  await turns()
   assert.ok(asked <= 6, `${asked} asked`)
 })
 
@@ -635,18 +632,20 @@ test('all branches says where branches past the fifty pages it lists are left ou
   const request = await fixture(t, { tokens: userTokens })
   const asked = github(t, { graphql })
   const { body } = await request({ repoId: '1', all: 'true' })
-  const pages = () => queries(asked, 'branches: refs').length
+  const pages = () => queries(asked, BRANCHES).length
   assert.equal(body.cut, true)
   assert.equal(pages(), 50)
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 3 * 60_000 })
-  await request({ repoId: '1', all: 'true' })
-  await request.settled()
+  mockClock(t, Date.now() + 3 * MINUTE)
+  await request.done({ repoId: '1', all: 'true' })
   assert.equal(pages(), 100, 'nor a page past them read again')
 })
 
-// GitHub with branches on commits of their own, `refs` each name's tip, listed `size` a page, and what
-// its stamp tells of `moved`; `read` counts the queries asked of each kind since last told.
-function branchesGithub(t, { refs = { main: a }, size = 100 } = {}) {
+// Requests of a repository with the branches `state.refs`, each name's tip a commit alone, listed `size` a
+// page, its stamp as `state.moved` tells; the date the 19th, till moved on by `later`. `read` counts the
+// queries asked since it last did, by kind.
+async function branchesOf(t, { refs = { main: a }, size = 100 } = {}) {
+  const later = mockClock(t, Date.parse('2026-10-19T00:00:00Z'))
+  const request = await fixture(t, { tokens: userTokens })
   const state = { refs, moved: { pushedAt: '2026-10-19T00:00:00Z', main: 'main', issues: 1, pulls: 1 } }
   const updated = at => ({ totalCount: 5, nodes: [{ updatedAt: `2026-10-19T00:00:0${at}Z` }] })
   const answers = graphqlOf({
@@ -657,63 +656,52 @@ function branchesGithub(t, { refs = { main: a }, size = 100 } = {}) {
     history: variables => answerEach(variables, 'b', oid => page([node(oid, [], `Work ${oid[0]}`, { additions: 1, deletions: 0 })])),
   })
   const asked = github(t, { graphql: body => {
-    if (!body.query.includes('pushedAt')) return answers(body)
+    if (!body.query.includes(STAMP)) return answers(body)
     const { pushedAt, main, issues, pulls } = state.moved
     return stampAnswer({ pushedAt, defaultBranchRef: { name: main }, heads: { totalCount: Object.keys(state.refs).length }, pullRequests: updated(pulls), issues: updated(issues) })
   } })
-  const kinds = { stamp: 'pushedAt', heads: 'branches: refs', head: HEAD, openPulls: OPEN, history: 'history(first' }
+  const kinds = { stamp: STAMP, heads: BRANCHES, head: HEAD, openPulls: OPEN, history: 'history(first' }
   const read = () => {
     const since = asked.splice(0)
     return Object.fromEntries(Object.entries(kinds).map(([kind, part]) => [kind, queries(since, part).length]).filter(([, times]) => times > 0))
   }
-  return { state, read }
+  return { request, later, state, read }
 }
 
 test('the branches and open pull requests\' heads kept are read again where the repository was pushed to, its branches or their count moved or a pull request was updated, not where an issue was', async t => {
-  let now = Date.parse('2026-10-19T00:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const request = await fixture(t, { tokens: userTokens })
-  const { state, read } = branchesGithub(t)
-  const later = async minutes => {
-    t.mock.timers.setTime(now += minutes * 60_000)
-    await request({ repoId: '1', all: 'true' })
-    await request.settled()
+  const { request, later, state, read } = await branchesOf(t)
+  const readAfter = async minutes => {
+    later(minutes * MINUTE)
+    await request.done({ repoId: '1', all: 'true' })
     return read()
   }
   const again = { stamp: 1, heads: 1, openPulls: 1 }
-  assert.deepEqual(await later(0), { heads: 1, openPulls: 1, history: 1 })
-  assert.deepEqual(await later(3), again, 'none\'s stamp kept with a first read')
+  assert.deepEqual(await readAfter(0), { heads: 1, openPulls: 1, history: 1 })
+  assert.deepEqual(await readAfter(3), again, 'none\'s stamp kept with a first read')
   state.moved.issues++
-  assert.deepEqual(await later(3), { stamp: 1 })
-  assert.deepEqual(await later(3), { stamp: 1 }, 'nor once kept again')
+  assert.deepEqual(await readAfter(3), { stamp: 1 })
+  assert.deepEqual(await readAfter(3), { stamp: 1 }, 'nor once kept again')
   state.moved.pushedAt = '2026-10-19T01:00:00Z'
-  assert.deepEqual(await later(3), again)
+  assert.deepEqual(await readAfter(3), again)
   state.moved.pulls++
-  assert.deepEqual(await later(3), again)
+  assert.deepEqual(await readAfter(3), again)
   state.refs.next = a
-  assert.deepEqual(await later(3), again)
+  assert.deepEqual(await readAfter(3), again)
   state.moved.main = 'next'
-  assert.deepEqual(await later(3), again)
+  assert.deepEqual(await readAfter(3), again)
   state.moved.issues++
-  assert.deepEqual(await later(57), { stamp: 1 })
-  assert.deepEqual(await later(3), again, 'an hour on from when they were read whole')
+  assert.deepEqual(await readAfter(57), { stamp: 1 })
+  assert.deepEqual(await readAfter(3), again, 'an hour on from when they were read whole')
 })
 
 test('branches moved, read behind an answer, are told by the next with their history; where their pages ended is told no one', async t => {
-  let now = Date.parse('2026-10-19T00:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const request = await fixture(t, { tokens: userTokens })
-  const { state, read } = branchesGithub(t, { refs: { main: a, one: b, two: b }, size: 2 })
-  const ask = async () => {
-    const { body } = await request({ repoId: '1', all: 'true' })
-    await request.settled()
-    return body
-  }
+  const { request, later, state, read } = await branchesOf(t, { refs: { main: a, one: b, two: b }, size: 2 })
+  const ask = async () => (await request.done({ repoId: '1', all: 'true' })).body
   const first = await ask()
   assert.equal(typeof (await repositoryViewStore(request.db).read('1\0heads')).value.cursors[0], 'string')
   assert.equal('cursors' in first, false)
   assert.deepEqual(read(), { heads: 2, openPulls: 1, history: 1 })
-  t.mock.timers.setTime(now += 3 * 60_000)
+  later(3 * MINUTE)
   state.refs.two = c
   assert.deepEqual((await ask()).branches, first.branches)
   assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 }, 'their history left to the next, which may wait for them already')
@@ -723,59 +711,34 @@ test('branches moved, read behind an answer, are told by the next with their his
 })
 
 test('branches moved are told one asking again with their history, both read once', async t => {
-  let now = Date.parse('2026-10-19T00:00:00Z')
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const request = await fixture(t, { tokens: userTokens })
-  const { state, read } = branchesGithub(t)
+  const { request, later, state, read } = await branchesOf(t)
   const ask = async more => {
     const { body } = await request({ repoId: '1', all: 'true', ...more })
     return [body.branches[0].sha, body.commits[0].sha, 'stale' in body]
   }
-  await ask()
-  await request.settled()
+  const pushAfter = (ms, tip) => { state.moved.pushedAt = new Date(later(ms)).toISOString(); state.refs.main = tip }
+  await request.done({ repoId: '1', all: 'true' })
   const again = { stamp: 1, heads: 1, openPulls: 1, history: 1 }
   read()
   // A history longer to read than what is kept of its branches is to write.
-  const answer = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
-    if (options.body?.includes('history(first')) for (let turn = 0; turn < 1000; turn++) await setImmediate()
-    return answer(input, options)
-  })
-  t.mock.timers.setTime(now += 3 * 60_000)
-  state.refs.main = b
-  state.moved.pushedAt = '2026-10-19T01:00:00Z'
+  answerInstead(t, ({ query }) => query.includes('history(first') ? turns(1000) : null)
+  pushAfter(3 * MINUTE, b)
   assert.deepEqual([await ask(), await ask({ again: '1' })], [[a, a, true], [b, b, false]])
   await request.settled()
   assert.deepEqual(read(), again)
-  t.mock.timers.setTime(now += 3 * 60_000)
-  state.refs.main = c
-  state.moved.pushedAt = '2026-10-19T02:00:00Z'
+  pushAfter(3 * MINUTE, c)
   assert.deepEqual(await ask({ again: '1' }), [c, c, false])
   await request.settled()
   assert.deepEqual(read(), again)
   // One who comes back to it is told those moved half a minute since likewise.
-  t.mock.timers.setTime(now += 40_000)
-  state.refs.main = b
-  state.moved.pushedAt = '2026-10-19T03:00:00Z'
+  pushAfter(40_000, b)
   assert.deepEqual([await ask(), await ask({ again: '1' })], [[c, c, false], [b, b, false]])
 })
 
-// GitHub's answers to the queries `held` picks, by their bodies, held till what this returns is called.
-function holdQueries(t, held) {
-  const { promise, resolve } = Promise.withResolvers(), answer = globalThis.fetch
-  t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
-    if (options.body && held(JSON.parse(options.body))) await promise
-    return answer(input, options)
-  })
-  return resolve
-}
-const turns = async () => { for (let turn = 0; turn < 50; turn++) await setImmediate() }
-
 test('all branches asked for as they are now, none kept, are told as the default branch\'s own page alone, the rest read behind it, once, and told one asking again', async t => {
-  const request = await fixture(t, { tokens: userTokens })
-  const { read } = branchesGithub(t, { refs: { main: a, one: b, two: c } })
+  const { request, read } = await branchesOf(t, { refs: { main: a, one: b, two: c } })
   // Kept over a month ago, so no longer.
-  await repositoryViewStore(request.db).write('1\0heads', { heads: [], defaultBranch: 'main', tags: [], cut: false }, Date.now() - 31 * 24 * 60 * 60_000)
+  await repositoryViewStore(request.db).write('1\0heads', { heads: [], defaultBranch: 'main', tags: [], cut: false }, Date.now() - 31 * 24 * 60 * MINUTE)
   const ask = async more => {
     const { status, body } = await request({ repoId: '1', all: 'true', now: '1', ...more })
     return { status, commits: body.commits.map(({ sha }) => sha), branches: body.branches.map(({ name }) => name).toSorted(), more: body.more, partial: body.partial, stale: typeof body.stale }
@@ -797,41 +760,22 @@ test('all branches asked for as they are now, none kept, are told as the default
 test('the default branch\'s own page failing, every branch\'s is told as it is read; refused, that is', async t => {
   t.mock.method(console, 'warn', () => {})
   for (const [failure, ...told] of [[500, 200, 2, undefined], [401, 502, undefined, 'github-unauthorized']]) {
-    const request = await fixture(t, { tokens: userTokens })
-    branchesGithub(t, { refs: { main: a, one: b } })
-    const answer = globalThis.fetch, release = Promise.withResolvers()
-    t.mock.method(globalThis, 'fetch', async (input, options = {}) => {
-      if (options.body?.includes(HEAD)) return Response.json({}, { status: failure })
-      if (options.body?.includes('refs/heads/')) await release.promise
-      return answer(input, options)
-    })
+    const { request } = await branchesOf(t, { refs: { main: a, one: b } })
+    const release = holdQueries(t, ({ query }) => query.includes('refs/heads/'))
+    answerInstead(t, ({ query }) => query.includes(HEAD) ? Response.json({}, { status: failure }) : null)
     const reading = request({ repoId: '1', all: 'true', now: '1' })
     await turns()
-    release.resolve()
+    release()
     const { status, body } = await reading
     assert.deepEqual([status, body.commits?.length, body.error, body.partial], [...told, undefined])
     await request.settled()
   }
 })
 
-test('the default branch\'s own page told alone is one page, however many of its are kept', async t => {
-  const request = await fixture(t, { tokens: userTokens })
-  const chain = Array.from({ length: 300 }, (_, index) => (index + 1).toString(16).padStart(40, '0'))
-  const work = oid => node(oid, chain.slice(chain.indexOf(oid) + 1).slice(0, 1), 'Work', { additions: 1, deletions: 0 })
-  github(t, { graphql: graphqlOf({ refs: () => refsPage(chain[0]), head: () => ({ defaultBranchRef: { target: { oid: chain[0] } } }), brought: () => ({}),
-    history: variables => answerEach(variables, 'b', oid => page(chain.slice(chain.indexOf(oid)).slice(0, 100).map(work))) }) })
-  await request({ repoId: '1', all: 'true', page: '2', from: chain.filter((_, index) => index % 100 === 0).join() })
-  const ask = async more => (await request({ repoId: '1', all: 'true', now: '1', ...more })).body.commits.length
-  assert.deepEqual([await ask(), await ask({ again: '1' })], [100, 300])
-  await request.settled()
-})
-
 test('all branches asked for as they are now, none kept, are read whole for one asking afresh or again, and of an empty repository', async t => {
   const asked = async (refs, more) => {
-    const request = await fixture(t, { tokens: userTokens })
-    branchesGithub(t, { refs })
-    const { body } = await request({ repoId: '1', all: 'true', now: '1', ...more })
-    await request.settled()
+    const { request } = await branchesOf(t, { refs })
+    const { body } = await request.done({ repoId: '1', all: 'true', now: '1', ...more })
     return [body.commits.length, 'partial' in body]
   }
   const refs = { main: a, one: b, two: c }
@@ -850,13 +794,15 @@ async function chainOf(t, length, brought = () => []) {
     brought: variables => answerEach(variables, 'c', oid => ({ associatedPullRequests: { nodes: brought(oid) } })),
     pull: variables => answerEach(variables, 'p', () => pullOf([node(a, [d], 'Start', more)]), 'n'),
     history: variables => answerEach(variables, 'b', oid => page(chain.slice(chain.indexOf(oid)).slice(0, 100).map(work))) }) })
-  const ask = async how => {
-    const { body } = await request({ repoId: '1', all: 'true', ...how })
-    await request.settled()
-    return body
-  }
+  const ask = async how => (await request.done({ repoId: '1', all: 'true', ...how })).body
   return { request, chain, ask, older: from => ask({ page: '2', from: chain.filter((_, index) => index >= from && index % 100 === 0).join() }) }
 }
+
+test('the default branch\'s own page told alone is one page, however many of its are kept', async t => {
+  const { ask, older } = await chainOf(t, 300)
+  await older(0)
+  assert.deepEqual([(await ask({ now: '1' })).commits.length, (await ask({ again: '1' })).commits.length], [100, 300])
+})
 
 test('what every branch opens with is kept in one row once the pull requests squashed into it are told, and told from it as from its pages', async t => {
   const { request, chain, ask } = await chainOf(t, 100, oid => oid.endsWith('2') ? [{ number: 2, mergeCommit: { oid } }] : [])
@@ -904,14 +850,11 @@ test('what every branch opens with, kept, goes on by a page kept since, and is n
 
 test('the default branch\'s page told, a failure to read the others is told one asking again, and they are read again for the next', async t => {
   t.mock.method(console, 'warn', () => {})
-  const request = await fixture(t, { tokens: userTokens })
-  branchesGithub(t, { refs: { main: a, one: b } })
-  const answer = globalThis.fetch
+  const { request } = await branchesOf(t, { refs: { main: a, one: b } })
   let failing = true
-  t.mock.method(globalThis, 'fetch', (input, options = {}) => failing && options.body?.includes('refs/heads/') ? Response.json({}, { status: 500 }) : answer(input, options))
+  answerInstead(t, ({ query }) => failing && query.includes('refs/heads/') ? Response.json({}, { status: 500 }) : null)
   const ask = async more => {
-    const { status, body } = await request({ repoId: '1', all: 'true', now: '1', ...more })
-    await request.settled()
+    const { status, body } = await request.done({ repoId: '1', all: 'true', now: '1', ...more })
     return [status, body.commits?.length, body.partial]
   }
   assert.deepEqual([await ask(), await ask({ again: '1' }), await ask()], [[200, 1, true], [502, undefined, undefined], [200, 1, true]])
@@ -920,8 +863,7 @@ test('the default branch\'s page told, a failure to read the others is told one 
 })
 
 test('a history asked for as it is now is told without waiting for its squashed pull requests, a later page too; those asked for alone are waited for', async t => {
-  const now = Date.parse('2026-10-19T00:00:00Z')
-  mockWaits(t, now)
+  const later = mockWaits(t, Date.parse('2026-10-19T00:00:00Z'))
   const [squash, older, start, root] = ['5', '6', '8', '1'].map(char => char.repeat(40))
   const lines = { additions: 1, deletions: 0 }
   const answers = graphqlOf({
@@ -958,7 +900,7 @@ test('a history asked for as it is now is told without waiting for its squashed 
     await request.settled()
   }
   // Nor do they wait for the branches, kept a while ago.
-  t.mock.timers.setTime(now + 3 * 60_000)
+  later(3 * MINUTE)
   const release = holdQueries(t, ({ query }) => query.includes('refs/heads/'))
   const { body } = await request({ repoId: '1', all: 'true', ...alone })
   assert.deepEqual([Object.keys(body).toSorted(), body.pulls.length], [['pulls', 'users'], 1])
@@ -976,13 +918,10 @@ test('squashed pull requests asked for alone are said pending till all are looke
 })
 
 test('one who may read no more by when the default branch\'s page, or the squashed pull requests asked for alone, are read is told nothing of them', async t => {
-  const request = await fixture(t, { tokens: userTokens })
-  const other = await signIn(request.db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
-  github(t, { graphql: graphqlOf({ refs: () => refsPage(a), head: () => ({ defaultBranchRef: { target: { oid: a } } }), brought: () => ({}),
-    history: variables => answerEach(variables, 'b', oid => page([node(oid, [d], 'Work', { additions: 1, deletions: 0 })])) }) })
-  for (const [query, held] of [[{ now: '1' }, HEAD], [{ again: '1', only: 'pulls' }, BROUGHT]]) {
-    const denied = await deniedMeanwhile(request, other, [{ repoId: '1', all: 'true', ...query }], holdQueries(t, body => body.query.includes(held)))
-    assert.deepEqual(denied, [{ status: 403, body: { error: 'forbidden' } }])
+  for (const [query, asking] of [[{ now: '1' }, HEAD], [{ again: '1', only: 'pulls' }, BROUGHT]]) {
+    const { request } = await chainOf(t, 1)
+    const release = holdQueries(t, body => body.query.includes(asking))
+    assert.deepEqual(await deniedMeanwhile(request, [[{ repoId: '1', all: 'true', ...query }]], release), [FORBIDDEN])
     await request.settled()
   }
 })
