@@ -262,8 +262,9 @@ function merged(some, others) {
 // - `reader`: NODE or SHELL, where it is to read its script from its input
 // - `redirect`: the redirect before the word
 // - `runs`: what takes the next words, NODE or SHELL their file
+// - `texts`: what `<<<` gives it to read
 // - `word`: the word read so far
-const started = (dir, handed, frame, input = []) => ({ before: '', dir, frame, handed, held: [], input, names: true, naming: true, passes: true, quoted: false, reader: null, redirect: null, runs: null, word: null })
+const started = (dir, handed, frame, input = []) => ({ before: '', dir, frame, handed, held: [], input, names: true, naming: true, passes: true, quoted: false, reader: null, redirect: null, runs: null, texts: [], word: null })
 
 // Reads a command's next word into its `state`, where no node or shell takes it.
 function takeWord(word, state, { ran, within }) {
@@ -350,26 +351,26 @@ function readCommand(command, handed) {
     return inner.printed.map(path => `${dir}${path}`)
   }
   const endWord = () => {
-    const { held, redirect, runs, word } = state
+    const { held, redirect, word } = state
     if (word === null) return
     if (redirect === null) {
       if (word !== '') take(word, state, { add, ran, within })
       state.before = word
-    } else if (redirect === '<') {
-      state.input.push(`${state.dir}${word}`)
+    } else if (redirect === '<' || redirect === '<<<') {
+      if (redirect === '<') state.input.push(`${state.dir}${word}`)
+      else state.texts.push(word)
       state.input = merged(state.input, held)
-    } else if (redirect === '<<<' && (runs === NODE || runs === SHELL)) {
-      if (runs === SHELL) within(word, true)
-      ran(held, runs)
     }
     Object.assign(state, { held: [], redirect: null, word: null })
   }
   // Ends the command, for the files a pipe hands the next.
   const endCommand = piped => {
     endWord()
-    const { frame, input, passes, reader } = state
+    const { frame, handed: on, input, passes, reader, texts } = state
     if (reader !== null) ran(input, reader)
-    const printed = passes ? input : []
+    let printed = passes ? input : []
+    // Read by a shell, or passed on to one (`cat <<< "node x" | sh`).
+    if (passes ? on : reader === SHELL) for (const text of texts) printed = merged(printed, within(text, true))
     if (piped) return printed
     frame.printed = merged(frame.printed, printed)
     return []
