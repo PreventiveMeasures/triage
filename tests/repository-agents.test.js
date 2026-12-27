@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
+import { placed, stopClock } from './_activity.js'
 import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
@@ -207,14 +208,13 @@ test('what comes first shows first, no part waiting on another; one failing says
 })
 
 test('a part waited for that fails is asked for again as one still as it was, nothing said; let go of as the tab is left, as it is next drawn', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 1_800_000_000_000 })
+  stopClock(t)
   const page = firstPage()
   answer = async (repoId, part, { again }) => {
     if (again) throw new Error('Bad gateway')
     return { ...await parts(page)(repoId, part), ...part === 'branches' ? { stale: Date.now() - 5 * 60_000 } : {} }
   }
-  const view = Object.assign(shown('org/repo'), { performUpdate() {} })
-  view.connectedCallback()
+  const view = placed(t, shown('org/repo'))
   await drawn(view)
   await setImmediate()
   assert.doesNotMatch(await drawn(view), /Bad gateway/u)
@@ -236,7 +236,6 @@ test('a part waited for that fails is asked for again as one still as it was, no
   view.connectedCallback()
   view.render()
   assert.equal(asked('branches').length, 5)
-  view.disconnectedCallback()
 })
 
 test('an answer the server reads again behind it is asked for again at once, then a second later and twice as long each, till one read now replaces it, those read past it kept', async t => {

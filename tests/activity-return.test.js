@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
+import { elapse, placed, readOn, settled, stopClock } from './_activity.js'
 import { templateText } from './_lit.js'
 
 // Lit first, which draws with a document where there is one.
@@ -77,24 +78,32 @@ const ELEMENTS = { commits: 'repository-history', issues: 'repository-issues', p
 const shown = view => Object.assign(new (customElements.get(ELEMENTS[view]))(), { repository: { repoId: 7, repo: 'org/repo', commit: SHA, path: '' }, kind: view })
 // `view` on the page till `t` ends, drawn as an update asks for it, once what it first asks for has come.
 async function opened(t, view) {
-  const element = Object.assign(shown(view), { performUpdate() { element.isUpdatePending = false; element.render() } })
-  element.connectedCallback()
-  t.after(() => element.disconnectedCallback())
+  const element = placed(t, shown(view), () => { element.isUpdatePending = false; element.render() })
   await setImmediate()
   return element
 }
-// The reader's page out of sight for `ms`, then looked at again, told of `times`.
-async function away(t, ms, times = 1) {
+// The reader's page out of sight for `ms`, then looked at again, `looks` times told of it.
+async function away(t, ms, looks = 1) {
   page.hidden = true
   page.dispatchEvent(new Event('visibilitychange'))
-  t.mock.timers.tick(ms)
-  await setImmediate()
+  await elapse(t, ms)
   page.hidden = false
-  for (let time = 0; time < times; time++) page.dispatchEvent(new Event('visibilitychange'))
+  for (let time = 0; time < looks; time++) page.dispatchEvent(new Event('visibilitychange'))
+  await setImmediate()
   await setImmediate()
 }
-const clocked = t => t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: NOW })
+const clocked = t => { stopClock(t, NOW) }
+// How each ask was made: as one again, and for what alone.
 const how = () => requests.map(([, , { again, only }]) => ({ ...again && { again }, ...only && { only } }))
+const AGAIN = { again: true }, ALONE = { again: true, only: 'pulls' }
+const times = (count, ask) => Array.from({ length: count }, () => ask)
+// How those are that `run` has asked for.
+async function asked(run) {
+  requests.length = 0
+  await run()
+  return how()
+}
+const numbersOf = ({ items }) => items.map(({ number }) => number)
 
 for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 1], ['pulls', 60_000, 1], ['agents', 30_000, 4], ['pulse', 30_000, 1]]) {
   test(`${view}: asked for again as its page is looked at again, once, where read ${after / 1000} seconds before, what is held shown meanwhile`, async t => {
@@ -102,9 +111,7 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     tells()
     const element = await opened(t, view)
     assert.equal(requests.length, asksOf)
-    requests.length = 0
-    await away(t, after - 1000)
-    assert.deepEqual(requests, [], 'read lately')
+    assert.deepEqual(await asked(() => away(t, after - 1000)), [], 'read lately')
     page.hidden = true
     t.mock.timers.tick(2000)
     element.render()
@@ -114,30 +121,25 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     const before = templateText(element.render())
     tellsNothing()
     await away(t, 0, 3)
-    assert.deepEqual(how(), Array.from({ length: asksOf }, () => ({ again: true })))
     assert.equal(templateText(element.render()), before)
-    assert.equal(requests.length, asksOf)
+    assert.deepEqual(how(), times(asksOf, AGAIN))
   })
 
   test(`${view}: come back to and failing, or told still as it was, asked for again a second after, then, as it is now, no more; hours after, said to be updating meanwhile`, async t => {
     clocked(t)
     tells()
     const element = await opened(t, view)
-    const again = times => Array.from({ length: times * asksOf }, () => ({ again: true }))
     const stale = Date.now()
     for (const answers of [tellsFailing, () => tells({ stale, readAt: stale })]) {
-      requests.length = 0
       answers()
-      await away(t, 3 * hour)
+      assert.deepEqual(await asked(() => away(t, 3 * hour)), times(asksOf, AGAIN))
       assert.match(templateText(element.render()), /Updating…/u)
-      assert.deepEqual(how(), again(1))
       tells()
-      t.mock.timers.tick(1050)
-      await setImmediate()
-      assert.deepEqual(how(), again(2))
+      await elapse(t, 1050)
+      assert.deepEqual(how(), times(2 * asksOf, AGAIN))
       assert.doesNotMatch(templateText(element.render()), /Updating…|As of/u)
       await away(t, 1000)
-      assert.deepEqual(how(), again(2))
+      assert.deepEqual(how(), times(2 * asksOf, AGAIN))
     }
   })
 
@@ -147,11 +149,7 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     tells({ stale, readAt: stale })
     const element = await opened(t, view)
     const givenUp = async () => {
-      for (let second = 0; second < 80; second++) {
-        t.mock.timers.tick(1000)
-        element.render()
-        await setImmediate()
-      }
+      for (let second = 0; second < 80; second++) await elapse(t, 1000, element)
       return /As of [^<]*/u.exec(templateText(element.render()))?.[0]
     }
     const asOf = await givenUp()
@@ -160,6 +158,21 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     await away(t, 61_000)
     assert.match(templateText(element.render()), /Updating…/u)
     assert.equal(await givenUp(), asOf)
+  })
+
+  test(`${view}: asked for again as it is being read again, where that fails, a second after, then twice as long each time, what is held shown`, async t => {
+    clocked(t)
+    tellsStale(() => Promise.reject(new Error('Bad gateway')))
+    const element = await opened(t, view)
+    const before = templateText(element.render())
+    await elapse(t, 0)
+    assert.deepEqual(how(), [...times(asksOf, {}), ...times(asksOf, AGAIN)])
+    for (const seconds of [1, 2, 4]) {
+      assert.deepEqual(await asked(() => { t.mock.timers.tick(seconds * 1000 - 1); element.render() }), [], `not ${seconds} seconds after`)
+      await elapse(t, 50)
+      assert.deepEqual(how(), times(asksOf, AGAIN))
+    }
+    assert.equal(templateText(element.render()), before)
   })
 }
 
@@ -178,7 +191,7 @@ test('what loses the focus as an update moves it is given it back, but not what 
     page.activeElement = tile
     focused.length = 0
     new Shown().update()
-    assert.deepEqual(focused, Array.from({ length: given }, () => ({ preventScroll: true })))
+    assert.deepEqual(focused, times(given, { preventScroll: true }))
   }
 })
 
@@ -190,7 +203,7 @@ test('one left and opened again asks as one looked at again; one on no page asks
   await away(t, 60_000)
   assert.equal(requests.length, 1)
   const second = await opened(t, 'issues')
-  assert.deepEqual(how(), [{}, { again: true }])
+  assert.deepEqual(how(), [{}, AGAIN])
   second.disconnectedCallback()
   t.mock.timers.tick(20_000)
   await opened(t, 'issues')
@@ -203,19 +216,16 @@ test('another list, kind or repository shown in its place, a list comes back as 
   const element = await opened(t, 'issues')
   const comes = async (back, there) => {
     there()
-    element.render()
-    await setImmediate()
+    await settled(element)
     requests.length = 0
     t.mock.timers.tick(61_000)
     back()
-    element.render()
-    await setImmediate()
+    await settled(element)
     return requests.map(([view, listState, { again }]) => [view, listState, again])
   }
-  assert.deepEqual(await comes(() => showActivitySubtab('issues', null), () => showActivitySubtab('issues', 'closed')), [['issues', 'open', true]])
-  assert.deepEqual(await comes(() => { element.kind = 'issues' }, () => { element.kind = 'pulls' }), [['issues', 'open', true]])
   const { repository } = element
-  assert.deepEqual(await comes(() => { element.repository = repository }, () => { element.repository = { ...repository, repoId: 8 } }), [['issues', 'open', true]])
+  for (const [back, there] of [[() => showActivitySubtab('issues', null), () => showActivitySubtab('issues', 'closed')], [() => { element.kind = 'issues' }, () => { element.kind = 'pulls' }],
+    [() => { element.repository = repository }, () => { element.repository = { ...repository, repoId: 8 } }]]) assert.deepEqual(await comes(back, there), [['issues', 'open', true]])
 })
 
 test('a list whose next page is being read is asked for again once that lands, or, landed out of sight, as its page is looked at next', async t => {
@@ -230,8 +240,8 @@ test('a list whose next page is being read is asked for again once that lands, o
   assert.equal(requests.length, 2)
   next.resolve(listed([2], { more: true, after: 'p_2' }))
   await setImmediate()
-  assert.deepEqual(how(), [{}, {}, { again: true }])
-  assert.deepEqual(element.list('open').entry.items.map(item => item.number), [1, 2])
+  assert.deepEqual(how(), [{}, {}, AGAIN])
+  assert.deepEqual(numbersOf(element.list('open').entry), [1, 2])
   requests.length = 0
   const third = Promise.withResolvers()
   answer = (view, what, { again }) => again ? unanswered() : third.promise
@@ -243,7 +253,7 @@ test('a list whose next page is being read is asked for again once that lands, o
   await setImmediate()
   assert.equal(requests.length, 1)
   await away(t, 0)
-  assert.deepEqual(how(), [{}, { again: true }])
+  assert.deepEqual(how(), [{}, AGAIN])
 })
 
 test('what is being asked for already, as it was shown, is not asked for again', async t => {
@@ -263,7 +273,7 @@ test('what is being asked for already, as it was shown, is not asked for again',
   await away(t, 20_000)
   assert.equal(requests.length, 2)
   await away(t, 20_000)
-  assert.deepEqual(how(), [{}, {}, { again: true }])
+  assert.deepEqual(how(), [{}, {}, AGAIN])
   commits.disconnectedCallback()
   requests.length = 0
   tells({ reading: 500 })
@@ -271,15 +281,14 @@ test('what is being asked for already, as it was shown, is not asked for again',
   answer = (view, what, options, signal) => new Promise((_resolve, reject) => { signal?.addEventListener('abort', () => { reject(signal.reason) }) })
   t.mock.timers.tick(0)
   await away(t, 40_000)
-  assert.deepEqual(how(), [{}, { again: true }])
+  assert.deepEqual(how(), [{}, AGAIN])
   // Let go of, then opened again: asked for once.
   pulse.disconnectedCallback()
   await setImmediate()
   t.mock.timers.tick(1000)
   await opened(t, 'pulse')
-  t.mock.timers.tick(5000)
-  await setImmediate()
-  assert.deepEqual(how(), [{}, { again: true }, { again: true }])
+  await elapse(t, 5000)
+  assert.deepEqual(how(), [{}, AGAIN, AGAIN])
 })
 
 test('one that lands as the clock is set back is not asked for over and over', async t => {
@@ -311,7 +320,7 @@ test('a pulse waited for is read as of when that lands', async t => {
   await away(t, 20_000)
   assert.equal(requests.length, 2)
   await away(t, 20_000)
-  assert.deepEqual(how(), [{}, { again: true }, { again: true }])
+  assert.deepEqual(how(), [{}, AGAIN, AGAIN])
 })
 
 test('a second page asked for again before its first was read once more tells nothing', async t => {
@@ -319,8 +328,7 @@ test('a second page asked for again before its first was read once more tells no
   tells({ more: true, after: 'p_1' })
   const element = await opened(t, 'issues')
   answer = () => Promise.resolve(listed([2, 3], { more: true, after: 'p_2' }))
-  element.list('open').more()
-  await setImmediate()
+  await readOn(element.list('open'))
   const waits = []
   answer = (view, what, { after }) => {
     if (!after) return Promise.resolve(listed([1], { more: true, after: 'p_1' }))
@@ -338,7 +346,7 @@ test('a second page asked for again before its first was read once more tells no
   waits[2].resolve(listed([5], { more: true, after: 'p_3' }))
   await setImmediate()
   const { entry } = element.list('open')
-  assert.deepEqual([entry.items.map(item => item.number), entry.after, entry.counts], [[1, 2, 4, 5], 'p_3', { open: 7, closed: 6 }])
+  assert.deepEqual([numbersOf(entry), entry.after, entry.counts], [[1, 2, 4, 5], 'p_3', { open: 7, closed: 6 }])
 })
 
 test('one that fails as it is asked for again keeps what is shown, and is not asked for at once again', async t => {
@@ -347,8 +355,7 @@ test('one that fails as it is asked for again keeps what is shown, and is not as
   const element = await opened(t, 'commits')
   answer = () => Promise.reject(new Error('Bad gateway'))
   await away(t, 40_000)
-  element.render()
-  await setImmediate()
+  await settled(element)
   assert.equal(requests.length, 2)
   assert.match(templateText(element.render()), /commit a/u)
 })
@@ -364,36 +371,25 @@ test('a list\'s second page is asked for again with its first, once that is as i
   }
   const element = await opened(t, 'issues')
   const { entry } = element.list('open')
-  const numbers = () => entry.items.map(item => item.number)
-  const more = async () => {
-    element.list('open').more()
-    await setImmediate()
-  }
-  await more()
+  await readOn(element.list('open'))
   requests.length = 0
   // Issue 4 closed since.
   Object.assign(pages, { null: [[1, 2], 'n_1'], n_1: [[3, 5], 'n_2'], n_2: [[6, 7], 'n_3'] })
   late = 1
   await away(t, 40_000)
-  await setImmediate()
   assert.deepEqual(requests.map(([, , options]) => options), [{ after: null, again: true }])
-  t.mock.timers.tick(1050)
-  await setImmediate()
+  await elapse(t, 1050)
   await setImmediate()
   assert.deepEqual(requests.map(([, , options]) => options), [{ after: null, again: true }, { after: null, again: true }, { after: 'n_1', again: true }])
-  assert.deepEqual([numbers(), entry.after], [[1, 2, 3, 5], 'n_2'], 'none past it: on from where it ends')
-  await more()
+  assert.deepEqual([numbersOf(entry), entry.after], [[1, 2, 3, 5], 'n_2'], 'none past it: on from where it ends')
+  await readOn(element.list('open'))
   // Issue 5 closed since; then the read of the second page fails.
   pages.n_1 = [[3, 6], 'n_2']
   await away(t, 40_000)
-  await setImmediate()
-  assert.deepEqual([numbers(), entry.after], [[1, 2, 3, 6, 7], 'n_3'])
+  assert.deepEqual([numbersOf(entry), entry.after], [[1, 2, 3, 6, 7], 'n_3'])
   delete pages.n_1
-  requests.length = 0
-  await away(t, 40_000)
-  await setImmediate()
-  assert.equal(requests.length, 2)
-  assert.deepEqual([numbers(), entry.after], [[1, 2, 3, 6, 7], 'n_3'])
+  assert.deepEqual(await asked(() => away(t, 40_000)), [AGAIN, AGAIN])
+  assert.deepEqual([numbersOf(entry), entry.after], [[1, 2, 3, 6, 7], 'n_3'])
   assert.doesNotMatch(templateText(element.render()), /role="alert"/u)
 })
 
@@ -408,96 +404,62 @@ test('an item in neither of a list\'s first two pages stays where it was, the fi
   }
   const element = await opened(t, 'issues')
   const { entry } = element.list('open')
-  const shows = () => [entry.items.map(item => item.number), entry.after]
-  element.list('open').more()
-  await setImmediate()
+  const shows = () => [numbersOf(entry), entry.after]
+  await readOn(element.list('open'))
   // Issue 4 updated since the first was read, 6 now on the second for it; 3 closed before both.
   pages.p_1 = [[5, 6], 'n_2']
   ago = 8000
   await away(t, 40_000)
-  await setImmediate()
   assert.deepEqual(shows(), [[1, 2, 3, 4, 5, 6], 'n_2'], 'on from where the second ends, none held past it')
   ago = 90_000
   await away(t, 40_000)
-  await setImmediate()
   assert.deepEqual(shows()[0], [1, 2, 3, 4, 5, 6])
   pages.null = [[4, 1, 2], 'p_1']
   updated = 4
   ago = 2000
   await away(t, 40_000)
-  await setImmediate()
   assert.deepEqual(shows()[0], [4, 1, 2, 5, 6])
 })
 
-for (const [view, asksOf] of [['commits', 1], ['issues', 1], ['pulls', 1], ['agents', 4], ['pulse', 1]]) {
-  test(`${view}: asked for again as it is being read again, where that fails, a second after, then twice as long each time, what is held shown`, async t => {
-    clocked(t)
-    tellsStale(() => Promise.reject(new Error('Bad gateway')))
-    const element = await opened(t, view)
-    const before = templateText(element.render())
-    t.mock.timers.tick(0)
-    await setImmediate()
-    assert.deepEqual(how(), Array.from({ length: 2 * asksOf }, (_, at) => at < asksOf ? {} : { again: true }))
-    for (const seconds of [1, 2, 4]) {
-      requests.length = 0
-      t.mock.timers.tick(seconds * 1000 - 1)
-      element.render()
-      assert.deepEqual(requests, [], `not ${seconds} seconds after`)
-      t.mock.timers.tick(50)
-      await setImmediate()
-      assert.deepEqual(how(), Array.from({ length: asksOf }, () => ({ again: true })))
-    }
-    assert.equal(templateText(element.render()), before)
-  })
-}
+// How squashed pull requests are asked for each three seconds, `count` times over.
+const asksIn = (t, count) => asked(async () => { for (let time = 0; time < count; time++) await elapse(t, 3000) })
 
 test('the squashed pull requests GitHub is still looking up are asked for one ask at a time, each three seconds, however many answers say so, till ten after the last that did', async t => {
   clocked(t)
   tells({ pullsPending: true })
   await opened(t, 'commits')
   answer = () => Promise.resolve(history({ pullsPending: true }))
-  const asksIn = async times => {
-    requests.length = 0
-    for (let time = 0; time < times; time++) {
-      t.mock.timers.tick(3000)
-      await setImmediate()
-    }
-    return how()
-  }
-  const alone = { again: true, only: 'pulls' }
-  assert.deepEqual(how(), [{}, alone])
-  assert.equal((await asksIn(4)).length, 4)
+  assert.deepEqual(how(), [{}, ALONE])
+  assert.equal((await asksIn(t, 4)).length, 4)
   t.mock.timers.tick(20_000)
   await away(t, 0)
-  await setImmediate()
-  assert.deepEqual(how().slice(-1), [{ again: true }])
-  assert.deepEqual(await asksIn(20), Array.from({ length: 10 }, () => alone))
+  assert.deepEqual(how().slice(-1), [AGAIN])
+  assert.deepEqual(await asksIn(t, 20), times(10, ALONE))
   await away(t, 0)
-  await setImmediate()
-  assert.deepEqual(how().slice(-2), [{ again: true }, alone])
+  assert.deepEqual(how().slice(-2), [AGAIN, ALONE])
   // One found nothing more as another answer says so.
   const landing = Promise.withResolvers()
   answer = () => landing.promise
-  await asksIn(1)
+  await asksIn(t, 1)
   answer = () => Promise.resolve(history({ pullsPending: true }))
   await away(t, 30_000)
   landing.resolve(history())
   await setImmediate()
-  assert.deepEqual(await asksIn(2), [alone, alone])
+  assert.deepEqual(await asksIn(t, 2), [ALONE, ALONE])
   // One held longer by the server is followed at once.
   const held = Promise.withResolvers()
   answer = () => held.promise
-  await asksIn(1)
+  await asksIn(t, 1)
   answer = unanswered
   t.mock.timers.tick(5000)
   held.resolve(history({ pullsPending: true }))
   await setImmediate()
   t.mock.timers.tick(0)
-  assert.deepEqual(how(), [alone, alone])
+  assert.deepEqual(how(), [ALONE, ALONE])
 })
 
-// Commits open, the pull requests squashed into its first two pages still looked up: `asksIn` tells how they
-// are asked for each three seconds, `times` over; none is answered while `server.holds`.
+// Commits open, the pull requests squashed into its first two pages still looked up; none is
+// answered while `server.holds`.
 async function lookingUp(t) {
   clocked(t)
   const server = { holds: false }
@@ -506,63 +468,46 @@ async function lookingUp(t) {
     return Promise.resolve(history(ref ? { commit: SHA } : { pullsPending: true }))
   }
   const element = await opened(t, 'commits')
-  element.history(element.mode()).more()
-  await setImmediate()
-  const asksIn = async times => {
-    requests.length = 0
-    for (let time = 0; time < times; time++) {
-      t.mock.timers.tick(3000)
-      await setImmediate()
-    }
-    return how()
-  }
-  return { element, server, asksIn }
+  await readOn(element.history(element.mode()))
+  return { element, server }
 }
-const alone = { again: true, only: 'pulls' }
 
 test('squashed pull requests asked for are let go of as their reader leaves, each page\'s asked for again, ten times more, as they come back', async t => {
-  const { element, server, asksIn } = await lookingUp(t)
-  assert.deepEqual(await asksIn(2), [alone, alone, alone, alone])
+  const { element, server } = await lookingUp(t)
+  assert.deepEqual(await asksIn(t, 2), [ALONE, ALONE, ALONE, ALONE])
   server.holds = true
-  assert.deepEqual(await asksIn(1), [alone, alone])
+  assert.deepEqual(await asksIn(t, 1), [ALONE, ALONE])
   element.disconnectedCallback()
-  assert.deepEqual(await asksIn(3), [])
+  assert.deepEqual(await asksIn(t, 3), [])
   server.holds = false
-  requests.length = 0
-  await opened(t, 'commits')
-  assert.deepEqual(how(), [alone, alone])
-  assert.deepEqual(await asksIn(20), Array.from({ length: 18 }, () => alone))
+  assert.deepEqual(await asked(() => opened(t, 'commits')), [ALONE, ALONE])
+  assert.deepEqual(await asksIn(t, 20), times(18, ALONE))
 })
 
 test('squashed pull requests are not asked for between two asks once another history shows in the place of theirs, till that is back', async t => {
-  const { element, asksIn } = await lookingUp(t)
+  const { element } = await lookingUp(t)
   const { repository } = element
   const shows = async path => {
     element.repository = { ...repository, path }
-    element.render()
-    await setImmediate()
+    await settled(element)
   }
   await shows('src')
-  assert.deepEqual(await asksIn(3), [])
+  assert.deepEqual(await asksIn(t, 3), [])
   await shows('')
-  assert.deepEqual(how(), [alone, alone])
-  assert.deepEqual(await asksIn(1), [alone, alone])
+  assert.deepEqual(how(), [ALONE, ALONE])
+  assert.deepEqual(await asksIn(t, 1), [ALONE, ALONE])
 })
 
 test('the commits read past the first page of every branch\'s stay as it is asked for again; a directory\'s own at a revision, which stay as they are, are not asked for', async t => {
   clocked(t)
   answer = (view, ref, { page: number }) => Promise.resolve(history(number > 1 ? { commits: [commit(OLDER, ['c'.repeat(40)])], branches: [] } : { commit: SHA }))
   const element = await opened(t, 'commits')
-  element.history(element.mode()).more()
-  await setImmediate()
+  await readOn(element.history(element.mode()))
   requests.length = 0
   await away(t, 40_000)
   assert.deepEqual(requests.map(([, ref, { page: number, again }]) => [ref, number, again]), [['', 1, true]])
   assert.match(templateText(element.render()), /commit a[^]*commit b/u)
   element.repository = { ...element.repository, path: 'src' }
-  element.render()
-  await setImmediate()
-  requests.length = 0
-  await away(t, 40_000)
-  assert.deepEqual(requests, [])
+  await settled(element)
+  assert.deepEqual(await asked(() => away(t, 40_000)), [])
 })

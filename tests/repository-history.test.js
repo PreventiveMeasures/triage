@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
 import { keyedValue, repeatKeys, templateText, templates } from './_lit.js'
+import { drawn, elapse, readOn, settled, stopClock } from './_activity.js'
 import { answerFetch } from './_fetch.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 import { fetchRepositoryHistory, prefetchActivity } from '../ui/managed/bundle-data.js'
@@ -220,14 +221,13 @@ test('the pull requests squashed into a page that GitHub was still looking up ar
 })
 
 test('the squashed pull requests of what Replay plays are asked for no more once it is left', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  stopClock(t)
   answer = () => Promise.resolve({ ...allAnswer, commit: a, pullsPending: true })
   const replay = { requestUpdate() {} }
   watchHistories(replay)
   revisionHistory({ repoId: 7, commit: a, path: '' })
   const asked = async () => {
-    t.mock.timers.tick(3000)
-    await setImmediate()
+    await elapse(t, 3000)
     return requests.length
   }
   await setImmediate()
@@ -242,6 +242,21 @@ function shownAt(sha, path = '') {
   return Object.assign(new History(), { repository: { repoId: 7, repo: 'org/repo', commit: sha, path, revision: { kind: 'branch', name: null } },
     refs: { status: 'ready', value: { defaultBranch: 'main' } } })
 }
+// Every branch's with `sha` shown, its first read come.
+async function everyAt(sha) {
+  const view = shownAt(sha)
+  view.pick('all')
+  await settled(view)
+  return view
+}
+// Every branch's first page: main's alone, at the first of `commits`.
+const mainPage = (commits, more) => ({ all: true, commits, branches: [{ name: 'main', sha: commits[0].sha }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
+const listed = view => view.history('all').entry.commits.map(({ sha }) => sha)
+// With what each read was asked for, and how every branch's first is.
+const asks = () => requests.map(([, , , options]) => options)
+const FIRST = { page: 1, all: true, now: true }
+const isFresh = ({ fresh = false }) => fresh
+const MISSED = /isn’t among these commits/u
 
 test('the tab reads every branch at the root, marks the commit shown, and shows a commit clicked in its place by the branch naming it', async () => {
   answer = () => Promise.resolve(allAnswer)
@@ -300,9 +315,7 @@ test('what the tab first asks is what was asked for ahead, as its bundle loaded:
   prefetchActivity(7, 'commits')
   answer = fetchRepositoryHistory
   const view = shownAt(a)
-  view.render()
-  await setImmediate()
-  assert.match(templateText(view.render()), /2 commits on 1 branch</u)
+  assert.match(await drawn(view), /2 commits on 1 branch</u)
   assert.deepEqual(urls, ['/api/admin/repositories/history?repoId=7&ref=&path=&page=1&all=true&now=1'])
 })
 
@@ -317,7 +330,7 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   await setImmediate()
   assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u, 'those kept shown while read again')
   await setImmediate()
-  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true, now: true }, { page: 1, all: true, fresh: true, now: true }])
+  assert.deepEqual(asks(), [FIRST, { ...FIRST, fresh: true }])
   let text = templateText(view.render())
   assert.match(text, /id=history-subject-9{40}>Since<\/span>\s*<button [^>]*?aria-current=true/u, 'the commit shown, marked')
   assert.doesNotMatch(text, /isn’t among these commits/u)
@@ -388,85 +401,61 @@ test('every branch\'s history as the server kept it, missing the commit a branch
 })
 
 test('every branch\'s history read on, then missing the commit shown, keeps the pages read past its first as it is read afresh for it, and as that is asked once more', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   const [older, since] = ['9', '7'].map(char => char.repeat(40))
   const main = { ...allAnswer, commits: [commit(a, [b], 20), commit(b, [older], 10)], more: true }
   let head = main
   answer = (repoId, ref, path, { page, fresh }) => Promise.resolve(page === 2 ? { ...main, commits: [commit(older, [], 5)], more: false }
     : fresh ? head : main)
-  const view = shownAt(a)
-  const listed = () => view.history('all').entry.commits.map(({ sha }) => sha)
-  view.pick('all')
-  view.render()
-  await setImmediate()
-  view.history('all').more()
-  await setImmediate()
+  const view = await everyAt(a)
+  await readOn(view.history('all'))
   const held = [a, b, older]
-  assert.deepEqual(listed(), held)
+  assert.deepEqual(listed(view), held)
   head = { ...main, retryIn: 5000 }
   view.repository = { ...view.repository, commit: since }
-  view.render()
-  await setImmediate()
-  assert.deepEqual(listed(), held)
+  await settled(view)
+  assert.deepEqual(listed(view), held)
   view.render()
   assert.equal(requests.length, 3)
   head = { ...main, commits: [commit(since, [a], 50), ...main.commits], branches: [{ name: 'main', sha: since }] }
-  t.mock.timers.tick(5000)
-  view.render()
-  await setImmediate()
-  assert.deepEqual(listed(), [since, ...held])
-  assert.deepEqual(requests.map(([, , , { page, fresh = false }]) => [page, fresh]), [[1, false], [2, false], [1, true], [1, true]])
+  await elapse(t, 5000, view)
+  assert.deepEqual(listed(view), [since, ...held])
+  assert.deepEqual(asks().map(ask => [ask.page, isFresh(ask)]), [[1, false], [2, false], [1, true], [1, true]])
 })
 
 test('every branch\'s history told as of hours ago, GitHub not read again, is no longer once read afresh for a commit pushed since', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   const since = '7'.repeat(40), stale = Date.now() - 3 * 3_600_000
   answer = (repoId, ref, path, { fresh }) => Promise.resolve(fresh ? { ...allAnswer, commits: [commit(since, [a], 50), ...allAnswer.commits] } : { ...allAnswer, stale })
-  const view = shownAt(a)
-  view.pick('all')
-  for (let second = 0; second < 80; second++) {
-    view.render()
-    await setImmediate()
-    t.mock.timers.tick(1000)
-  }
+  const view = await everyAt(a)
+  for (let second = 0; second < 80; second++) await elapse(t, 1000, view)
   assert.match(templateText(view.render()), /As of/u)
   view.repository = { ...view.repository, commit: since }
-  view.render()
-  await setImmediate()
-  assert.equal(requests.at(-1)[3].fresh, true)
-  assert.doesNotMatch(templateText(view.render()), /As of|Updating/u)
+  assert.doesNotMatch(await drawn(view), /As of|Updating/u)
+  assert.ok(isFresh(asks().at(-1)))
 })
 
 test('every branch\'s history kept a while ago, missing the commit shown, is not read afresh, nor said to miss it, while what is new is waited for', async () => {
-  const kept = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: Date.now() - 5 * 60_000 }
   const waited = Promise.withResolvers()
-  answer = (repoId, ref, path, { again }) => again ? waited.promise : Promise.resolve(kept)
-  const view = shownAt(a)
-  view.pick('all')
-  view.render()
-  await setImmediate()
-  assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
-  waited.resolve({ ...kept, commits: [commit(a, [b], 50), commit(b, [c], 40)], branches: [{ name: 'main', sha: a }], stale: undefined })
+  answer = (repoId, ref, path, { again }) => again ? waited.promise : Promise.resolve(mainPage([commit(b, [c], 40)], { stale: Date.now() - 5 * 60_000 }))
+  const view = await everyAt(a)
+  assert.doesNotMatch(templateText(view.render()), MISSED)
+  waited.resolve(mainPage([commit(a, [b], 50), commit(b, [c], 40)]))
   await setImmediate()
   assert.match(templateText(view.render()), /commit a/u)
-  assert.deepEqual(requests.map(([, , , options]) => options), [{ page: 1, all: true, now: true }, { page: 1, all: true, again: true, now: true }])
+  assert.deepEqual(asks(), [FIRST, { ...FIRST, again: true }])
 })
 
 test('a commit shown that every branch\'s history misses is not read afresh for, nor said to be missed, while its squashed pull requests are looked up', async () => {
   const found = Promise.withResolvers(), own = '8'.repeat(40)
   answer = (repoId, ref, path, { only, fresh }) => only ? found.promise : Promise.resolve({ ...allAnswer, ...fresh ? {} : { pullsPending: true } })
-  const view = shownAt(own)
-  view.pick('all')
-  view.render()
-  await setImmediate()
-  assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
-  assert.equal(requests.some(([, , , { fresh }]) => fresh), false)
+  const view = await everyAt(own)
+  assert.doesNotMatch(templateText(view.render()), MISSED)
+  assert.equal(asks().some(isFresh), false)
   found.resolve({ pulls: [{ number: 5, merge: a, head: c, commits: [commit(c, [b], 15, 'Squashed work')] }] })
   await setImmediate()
-  view.render()
-  await setImmediate()
-  assert.deepEqual(requests.at(-1)[3], { page: 1, all: true, fresh: true, now: true }, 'once told, and of another commit')
-  assert.match(templateText(view.render()), /8888888<\/code> isn’t among these commits/u)
+  assert.match(await drawn(view), /8888888<\/code> isn’t among these commits/u)
+  assert.deepEqual(asks().at(-1), { ...FIRST, fresh: true }, 'once told, and of another commit')
 })
 
 // The default branch's page alone, as told while every branch's is read; then every branch's.
@@ -478,34 +467,27 @@ const everyBranch = more => ({ ...allAnswer, commits: [commit(side, [b], 30, 'Si
 test('the default branch\'s commits show alone, said to, while every branch\'s is read, asked for at once and drawn in their place', async () => {
   const whole = Promise.withResolvers()
   answer = (repoId, ref, path, { again }) => again ? whole.promise : Promise.resolve(partial({ pullsPending: true }))
-  const view = shownAt(sideWork)
-  view.pick('all')
-  view.render()
-  await setImmediate()
+  const view = await everyAt(sideWork)
   let text = templateText(view.render())
   assert.match(text, /role="status">Reading the other branches…<[^]*>2\+ commits<\/span>[^]*Merge work/u)
   assert.doesNotMatch(text, /isn’t among|Older commits|on 1 branch/u)
   await setImmediate()
-  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true, now: true }, { page: 1, all: true, again: true, now: true }], 'no squashed pull requests, or anything afresh')
+  assert.deepEqual(asks(), [FIRST, { ...FIRST, again: true }], 'no squashed pull requests, or anything afresh')
   whole.resolve(everyBranch())
   await setImmediate()
   text = templateText(view.render())
   assert.match(text, />3\+ commits on 2 branches<[^]*Side work[^]*Merge work[^]*Older commits/u)
   assert.doesNotMatch(text, /Reading the other branches/u)
   view.history('all').more()
-  assert.deepEqual(requests.at(-1)[3], { page: 2, all: true, now: true, from: [d] })
+  assert.deepEqual(asks().at(-1), { ...FIRST, page: 2, from: [d] })
 })
 
 test('every branch\'s failing to be read, the default branch\'s commits stay, said to be alone, and it is asked for again a second later', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   let error = new DOMException('Left', 'AbortError')
   answer = (repoId, ref, path, { again }) => again ? Promise.reject(error) : Promise.resolve(partial())
-  const view = shownAt(a)
-  view.pick('all')
-  view.render()
-  await setImmediate()
-  view.render()
-  await setImmediate()
+  const view = await everyAt(a)
+  await settled(view)
   error = new Error('GitHub took too long to answer.')
   assert.match(templateText(view.render()), /Reading the other branches…/u, 'one let go of is no failure')
   await setImmediate()
@@ -515,55 +497,45 @@ test('every branch\'s failing to be read, the default branch\'s commits stay, sa
   view.pick('all')
   assert.equal(requests.length, 3)
   answer = () => Promise.resolve(everyBranch())
-  t.mock.timers.tick(1100)
-  view.render()
-  await setImmediate()
+  await elapse(t, 1100, view)
   assert.equal(requests.length, 4)
   assert.match(templateText(view.render()), />3\+ commits on 2 branches<[^]*Side work/u)
   // Told alone again, as by a server that keeps the branches no more, every branch's stay.
   answer = (repoId, ref, path, { again }) => again ? new Promise(() => {}) : Promise.resolve(partial())
-  t.mock.timers.tick(6 * 60_000)
-  view.render()
-  await setImmediate()
+  await elapse(t, 6 * 60_000, view)
   assert.match(templateText(view.render()), />3\+ commits on 2 branches<[^]*Side work/u)
-  assert.equal(requests.at(-1)[3].again, true)
+  assert.ok(asks().at(-1).again)
 })
 
 test('a commit shown that the default branch\'s commits alone miss is not read afresh for, nor said to be missed, however long every branch\'s can\'t be read', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   answer = (repoId, ref, path, { again }) => again ? Promise.reject(new Error('GitHub is down.')) : Promise.resolve(partial())
-  const view = shownAt(sideWork)
-  view.pick('all')
+  const view = await everyAt(sideWork)
   for (let time = 0; time < 12; time++) {
-    assert.doesNotMatch(templateText(view.render()), /isn’t among these commits/u)
-    await setImmediate()
-    t.mock.timers.tick(40_000)
+    assert.doesNotMatch(templateText(view.render()), MISSED)
+    await elapse(t, 40_000, view)
   }
   assert.ok(requests.length > 6)
-  assert.equal(requests.some(([, , , { fresh }]) => fresh), false)
+  assert.equal(asks().some(isFresh), false)
 })
 
 test('Unmerged waits for every branch and a first look for their squashed pull requests, then says others are still looked up, or were not found, and counts none till they are', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   const pulls = [{ merge: a, number: 2, head: side, commits: [commit(side, [b], 30, 'Side work')] }], whole = Promise.withResolvers()
   const looks = []
   const look = () => { looks.push(Promise.withResolvers()); return looks.at(-1).promise }
   answer = (repoId, ref, path, { again, only }) => only ? look() : again ? whole.promise : Promise.resolve(partial())
-  const view = shownAt(a)
-  view.pick('all')
-  view.render()
-  await setImmediate()
+  const view = await everyAt(a)
   view.pick('unmerged')
-  const reads = async () => { view.render(); await setImmediate(); return templateText(view.render()) }
   // Whether it lists the side's work, and what its bar notes and counts.
   const listing = async () => {
-    const text = await reads()
+    const text = await drawn(view)
     return [/Side work/u.test(text), ...['activity-updating" role="status', 'history-summary'].map(kind => text.split(`class="${kind}">`)[1]?.split('<')[0] ?? null)]
   }
-  assert.match(await reads(), /Reading the history…/u)
+  assert.match(await drawn(view), /Reading the history…/u)
   whole.resolve(everyBranch({ pullsPending: true, more: false, unread: [] }))
   await setImmediate()
-  assert.match(await reads(), /Reading the history…/u)
+  assert.match(await drawn(view), /Reading the history…/u)
   looks[0].resolve({ pullsPending: true })
   await setImmediate()
   assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
@@ -579,10 +551,10 @@ test('Unmerged waits for every branch and a first look for their squashed pull r
     t.mock.timers.tick(6 * 60_000)
     assert.deepEqual(await listing(), told)
   }
-  assert.deepEqual(requests.map(request => request[3]), [{ page: 1, all: true }, { page: 1, all: true }, { page: 1, all: true, again: true, only: 'pulls' }])
+  assert.deepEqual(asks(), [{ page: 1, all: true }, { page: 1, all: true }, { page: 1, all: true, again: true, only: 'pulls' }])
   looks[2].resolve({ pulls })
   await setImmediate()
-  assert.match(await reads(), /Every branch read is merged\./u)
+  assert.match(await drawn(view), /Every branch read is merged\./u)
   view.pick('all')
 })
 
@@ -647,20 +619,16 @@ test('every page of older commits goes on along the default branch, however many
   answer = (repoId, ref, path, { page, from = [a] }) => Promise.resolve({ all: true, page, more: true,
     commits: from.map(sha => commit(sha, line.includes(sha) ? [line[line.indexOf(sha) + 1]] : [], line.includes(sha) ? 5 : 50)),
     ...page === 1 ? { branches: [{ name: 'main', sha: a }], tags: [], defaultBranch: 'main', unread: sides } : {} })
-  const view = shownAt(a)
-  view.pick('all')
-  view.render()
-  await setImmediate()
-  for (let page = 2; page < 4; page++) {
-    view.history('all').more()
-    await setImmediate()
+  const view = await everyAt(a)
+  for (let times = 0; times < 2; times++) {
+    await readOn(view.history('all'))
   }
   const read = sides.map(({ sha }) => sha)
-  assert.deepEqual(requests.slice(1).map(([, , , { from }]) => from), [[b, ...read.slice(0, 24)], [c, ...read.slice(24, 48)]])
+  assert.deepEqual(asks().slice(1).map(({ from }) => from), [[b, ...read.slice(0, 24)], [c, ...read.slice(24, 48)]])
 })
 
 test('every branch\'s history kept a while ago is asked for again at once, then a second later, its branches as they are now, those older read past it kept', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   const old = Date.now() - 2 * 24 * 3_600_000
   let first = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: old }
   answer = (repoId, ref, path, { page }) => Promise.resolve(page === 1 ? first : { all: true, page, commits: [commit(c, [d], 30), commit(d, [x], 20)], more: true })
@@ -696,44 +664,39 @@ test('every branch\'s history kept a while ago is asked for again at once, then 
 })
 
 test('every branch\'s history read again while its older commits are read keeps the commits pushed off its first page, and where both go on from', async t => {
-  const at = Date.now()
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: at })
-  const page = (commits, tip, more) => ({ all: true, commits, branches: [{ name: 'main', sha: tip }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
-  const first = page([commit(b, [c], 40), commit(c, [d], 30)], b, { stale: at - 5 * 60_000 })
+  stopClock(t)
+  const first = mainPage([commit(b, [c], 40), commit(c, [d], 30)], { stale: Date.now() - 5 * 60_000 })
   let firsts = 0, older = Promise.withResolvers(), refresh = Promise.withResolvers()
-  answer = (repoId, ref, path, { page: number }) => number > 1 ? older.promise : firsts++ % 2 === 0 ? Promise.resolve(first) : refresh.promise
+  answer = (repoId, ref, path, how) => how.page > 1 ? older.promise : firsts++ % 2 === 0 ? Promise.resolve(first) : refresh.promise
   // Its first page read again while the next is: a merge of x pushed, b and c off its end.
-  const read = async view => {
-    view.pick('all')
-    view.render()
-    await setImmediate()
+  const read = async () => {
+    const view = await everyAt(b)
     t.mock.timers.tick(1100)
     view.render()
     view.history('all').more()
-    refresh.resolve(page([commit(a, [b, x], 50)], a))
+    refresh.resolve(mainPage([commit(a, [b, x], 50)]))
     await setImmediate()
+    return view
   }
-  const listed = view => view.history('all').entry.commits.map(item => item.sha[0])
-  const view = shownAt(b)
-  await read(view)
-  assert.deepEqual(listed(view), ['a', 'b', 'c'])
+  let view = await read()
+  assert.deepEqual(listed(view), [a, b, c])
   older.resolve({ all: true, page: 2, commits: [commit(d, [e], 20)], more: true })
   await setImmediate()
-  assert.deepEqual(listed(view), ['a', 'b', 'c', 'd'])
+  assert.deepEqual(listed(view), [a, b, c, d])
   older = Promise.withResolvers()
   view.history('all').more()
-  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [e, x]])
+  assert.deepEqual(asks().slice(2).map(({ from }) => from), [[d], [e, x]])
   // The page failing, a click asks for it again.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
   requests.length = 0
   refresh = Promise.withResolvers()
   older = Promise.withResolvers()
-  await read(view)
+  view = await read()
   older.reject(new Error('GitHub’s API rate limit has been reached.'))
   await setImmediate()
   assert.match(templateText(view.render()), /3\+ commits [^]*role="alert">GitHub’s API rate limit has been reached\.[^]*>Older commits</u)
   view.history('all').more()
-  assert.deepEqual(requests.slice(2).map(request => request[3].from), [[d], [d]])
+  assert.deepEqual(asks().slice(2).map(({ from }) => from), [[d], [d]])
 })
 
 test('every branch\'s history, where branches past those GitHub listed are left out, says so, however far it reads', async () => {
@@ -788,7 +751,7 @@ test('older commits read as their button nears the end of the scroll, again afte
 // Commits of `from` to before `to`, the newest first, each the parent of the one before.
 const lineSha = n => (n + 1000).toString(16).padStart(40, '0')
 const lineOf = (from, to) => Array.from({ length: to - from }, (_, i) => commit(lineSha(from + i), [lineSha(from + i + 1)], 10_000 - from - i))
-const linesOf = (from, to, more) => ({ all: true, commits: lineOf(from, to), branches: [{ name: 'main', sha: lineSha(from) }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
+const linesOf = (from, to, more) => mainPage(lineOf(from, to), more)
 // What `view` draws: its lines and their commits' nodes, the lines from one down
 // to the next, the graph's height and that kept for those not drawn, the lines
 // Tab stops at, and whether it offers older commits.
@@ -807,10 +770,7 @@ function listKeys(view) {
 
 test('lines are drawn two hundred at a time as their end nears, the graph\'s with them and the rest\'s room kept, older commits offered under the last', async () => {
   answer = () => Promise.resolve(linesOf(0, 450))
-  const view = shownAt(lineSha(300))
-  view.pick('all')
-  view.render()
-  await setImmediate()
+  const view = await everyAt(lineSha(300))
   assert.deepEqual(drawnBy(view), { lines: 200, nodes: 200, links: 200, graph: 4800, rest: 6000, stops: [0], older: false }, 'the commit shown not drawn yet, Tab stops at the first')
   const text = templateText(view.render())
   assert.match(text, />450\+ commits on 1 branch</u)
@@ -839,20 +799,15 @@ test('lines are drawn two hundred at a time as their end nears, the graph\'s wit
 })
 
 test('the lines drawn stay drawn as commits come above them, for the scroll to keep its place by', async t => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  stopClock(t)
   let first = linesOf(0, 450, { stale: Date.now() - 5 * 60_000 })
   answer = () => Promise.resolve(first)
-  const view = shownAt(lineSha(0))
-  view.pick('all')
-  view.render()
-  await setImmediate()
+  const view = await everyAt(lineSha(0))
   assert.equal(drawnBy(view).lines, 200)
   assert.deepEqual(listKeys(view), ['all', lineOf(0, 200).map(item => item.sha)])
   await setImmediate()
   first = linesOf(-30, 450)
-  t.mock.timers.tick(1100)
-  view.render()
-  await setImmediate()
+  await elapse(t, 1100, view)
   assert.deepEqual(drawnBy(view), { lines: 230, nodes: 230, links: 230, graph: 5520, rest: 6000, stops: [30], older: false })
   assert.deepEqual(listKeys(view), ['all', lineOf(-30, 200).map(item => item.sha)], 'each line its commit\'s still')
 })
@@ -865,8 +820,7 @@ test('every line held is drawn for paper, before the printer takes the page', as
   const view = Object.assign(shownAt(lineSha(0)), { performUpdate() { updates++ } })
   view.pick('all')
   view.connectedCallback()
-  view.render()
-  await setImmediate()
+  await settled(view)
   assert.equal(drawnBy(view).lines, 200)
   // How many updates telling of the printer makes, before it returns.
   const print = () => {
@@ -960,10 +914,7 @@ test('keys move up and down between lines\' buttons, and along a line through it
 
 test('the list keeps one stop for Tab: a line clicked, whichever keys reached before; that line gone, the commit shown\'s, else the first', async () => {
   answer = () => Promise.resolve(linesOf(0, 4))
-  const view = shownAt(lineSha(1))
-  view.pick('all')
-  view.render()
-  await setImmediate()
+  const view = await everyAt(lineSha(1))
   // The lines' buttons, as first drawn.
   const buttons = [0, 1, 2, 3].map(n => ({ n, tabIndex: n === 1 ? 0 : -1, isConnected: true }))
   const stops = () => buttons.filter(button => button.tabIndex === 0).map(button => button.n)
