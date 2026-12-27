@@ -2,9 +2,10 @@
 // to make plain cases harder to miss: code built at runtime (`window['ev' + 'al']`)
 // goes unseen, so no label doesn't mean none. Shell scripts are read whole, as
 // are the commands an install runs of a file (install-commands.js).
-import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
+import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript, npmNamesShell } from './script.js'
 import { stretched } from './characters.js'
-import { npmCommandEvaluated, npmInstallCommands } from './install-commands.js'
+import { npmCommandEvaluated } from './shell-commands.js'
+import { npmInstallCommands } from './install-commands.js'
 
 // Blanks and comments between a call's parts (`Function/* note */(…)`).
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
@@ -139,9 +140,6 @@ const HOLDS = [
 // command already), credential files or tokens (publish scripts name them).
 const SHELL_KINDS = new Set(['gh-token', 'runner-worker', 'process-memory', 'trufflehog', 'shell', 'persistence'])
 const SHELL_HOLDS = HOLDS.filter(([kind]) => SHELL_KINDS.has(kind))
-// A shell script by its extension or startup file name; SHELL_HASHBANG
-// tells one by its hashbang.
-const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|command|bat|cmd|ps1|psm1)|(?:^|[\\/])\.(?:bashrc|zshrc|zshenv|zlogin|bash_profile|bash_login|zprofile|profile))$/iu
 // Comments, the first group the command before one: `#` outside quotes (and
 // PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`.
 const SHELL_COMMENT = new RegExp(String.raw`^(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched('.')}$`, 'gmu')
@@ -154,7 +152,8 @@ const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`
 const BATCH = /\.(?:bat|cmd)$/iu
 const BATCH_COMMENT = new RegExp(String.raw`()(?:^[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched('.')}$`, 'gimu')
 const SHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}${SHELLS}(?![\w-])`, 'u')
-export const npmIsShell = (path, text) => SHELL_SCRIPT.test(path) || SHELL_HASHBANG.test(text)
+// By its name, or by its hashbang.
+export const npmIsShell = (path, text) => npmNamesShell(path) || SHELL_HASHBANG.test(text)
 // A persistence place named in parts (`join(home, '.claude', 'settings.json')`).
 const PARTS = [
   ['claude', /^(["'\u0060])\.claude\1$/iu, /^(["'\u0060])settings(?:\.local)?\.json\1$/iu],
