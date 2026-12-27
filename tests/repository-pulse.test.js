@@ -804,7 +804,7 @@ test('a pulse the server kept days ago is shown whole, said to be updating, and 
   assert.match(text, /role="status">As of [^<]*\d[^<]*</u)
 })
 
-test('a pulse left before it is asked for again is asked for no more', async t => {
+test('a pulse left before it is asked for again is, once it is come back to, not before', async t => {
   stopClock(t, NOW)
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
   const view = placed(t, shown())
@@ -813,6 +813,10 @@ test('a pulse left before it is asked for again is asked for no more', async t =
   view.disconnectedCallback()
   t.mock.timers.tick(1000)
   assert.equal(requests.length, 1)
+  view.connectedCallback()
+  view.render()
+  t.mock.timers.tick(1000)
+  assert.equal(requests.length, 2)
 })
 
 test('the pull requests merged in the year read a few pages an answer: how many so far, asked again a second apart while each answer reads more', async t => {

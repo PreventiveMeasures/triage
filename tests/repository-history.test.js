@@ -319,7 +319,8 @@ test('what the tab first asks is what was asked for ahead, as its bundle loaded:
   assert.deepEqual(urls, ['/api/admin/repositories/history?repoId=7&ref=&path=&page=1&all=true&now=1'])
 })
 
-test('every branch\'s history as the server kept it, missing the commit a branch has reached since, is read again afresh and shows it', async () => {
+test('every branch\'s history as the server kept it, missing the commit a branch has reached since, is read again afresh and shows it', async t => {
+  stopClock(t)
   const head = '9'.repeat(40)
   // The server's kept heads, from before main moved on to `head`.
   answer = (repoId, ref, path, options) => Promise.resolve(options.fresh
@@ -364,9 +365,7 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   await setImmediate()
   assert.equal(freshReads, 1)
   assert.doesNotMatch(templateText(soon.render()), /isn’t among these commits/u, 'not while it waits to ask again')
-  await new Promise(resolve => { setTimeout(resolve, 10) })
-  soon.render()
-  await setImmediate()
+  await elapse(t, 10, soon)
   assert.equal(freshReads, 2)
   assert.match(templateText(soon.render()), /id=history-subject-7{40}>Later</u)
   // Read again for the commit shown, not for good: another commit a branch
