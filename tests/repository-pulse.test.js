@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { elapse, placed, settled } from './_activity.js'
+import { placed, settled, stopClock } from './_activity.js'
 import { templateText } from './_lit.js'
 
 const state = {}
@@ -804,35 +804,15 @@ test('a pulse the server kept days ago is shown whole, said to be updating, and 
   assert.match(text, /role="status">As of [^<]*\d[^<]*</u)
 })
 
-test('a pulse waited for as its view is left is let go of, asked for no more till it is drawn again', async t => {
-  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
+test('a pulse left before it is asked for again is asked for no more', async t => {
+  stopClock(t, NOW)
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
   const view = placed(t, shown())
   await settled(view)
   view.render()
-  const waited = Promise.withResolvers()
-  answer = () => waited.promise
-  t.mock.timers.tick(1)
-  const { signal } = pulseOptions.at(-1)
-  assert.deepEqual([requests.length, signal.aborted], [2, false])
-  view.disconnectedCallback()
-  assert.equal(signal.aborted, true)
-  waited.reject(signal.reason)
-  await setImmediate()
-  t.mock.timers.tick(20_000)
-  assert.equal(requests.length, 2)
-  view.connectedCallback()
-  view.render()
-  // Left again before it is asked for.
   view.disconnectedCallback()
   t.mock.timers.tick(1000)
-  assert.equal(requests.length, 2)
-  view.connectedCallback()
-  answer = () => Promise.resolve(pulse())
-  view.render()
-  await elapse(t, 1000)
-  assert.equal(requests.length, 3)
-  assert.match(templateText(view.render()), /class=pulse-column/u)
+  assert.equal(requests.length, 1)
 })
 
 test('the pull requests merged in the year read a few pages an answer: how many so far, asked again a second apart while each answer reads more', async t => {

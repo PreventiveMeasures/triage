@@ -67,9 +67,9 @@ const told = {
 }
 const tells = more => { answer = view => Promise.resolve(told[view](more)) }
 // The same kept from now, till asked again, then as `waited` answers.
-function tellsStale(waited = view => Promise.resolve(told[view]())) {
+function tellsStale(waited) {
   const stale = Date.now()
-  answer = (view, what, { again }) => again ? waited(view) : Promise.resolve(told[view]({ stale, readAt: stale }))
+  answer = (view, what, { again }, signal) => again ? waited(signal) : Promise.resolve(told[view]({ stale, readAt: stale }))
 }
 const unanswered = () => new Promise(() => {})
 const tellsNothing = () => { answer = unanswered }
@@ -105,7 +105,7 @@ async function asked(run) {
 }
 const numbersOf = ({ items }) => items.map(({ number }) => number)
 
-for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 1], ['pulls', 60_000, 1], ['agents', 30_000, 4], ['pulse', 30_000, 1]]) {
+for (const [view, after, asksOf, held] of [['commits', 30_000, 1, 'commit a'], ['issues', 30_000, 1, 'Item 1'], ['pulls', 60_000, 1, 'Item 1'], ['agents', 30_000, 4, ''], ['pulse', 30_000, 1, '']]) {
   test(`${view}: asked for again as its page is looked at again, once, where read ${after / 1000} seconds before, what is held shown meanwhile`, async t => {
     clocked(t)
     tells()
@@ -132,8 +132,9 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
     const stale = Date.now()
     for (const answers of [tellsFailing, () => tells({ stale, readAt: stale })]) {
       answers()
-      assert.deepEqual(await asked(() => away(t, 3 * hour)), times(asksOf, AGAIN))
-      assert.match(templateText(element.render()), /Updating…/u)
+      await asked(() => away(t, 3 * hour))
+      assert.match(templateText(element.render()), new RegExp(`Updating…[^]*${held}`, 'u'))
+      assert.deepEqual(how(), times(asksOf, AGAIN))
       tells()
       await elapse(t, 1050)
       assert.deepEqual(how(), times(2 * asksOf, AGAIN))
@@ -173,6 +174,25 @@ for (const [view, after, asksOf] of [['commits', 30_000, 1], ['issues', 30_000, 
       assert.deepEqual(how(), times(asksOf, AGAIN))
     }
     assert.equal(templateText(element.render()), before)
+  })
+
+  test(`${view}: what is waited for as it is left is let go of, asked for again as it is next drawn; not while another still shows it`, async t => {
+    clocked(t)
+    const signals = []
+    tellsStale(signal => new Promise((_resolve, reject) => { signals.push(signal); signal.addEventListener('abort', () => { reject(signal.reason) }) }))
+    const beside = await opened(t, view), element = await opened(t, view)
+    await elapse(t, 0)
+    for (const [left, aborted] of [[beside, false], [element, true]]) {
+      left.disconnectedCallback()
+      assert.deepEqual(signals.map(signal => signal.aborted), times(asksOf, aborted))
+    }
+    assert.deepEqual(await asked(() => elapse(t, 20_000)), [])
+    tells()
+    element.connectedCallback()
+    await settled(element)
+    await elapse(t, 1000)
+    assert.deepEqual(how(), times(asksOf, AGAIN))
+    assert.doesNotMatch(templateText(element.render()), /role="alert"|Updating/u)
   })
 }
 
@@ -347,17 +367,6 @@ test('a second page asked for again before its first was read once more tells no
   await setImmediate()
   const { entry } = element.list('open')
   assert.deepEqual([numbersOf(entry), entry.after, entry.counts], [[1, 2, 4, 5], 'p_3', { open: 7, closed: 6 }])
-})
-
-test('one that fails as it is asked for again keeps what is shown, and is not asked for at once again', async t => {
-  clocked(t)
-  tells()
-  const element = await opened(t, 'commits')
-  answer = () => Promise.reject(new Error('Bad gateway'))
-  await away(t, 40_000)
-  await settled(element)
-  assert.equal(requests.length, 2)
-  assert.match(templateText(element.render()), /commit a/u)
 })
 
 test('a list\'s second page is asked for again with its first, once that is as it is now: an item closed there goes, those past it and where they go on from stay', async t => {

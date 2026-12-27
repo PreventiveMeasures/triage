@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { placed, readOn, settled, stopClock } from './_activity.js'
+import { readOn, settled, stopClock } from './_activity.js'
 import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
-const requests = [], signals = []
+const requests = []
 let answer = null
 const dependencyRequests = []
 const dependencyOptions = []
@@ -15,11 +15,7 @@ mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   // The lines a version changes, asked by rows not drawn here.
   fetchNpmDeltas: () => new Promise(() => {}),
-  fetchRepositoryIssues(repoId, kind, { signal, ...options }) {
-    requests.push([repoId, kind, options])
-    signals.push(signal)
-    return answer(repoId, kind, options)
-  },
+  fetchRepositoryIssues(repoId, kind, { signal: _signal, ...options }) { requests.push([repoId, kind, options]); return answer(repoId, kind, options) },
   fetchRepositoryHistory: () => new Promise(() => {}),
   fetchPullDependencies(repoId, number, options) { dependencyRequests.push([repoId, number]); dependencyOptions.push(options); return dependencies(repoId, number) },
   // Those waiting for a turn, read together: each told its own.
@@ -547,32 +543,6 @@ test('a list still kept from a while ago is asked for again at once, then a seco
   assert.deepEqual(asked, [0, 1, 2, 4, 8, 16, 32, 64])
   assert.deepEqual(requests.map(([, , { again = false }]) => again), asked.map(second => second > 0))
   assert.match(templateText(view.render()), /role="status">As of [^<]*\d[^<]*</u)
-})
-
-test('a list waited for as its view is left is let go of, and asked for again as it is next drawn; one another view still shows is not', async t => {
-  const old = Date.now() - 5 * 60_000, waits = []
-  answer = (repoId, kind, { again }) => {
-    if (!again) return Promise.resolve(listPage([[1, old]], { stale: old, readAt: old }))
-    waits.push(Promise.withResolvers())
-    signals.at(-1).addEventListener('abort', () => { waits.at(-1).reject(signals.at(-1).reason) })
-    return waits.at(-1).promise
-  }
-  const beside = placed(t, shown()), view = placed(t, shown())
-  await settled(view)
-  view.render()
-  beside.disconnectedCallback()
-  assert.deepEqual([waits.length, signals.at(-1).aborted], [1, false])
-  view.disconnectedCallback()
-  assert.equal(signals.at(-1).aborted, true)
-  await setImmediate()
-  view.connectedCallback()
-  view.render()
-  assert.deepEqual([waits.length, signals.at(-1).aborted], [2, false])
-  waits.at(-1).resolve(listPage([[2, old]]))
-  await setImmediate()
-  const text = templateText(view.render())
-  assert.match(text, /Issue 2/u)
-  assert.doesNotMatch(text, /role="alert"|Updating/u)
 })
 
 test('a list that fails says why, and reads again on Retry', async () => {

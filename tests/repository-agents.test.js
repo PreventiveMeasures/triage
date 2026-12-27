@@ -6,15 +6,11 @@ import { placed, stopClock } from './_activity.js'
 import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
-const askSignals = [], requests = []
+const requests = []
 let answer = null
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryAgents(repoId, part, { signal, ...options }) {
-    requests.push([repoId, part, options])
-    askSignals.push(signal)
-    return answer(repoId, part, options)
-  },
+  fetchRepositoryAgents(repoId, part, { signal: _signal, ...options }) { requests.push([repoId, part, options]); return answer(repoId, part, options) },
   fetchRepositoryHistory: () => new Promise(() => {}),
 } })
 mock.module('../ui/view/repository-code.js', { exports: { navigateToRepositoryCode() {}, shownRevision: () => ({}) } })
@@ -207,7 +203,7 @@ test('what comes first shows first, no part waiting on another; one failing says
   assert.doesNotMatch(text, /role="alert"/u)
 })
 
-test('a part waited for that fails is asked for again as one still as it was, nothing said; let go of as the tab is left, as it is next drawn', async t => {
+test('a part waited for that fails is asked for again as one still as it was, nothing said', async t => {
   stopClock(t)
   const page = firstPage()
   answer = async (repoId, part, { again }) => {
@@ -218,24 +214,10 @@ test('a part waited for that fails is asked for again as one still as it was, no
   await drawn(view)
   await setImmediate()
   assert.doesNotMatch(await drawn(view), /Bad gateway/u)
-  const before = asked('branches').length
+  assert.equal(asked('branches').length, 2)
   t.mock.timers.tick(1100)
   await drawn(view)
-  assert.deepEqual([before, asked('branches').length], [2, 3])
-  // Left as it waits.
-  const waited = Promise.withResolvers()
-  answer = () => waited.promise
-  t.mock.timers.tick(2100)
-  view.render()
-  const signal = askSignals.at(-1)
-  assert.deepEqual([asked('branches').length, signal.aborted], [4, false])
-  view.disconnectedCallback()
-  assert.equal(signal.aborted, true)
-  waited.reject(signal.reason)
-  await setImmediate()
-  view.connectedCallback()
-  view.render()
-  assert.equal(asked('branches').length, 5)
+  assert.equal(asked('branches').length, 3)
 })
 
 test('an answer the server reads again behind it is asked for again at once, then a second later and twice as long each, till one read now replaces it, those read past it kept', async t => {
