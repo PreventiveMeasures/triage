@@ -336,9 +336,11 @@ test('one that fails as it is asked for again keeps what is shown, and is not as
 test('a list\'s second page is asked for again with its first, once that is as it is now: an item closed there goes, those past it and where they go on from stay', async t => {
   clocked(t)
   const pages = { null: [[1, 2], 'p_1'], p_1: [[3, 4, 5], 'p_2'], p_2: [[6], 'p_3'] }
+  // How many answers more tell the first page as it was.
+  let late = 0
   answer = (view, what, { after }) => {
     const [numbers, next] = pages[after] ?? []
-    return numbers ? Promise.resolve(listed(numbers, { more: true, after: next })) : Promise.reject(new Error('Bad gateway'))
+    return numbers ? Promise.resolve(listed(numbers, { more: true, after: next, ...!after && late-- > 0 && { stale: Date.now() } })) : Promise.reject(new Error('Bad gateway'))
   }
   const element = await opened(t, 'issues')
   const { entry } = element.list('open')
@@ -351,9 +353,14 @@ test('a list\'s second page is asked for again with its first, once that is as i
   requests.length = 0
   // Issue 4 closed since.
   Object.assign(pages, { null: [[1, 2], 'n_1'], n_1: [[3, 5], 'n_2'], n_2: [[6, 7], 'n_3'] })
+  late = 1
   await away(t, 40_000)
   await setImmediate()
-  assert.deepEqual(requests.map(([, , options]) => options), [{ after: null, again: true }, { after: 'n_1', again: true }])
+  assert.deepEqual(requests.map(([, , options]) => options), [{ after: null, again: true }])
+  t.mock.timers.tick(1050)
+  await setImmediate()
+  await setImmediate()
+  assert.deepEqual(requests.map(([, , options]) => options), [{ after: null, again: true }, { after: null, again: true }, { after: 'n_1', again: true }])
   assert.deepEqual([numbers(), entry.after], [[1, 2, 3, 5], 'n_2'], 'none past it: on from where it ends')
   await more()
   // Issue 5 closed since; then the read of the second page fails.

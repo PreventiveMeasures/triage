@@ -418,6 +418,25 @@ test('every branch\'s history read on, then missing the commit shown, keeps the 
   assert.deepEqual(requests.map(([, , , { page, fresh = false }]) => [page, fresh]), [[1, false], [2, false], [1, true], [1, true]])
 })
 
+test('every branch\'s history told as of hours ago, GitHub not read again, is no longer once read afresh for a commit pushed since', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
+  const since = '7'.repeat(40), stale = Date.now() - 3 * 3_600_000
+  answer = (repoId, ref, path, { fresh }) => Promise.resolve(fresh ? { ...allAnswer, commits: [commit(since, [a], 50), ...allAnswer.commits] } : { ...allAnswer, stale })
+  const view = shownAt(a)
+  view.pick('all')
+  for (let second = 0; second < 80; second++) {
+    view.render()
+    await setImmediate()
+    t.mock.timers.tick(1000)
+  }
+  assert.match(templateText(view.render()), /As of/u)
+  view.repository = { ...view.repository, commit: since }
+  view.render()
+  await setImmediate()
+  assert.equal(requests.at(-1)[3].fresh, true)
+  assert.doesNotMatch(templateText(view.render()), /As of|Updating/u)
+})
+
 test('every branch\'s history kept a while ago, missing the commit shown, is not read afresh, nor said to miss it, while what is new is waited for', async () => {
   const kept = { all: true, commits: [commit(b, [c], 40)], branches: [{ name: 'main', sha: b }], tags: [], defaultBranch: 'main', unread: [], more: true, stale: Date.now() - 5 * 60_000 }
   const waited = Promise.withResolvers()
