@@ -47,7 +47,8 @@ beforeEach(() => {
   for (const tab of ['issues', 'pulls', 'pulse', 'agents']) showActivitySubtab(tab, null)
 })
 
-const NOW = Date.now(), hour = 3_600_000
+// Midday, so that no test goes on into the next day, which the pulse draws.
+const NOW = Date.UTC(2026, 9, 14, 12), hour = 3_600_000
 const issue = (number, more = {}) => ({ number, title: `Item ${number}`, author: 'octo', createdAt: 0, updatedAt: NOW - number * hour, closedAt: null, comments: 0, labels: [],
   moreLabels: 0, state: 'open', reason: null, ...more })
 const listed = (numbers, more = {}) => ({ items: numbers.map(number => issue(number)), counts: { open: 9, closed: 4 }, more: false, after: null, readAt: Date.now(), ...more })
