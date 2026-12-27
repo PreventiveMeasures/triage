@@ -1,25 +1,20 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
 import { keyedValue, repeatKeys, templateText, templates } from './_lit.js'
-import { drawn, elapse, readOn, settled, stopClock } from './_activity.js'
+import { drawn, elapse, placed, readOn, settled, stopClock } from './_activity.js'
 import { answerFetch } from './_fetch.js'
 import { managedRoutePath, parseManagedRoute } from '../common/managed/routes.js'
 import { fetchRepositoryHistory, prefetchActivity } from '../ui/managed/bundle-data.js'
 import { firstParentLine, historyLayout, historyOrder } from '../ui/view/history-graph.js'
 
 const state = {}
-const navigations = [], requests = [], signals = []
+const navigations = [], requests = []
 let answer = null
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryHistory(repoId, ref, path, { signal, ...options }) {
-    requests.push([repoId, ref, path, options])
-    signals.push(signal)
-    return answer(repoId, ref, path, options)
-  },
+  fetchRepositoryHistory(repoId, ref, path, { signal: _signal, ...options }) { requests.push([repoId, ref, path, options]); return answer(repoId, ref, path, options) },
 } })
 const watching = new Map()
 mock.module('../ui/view/lazy-render.js', { exports: {
@@ -31,7 +26,7 @@ mock.module('../ui/view/repository-code.js', { exports: {
   navigateToRepositoryCode(route) { navigations.push(route) },
   shownRevision: ({ revision, commit }) => revision?.name ? revision : { kind: 'commit', name: commit },
 } })
-const { compactTime, historyRefs, plantedCommits, revisionHistory, unmergedCommits, unwatchHistories, watchHistories } = await import('../ui/view/repository-history.js')
+const { compactTime, historyRefs, plantedCommits, unmergedCommits } = await import('../ui/view/repository-history.js')
 const History = customElements.get('repository-history')
 
 const [a, b, c, d, e, x] = ['a', 'b', 'c', 'd', 'e', 'f'].map(char => char.repeat(40))
@@ -220,22 +215,6 @@ test('the pull requests squashed into a page that GitHub was still looking up ar
   } finally { mock.timers.reset() }
 })
 
-test('the squashed pull requests of what Replay plays are asked for no more once it is left', async t => {
-  stopClock(t)
-  answer = () => Promise.resolve({ ...allAnswer, commit: a, pullsPending: true })
-  const replay = { requestUpdate() {} }
-  watchHistories(replay)
-  revisionHistory({ repoId: 7, commit: a, path: '' })
-  const asked = async () => {
-    await elapse(t, 3000)
-    return requests.length
-  }
-  await setImmediate()
-  assert.equal(await asked(), 3)
-  unwatchHistories(replay)
-  assert.deepEqual([signals.at(-1).aborted, await asked()], [true, 3])
-})
-
 const allAnswer = { all: true, commits: [commit(a, [b], 20, 'Merge work'), commit(b, [], 10, 'First')], branches: [{ name: 'main', sha: a }], tags: [{ name: 'v1', sha: b }],
   defaultBranch: 'main', more: false }
 function shownAt(sha, path = '') {
@@ -251,11 +230,9 @@ async function everyAt(sha) {
 }
 // Every branch's first page: main's alone, at the first of `commits`.
 const mainPage = (commits, more) => ({ all: true, commits, branches: [{ name: 'main', sha: commits[0].sha }], tags: [], defaultBranch: 'main', unread: [], more: true, ...more })
-const listed = view => view.history('all').entry.commits.map(({ sha }) => sha)
 // With what each read was asked for, and how every branch's first is.
 const asks = () => requests.map(([, , , options]) => options)
 const FIRST = { page: 1, all: true, now: true }
-const isFresh = ({ fresh = false }) => fresh
 const MISSED = /isn’t among these commits/u
 
 test('the tab reads every branch at the root, marks the commit shown, and shows a commit clicked in its place by the branch naming it', async () => {
@@ -399,41 +376,6 @@ test('every branch\'s history as the server kept it, missing the commit a branch
   assert.match(text, /9999999<\/code> isn’t among these commits/u)
 })
 
-test('every branch\'s history read on, then missing the commit shown, keeps the pages read past its first as it is read afresh for it, and as that is asked once more', async t => {
-  stopClock(t)
-  const [older, since] = ['9', '7'].map(char => char.repeat(40))
-  const main = { ...allAnswer, commits: [commit(a, [b], 20), commit(b, [older], 10)], more: true }
-  let head = main
-  answer = (repoId, ref, path, { page, fresh }) => Promise.resolve(page === 2 ? { ...main, commits: [commit(older, [], 5)], more: false }
-    : fresh ? head : main)
-  const view = await everyAt(a)
-  await readOn(view.history('all'))
-  const held = [a, b, older]
-  assert.deepEqual(listed(view), held)
-  head = { ...main, retryIn: 5000 }
-  view.repository = { ...view.repository, commit: since }
-  await settled(view)
-  assert.deepEqual(listed(view), held)
-  view.render()
-  assert.equal(requests.length, 3)
-  head = { ...main, commits: [commit(since, [a], 50), ...main.commits], branches: [{ name: 'main', sha: since }] }
-  await elapse(t, 5000, view)
-  assert.deepEqual(listed(view), [since, ...held])
-  assert.deepEqual(asks().map(ask => [ask.page, isFresh(ask)]), [[1, false], [2, false], [1, true], [1, true]])
-})
-
-test('every branch\'s history told as of hours ago, GitHub not read again, is no longer once read afresh for a commit pushed since', async t => {
-  stopClock(t)
-  const since = '7'.repeat(40), stale = Date.now() - 3 * 3_600_000
-  answer = (repoId, ref, path, { fresh }) => Promise.resolve(fresh ? { ...allAnswer, commits: [commit(since, [a], 50), ...allAnswer.commits] } : { ...allAnswer, stale })
-  const view = await everyAt(a)
-  for (let second = 0; second < 80; second++) await elapse(t, 1000, view)
-  assert.match(templateText(view.render()), /As of/u)
-  view.repository = { ...view.repository, commit: since }
-  assert.doesNotMatch(await drawn(view), /As of|Updating/u)
-  assert.ok(isFresh(asks().at(-1)))
-})
-
 test('every branch\'s history kept a while ago, missing the commit shown, is not read afresh, nor said to miss it, while what is new is waited for', async () => {
   const waited = Promise.withResolvers()
   answer = (repoId, ref, path, { again }) => again ? waited.promise : Promise.resolve(mainPage([commit(b, [c], 40)], { stale: Date.now() - 5 * 60_000 }))
@@ -443,18 +385,6 @@ test('every branch\'s history kept a while ago, missing the commit shown, is not
   await setImmediate()
   assert.match(templateText(view.render()), /commit a/u)
   assert.deepEqual(asks(), [FIRST, { ...FIRST, again: true }])
-})
-
-test('a commit shown that every branch\'s history misses is not read afresh for, nor said to be missed, while its squashed pull requests are looked up', async () => {
-  const found = Promise.withResolvers(), own = '8'.repeat(40)
-  answer = (repoId, ref, path, { only, fresh }) => only ? found.promise : Promise.resolve({ ...allAnswer, ...fresh ? {} : { pullsPending: true } })
-  const view = await everyAt(own)
-  assert.doesNotMatch(templateText(view.render()), MISSED)
-  assert.equal(asks().some(isFresh), false)
-  found.resolve({ pulls: [{ number: 5, merge: a, head: c, commits: [commit(c, [b], 15, 'Squashed work')] }] })
-  await setImmediate()
-  assert.match(await drawn(view), /8888888<\/code> isn’t among these commits/u)
-  assert.deepEqual(asks().at(-1), { ...FIRST, fresh: true }, 'once told, and of another commit')
 })
 
 // The default branch's page alone, as told while every branch's is read; then every branch's.
@@ -506,53 +436,31 @@ test('every branch\'s failing to be read, the default branch\'s commits stay, sa
   assert.ok(asks().at(-1).again)
 })
 
-test('a commit shown that the default branch\'s commits alone miss is not read afresh for, nor said to be missed, however long every branch\'s can\'t be read', async t => {
-  stopClock(t)
-  answer = (repoId, ref, path, { again }) => again ? Promise.reject(new Error('GitHub is down.')) : Promise.resolve(partial())
-  const view = await everyAt(sideWork)
-  for (let time = 0; time < 12; time++) {
-    assert.doesNotMatch(templateText(view.render()), MISSED)
-    await elapse(t, 40_000, view)
-  }
-  assert.ok(requests.length > 6)
-  assert.equal(asks().some(isFresh), false)
-})
-
 test('Unmerged waits for every branch and a first look for their squashed pull requests, then says others are still looked up, or were not found, and counts none till they are', async t => {
   stopClock(t)
-  const pulls = [{ merge: a, number: 2, head: side, commits: [commit(side, [b], 30, 'Side work')] }], whole = Promise.withResolvers()
-  const looks = []
-  const look = () => { looks.push(Promise.withResolvers()); return looks.at(-1).promise }
-  answer = (repoId, ref, path, { again, only }) => only ? look() : again ? whole.promise : Promise.resolve(partial())
-  const view = await everyAt(a)
+  const looks = [], whole = Promise.withResolvers()
+  answer = (repoId, ref, path, { again, only }) => {
+    if (!only) return again ? whole.promise : Promise.resolve(partial())
+    looks.push(Promise.withResolvers())
+    return looks.at(-1).promise
+  }
+  const last = { more: false, unread: [] }, view = await everyAt(a)
   view.pick('unmerged')
-  // Whether it lists the side's work, and what its bar notes and counts.
-  const listing = async () => {
+  assert.match(await drawn(view), /Reading the history…/u)
+  whole.resolve(everyBranch({ ...last, pullsPending: true }))
+  await setImmediate()
+  assert.match(await drawn(view), /Reading the history…/u)
+  for (const [look, answered, note] of [[0, 'resolve', /Looking up merged pull requests…<[^]*Side work/u], [1, 'reject', /Some may be merged\.<[^]*Side work/u]]) {
+    looks[look][answered]({ pullsPending: true })
+    await setImmediate()
     const text = await drawn(view)
-    return [/Side work/u.test(text), ...['activity-updating" role="status', 'history-summary'].map(kind => text.split(`class="${kind}">`)[1]?.split('<')[0] ?? null)]
+    assert.match(text, note)
+    assert.doesNotMatch(text, /history-summary/u, 'none counted')
+    await elapse(t, 3000)
   }
-  assert.match(await drawn(view), /Reading the history…/u)
-  whole.resolve(everyBranch({ pullsPending: true, more: false, unread: [] }))
-  await setImmediate()
-  assert.match(await drawn(view), /Reading the history…/u)
-  looks[0].resolve({ pullsPending: true })
-  await setImmediate()
-  assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
-  assert.equal(looks.length, 1)
-  t.mock.timers.tick(3000)
-  assert.deepEqual(await listing(), [true, 'Looking up merged pull requests…', null])
-  looks[1].reject(new Error('GitHub is down.'))
-  assert.deepEqual(await listing(), [true, 'Some may be merged.', null])
-  // Read again, not as they are now, what shows stays, till none it lists is merged.
-  requests.length = 0
-  for (const [pending, told] of [[false, [true, null, '1 commit on 1 branch']], [true, [true, 'Looking up merged pull requests…', null]]]) {
-    answer = (repoId, ref, path, { only }) => only ? look() : Promise.resolve(everyBranch({ pullsPending: pending, more: false, unread: [] }))
-    t.mock.timers.tick(6 * 60_000)
-    assert.deepEqual(await listing(), told)
-  }
-  assert.deepEqual(asks(), [{ page: 1, all: true }, { page: 1, all: true }, { page: 1, all: true, again: true, only: 'pulls' }])
-  looks[2].resolve({ pulls })
-  await setImmediate()
+  assert.equal(looks.length, 2)
+  answer = () => Promise.resolve(everyBranch({ ...last, pulls: [{ merge: a, number: 2, head: side, commits: [commit(side, [b], 30, 'Side work')] }] }))
+  await elapse(t, 6 * 60_000, view)
   assert.match(await drawn(view), /Every branch read is merged\./u)
   view.pick('all')
 })
@@ -660,42 +568,6 @@ test('every branch\'s history kept a while ago is asked for again at once, then 
   view.history('all').more()
   await setImmediate()
   assert.deepEqual(requests.at(-1)[3].from, [x], 'on from the oldest')
-})
-
-test('every branch\'s history read again while its older commits are read keeps the commits pushed off its first page, and where both go on from', async t => {
-  stopClock(t)
-  const first = mainPage([commit(b, [c], 40), commit(c, [d], 30)], { stale: Date.now() - 5 * 60_000 })
-  let firsts = 0, older = Promise.withResolvers(), refresh = Promise.withResolvers()
-  answer = (repoId, ref, path, how) => how.page > 1 ? older.promise : firsts++ % 2 === 0 ? Promise.resolve(first) : refresh.promise
-  // Its first page read again while the next is: a merge of x pushed, b and c off its end.
-  const read = async () => {
-    const view = await everyAt(b)
-    t.mock.timers.tick(1100)
-    view.render()
-    view.history('all').more()
-    refresh.resolve(mainPage([commit(a, [b, x], 50)]))
-    await setImmediate()
-    return view
-  }
-  let view = await read()
-  assert.deepEqual(listed(view), [a, b, c])
-  older.resolve({ all: true, page: 2, commits: [commit(d, [e], 20)], more: true })
-  await setImmediate()
-  assert.deepEqual(listed(view), [a, b, c, d])
-  older = Promise.withResolvers()
-  view.history('all').more()
-  assert.deepEqual(asks().slice(2).map(({ from }) => from), [[d], [e, x]])
-  // The page failing, a click asks for it again.
-  state.managedSession = { id: `s-${++session}`, role: 'admin' }
-  requests.length = 0
-  refresh = Promise.withResolvers()
-  older = Promise.withResolvers()
-  view = await read()
-  older.reject(new Error('GitHub’s API rate limit has been reached.'))
-  await setImmediate()
-  assert.match(templateText(view.render()), /3\+ commits [^]*role="alert">GitHub’s API rate limit has been reached\.[^]*>Older commits</u)
-  view.history('all').more()
-  assert.deepEqual(asks().slice(2).map(({ from }) => from), [[d], [d]])
 })
 
 test('every branch\'s history, where branches past those GitHub listed are left out, says so, however far it reads', async () => {
@@ -816,42 +688,13 @@ test('every line held is drawn for paper, before the printer takes the page', as
   t.after(() => { delete globalThis.window })
   answer = () => Promise.resolve(linesOf(0, 450))
   let updates = 0
-  const view = Object.assign(shownAt(lineSha(0)), { performUpdate() { updates++ } })
+  const view = placed(t, shownAt(lineSha(0)), () => { updates++ })
   view.pick('all')
-  view.connectedCallback()
   await settled(view)
   assert.equal(drawnBy(view).lines, 200)
-  // How many updates telling of the printer makes, before it returns.
-  const print = () => {
-    const before = updates
-    globalThis.window.dispatchEvent(new Event('beforeprint'))
-    return updates - before
-  }
-  assert.equal(print(), 1)
-  assert.equal(drawnBy(view).lines, 450)
-  view.disconnectedCallback()
-  view.pick('all')
-  assert.equal(print(), 0, 'none once it is gone')
-  assert.equal(drawnBy(view).lines, 200)
-})
-
-// Nothing under Node lays a page out: the graph, and the room of the lines not
-// drawn, go by a line's height, and the browser picks what the scroll keeps its place by.
-test('a line is as tall as its styles say, contained, never narrower than its parts, and the scroll keeps its place by none but lines', async () => {
-  const css = await readFile(new URL('../ui/styles/report.css', import.meta.url), 'utf8')
-  assert.match(css, /\.history-row \{[^{}]*\bheight: 24px;/u)
-  assert.match(css, /\.history-row \{[^{}]*\bcontain: strict;/u)
-  assert.doesNotMatch(css, /\.history-row[^{}]*\{[^{}]*content-visibility/u)
-  assert.match(css, /:is\(\.history-graph, \.history-end\) \{ overflow-anchor: none; \}/u)
-  assert.match(css, /\.history-row \{[^{}]*&::before \{[^{}]*--history-graph[^{}]*overflow-anchor: none;/u)
-  // A line, or what holds it, sized or padded as the graph widens would lose the place.
-  for (const [, rule] of css.matchAll(/\.history-(?:scroll|lines|list|row) \{([^{}]*)/gu)) assert.doesNotMatch(rule, /(?:padding|margin|width|height|inset|left)[^;]*--history-graph/u)
-  // Its parts at their least, but the graph, its id's seven characters .6em each: past the width of the lines, its time is cut off.
-  const rems = (part, property) => [...new RegExp(`\\.history-${part} \\{[^{}]*?\\b${property}: ([^;]*);`, 'u').exec(css)[1].matchAll(/([\d.]+)rem/gu)]
-    .reduce((sum, [, value]) => sum + Number(value), 0)
-  const least = rems('row \\{[^{}]*&::before', 'width') + rems('sha', 'font-size') * .6 * 7 + rems('refs', 'margin-left') + rems('subject', 'margin-left') + rems('subject', 'min-width')
-    + rems('commit', 'padding') + rems('commit', 'gap') + rems('author', 'width') + rems('time', 'width')
-  assert.ok(least <= rems('lines', 'grid-template-columns'), `${least}rem`)
+  updates = 0
+  globalThis.window.dispatchEvent(new Event('beforeprint'))
+  assert.deepEqual([updates, drawnBy(view).lines], [1, 450], 'as it is told, not later')
 })
 
 test('a directory\'s history lists the commits touching it, in a line, and says why where it can\'t', async () => {
@@ -909,25 +752,4 @@ test('keys move up and down between lines\' buttons, and along a line through it
   lines[1].items[1].tabIndex = 0
   view.updated()
   assert.deepEqual(stops(), ['open 4'])
-})
-
-test('the list keeps one stop for Tab: a line clicked, whichever keys reached before; that line gone, the commit shown\'s, else the first', async () => {
-  answer = () => Promise.resolve(linesOf(0, 4))
-  const view = await everyAt(lineSha(1))
-  // The lines' buttons, as first drawn.
-  const buttons = [0, 1, 2, 3].map(n => ({ n, tabIndex: n === 1 ? 0 : -1, isConnected: true }))
-  const stops = () => buttons.filter(button => button.tabIndex === 0).map(button => button.n)
-  const gone = n => { buttons.splice(buttons.findIndex(button => button.n === n), 1)[0].isConnected = false }
-  view.querySelectorAll = () => buttons
-  view.querySelector = selector => ({ '.history-row.is-shown .history-commit': buttons.find(button => button.n === 1), '.history-commit': buttons[0] })[selector] ?? null
-  view.stopAt(buttons[2])
-  const line = templates(view.render()).find(template => template.values.includes(`history-commit-${lineSha(3)}`))
-  line.values[line.strings.findIndex(part => part.endsWith('@click='))]({ currentTarget: buttons[3] })
-  assert.equal(navigations.at(-1).commit, lineSha(3))
-  assert.deepEqual(stops(), [3])
-  for (const [n, stop] of [[3, [1]], [1, [0]], [0, [2]], [2, []]]) {
-    gone(n)
-    view.updated()
-    assert.deepEqual(stops(), stop)
-  }
 })

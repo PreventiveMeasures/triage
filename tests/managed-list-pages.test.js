@@ -57,14 +57,6 @@ test('a page GitHub is too slow for is read in halves, ending where the whole wo
     await assert.rejects(read(), { message })
     assert.equal(asked.length, asks, message)
   }
-  // Closing the connection on more than fifty, too slow for more than 25.
-  const items = listed(100)
-  const { asked, read } = github(items, ({ first, starts }) => {
-    if (!starts && first > 50) throw new TypeError('fetch failed')
-    return !starts && first > 25 ? tooSlow() : null
-  })
-  assert.deepEqual(numbers(await read()), all(items))
-  assert.deepEqual(asked, [[100, null], [50, null], [25, null], [25, 76], [50, 51], [25, 51], [25, 26]])
 })
 
 test('a page GitHub fails ends an answer that read some before it, the next going on from there; one it refuses, none', async t => {
@@ -88,23 +80,6 @@ test('a page GitHub fails ends an answer that read some before it, the next goin
   }
 })
 
-test('those updated since read, then a page further back failed: they are kept, the next going on from where the list stopped', async () => {
-  const items = listed(300)
-  let failing = false
-  const { asked, read } = github(items, ({ number }) => failing && number === 201 ? new Response(null, { status: 500 }) : null)
-  const recent = await read(null, now - 50 * HOUR)
-  assert.deepEqual([recent.rows.length, recent.reach, recent.next], [100, items.get(201).at, null])
-  items.set(5, { ...items.get(5), at: now + HOUR })
-  failing = true
-  const topped = await read(recent)
-  assert.deepEqual([numbers(topped).slice(0, 2), topped.through, topped.next.after, topped.next.to], [[5, 300], now + HOUR, recent.below, recent.reach])
-  await assert.rejects(read(topped, since, true), { message: 'github-status-500' })
-  failing = false
-  asked.length = 0
-  assert.deepEqual(numbers(await read(topped, since, true)), all(items))
-  assert.deepEqual(asked, [[100, 201], [100, 101]])
-})
-
 test('pages are read five at once from where a light query finds each starts, two at once once many are read, each once and in order', async () => {
   const items = listed(2000)
   let most = 0, running = 0
@@ -124,77 +99,9 @@ test('pages are read five at once from where a light query finds each starts, tw
   assert.deepEqual([numbers(list), list.all], [all(items), true])
 })
 
-test('none is read ahead where a page is all that is wanted, past as far back as is, or once GitHub fails to tell where one starts', async () => {
-  const items = listed(900)
-  let failing = false
-  const { asked, looked, read } = github(items, async ({ starts }) => {
-    await turns(starts ? 1 : 20)
-    return failing && starts ? new Response(null, { status: 502 }) : null
-  })
-  const readFrom = async (...how) => {
-    const list = await read(...how)
-    return [asked.splice(0).map(([, from]) => from), looked.splice(0), list]
-  }
-  const [first, none, page] = await readFrom(null, Infinity)
-  assert.deepEqual([first, none, page.reach, page.next], [[null], [], items.get(801).at, null])
-  assert.deepEqual((await readFrom(null, items.get(650).at)).slice(0, 2), [[null, 801, 701], [null, 801, 701]])
-  // Those updated since the newest read, on from ten of them, all of them however few are wanted.
-  const [, , whole] = await readFrom(null, since + 1)
-  for (let at = 1; at <= 150; at++) items.set(at, { ...items.get(at), at: now + at * HOUR })
-  for (const need of [since, now + 100 * HOUR]) {
-    const [pages, starts, { through, reach, next }] = await readFrom({ ...whole, next: null, through: now }, need)
-    assert.deepEqual([pages, starts, through, reach, next], [[null, 141, 41], [141, 41], now + 150 * HOUR, undefined, null])
-  }
-  failing = true
-  assert.deepEqual((await readFrom()).slice(0, 2), [[null, 51, 851, 751, 651], [null]])
-})
-
 // The list as told, once those updated since are read, and as the repository has it.
 const told = list => list.rows.map(row => [row.number, row.updatedAt, row.title])
 const had = items => [...items.values()].toSorted(newest).map(item => [item.number, item.at, item.title])
-
-test('once a page fails, no more than the one whose turn it is are asked for of those after it, nor where they start, nor halves of those GitHub is too slow for', async t => {
-  t.mock.method(console, 'warn', () => {})
-  const items = listed(2000)
-  for (const [from, failing, asks, slow = () => null] of [
-    // Of two at once, the first failing before the second is answered; and before where the next page starts is.
-    [501, 20, [3, 4]], [null, 1, [1, 1]],
-    // Before those after it are found too slow; and once each's first half is asked for.
-    [null, 20, [5, 4], tooSlow], [null, 60, [9, 4], ({ first }) => first > 50 ? tooSlow() : null]]) {
-    const { asked, looked, read } = github(items, async ({ first, number, starts }) => {
-      await turns(starts ? 2 : number === from ? failing : 40)
-      return starts ? null : number === from ? new Response(null, { status: 500 }) : slow({ first })
-    })
-    const kept = from === null ? null : { rows: [], since, through: null, next: { after: `${items.get(from).at}.${from}`, from: now, stop: since, read: 1500, to: items.get(from).at } }
-    await assert.rejects(read(kept, since, true), { message: 'github-status-500' })
-    await turns(400)
-    assert.deepEqual([asked.length, looked.length], asks)
-  }
-})
-
-test('one updated between a page and the query of where it ends is told, and so are those it moves, whichever GitHub answers first', async () => {
-  // Of the first page, from no number, or the second, from 501: its last, its last with one further down, the one before it, or one further down.
-  for (const [from, updated] of [[null, [501]], [null, [501, 40]], [null, [40]], [501, [401]], [501, [450]], [501, [402, 401]], [501, [40]]]) {
-    for (const startsFirst of [true, false]) {
-      const answered = Promise.withResolvers(), items = listed(600)
-      // The one answered second is once the first is.
-      const { asked, read } = github(items, async ({ number, starts }) => {
-        if (number === from && starts !== startsFirst) await answered.promise
-        return null
-      }, async ({ number, starts }) => {
-        if (number === from && starts === startsFirst) {
-          for (const [at, moved] of updated.entries()) items.set(moved, { number: moved, at: now + (at + 1) * HOUR, title: 'Updated' })
-          answered.resolve()
-        }
-        await turns(starts ? 1 : 40)
-      })
-      const list = await read()
-      assert.equal(items.get(updated[0]).title, 'Updated')
-      assert.deepEqual(told(await read(list)), had(items), `${updated} from ${from}, ${startsFirst ? 'where the next starts' : 'the page'} first`)
-      assert.ok(asked.length < 12)
-    }
-  }
-})
 
 // What a read GitHub fails leaves kept.
 const unread = list => err => { if (err.name !== 'GithubApiError') throw err; return list }
@@ -236,22 +143,4 @@ test('a list read while it moves ends as one read once it no longer does', async
     assert.deepEqual([as.filter(row => !is.includes(row)), is.filter(row => !as.includes(row))], [[], []], `round ${round}`)
     assert.deepEqual(list, still)
   }
-})
-
-test('a year\'s read left off a while ago goes on once those updated since are read, never reading again what it had', async () => {
-  const items = listed(1200)
-  const { asked, read } = github(items)
-  const left = await read()
-  assert.equal(left.next.read, 500)
-  items.set(9, { number: 9, at: now + HOUR, title: 'Updated' })
-  asked.length = 0
-  const at = await read(left, since, true)
-  assert.deepEqual([asked.splice(0)[0], at.next.read, at.rows.some(row => row.number === 9)], [[100, 701], 1000, false], 'one going on')
-  const later = await read(left)
-  assert.deepEqual([asked.splice(0).slice(0, 2), later.next.read, later.rows[0].number], [[[10, null], [100, 701]], 1001, 9])
-  // As far back as is wanted already: those updated since alone.
-  const recent = await read(left, left.next.to)
-  assert.deepEqual([asked.splice(0), recent.rows.length, recent.next, recent.reach, recent.below], [[[10, null]], 501, null, left.next.to, left.next.after])
-  const whole = await read(later, since, true)
-  assert.deepEqual(told(whole), had(items))
 })

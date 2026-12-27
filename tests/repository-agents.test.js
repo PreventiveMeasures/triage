@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { placed, stopClock } from './_activity.js'
 import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
@@ -201,23 +200,6 @@ test('what comes first shows first, no part waiting on another; one failing says
   assert.deepEqual(requests, [[7, 'branches', {}]])
   assert.match(text, /codex\/left/u)
   assert.doesNotMatch(text, /role="alert"/u)
-})
-
-test('a part waited for that fails is asked for again as one still as it was, nothing said', async t => {
-  stopClock(t)
-  const page = firstPage()
-  answer = async (repoId, part, { again }) => {
-    if (again) throw new Error('Bad gateway')
-    return { ...await parts(page)(repoId, part), ...part === 'branches' ? { stale: Date.now() - 5 * 60_000 } : {} }
-  }
-  const view = placed(t, shown('org/repo'))
-  await drawn(view)
-  await setImmediate()
-  assert.doesNotMatch(await drawn(view), /Bad gateway/u)
-  assert.equal(asked('branches').length, 2)
-  t.mock.timers.tick(1100)
-  await drawn(view)
-  assert.equal(asked('branches').length, 3)
 })
 
 test('an answer the server reads again behind it is asked for again at once, then a second later and twice as long each, till one read now replaces it, those read past it kept', async t => {

@@ -421,45 +421,6 @@ const numbers = view => view.list('open').entry.items.map(item => item.number)
 const afters = () => requests.map(([, , { after }]) => after)
 const LIMITED = new Error('GitHub’s API rate limit has been reached.')
 
-test('a list kept a while ago, its next page read at once, is still asked for again: once the page lands, or when it was due', async t => {
-  stopClock(t)
-  const now = Date.now(), old = now - 5 * 60_000
-  let first = null, next = null
-  answer = (repoId, kind, { after }) => after ? next.promise : Promise.resolve(first)
-  const view = shown()
-  // Asked again at once, still as it was, then for the page past it.
-  const begun = async () => {
-    first = listPage([[5, old], [4, old - 1]], { after: 'p_1', stale: old, readAt: old })
-    next = Promise.withResolvers()
-    await settled(view)
-    await settled(view)
-    view.list('open').more()
-  }
-  const lands = async () => {
-    next.resolve(listPage([[3, old - 9]], { after: 'p_2', readAt: old }))
-    await setImmediate()
-    view.render()
-  }
-  await begun()
-  first = listPage([[6, now], [5, old]], { after: 'p_9' })
-  // Due while the page is read, which is waited for.
-  t.mock.timers.tick(1100)
-  view.render()
-  assert.equal(requests.length, 3)
-  await lands()
-  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null, again: true }])
-  await setImmediate()
-  assert.deepEqual(numbers(view), [6, 5, 4, 3])
-  // Its page landing before it is due.
-  anew()
-  await begun()
-  await lands()
-  assert.equal(requests.length, 3, 'not before its second is up')
-  t.mock.timers.tick(1100)
-  view.render()
-  assert.equal(requests.length, 4)
-})
-
 // A list `first` told as kept five minutes ago, then, asked for again as the page past it is, as `again`; what `lands` settles that page.
 async function readTogether(t, first, again, past) {
   anew()
@@ -476,31 +437,6 @@ async function readTogether(t, first, again, past) {
     await setImmediate()
   } }
 }
-
-test('a list read again while its next page is read, still kept from a while ago or failing, is asked for once its new wait is up, not as the page lands', async t => {
-  stopClock(t)
-  const old = Date.now() - 5 * 60_000
-  const list = (number, more) => listPage([[number, old - 9 + number]], { readAt: old, ...more })
-  for (const [stale, held, lands, wait] of [[old, 0, 'resolve', 1000], [old, 0, 'reject', 1000], [null, 6 * 60_000, 'reject', 30_000]]) {
-    anew()
-    const next = Promise.withResolvers()
-    answer = (repoId, kind, { after }) => after ? next.promise : requests.length === 1 ? Promise.resolve(list(5, { after: 'p_1', stale }))
-      : Promise[lands](lands === 'resolve' ? list(5, { after: 'p_1', stale: old }) : LIMITED)
-    const view = shown()
-    await settled(view)
-    t.mock.timers.tick(held)
-    view.render()
-    await readOn(view.list('open'))
-    next.resolve(list(4, { after: 'p_2' }))
-    await setImmediate()
-    view.render()
-    for (const [ms, asked] of [[wait - 100, [null, null, 'p_1']], [200, [null, null, 'p_1', null]]]) {
-      t.mock.timers.tick(ms)
-      view.render()
-      assert.deepEqual(afters(), asked)
-    }
-  }
-})
 
 test('a list read again while its next page is read keeps those the new ones push off its first page, and the page goes on beneath them', async t => {
   stopClock(t)

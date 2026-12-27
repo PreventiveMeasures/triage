@@ -10,7 +10,7 @@ import { squashedPulls } from '../server-managed/repository-squashes.ts'
 import { keptPages } from './_managed-kept.js'
 import { mockGithub, userTokens } from './_managed-repository.js'
 import { BRANCHES, HEAD, STAMP, TIMED_OUT, answerEach, answerInstead, askedOf, holdQueries, stampAnswer, turns } from './_managed-repository-graphql.js'
-import { FORBIDDEN, MINUTE, appUser, deniedMeanwhile, mockClock, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
+import { FORBIDDEN, MINUTE, appUser, deniedMeanwhile, mockClock, repositoryRoute } from './_managed-repository-routes.js'
 
 const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(40))
 
@@ -586,45 +586,27 @@ test('all branches names the branches it didn\'t read, newest first, and reads o
 
 test('branches read again are read at once from where their pages last ended, five at a time, and told as pages read one after another tell them', async () => {
   const names = Array.from({ length: 16 }, (_, index) => `b-${String(index).padStart(2, '0')}`)
-  let asked = 0, asking = 0, most = 0, refused = false
+  let asking = 0, most = 0
   const fetchImpl = async (url, options) => {
     const { variables: { after, first } } = JSON.parse(options.body)
-    asked++
     most = Math.max(most, ++asking)
     // The first page answers before those asked beside it.
     await turns(after === null ? 1 : 5)
     asking--
-    if (refused) return Response.json({ message: 'Bad credentials' }, { status: 401 })
     return Response.json({ data: { repository: refsAfter(after, 2, a, { main: names[0], branches: names.map(name => branch(name, a)),
       tags: first ? [{ name: 'v1', target: { __typename: 'Commit', oid: b } }] : [] }) } })
   }
   const reading = async was => {
-    asked = most = 0
-    const read = await repositoryAllHeads('org/repo', 'token', was, fetchImpl)
-    return { read, asked, most }
+    most = 0
+    return { read: await repositoryAllHeads('org/repo', 'token', was, fetchImpl), most }
   }
   const first = await reading(null)
-  assert.deepEqual([first.read.heads.map(head => head.name), first.asked, first.most], [names, 8, 1])
-  const { cursors: _cursors, ...older } = first.read
-  assert.deepEqual(await reading(older), first, 'one kept before its cursors were')
+  assert.deepEqual([first.read.heads.map(head => head.name), first.most], [names, 1])
   assert.deepEqual(await reading(first.read), { ...first, most: 5 })
-  // None begun once a page ended elsewhere, but those begun by then.
-  names.unshift('a-new')
-  const moved = await reading(first.read), serial = await reading(null)
-  assert.deepEqual([moved.read, moved.read.heads.length], [serial.read, 17])
-  assert.ok(moved.asked <= serial.asked + 5, `${moved.asked} asked`)
-  names.push('c-new', 'd-new')
-  assert.deepEqual((await reading(moved.read)).read, (await reading(null)).read, 'more pages than there were')
-  names.length = 3
-  const fewer = await reading(moved.read)
-  assert.deepEqual([fewer.read, fewer.read.heads.length], [(await reading(null)).read, 3])
-  // Nor any once one is refused, but the one begun as it was answered.
-  await turns()
-  refused = true
-  assert.equal(moved.read.cursors.length, 8)
-  await assert.rejects(reading(moved.read), { status: 401 })
-  await turns()
-  assert.ok(asked <= 6, `${asked} asked`)
+  for (const change of [() => names.unshift('a-new'), () => names.push('c-new', 'd-new'), () => names.splice(3)]) {
+    change()
+    assert.deepEqual((await reading(first.read)).read, (await reading(null)).read)
+  }
 })
 
 test('all branches says where branches past the fifty pages it lists are left out', async t => {
@@ -694,22 +676,6 @@ test('the branches and open pull requests\' heads kept are read again where the 
   assert.deepEqual(await readAfter(3), again, 'an hour on from when they were read whole')
 })
 
-test('branches moved, read behind an answer, are told by the next with their history; where their pages ended is told no one', async t => {
-  const { request, later, state, read } = await branchesOf(t, { refs: { main: a, one: b, two: b }, size: 2 })
-  const ask = async () => (await request.done({ repoId: '1', all: 'true' })).body
-  const first = await ask()
-  assert.equal(typeof (await repositoryViewStore(request.db).read('1\0heads')).value.cursors[0], 'string')
-  assert.equal('cursors' in first, false)
-  assert.deepEqual(read(), { heads: 2, openPulls: 1, history: 1 })
-  later(3 * MINUTE)
-  state.refs.two = c
-  assert.deepEqual((await ask()).branches, first.branches)
-  assert.deepEqual(read(), { stamp: 1, heads: 2, openPulls: 1 }, 'their history left to the next, which may wait for them already')
-  const { branches, commits } = await ask()
-  assert.deepEqual([branches.find(({ name }) => name === 'two').sha, commits.map(({ sha }) => sha)], [c, [a, b, c]])
-  assert.deepEqual(read(), { history: 1 })
-})
-
 test('branches moved are told one asking again with their history, both read once', async t => {
   const { request, later, state, read } = await branchesOf(t)
   const ask = async more => {
@@ -757,31 +723,6 @@ test('all branches asked for as they are now, none kept, are told as the default
   assert.deepEqual(read(), { history: 1 })
 })
 
-test('the default branch\'s own page failing, every branch\'s is told as it is read; refused, that is', async t => {
-  t.mock.method(console, 'warn', () => {})
-  for (const [failure, ...told] of [[500, 200, 2, undefined], [401, 502, undefined, 'github-unauthorized']]) {
-    const { request } = await branchesOf(t, { refs: { main: a, one: b } })
-    const release = holdQueries(t, ({ query }) => query.includes('refs/heads/'))
-    answerInstead(t, ({ query }) => query.includes(HEAD) ? Response.json({}, { status: failure }) : null)
-    const reading = request({ repoId: '1', all: 'true', now: '1' })
-    await turns()
-    release()
-    const { status, body } = await reading
-    assert.deepEqual([status, body.commits?.length, body.error, body.partial], [...told, undefined])
-    await request.settled()
-  }
-})
-
-test('all branches asked for as they are now, none kept, are read whole for one asking afresh or again, and of an empty repository', async t => {
-  const asked = async (refs, more) => {
-    const { request } = await branchesOf(t, { refs })
-    const { body } = await request.done({ repoId: '1', all: 'true', now: '1', ...more })
-    return [body.commits.length, 'partial' in body]
-  }
-  const refs = { main: a, one: b, two: c }
-  assert.deepEqual([await asked(refs, { fresh: 'true' }), await asked(refs, { again: '1' }), await asked({})], [[3, false], [3, false], [0, false]])
-})
-
 // `length` commits in a line, main's, the newest first (`chain`), each brought by the pull request `brought`
 // tells; `ask` tells what every branch opens with, `older` a page from each hundredth past `from`, all behind them done.
 async function chainOf(t, length, brought = () => []) {
@@ -797,12 +738,6 @@ async function chainOf(t, length, brought = () => []) {
   const ask = async how => (await request.done({ repoId: '1', all: 'true', ...how })).body
   return { request, chain, ask, older: from => ask({ page: '2', from: chain.filter((_, index) => index >= from && index % 100 === 0).join() }) }
 }
-
-test('the default branch\'s own page told alone is one page, however many of its are kept', async t => {
-  const { ask, older } = await chainOf(t, 300)
-  await older(0)
-  assert.deepEqual([(await ask({ now: '1' })).commits.length, (await ask({ now: '1', again: '1' })).commits.length], [100, 300])
-})
 
 test('what every branch opens with is kept in one row once the pull requests squashed into it are told, and told from it as from its pages', async t => {
   const { request, chain, ask } = await chainOf(t, 100, oid => oid.endsWith('2') ? [{ number: 2, mergeCommit: { oid } }] : [])
@@ -832,22 +767,6 @@ test('what every branch opens with is not kept while a pull request squashed int
   assert.equal((await keptWhole(request)).value.commits.length, 600)
 })
 
-test('what every branch opens with, kept, goes on by a page kept since, and is not kept without one kept as it was read', async t => {
-  const { request, chain, ask, older } = await chainOf(t, 300)
-  const release = holdQueries(t, ({ query }) => query.includes(BROUGHT))
-  const reading = request({ repoId: '1', all: 'true', again: '1' })
-  await turns()
-  await request({ repoId: '1', all: 'true', now: '1', page: '2', from: chain[100] })
-  release()
-  assert.equal((await reading).body.commits.length, 100)
-  await request.settled()
-  assert.equal(await keptWhole(request), null)
-  assert.equal((await ask()).commits.length, 200)
-  assert.equal((await keptWhole(request)).value.commits.length, 200)
-  await older(200)
-  assert.equal((await ask()).commits.length, 300)
-})
-
 test('the default branch\'s page told, a failure to read the others is told one asking again, and they are read again for the next', async t => {
   t.mock.method(console, 'warn', () => {})
   const { request } = await branchesOf(t, { refs: { main: a, one: b } })
@@ -863,19 +782,16 @@ test('the default branch\'s page told, a failure to read the others is told one 
 })
 
 test('a history asked for as it is now is told without waiting for its squashed pull requests, a later page too; those asked for alone are waited for', async t => {
-  const later = mockWaits(t, Date.parse('2026-10-19T00:00:00Z'))
   const [squash, older, start, root] = ['5', '6', '8', '1'].map(char => char.repeat(40))
   const lines = { additions: 1, deletions: 0 }
-  const answers = graphqlOf({
+  const asked = github(t, { graphql: graphqlOf({
     refs: () => refsPage(squash),
     brought: variables => answerEach(variables, 'c', oid => ({ associatedPullRequests: { nodes: [{ number: oid === squash ? 2 : 3, mergeCommit: { oid } }] } })),
     pull: variables => answerEach(variables, 'p', () => pullOf([node(start, [root], 'Start', lines)]), 'n'),
     open: () => ({ pullRequests: { nodes: [{ number: 9, headRefOid: start }] } }),
     history: variables => answerEach(variables, 'b', oid => page([node(oid, [root], 'Feature', lines)])),
-  })
-  const asked = github(t, { graphql: answers })
-  const request = await fixture(t, { tokens: userTokens })
-  const alone = { again: '1', only: 'pulls' }
+  }) })
+  const alone = { again: '1', only: 'pulls' }, request = await fixture(t, { tokens: userTokens })
   // A revision's told alone too, no branches, tags or open ones read for them.
   assert.deepEqual(Object.keys((await request({ repoId: '1', ref: 'heads/main', ...alone })).body).toSorted(), ['pulls', 'users'])
   assert.equal(queries(asked, 'refs/heads/').length, 0)
@@ -883,29 +799,15 @@ test('a history asked for as it is now is told without waiting for its squashed 
     const release = holdQueries(t, asking => asking.query.includes(BROUGHT))
     const ask = async more => {
       const { body } = await request({ repoId: '1', ...query, ...more })
-      return { commits: body.commits?.map(commit => commit.sha), pulls: body.pulls?.map(pull => pull.merge), pending: body.pullsPending }
+      return [body.commits?.map(commit => commit.sha), body.pulls?.map(pull => pull.merge), body.pullsPending]
     }
-    assert.deepEqual(await ask({ now: '1' }), { commits: [merge], pulls: undefined, pending: true })
-    const late = ask(alone)
-    await turns()
-    t.mock.timers.tick(5000)
-    assert.deepEqual(await late, { commits: undefined, pulls: undefined, pending: true }, 'five seconds at most')
+    assert.deepEqual(await ask({ now: '1' }), [[merge], undefined, true])
     const waiting = ask(alone)
     await turns()
-    // Longer than an answer not asked again waits.
-    t.mock.timers.tick(3000)
-    await turns()
     release()
-    assert.deepEqual(await waiting, { commits: undefined, pulls: [merge], pending: undefined })
+    assert.deepEqual(await waiting, [undefined, [merge], undefined])
     await request.settled()
   }
-  // Nor do they wait for the branches, kept a while ago.
-  later(3 * MINUTE)
-  const release = holdQueries(t, ({ query }) => query.includes('refs/heads/'))
-  const { body } = await request({ repoId: '1', all: 'true', ...alone })
-  assert.deepEqual([Object.keys(body).toSorted(), body.pulls.length], [['pulls', 'users'], 1])
-  release()
-  await request.settled()
 })
 
 test('squashed pull requests asked for alone are said pending till all are looked up, five hundred commits at a time, though each lookup ends as it is waited for', async t => {

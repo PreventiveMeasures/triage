@@ -11,24 +11,22 @@ export const MINUTE = 60_000
 // Requests of `route`, by a user of `role` with GitHub `tokens`, signed in as
 // long as tests move on, whose team's grant reaches `path` and sees what `sees`
 // says, to a server, `serverless` or not, given `deps` besides. A request's
-// `path` names another route, its `as` another's session, its `by` asks another
-// instance: `instance` makes one over the same database, or `over` another, by
-// `create` of its own copy of http.ts. `another` signs in another admin, with a
-// GitHub token of their own. `repos` tells the team's repositories as a reader's
-// catalog lists them; `settled` waits for what was read behind the answers so
-// far, and behind that; `done` is a request, and that waited for.
+// `path` names another route, its `as` another's session. `another` signs in
+// another admin, with a GitHub token of their own. `repos` tells the team's
+// repositories as a reader's catalog lists them; `settled` waits for what was
+// read behind the answers so far, and behind that; `done` is a request, and that
+// waited for.
 export async function repositoryRoute(t, route, { role = 'admin', tokens = null, path: grant = 'src/allowed', sees, serverless = false, ...deps } = {}) {
   const config = { ...sessionConfig, sessionTtlMs: 60 * 24 * 60 * MINUTE, serverless }, db = openDb(t)
   const session = await signIn(db, 'reader', { role, tokens, config })
   await connectRepo(db, { path: grant, member: session, sees })
   const tracked = []
-  const instance = (create, over = db) => routesOf(over, { create, config, track(work) { tracked.push(work) }, ...deps })
-  const handler = instance()
-  const request = (query, { method, path = route, as = session, by = handler } = {}) =>
-    ask(by, `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, { method, session: as })
+  const handler = routesOf(db, { config, track(work) { tracked.push(work) }, ...deps })
+  const request = (query, { method, path = route, as = session } = {}) =>
+    ask(handler, `/api/admin/repositories/${path}?${new URLSearchParams(query)}`, { method, session: as })
   const settled = async () => { while (tracked.length > 0) await Promise.all(tracked.splice(0)) }
   return Object.assign(request, {
-    db, instance, settled,
+    db, settled,
     done: async (...asking) => { const answer = await request(...asking); await settled(); return answer },
     another: () => signIn(db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2, config }),
     repos: async (as = session) => (await ask(handler, '/api/teams', { session: as })).body.teams[0].repos,
