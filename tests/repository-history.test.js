@@ -884,7 +884,7 @@ test('every line held is drawn for paper, before the printer takes the page', as
 
 // Nothing under Node lays a page out: the graph, and the room of the lines not
 // drawn, go by a line's height, and the browser picks what the scroll keeps its place by.
-test('a line is as tall as its styles say, contained, and the scroll keeps its place by none but lines', async () => {
+test('a line is as tall as its styles say, contained, never narrower than its parts, and the scroll keeps its place by none but lines', async () => {
   const css = await readFile(new URL('../ui/styles/report.css', import.meta.url), 'utf8')
   assert.match(css, /\.history-row \{[^{}]*\bheight: 24px;/u)
   assert.match(css, /\.history-row \{[^{}]*\bcontain: strict;/u)
@@ -893,6 +893,12 @@ test('a line is as tall as its styles say, contained, and the scroll keeps its p
   assert.match(css, /\.history-row \{[^{}]*&::before \{[^{}]*--history-graph[^{}]*overflow-anchor: none;/u)
   // A line, or what holds it, sized or padded as the graph widens would lose the place.
   for (const [, rule] of css.matchAll(/\.history-(?:scroll|lines|list|row) \{([^{}]*)/gu)) assert.doesNotMatch(rule, /(?:padding|margin|width|height|inset|left)[^;]*--history-graph/u)
+  // Its parts at their least, but the graph, its id's seven characters .6em each: past the width of the lines, its time is cut off.
+  const rems = (part, property) => [...new RegExp(`\\.history-${part} \\{[^{}]*?\\b${property}: ([^;]*);`, 'u').exec(css)[1].matchAll(/([\d.]+)rem/gu)]
+    .reduce((sum, [, value]) => sum + Number(value), 0)
+  const least = rems('row \\{[^{}]*&::before', 'width') + rems('sha', 'font-size') * .6 * 7 + rems('refs', 'margin-left') + rems('subject', 'margin-left') + rems('subject', 'min-width')
+    + rems('commit', 'padding') + rems('commit', 'gap') + rems('author', 'width') + rems('time', 'width')
+  assert.ok(least <= rems('lines', 'grid-template-columns'), `${least}rem`)
 })
 
 test('a directory\'s history lists the commits touching it, in a line, and says why where it can\'t', async () => {

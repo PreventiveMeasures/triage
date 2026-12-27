@@ -3078,8 +3078,9 @@ repository-history { container: history / inline-size; }
 .history-scroll { flex: 1; min-height: 0; overflow: auto; padding: .3rem 0 .5rem; }
 /* As commits come above, the scroll keeps its place by a line, not by what
    spans them: the graph, or the room of those not drawn yet. The graph's width
-   changes with them, so nothing in it sizes or pads a line, which would lose the place. */
-.history-lines { position: relative; display: grid; grid-template-columns: minmax(calc(var(--history-graph) + 24rem), 1fr); }
+   changes with them, so nothing in it sizes or pads a line, which would lose the place.
+   Never narrower than a line's parts at their least: a line, contained, cuts off what is past it. */
+.history-lines { position: relative; display: grid; grid-template-columns: minmax(calc(var(--history-graph) + 26rem), 1fr); }
 :is(.history-graph, .history-end) { overflow-anchor: none; }
 .history-graph {
   position: absolute; top: 0; left: 0; z-index: 1; overflow: visible; pointer-events: none;
@@ -3140,6 +3141,7 @@ repository-history { container: history / inline-size; }
    every line's author and time line up whatever its own. */
 .history-time { flex: none; width: 5.75rem; overflow: hidden; color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
 @container history (width < 40rem) {
+  .history-lines { grid-template-columns: minmax(calc(var(--history-graph) + 24rem), 1fr); }
   .history-author { display: none; }
 }
 .history-note { margin: .35rem .75rem; color: var(--muted); }
