@@ -1196,9 +1196,9 @@ test('a pulse counted from the branches the Commits tab read is told as counted 
   assert.deepEqual(await ask(), [120, true])
 })
 
-test('where GitHub fails, a pulse whose head Commits alone read is told as last counted, as stale, whether or not that moved; where it refuses, not', async t => {
+test('where GitHub fails, a pulse whose head Commits alone read is told as last counted, as stale, whether or not that moved; where it refuses, or to who may no longer read it, not', async t => {
   t.mock.method(console, 'warn', () => {})
-  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  mockWaits(t, Date.now())
   const request = await fixture(t)
   const later = minutes => { t.mock.timers.setTime(Date.now() + minutes * 60_000) }
   const all = chain(120, Date.now(), 12 * HOUR), commits = all.slice(2)
@@ -1229,8 +1229,14 @@ test('where GitHub fails, a pulse whose head Commits alone read is told as last 
   await commitsRead()
   await request.settled()
   assert.deepEqual(await opened(), [[200, 118, true], [200, 118, true]])
-  later(12);
-  [failing, failure] = ['query', () => Response.json({}, { status: 403 })]
+  // Who may no longer read it as that failure lands is told so.
+  const held = Promise.withResolvers(), other = await signIn(request.db, 'other', { role: 'admin', tokens: userTokens, githubUserId: 2 })
+  failure = () => held.promise
+  assert.deepEqual(await deniedMeanwhile(request, other, [{ repoId: '1', weeks: '52' }], () => held.resolve(new Response('', { status: 502 }))),
+    [{ status: 403, body: { error: 'forbidden' } }])
+  await request.settled()
+  // The year's read alone refused.
+  failure = () => Response.json({}, { status: 403 })
   assert.equal((await ask({ again: '1' }))[0], 502)
 })
 
