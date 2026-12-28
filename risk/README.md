@@ -277,12 +277,14 @@ The managed server's repository scan does so for each package whose result is ov
     A file it hands a shell (`sh setup`) is read as a shell script.
     One whose contents node or a shell is handed counts as one it runs: by a pipe (`cat lib/data.txt | node`), in place of a word (`eval "$(cat setup)"`, `sh <(cat setup)`) or as its input (`sh < setup`).
     Any word of a command so piped may be such a file, whatever the command, as many print one (`tail -n +2 setup | sh`).
+    One copied, moved, linked or written to another name counts where that is run (`cp lib/data.txt run.js && node run.js`, `cat setup > run; sh run`), by another install script too, or where that is a script's name (`cp lib/data.txt index.js`), as something may run it later.
+    A file in a directory so copied counts by where it was (`cp -r lib out && node out/data.txt`).
     A gyp file's commands count only where the version runs an install script, its own or a bundled package's, as nothing else builds it.
     What a command only prints, or takes as text or paths, is none (`echo node x.txt`, `cp -r . dist`), but where a pipe or a file may hand it on (`echo node x.txt | sh`).
     A command in brackets or backticks is read by itself (`(cd lib && node x.txt)`, `echo "$(node x.txt)"`), and what it prints may be run where it stands for a word.
     Quotes are read as a shell reads them: `echo '$(node x.txt)'` runs nothing, but `eval 'node x.txt'` and `echo 'node x.txt' | sh` do.
     A command risk doesn't know may run the one it is given, as a wrapper does (`xvfb-run node x.txt`), so that is read.
-    A command that builds its path, or copies the file first, is not followed, nor is a script it runs by name (`npm run setup`).
+    Not followed: a path a command builds, a copy that code makes (`fs.copyFileSync`), a file run by its path alone (`./run`) and a script run by name (`npm run setup`).
   - Text that a script of the version names by a relative path, written out whole as a string anywhere in its text, whatever takes it (`require(('./x.txt'))`, `module.require`, a template's `${…}`, a comment or another string too, as code can be written to have its tokens read wrong).
     A path through the package's own name counts too (`'<name>/x.txt'`).
     `require` runs any file but JSON and a native addon (`require('./data.txt')`, `require('./.npmignore')`, the `.gitignore` npm installs as that), and `import` runs one with no extension (`import('./payload')`).
@@ -469,6 +471,7 @@ A command built as the script runs (`$x install`, `eval "$cmd"`), or a package a
   - `readability.js`
   - `runs-code.js`
   - `install-commands.js`: the commands an install runs of a `package.json` or a gyp file.
+  - `shell-commands.js`: the files such a command runs, and the code it hands node; `copies.js`: those it runs under a name it gave them.
   - `hosts.js`
   - `stamps.js`: all of a file's stamps.
 - `npm/`: a version's and a pair's findings.

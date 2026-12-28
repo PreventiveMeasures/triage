@@ -292,6 +292,9 @@ const SCRIPT = /\.[cm]?[jt]sx?$/iu
 const NODE_HASHBANG = new RegExp(String.raw`^\uFEFF?#!${stretched('.')}\bnode\b`, 'u')
 // `script`: node runs it whatever its name (npm/files.js npmLoadedScripts).
 export const npmIsScript = (path, text, script = false) => typeof text === 'string' && (script || SCRIPT.test(path) || NODE_HASHBANG.test(text))
+// A shell script by its extension or startup file name.
+const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|command|bat|cmd|ps1|psm1)|(?:^|[\\/])\.(?:bashrc|zshrc|zshenv|zlogin|bash_profile|bash_login|zprofile|profile))$/iu
+export const npmNamesShell = path => SHELL_SCRIPT.test(path)
 // Places reported per finding, keeping memory bounded on huge files.
 export const NPM_MAX_FOUND = 100
 // lineOf keeps every LINE_MARKth line break and counts on from the nearest.

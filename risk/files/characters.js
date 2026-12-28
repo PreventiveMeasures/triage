@@ -234,6 +234,8 @@ export function stretched(unit) {
   const name = `stretch${stretches++}`, source = typeof unit === 'function' ? unit : () => unit
   return String.raw`(?:(?:(?=(?<${name}>(?:${source()}){${STRETCH}}))\k<${name}>)+(?:${source()}){1,${STRETCH}}|(?:${source()}){0,${STRETCH}})`
 }
+// Ends a string left open: the text's end, a lone `\` before it too.
+export const TEXT_ENDS = String.raw`\\?(?![\s\S])`
 // A word; a word of `scripts` (or none); a passage of those and what's between.
 const WORD_RUN = new RegExp(`[${WORD}]{0,${STRETCH}}`, 'uy')
 const scriptsOf = scripts => `[${scripts.map(code => String.raw`\p{sc=${code}}`).join('')}${NONE}]`
