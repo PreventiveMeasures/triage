@@ -42,7 +42,7 @@ const triage = {
   // Resolves to whether anything changed, after persisting.
   async set(id, { color, triage: triageVal, comment, fix, flagged } = {}) {
     if (triageReadOnly()) throw new Error('DeepView.triage.set: triage is read-only on this page')
-    // Checked before any field is applied: a rejected call changes nothing.
+    // Checked first, so a rejected call changes nothing.
     const clearsTriage = triageVal === null || triageVal === '' || triageVal === false
     if (triageVal !== undefined && !clearsTriage && !TRIAGE_BUCKETS.has(triageVal)) {
       throw new TypeError(

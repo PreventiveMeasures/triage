@@ -136,7 +136,7 @@ header h3 {
     display: flex; align-items: center; gap: 4px;
     height: 18px; margin: 0; padding: 0 24px 0 4px;
     overflow: hidden; background: var(--w95-title); color: #fff;
-    /* What it holds in a color of its own (a count, a version, an icon). */
+    /* Counts and icons in the title take their colors from these. */
     --muted: var(--w95-light); --accent: #fff;
     font-size: 11px; font-weight: 700; line-height: 18px; white-space: nowrap;
 
@@ -168,7 +168,7 @@ header h3 {
     &.primary:active:not(:disabled) { box-shadow: inset 0 0 0 1px #000, inset 0 0 0 2px var(--w95-shadow); }
     &.quiet { box-shadow: none; }
     &.danger, &.danger:hover:not(:disabled) { color: var(--critical); }
-    /* Last, over the primary's and danger's colors. */
+    /* Last, to override the primary and danger colors. */
     &:disabled { color: var(--w95-shadow); text-shadow: 1px 1px #fff; opacity: 1; }
   }
   & .nwd-input {

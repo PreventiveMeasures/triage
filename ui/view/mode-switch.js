@@ -25,7 +25,7 @@ class ModeSwitch extends LitElement {
     // A label click also synthesizes an input click. Only the input click
     // reaches the owner, so clicking either the box or its text toggles once.
     if (this.disabled || event.target.tagName !== 'INPUT') event.stopPropagation()
-    // The box ticks itself; it shows `checked` again, which the owner may leave as it is.
+    // The box has ticked itself: redraw it from `checked`, which may not change.
     else this.requestUpdate()
   }
 

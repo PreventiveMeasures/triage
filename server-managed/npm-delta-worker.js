@@ -109,8 +109,7 @@ async function layoutsOf(file) {
 
 // Whether Compare's Diff view offers JSON folded, whitespace hidden (`ws`) or not: where any JSON file but a
 // package.json folds enough (comparisonFolds), counted as Compare's _folds counts; its folded setting then draws every
-// JSON file folded, a package.json too. Those smallest first, and none once past `prettyUntil`, as the count then ends,
-// not `complete`: folded, a file might have counted fewer.
+// JSON file folded, a package.json too. Those smallest first, and none once past `prettyUntil`, as the count then ends.
 const offered = new Map()
 let complete = true
 function foldsOffered(ws) {

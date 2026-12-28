@@ -25,7 +25,6 @@ export interface RepositoryAliasStore {
   getRepositoryImportLocation(github: string, directory: string, filePrefix?: string): Promise<{ repoId: number | null; directory: string }>
   // Renames connected repository `repo.repoId` from `from` as GitHub names it now, adding `from`
   // as a whole-repository alias where GitHub still redirects it and nothing here has that name.
-  // Another's such alias of its new name goes (takeRepositoryName).
   // False where it is no longer named `from` (another request renamed it first).
   renameRepository(repo: { repoId: number; fullName: string; htmlUrl: string }, from: string, redirected: boolean): Promise<boolean>
 }
@@ -62,8 +61,7 @@ function parseAlias(input: unknown): RepositoryAliasInput {
   return { oldRepo: github.toLowerCase(), oldPath: old.path ?? '', repoId, newPath: target.path ?? '' }
 }
 
-// `fullName`, taken here by `repoId`, no longer stands for another repository that had
-// it before: its alias of the whole, as a rename leaves one, would hide this one.
+// Drops the alias of this name that another repository's rename left: it would hide this one.
 export async function takeRepositoryName(db: ManagedSql, repoId: number, fullName: string): Promise<void> {
   await db.prepare(`DELETE FROM managed_repository_alias WHERE old_repo = ? AND old_path = '' AND new_path = '' AND repo_id <> ?`).run(fullName.toLowerCase(), repoId)
 }

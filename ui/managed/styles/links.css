@@ -1,7 +1,6 @@
 .link-team { margin-top: 1.5rem; }
 .link-team h2 { margin: 0 0 .5rem; font-size: 1rem; font-weight: 600; }
-/* Holds its cells' hidden text, which scrolls with it rather than widening the
-   page. */
+/* Positioned, so its cells' hidden text can't widen the page. */
 .link-table { position: relative; overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; font-size: .8rem; }
 th { color: var(--muted); font-weight: 500; }

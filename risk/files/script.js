@@ -17,8 +17,7 @@ const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?
 const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$|${TEXT_ENDS})`
 const REGEX_PART = () => String.raw`[^/\\[\n]|\\.|\[${stretched(String.raw`[^\]\\\n]|\\.`)}(?:\]|(?![^\\\n]|\\.))`
 // Strings, templates (to a `${`) and regexes (the first group, where `context`
-// says one starts), comments (with the blanks around them, those between two
-// the first's) and a hashbang (past a BOM). Linear on any text:
+// says one starts), comments and a hashbang (past a BOM). Linear on any text:
 // lookbehinds only at a `/`, and an unclosed literal reads to its line's or the text's end.
 const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:${REGEX_PART()})${stretched(REGEX_PART)}(?:\/[a-z]*|(?=\\?$))|${STRING('"')}|${STRING("'")}|\x60${TEMPLATE_TEXT})`
   + String.raw`|(?:(?<![ \t])[ \t]+)?(?:\/\*${stretched(String.raw`[^*]|\*(?!\/)`)}(?:\*\/|(?![\s\S]))|\/\/${stretched('.')}|(?<![\s\S])\uFEFF?#!${stretched('.')})[ \t]*`
@@ -53,7 +52,7 @@ const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Blanks beside punctuation, not those a selector or value needs (`.a .b`),
   droppable: /(?<=[{};,:>(+~])[ \t]+|(?<![ \t])[ \t]+(?=[{};,>)!+~])/gu,
-  // nor `+`/`~` in parentheses (`calc(1px + 2px)`) or a `custom` property's value.
+  // nor `+`/`~` in parentheses (`calc(1px + 2px)`) or a custom property's value.
   needed: (code, index, run, depth, custom) => (depth > 0 || custom) && /[+~]/u.test(code[index - 1] + code[index + run.length]),
 }
 
@@ -278,7 +277,7 @@ export function minifiedAverage(whole, { matchAll, droppable, needed }) {
     .split('\n').filter(line => line.trim() !== '')
   const code = lines.join('\n'), length = code.length - (lines.length - 1)
   // Counted by character: a run aligning `=` is as many spaces as it is wide.
-  // `custom`: whether a custom property's value is read, by what is before a statement's first `:`.
+  // `custom`: whether this is a custom property's value, null until a statement's first `:`.
   let custom = null, depth = 0, dropped = 0, scanned = 0, start = 0
   for (const { 0: run, index } of code.matchAll(droppable)) {
     for (; scanned < index; scanned++) {
@@ -302,8 +301,8 @@ const SHELL_SCRIPT = /(?:\.(?:sh|bash|zsh|ksh|mksh|dash|ash|csh|tcsh|fish|comman
 export const npmNamesShell = path => SHELL_SCRIPT.test(path)
 // Places reported per finding, keeping memory bounded on huge files.
 export const NPM_MAX_FOUND = 100
-// lineOf keeps every LINE_MARKth line break and counts on from the nearest, and
-// the last line told, as many offsets may be on one of a megabyte.
+// lineOf keeps every LINE_MARKth line break and counts on from the nearest.
+// The last line found is kept too, as a megabyte-long line may hold many offsets.
 const LINE_MARK = 1024
 export function lineOf(text) {
   let last = { from: 0, to: -1, line: 1 }, marks = null

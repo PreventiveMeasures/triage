@@ -28,8 +28,6 @@ export function fetchReport(id) {
 // Reserve each missing report in the same cache as individual clicks. A
 // second workspace/report click joins pending reads instead of duplicating
 // them; reports already in memory do not ride the batch request again.
-// Those invalidated meanwhile are asked again, the others kept: the request
-// they share ends early only once none of them is still wanted.
 export async function fetchReports(ids) {
   const { generation } = managedAppState
   const missing = [...new Set(ids)].filter(id => {

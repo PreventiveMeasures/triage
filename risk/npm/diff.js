@@ -56,7 +56,7 @@ export function npmFilesDiff(base, other) {
   for (const { status, old, new: fresh } of pairs) {
     const key = PAIRED[status]
     if (!key) continue
-    // Not by git's similarity, which lines in another order leave whole.
+    // Not by `similarity`, which is also 100 for the same lines in another order.
     changed.push({ path: fresh.path, [key]: old.path, modified: !same(before.get(old.path), after.get(fresh.path)) })
     moved.add(fresh.path)
     if (status === 'renamed' && after.has(old.path)) rewritten.add(old.path)

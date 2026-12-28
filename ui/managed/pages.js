@@ -930,7 +930,7 @@ class ManagedUploadsPage extends ManagedPage {
     })
   }
 
-  // Not while one is saved, which closes the editor once done.
+  // A save in flight closes whatever editor is open when it ends.
   _openLocation(item) {
     if (this._locationBusy || item.canChangeRepo === false) return
     this._closeLocation()
@@ -1354,9 +1354,9 @@ class ManagedAdminTeams extends ManagedPage {
   static styles = [unsafeCSS(teamsStyles), unsafeCSS(teamAvatarStyles), unsafeCSS(commonStyles)]
   static collection = ['teams', 'teams', fetchTeams]
 
-  // Run a mutation then reload, busy till then: a change of a member's permissions
-  // or of the npm scopes sends the rest as shown. A team change can change which
-  // reviews count for a repository's pull requests, so those read before are read again.
+  // Run a mutation then reload. A team change can change which reviews count for
+  // a repository's pull requests, so those read before are read again. Busy until
+  // reloaded, as a permission or scope edit also sends the values shown beside it.
   async _do(fn) {
     if (this._busy) return
     this._busy = true
@@ -1391,7 +1391,7 @@ class ManagedAdminTeams extends ManagedPage {
     if (this._error != null && this._data == null) return html`<p class="msg error">Couldn't load teams: ${this._error}</p>`
     if (this._data == null) return loadingRows('Loading teams…')
     const teams = Array.isArray(this._data.teams) ? this._data.teams : []
-    // By id, as what is typed in a team's fields is kept there alone.
+    // Keyed, so what is typed in a team's fields stays with that team.
     return html`
       ${this._error == null ? nothing : html`<p class="msg error">${this._error}</p>`}
       ${teams.length === 0 ? html`<p class="msg">No teams yet. Create one above.</p>` : repeat(teams, t => t.id, t => this._team(t))}`
@@ -1430,14 +1430,12 @@ class ManagedAdminTeams extends ManagedPage {
     </section>`
   }
 
-  // Open the icon picker of `team`, or close it.
+  // Open the icon picker of `team`, reading its choices, or close it.
   _toggleIconPicker(team) {
     if (this._iconPicker?.teamId === team.id) { this._iconPicker = null; return }
     return this._readIconPicker(team)
   }
 
-  // `team`'s icon picker open, its choices read: again, where it is already
-  // open, as the team's repositories change.
   async _readIconPicker(team) {
     const picker = { teamId: team.id, choices: null, error: null }
     this._iconPicker = picker
@@ -1543,7 +1541,7 @@ class ManagedAdminTeams extends ManagedPage {
     return this._data.users?.some(user => user.id === member.userId && roleAtLeast(user.role, 'manage'))
   }
 
-  // A permission shows as picked while it is saved, then as it is, saved or not.
+  // While saving, a box keeps what was picked; `live` then resets one whose save failed.
   _memberRow(team, m) {
     const perms = Array.isArray(this._data.permissions) ? this._data.permissions : []
     const fullContentAccess = this._fullAccess(m)

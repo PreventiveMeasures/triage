@@ -30,13 +30,12 @@ function compileSearchRegex(pattern, caseSensitive) {
   }
 }
 
-// Lower case at the text's own offsets: `İ` alone lowers to two units, which would
-// shift every match after it.
+// Only `İ` becomes two units in lower case, which would shift the offset of every later match.
 export const foldCase = (text) => text.replaceAll('İ', 'i').toLowerCase()
 
 // `.ranges(line)` gives the [start, end) spans matching. Zero-width regex matches
-// are skipped, so `^`, `$` or `a*` can't spin: past a whole code point, as in
-// unicode mode a search from within a surrogate pair starts over at its front.
+// are skipped, so `^`, `$` or `a*` can't spin. The skip is a whole code point, as a
+// unicode search from inside a surrogate pair steps back to its start.
 export function buildSearchMatcher(query, useRegex, caseSensitive) {
   if (useRegex) {
     const compiled = compileSearchRegex(query, caseSensitive)

@@ -89,7 +89,7 @@ dialog > .error { padding: 0 1.3rem .6rem; }
   .change-value { max-width: 100%; }
 }
 
-/* W95 (dialog-base.css): its Close is the title bar's button, too small for the word. */
+/* W95 (dialog-base.css) makes Close a title bar button too small for the word. */
 :host-context(body.theme-w95) header button[aria-label^='Close'] {
   font-size: 0;
 

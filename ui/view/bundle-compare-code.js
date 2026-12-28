@@ -170,7 +170,7 @@ export const modelKey = (path, pretty, settings = prefs) => `${path}\0${settings
 // so those of comparisons left are let go.
 const KEPT_HIGHLIGHT_SIDES = 6
 const highlightCache = new Map()
-// Those being colored, by side and file → the views to paint again once they are.
+// Each file being colored, by its side → the views to repaint once it is done.
 const highlightPending = new Map()
 // Each line's drawn code, by its side's lines array and line, so a redraw
 // marks no long line again.
@@ -370,8 +370,7 @@ export class BundleCompareCode extends LitElement {
   }
 
   updated() {
-    // A newly shown file starts at its top, with its tree row in view: another
-    // comparison's too, of the same path as the one before.
+    // A newly shown file starts at its top, with its tree row in view.
     if (this._current !== this._shownPath || this._pair !== this._shownPair) {
       this._shownPath = this._current
       this._shownPair = this._pair
@@ -543,8 +542,7 @@ export class BundleCompareCode extends LitElement {
   render() {
     const rail = this._railState()
     const current = this._entries.has(this.path) ? this.path : rail.order[0] ?? null
-    // A file picked elsewhere shows in the tree. The first one listed, shown where
-    // none is picked, leaves closed what is.
+    // A file picked elsewhere shows in the tree.
     if (current && current !== this._current && current === this.path) openAncestors(this._open, current, rail.prefix)
     this._current = current
     this._order = this.extensions?.filterContent === false ? rail.allOrder : rail.order
@@ -600,7 +598,7 @@ export class BundleCompareCode extends LitElement {
   // render's budget, the rest unsigned till a later render.
   _searchResults(order) {
     const drawn = rowlessSettings()
-    // Hiding type-only changes draws a file as the proofs come so far have it.
+    // What hiding type-only changes draws depends on the proofs arrived so far.
     const types = prefs.ignoreTypes ? this._arrived : ''
     const key = `${this._query}\0${this._forced.size}\0${drawn}\0${types}\0${prefs.layout}\0${state.bundleSourcePretty}\0${prettySettled()}\0${this._rowlessCount}\0${order.join('\0')}`
     if (this._found?.key === key && this._found.entries === this._entries) return this._found.result
@@ -672,8 +670,7 @@ export class BundleCompareCode extends LitElement {
     return entry.modified !== false || readsAsSource(entry)
   }
 
-  // Whether a file shows no change here, its types alone changed and set aside:
-  // as published, or as its printed copies drawn have it (_byPrinted).
+  // Whether a file shows no change here, as only its types changed and they are set aside.
   _typesHidden(path, entry, contents) {
     const proof = prefs.ignoreTypes ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : null
     if (!proof || proof === true || !state.bundleSourcePretty) return proof === true
@@ -817,7 +814,7 @@ export class BundleCompareCode extends LitElement {
       const content = html`<li class="bundle-code-tree-dir">
         <details .open=${live(open)} @toggle=${event => {
           const expanded = event.currentTarget.open
-          // Told of the filter opening it too, which opens all while it is set.
+          // The filter opens every folder, which fires this too.
           if (this._pathQuery() || this._open.get(child.path) === expanded) return
           this._open.set(child.path, expanded)
           if (this.extensions?.treePageSize) this.requestUpdate()

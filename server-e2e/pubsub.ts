@@ -9,7 +9,6 @@ import { errStack } from './util.ts'
 // Postgres identifier.
 export const CHANNEL = 'triage_bus'
 
-// How long `stop()` waits for the session to close.
 const END_GRACE_MS = 1_000
 
 // NOTIFY caps payloads at ~8 KB, so rev / objput are lookup hints (the receiver
@@ -72,14 +71,12 @@ type NeonState = {
   // Per-process id stamped on every publish: Postgres delivers NOTIFY back
   // to the publisher, whose local broadcast already happened.
   senderId: string
-  // Set once connected but before LISTEN, so the error listener's
-  // `state.client === c` gate covers the LISTEN window. Not earlier: ending a
-  // client mid-handshake makes the driver throw from a timer.
+  // Set before LISTEN, so the error listener's gate covers it, but not before
+  // connecting: ending a client mid-handshake makes the driver throw from a timer.
   client: NeonClient | null
   handler: BusHandler | null
   stopped: boolean
-  // The in-flight (re)connect: only one runs at a time. `stop()` doesn't await it,
-  // as a blackholed handshake never settles; it ends its own client instead.
+  // The in-flight (re)connect. `stop()` can't await it: a blackholed one never settles.
   connectAttempt: Promise<void> | null
   attempt: number
   // Wakes a backoff sleep so `stop()` needn't wait up to `capMs`.
@@ -107,8 +104,7 @@ function dispatchNotification(state: NeonState, n: { channel: string; payload?: 
   state.pendingHandlers.add(promise)
 }
 
-// Never awaited without a limit: the driver's `end()` resolves on the connection's
-// 'end' event, which a connection already gone doesn't emit again.
+// May never settle: a connection already gone doesn't emit the 'end' it waits for.
 async function endClient(c: NeonClient): Promise<void> {
   try { await c.end() } catch {}
 }
@@ -122,8 +118,8 @@ async function tryConnect(state: NeonState): Promise<void> {
     state.client = c
     c.on('notification', (n) => dispatchNotification(state, n))
     // Reconnect from a microtask so a notification in progress finishes
-    // first; the gate skips errors from clients already replaced. The driver
-    // emits two for one abrupt drop, and one without a listener would throw.
+    // first; the gate skips errors from clients already replaced. Not `once`: an
+    // abrupt drop emits two, and the second would throw without a listener.
     c.on('error', (err) => {
       if (state.debug) console.warn('pubsub: client error:', errStack(err))
       queueMicrotask(() => { if (state.client === c) void reconnect(state) })
@@ -177,8 +173,7 @@ async function reconnect(state: NeonState): Promise<void> {
   const old = state.client
   state.client = null
   if (old) void endClient(old)
-  // A drop during LISTEN is retried by the attempt itself; one right after it
-  // finds the attempt still settling.
+  // A drop right after LISTEN can find the attempt still settling, so wait for it.
   while (state.connectAttempt) await state.connectAttempt
   if (state.stopped || state.client) return
   state.connectAttempt = connectAndListen(state).finally(() => { state.connectAttempt = null })
@@ -210,7 +205,6 @@ export function createNeonPubSub(deps: NeonPubSubDeps): PubSub {
       // Before the awaits, so a notification arriving during teardown drops.
       state.handler = null
       state.cancelSleep?.()
-      // Closes the established session cleanly, if the driver confirms it in time.
       const c = state.client
       state.client = null
       if (c) {

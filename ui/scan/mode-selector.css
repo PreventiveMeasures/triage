@@ -28,8 +28,7 @@ header > span {
   color: var(--muted);
   font-size: .73rem;
 }
-/* Its hidden legend stays in it, or the page outside its scroller would grow
-   by where the legend lies and scroll to blank. */
+/* Positioned, so its hidden legend can't make the page itself scroll. */
 fieldset {
   position: relative;
   min-width: 0;

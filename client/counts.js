@@ -24,11 +24,9 @@ function parse(raw) {
 }
 
 // Filenames are sensitive metadata, hence secure storage (hydrated at boot).
-// Parsed again once it reads what a sibling tab stored.
 let cache = null
 onAfterHydrate(() => { cache = null })
-// This tab's changes until they are stored: name → { entry }, with an
-// `undefined` entry for a count removed.
+// This tab's changes that aren't stored yet; an `undefined` entry is a removed count.
 const unsaved = new Map()
 function applyUnsaved(data) {
   for (const [name, { entry }] of unsaved) {
@@ -41,8 +39,7 @@ function load() {
   cache ??= applyUnsaved(parse(getSecureItem(COUNTS_KEY)))
   return cache
 }
-// Only the changes are stored, over what sibling tabs wrote. One made during a
-// write, or that failed to be stored, goes with the next.
+// Stores only this tab's changes, over what sibling tabs wrote meanwhile.
 let persistQueued = false
 async function persist(name, entry) {
   unsaved.set(name, { entry })

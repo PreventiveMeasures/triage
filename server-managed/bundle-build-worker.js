@@ -1,5 +1,4 @@
-// Installed from npm, this thread has no type stripping (the bins' hook is theirs
-// alone), so all it loads is .js.
+// Loads only .js, as a worker thread has no type stripping when installed from npm.
 import { parentPort, workerData } from 'node:worker_threads'
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'

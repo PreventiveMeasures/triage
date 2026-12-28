@@ -123,8 +123,8 @@ async function callIf(allowed, method, args) {
 // Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
 const callIfWanted = (method, args) => callIf(() => !syncBlockedByMode() && triageSync.isEnabled(), method, args)
 
-// Deletes go through with sync switched off too, once it has loaded: skipped, the
-// file would come back when it is switched on. Prompts ask this for what they say.
+// Once sync has loaded, deletes run even while it is switched off, or the file would
+// come back when it is switched on.
 export const canDeleteFromRemote = () => !syncBlockedByMode() && (realModule !== null || userWantsSync())
 
 export function downloadFileFromRemote(...args) { return callIfWanted('downloadFileFromRemote', args) }
@@ -166,7 +166,7 @@ export const triageSync = {
       return loadSync().then((m) => {
         m.triageSync.setEnabled(true)
         // Without a live presence session nothing would refresh `isInRemote` until a
-        // navigation: open one for each workspace open by now.
+        // navigation, so each open workspace gets one.
         for (const { workspaceId } of m.triageSync.openSessions) {
           try { m.openWorkspace(workspaceId) } catch (err) {
             console.warn(`client-sync: openWorkspace(${workspaceId}) failed during re-enable:`, err)

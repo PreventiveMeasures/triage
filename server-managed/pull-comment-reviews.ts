@@ -62,7 +62,7 @@ async function inlineComments(review: Node, room: number, token: string, fetchIm
 
 // Pull request `number`'s comments, its reviews' and those on its diff, each
 // review's all of them, and whether it is open, as kept, else read of GitHub
-// a page at a time (`asked`).
+// a page at a time.
 async function pullComments(fullName: string, token: string, number: number, fetchImpl: typeof fetch = globalThis.fetch, asked?: GithubAsked): Promise<PullComments> {
   const key = `${fullName}\0${number}`
   const known = comments.get(key)
@@ -130,7 +130,7 @@ function counted(answer: CommentReview[], read: Authored[], reviewers: Map<strin
 
 // The reviews pull request `number`'s comments make of the versions still wanting one, none where
 // it isn't open (the parser then not asked); `reviewers` maps accounts to the app's users whose
-// reviews count for the repository, by lowercase login; `asked` is told where GitHub is.
+// reviews count for the repository, by lowercase login.
 export function commentReviews({ fullName, number, token, parse, reviewers, fetchImpl = globalThis.fetch, asked }: {
   fullName: string; number: number; token: string; parse: NonNullable<ReviewedDependencies['parseComments']>
   reviewers: (accounts: { login: string; githubId: number | null }[]) => Promise<Map<string, string>>; fetchImpl?: typeof fetch; asked?: GithubAsked

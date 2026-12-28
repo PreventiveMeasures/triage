@@ -231,8 +231,7 @@ async function runUploadAndCommit(
     return { handled: true }
   }
   if (received !== declared) return fail(400, 'length-mismatch')
-  // Bytes under another upload's token would be stored under a hash and
-  // signature that aren't theirs, and every reader would reject them.
+  // Readers would reject bytes stored under another upload's hash and signature.
   if (hash.digest('base64url') !== contentHash) return fail(400, 'hash-mismatch')
   // Confirm the storage-side size too (a writer can silently absorb less).
   // A missing slot (racing reaper / abort) is a server-side fault.

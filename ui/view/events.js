@@ -223,7 +223,7 @@ function showSourceFile(clearSearch, focus) {
   resetBundleSourceScroll(focus)
 }
 
-// A line named is the file's as published: not a pretty-printed copy's
+// A line is the file's as published: not a pretty-printed copy's
 // (pretty-source.js), nor a lockfile's package list.
 function showSourceAsPublished() {
   state.bundleSourcePretty = false
@@ -370,8 +370,8 @@ const SOURCE_CLICKS = [
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
-  // The popup would stay over the report, as would the fullscreen of a graph under it. It
-  // goes at once: a report that can't be read draws nothing in its place.
+  // The source popup and a graph's fullscreen would stay over the report.
+  // render() runs now, as switchToFile draws nothing if the report can't be read.
   [near('[data-bundle-issue-report]'), (el) => {
     if (!el.dataset.bundleIssueReport) return
     if (bundleSourceModalShown()) {
@@ -470,13 +470,11 @@ function entityClicks([kind, keys]) {
   ]
 }
 
-// A file on the Files tab: its details open beside the table, its card in the
-// list. A search that would hide it is cleared.
 function selectTreeFile(file) {
   state.filesSelectedFile = file
   if (!file.toLowerCase().includes(state.filesSearch.trim().toLowerCase())) state.filesSearch = ''
 }
-// After the render that shows it.
+// Waits a frame for the render that shows the file.
 const revealTreeFile = file => requestAnimationFrame(() => {
   const table = state.filesViewMode === 'table'
   document.querySelector(table ? '.tree-table-row.selected' : `#${treeAnchor(file)}`)
@@ -1374,7 +1372,7 @@ document.addEventListener('keydown', (e) => {
   const inKanban = state.viewMode === 'kanban' && state.kanbanPopoverGid !== null
   if (!inFocus && !inKanban) return
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-  // The source viewer popup over them scrolls its code.
+  // The arrows scroll the code in the source viewer popup.
   if (bundleSourceModalShown() || focusNavBlocked(e)) return
   let direction = 0
   if (e.key === 'ArrowRight') direction = 1
@@ -1698,7 +1696,7 @@ report.addEventListener('view-mode-change', (e) => {
   // A stale focus gid would re-anchor the queue on what was read last.
   if (state.viewMode !== 'kanban') state.kanbanPopoverGid = null
   if (state.viewMode !== 'focus') state.focusGid = null
-  // Only the graph has the button that leaves it.
+  // Only the graph has a button that leaves fullscreen.
   if (state.viewMode !== 'graph') document.body.classList.remove('report-fullscreen')
   render()
 })

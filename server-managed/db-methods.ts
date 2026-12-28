@@ -1164,7 +1164,6 @@ async function uploaderRow(stmts: ReturnType<typeof prepareStatements>, uploaded
   return user && { uid: user.id, role: user.role }
 }
 
-// The stored bundle of `integrity`, where its uploader reads it.
 async function sourceBundleId(stmts: ReturnType<typeof prepareStatements>, integrity: string, uploadedBy: string | null): Promise<string | null> {
   const bundle = await stmts.selectBundleByIntegrityStmt.get(integrity) as { id: string } | undefined
   if (!bundle) return null
@@ -1202,7 +1201,7 @@ function reportMethods(stmts: ReturnType<typeof prepareStatements>, db: ManagedS
       // again here closes the race between the HTTP lookup and blob upload.
       const existing = await getReportByHash(report.sha256, report.analyzer ?? null)
       if (existing) return existing
-      // Its source bundle too, as one may be stored or deleted meanwhile.
+      // The source bundle may have been stored or deleted meanwhile, so look it up again too.
       const bundleId = sessionId !== undefined && report.bundleIntegrity != null
         ? await sourceBundleId(stmts, report.bundleIntegrity, report.uploadedBy) : report.bundleId
       await insertReport({ ...report, bundleId }, now)

@@ -45,8 +45,7 @@ export class ConfirmationDialog extends AppDialog {
 }
 
 // What a delete or detach of something the workspace's remote inventory holds
-// also does there: nothing where the remote is out of reach (`kept`), so the
-// workspace gets it back.
+// also does there.
 export const remoteNote = (kind, { kept = false, detach = false } = {}) => html`<p class="lwd-note">
   This ${kind} is also stored in the workspace's <strong>remote</strong> inventory ${kept
     ? 'and stays there, as sync is off. The workspace downloads it again once sync is on.'

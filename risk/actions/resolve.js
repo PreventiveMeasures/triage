@@ -41,15 +41,13 @@ export function newestOfLines(tags) {
   return versionsOf(tags).filter(({ version }) => isRelease(version) && !seen.has(version[0]) && seen.add(version[0]))
 }
 
-// A line the next goes on from, as BuildKit reads one: by a `\` at its end,
-// blanks after it or not, but not by two (`C:\\`).
+// To BuildKit, a final `\` continues the line even with blanks after it. `\\` doesn't.
 const CONTINUED = /(?:^|[^\\])\\[ \t]*$/u
 
 // An instruction's lines, its continuations (`\` at a line's end) joined,
-// a comment or a blank line among them as an empty one, and each heredoc's
-// (`<<EOF`) through its delimiter, as BuildKit reads one; a comment's its own.
+// and each heredoc's (`<<EOF`) through its delimiter, as BuildKit reads one.
 function instructions(text) {
-  // An empty one more, for the last to go on to.
+  // The added empty line is for a final `\` to continue onto.
   const lines = `${text}\n`.split('\n').map(line => line.replace(/\r$/u, ''))
   const found = []
   for (let at = 0; at < lines.length; at++) {
@@ -58,6 +56,7 @@ function instructions(text) {
     while (CONTINUED.test(lines[at])) {
       lines[at] = lines[at].trimEnd()
       at++
+      // A comment or a blank line after a continued one doesn't end the instruction.
       if (/^\s*(?:#|$)/u.test(lines[at])) lines[at] = at + 1 < lines.length ? '\\' : ''
     }
     for (const { 2: quoted, 3: bare } of lines.slice(start, at + 1).join('\n').matchAll(/(?<!<)<<-?\s*(?:(["'])(.+?)\1|([^\s"'<>|&;()]+))/gu)) {
@@ -70,8 +69,7 @@ function instructions(text) {
   return found
 }
 
-// A `RUN`'s lines without its options (`--mount=…`, `--network=…`), which
-// aren't its command, an empty one's (`\`) kept.
+// A RUN's options (`--mount=…`, `--network=…`) aren't its command.
 function runLines(lines) {
   const kept = [...lines]
   for (let at = 0; at < kept.length; at++) {
@@ -80,8 +78,8 @@ function runLines(lines) {
     kept[at] = runCommand(kept[at])
     break
   }
-  // Docker joins these lines before a shell reads them, so a comment goes on past
-  // a `\` to the last of them. A heredoc's, after that, are a script of their own.
+  // Docker joins these lines before a shell reads them, so a comment runs on to the
+  // last of them. A heredoc's lines, after that, are a script of their own.
   const last = kept.findIndex(line => !CONTINUED.test(line))
   const end = last === -1 ? kept.length : last + 1
   for (let at = 0, quote = null; at < end; at++) {
@@ -104,7 +102,7 @@ function runCommand(text) {
 // A Docker action's Dockerfile: each `FROM` by a tag, a build argument's
 // yellow, and each `RUN` read as a script's (scripts/grade.js).
 export function dockerfileFindings(text) {
-  // Not spread below, as a call takes only so many arguments.
+  // Not spread into one `push` below: a call takes only so many arguments.
   const findings = [], script = [], stages = new Set()
   for (const { start, lines } of instructions(text)) {
     const first = /^\s*(FROM|RUN)\s+(.*)$/iu.exec(lines[0])

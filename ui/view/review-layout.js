@@ -14,7 +14,7 @@ export function reviewLayout(base, other, diff) {
   const files = comparisonFileList(base, other, diff)
   const order = orderedComparisonFiles(buildBundleSourceTree(files.map(file => file.path)))
   const byPath = new Map(files.map(file => [file.path, file]))
-  // A file only its root's move moved has no row, but is removed and added all the same.
+  // A file moved only because its root did has no row, but is in the copied diff.
   const present = bundleFilesAsMap(other)
   const moved = [...diff.files.basePaths].filter(([from, to]) => from !== to && present.has(to) && !byPath.has(to)).map(([basePath, path]) => {
     const entry = { kind: 'changed', basePath, modified: false }

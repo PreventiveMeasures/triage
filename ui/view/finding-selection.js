@@ -3,8 +3,7 @@ import { activeTabFor, groupKey, tabKey } from './group.js'
 import { linkedFilters } from './filters.js'
 
 // Use the filtered, sorted groups that are actually rendered. Focus can pick
-// the next queue position without changing its last explicitly selected gid;
-// with none selected it is on the first.
+// the next queue position without changing its last explicitly selected gid.
 export function findingDetailGroup(groups, selection, previousFocusIndex = 0) {
   const { viewMode, focusGid, tableSelectedGid, kanbanPopoverGid } = selection
   const gid = viewMode === 'focus' ? focusGid : viewMode === 'table' ? tableSelectedGid : viewMode === 'kanban' ? kanbanPopoverGid : null

@@ -83,10 +83,10 @@ function buildOpenStagingWriter(sdk: VercelBlobSdk, token: string): BlobBackend[
       multipart: true,
       abortSignal: ac.signal,
     })
-    // The SDK may reject before it reads `pt`: fail the pipeline at once then,
-    // as nothing drains it. finalize() still awaits `putPromise` itself.
+    // Nothing drains `pt` once the SDK rejects, so fail the pipeline at once;
+    // finalize() still awaits `putPromise` itself.
     putPromise.catch((err: unknown) => { pt.destroy(err as Error) })
-    // Nobody else listens once the body was piped in whole.
+    // The pipeline stops listening once the body is piped in; a later error would be uncaught.
     pt.on('error', () => {})
     return {
       writable: pt,

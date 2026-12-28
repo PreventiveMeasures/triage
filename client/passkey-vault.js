@@ -288,8 +288,8 @@ export function enableEncryption({ migrate, userName, rpName, signal, acknowledg
       rpId,
       createdAt: Date.now(),
     }
-    // Before the session: with a key but no metadata (localStorage full),
-    // saves would be sealed so that no later load could open them.
+    // Before the session key is set: without metadata (localStorage full), no
+    // later load could open what it seals.
     try { writeMetadata(meta) }
     catch (err) {
       await discardCredential()
@@ -300,7 +300,7 @@ export function enableEncryption({ migrate, userName, rpName, signal, acknowledg
     sessionKey = key
     sessionIdentityTag = userIdB64
     sessionCredentialId = reg.credentialId
-    // Not before: left by a cancelled registration, it would read as a lost vault.
+    // Only now: an id left by a cancelled registration would read as a lost vault.
     try { localStorage.setItem(USER_ID_KEY, userIdB64) } catch {}
     if (typeof migrate === 'function') {
       const sealForKey = (bytes, aad) => sealEnvelope(key, bytes, aad)
@@ -448,8 +448,7 @@ export async function wipeAllVaultData({ refuseIfEnabled = false } = {}) {
       ]) {
         try { localStorage.removeItem(k) } catch {}
       }
-      // Reports stored in localStorage where OPFS is unavailable, and the
-      // names of each workspace's cloud reports.
+      // Reports stored in localStorage where OPFS is unavailable, and cloud file names.
       try {
         const keys = []
         for (let i = 0; i < localStorage.length; i += 1) {

@@ -19,7 +19,7 @@ function matchedHost() {
 
 // Keep in sync with client/triage.js (`TRIAGE_KEY`, `TRIAGE_PENDING_KEY`), client/state.ts
 // (`REPO_URLS_KEY`) and client/workspaces.js (`STORAGE_KEY`). The triage keys exist only when
-// non-empty; the repo URL map and the workspaces even empty.
+// non-empty; the others even when empty.
 const TRIAGE_KEYS = ['deepview.triage', 'deepview.triage.pending']
 const REPO_URLS_KEY = 'deepview.repoUrls'
 const WORKSPACES_KEY = 'deepview.workspaces'
@@ -38,8 +38,7 @@ function hasPersistedTriage() {
   }
 }
 
-// Read raw, not through `listWorkspaces()`: secure storage isn't hydrated yet, and reads as
-// empty. One the vault sealed doesn't parse, so it counts.
+// Not `listWorkspaces()`, as secure storage isn't hydrated yet and reads as empty.
 function hasPersistedWorkspaces() {
   try {
     const parsed = JSON.parse(localStorage.getItem(WORKSPACES_KEY) || '[]')

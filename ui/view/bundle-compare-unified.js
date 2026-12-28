@@ -25,7 +25,7 @@ const headed = path => path === null || (!CONTROL.test(path) && !hasShownControl
 // characters), as the copy must not carry what the page never shows.
 export function unifiedSections(rows) {
   const all = rows.flatMap(sectionsOf)
-  // A path a file moved from, added anew, is that path changed.
+  // A path is changed when its file moved away and another was added there.
   const removed = new Map(all.filter(({ to }) => to === null).map(section => [section.from, section.before]))
   const added = new Set(all.filter(({ from }) => from === null).map(({ to }) => to))
   const sections = all.flatMap(section => {

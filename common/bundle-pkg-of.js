@@ -1,5 +1,4 @@
-// The innermost package a path is installed in, as npm nests a version it can't
-// share, past pnpm's `.pnpm/<name>@<version>/`; null outside `node_modules/`.
+// The innermost package dir, as npm nests a version it can't share; skips pnpm's `.pnpm`.
 export function npmPackageAt(path) {
   let name = null
   for (const [, dir] of path.matchAll(/(?:^|\/)node_modules\/(@[^/]+\/[^/]+|[^/]+)/gu)) {

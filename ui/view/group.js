@@ -29,8 +29,8 @@ export function underlyingFindingsShown() {
 }
 
 // A report without an App layer has no App-specific triage restriction.
-// Cached by the reports array and how many it holds, as a workspace's load
-// into one: canTriageFinding runs for every tab and control on every render.
+// Cached by the reports array and its length, which grows as a workspace loads:
+// canTriageFinding runs for every tab and control on every render.
 let appLayerReports = null
 let appLayerCount = 0
 let appLayerOn = true
@@ -189,8 +189,7 @@ export function findingRepoTarget(f) {
 export function findingRepo(f) {
   if (f._repoIgnored || ignoresOwnRepo(f, findingRepoFallback(f))) return findingRepoFallback(f) || null
   if (f.repo?.github) return f.repo.github
-  // The index covers every stored report: only a dependency's path means the
-  // same package in each of them.
+  // The index spans all stored reports, where only dependency paths are unambiguous.
   if (isModule(f.file)) {
     for (const bucket of getPackagesIndex().values()) {
       if (bucket.files.has(f.file)) {

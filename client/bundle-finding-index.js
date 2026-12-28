@@ -23,8 +23,8 @@ const byRepo = new Map()
 const contributionsByName = new Map()
 
 // The stamped `package.npm.name` (unless it's the placeholder), else the
-// package dir under node_modules/ or dependencies/. Null for own source: the
-// Packages view only aggregates deps.
+// package dir under node_modules/ or dependencies/, skipping pnpm's `.pnpm`
+// shim. Null for own source: the Packages view only aggregates deps.
 function packageOf(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
@@ -99,7 +99,6 @@ export function reportsForFindingByRepo(repo, finding) {
   return [...byRepo.get(repo)?._keyReports.get(findingDedupeKey(finding)) ?? []]
 }
 
-// Those of a bucket (a package's, one of its versions' or a repository's) that hold any of `findings`.
 export function reportsInBucket(bucket, findings) {
   const reports = new Set()
   for (const f of findings) for (const name of bucket._keyReports.get(findingDedupeKey(f)) ?? []) reports.add(name)
@@ -200,7 +199,7 @@ function invalidateName(name) {
   for (const { pkg, key, version } of contrib.pkg) {
     const pBucket = byPackage.get(pkg)
     if (!pBucket) continue
-    // Gone already for a finding's second version, whose own slot still holds it.
+    // Already gone when a finding has a second version, whose slot still needs pruning.
     const krSet = pBucket._keyReports.get(key)
     if (krSet?.delete(name)) dirty = true
     if (krSet?.size === 0) dropKeyFromBucket(pBucket, key, findingDedupeKey)
@@ -255,7 +254,7 @@ async function indexOne(name) {
     if (!reportFallback) {
       try { reportFallback = loadRepoUrlFor(name) } catch {}
     }
-    // What a finding's links resolve against, as ingest stamps it.
+    // What a finding's links resolve against, stamped as in `stampReportFinding`.
     const target = { _repoFallback: reportFallback, _repoDirectory: repoDirectory(data.repo), _repoCommit: reportCommit(data, reportFallback) }
     let added = false
     // A finding on an advisory may name the advised package's repository as

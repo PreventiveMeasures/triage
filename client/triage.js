@@ -251,7 +251,6 @@ async function loadTriage() {
   }
 }
 
-// The changes from `before` to what was saved last, as a patch per entry.
 function savedEditsSince(before) {
   const edits = []
   for (const id of new Set([...before.keys(), ...Object.keys(savedEntries)])) {
@@ -262,7 +261,7 @@ function savedEditsSince(before) {
     for (const field of new Set([...Object.keys(old), ...Object.keys(now)])) {
       if (JSON.stringify(old[field]) !== JSON.stringify(now[field])) patch[field] = now[field]
     }
-    // They can exclude each other, so they go together.
+    // A bucket and its ignores can exclude each other, so they are patched together.
     if ('triage' in patch || 'ignoredReports' in patch) {
       Object.assign(patch, { triage: now.triage, ignoredReports: now.ignoredReports, scopedIgnoredReports: now.scopedIgnoredReports })
     }
@@ -271,7 +270,7 @@ function savedEditsSince(before) {
   return edits
 }
 
-// One reload at a time, or what another applied would count as this tab's edits.
+// One reload at a time, or another's changes would count as this tab's edits.
 let reloading = Promise.resolve()
 export function reloadTriageFromStorage() {
   reloading = reloading.then(reloadTriage)
@@ -285,8 +284,7 @@ async function reloadTriage() {
     const gen = saveGen
     const entries = await readTriageBlob()
     if (isManagedUiMode()) return
-    // Edits saved during the read are newer than what it read. Their own save
-    // lacks what the sibling stored, so both are saved again.
+    // A save made during the read lacks the sibling's changes, so its edits go on top of them.
     const edits = gen === saveGen ? [] : savedEditsSince(before)
     applyTriageEntries(entries, { replace: true })
     for (const [id, patch] of edits) patchEntry(state.triage, id, patch)

@@ -275,8 +275,7 @@ export function prettyRepoLabel(s) {
   return m ? m[1] : s
 }
 
-// A typed repo (URL, `github.com/user/repo` or a slug) as a base URL: a GitHub
-// one without the page, query or `.git` it was copied with.
+// A typed repo (URL, `github.com/user/repo` or a slug) as a base URL.
 export function repoBaseUrl(s) {
   if (typeof s !== 'string') return null
   const slug = reportRepoGithub({ repo: { github: s } })
@@ -303,8 +302,7 @@ function repoTarget(repo) {
   return { id: typeof repo.github === 'string' ? repo.github : '', prefix: dir ? `${dir}/` : '', commit: repoCommit(repo) }
 }
 
-// A path as a URL takes it. Parentheses too, which would end the markdown link
-// it goes in; a Windows path's separators as a browser would read them.
+// Parentheses are escaped too, as they would end the markdown link a path goes in.
 const urlPath = (path) => encodeURI(path.replaceAll('\\', '/').toWellFormed())
   .replaceAll(/[?#()]/gu, (c) => `%${c.codePointAt(0).toString(16).toUpperCase()}`)
 
@@ -394,7 +392,7 @@ function fenceSplit(text, ranges) {
 const BLOCK_LINE_RE = /^(?:\s+\S|[-*+] |\d+[.)] |>|#{1,6}(?:[ \t]|$)|\||`{3}|~{3})/u
 
 function flowParagraphs(text) {
-  // A line of only spaces is a blank one, which parts two paragraphs.
+  // A line of only spaces also separates paragraphs.
   return text.replaceAll(/^[ \t]+$/gmu, '').split(/(\n{2,})/u).map((chunk) => {
     if (/^\n+$/u.test(chunk)) return chunk
     const lines = chunk.split('\n')
@@ -487,7 +485,7 @@ export function listSegments(text) {
   const src = typeof text === 'string' ? text : ''
   if (!src) return [text]
   const { lines, inCode: fenced, opensFence } = fencedLines(src)
-  // A fence may open on an item's own line (`1. ```sh`), which is still its marker's.
+  // A fence may open on a list marker's own line (`1. ```sh`), which still starts the item.
   const inCode = (i) => fenced(i) && !(opensFence(i) && LIST_ITEM_RE.test(lines[i]))
   const startsItem = (i) => !inCode(i)
     && !HRULE_RE.test(lines[i])

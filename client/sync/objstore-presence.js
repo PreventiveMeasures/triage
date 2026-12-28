@@ -28,9 +28,8 @@ let saveBundle
 let saveFileBytes
 
 const sessions = new Map()
-// workspaceId → when the session closed with a delete still running is gone.
+// workspaceId → promise that settles once a closed session's deletes are done.
 const closing = new Map()
-// How long such a delete may still take.
 const CLOSING_DELETE_MS = 10_000
 
 // How long after a save of a report to check it for a local change —
@@ -69,8 +68,7 @@ function savePresenceCache(workspaceId, entry) {
 function clearPresenceCache(workspaceId) {
   try { localStorage.removeItem(presenceCacheKey(workspaceId)) } catch {}
 }
-// Our own delete's part of it. A session open for that alone never gets the
-// inventory a whole save needs, nor hears of the delete.
+// A session opened only for a delete never gets the inventory a whole save needs.
 function dropFromPresenceCache(workspaceId, tag) {
   try {
     const payload = JSON.parse(localStorage.getItem(presenceCacheKey(workspaceId)))
@@ -157,9 +155,8 @@ function httpOriginFromWsUrl(wsUrl) {
   }
 }
 
-// One session per workspaceId; reopening an open workspace is a no-op. One
-// that failed to open (no relay in reach) is tried again. None while the user
-// has sync switched off: a session holds the socket open.
+// One session per workspaceId; reopening an open workspace is a no-op.
+// None is opened with sync switched off, as a session holds the socket open.
 export function openWorkspace(workspaceId) {
   if (!triageSync.isEnabled()) return
   const existing = sessions.get(workspaceId)
@@ -175,7 +172,7 @@ function openEntry(workspaceId) {
   // token; a workspace sync can't subscribe gets no presence session.
   let subscription = triageSync.ensureSubscription(workspaceId)
   if (!subscription) return
-  // The client takes one session per workspace.
+  // The client takes one session per workspace, so the old one has to go first.
   const leaving = closing.get(workspaceId)
   // `fileTags` / `bundleTags` map local names / integrities to tags;
   // `remoteTags` is the server inventory; the `remote*ByTag` maps are the
@@ -206,15 +203,14 @@ function openEntry(workspaceId) {
     // tag → tail of the per-tag write queue (`withTagLock`).
     tagLocks: new Map(),
     inFlight: new Map(),
-    // A download failed, and nothing has tried it again.
+    // A download failed and hasn't been retried.
     interrupted: false,
-    // The deletes running over it (`deleteOverSession`), and whether it is open
-    // for them alone.
+    // Deletes running over this session; `temporary` if it is open only for them.
     deletes: new Set(),
     temporary: false,
-    // Resolved once `session` is there, before the inventory `ready` waits for.
+    // Resolves once `session` is set; `ready` also waits for the inventory.
     connected: Promise.withResolvers(),
-    // `disposed` once closed, `released` once its session and keys are gone too.
+    // `disposed` once closed; `released` once the session and keys are gone too.
     err: null, disposed: false, released: false, ready: null,
   }
   sessions.set(workspaceId, entry)
@@ -259,7 +255,7 @@ function openEntry(workspaceId) {
       if (leaving) {
         await leaving
         if (entry.released) return
-        // For an inventory from after the delete that one was open for.
+        // Subscribe again, for an inventory taken after that delete.
         subscription = triageSync.ensureSubscription(workspaceId)
         if (!subscription) return
       }
@@ -352,7 +348,7 @@ function openEntry(workspaceId) {
       ensureRemoteNames(entry)
     })
     session.onDeleted(({ resourceTag }) => {
-      // Closed before its inventory came, it would save a cache without it.
+      // A session closed before its inventory came would save an incomplete cache.
       if (entry.disposed) return
       entry.remoteTags.delete(resourceTag)
       entry.remoteMeta.delete(resourceTag)
@@ -382,8 +378,7 @@ function openEntry(workspaceId) {
   entry.ready.catch(() => {})
 }
 
-// A delete still running goes through first: the user confirmed it, and the
-// file would come back.
+// Confirmed deletes still running finish first, or their files would come back.
 export function closeWorkspace(workspaceId) {
   const entry = sessions.get(workspaceId)
   if (!entry) return
@@ -415,12 +410,11 @@ function releaseSession(entry) {
   }
 }
 
-// Fetches what this browser doesn't have, or has an older copy of.
 function catchUp(entry) {
   entry.interrupted = false
   ensureRemoteNames(entry)
-  // Replaces made while offline. Tags without a baseline are left to
-  // discovery, which compares rather than overwrites.
+  // Catch up on replaces made while offline. Tags without a baseline
+  // are left to discovery, which compares rather than overwrites.
   for (const tag of entry.remoteTags) {
     if (remoteMovedPast(entry.baselines.get(tag), entry.remoteMeta.get(tag))) {
       maybeApplyRemoteReplace(entry, tag).catch(() => {})
@@ -428,18 +422,14 @@ function catchUp(entry) {
   }
 }
 
-// How often sync came online, for a failed download to tell if it did since.
 let timesOnline = 0
 
-// It is tried again once sync is next online, or right away if sync came back
-// before the failure showed.
+// Retried when sync is next online, or now if it came back before the failure showed.
 function downloadFailed(entry, onlineAt) {
   entry.interrupted = true
   if (timesOnline !== onlineAt && triageSync.status === 'online') catchUp(entry)
 }
 
-// The relay is back: reopen what failed to open without it, and go on with
-// the downloads its loss interrupted.
 triageSync.onStatusChange((status) => {
   if (status !== 'online') return
   timesOnline += 1
@@ -692,8 +682,8 @@ function localChangedSince(baseline, localHash) {
   return !!baseline && baseline.synced && !!baseline.hash && !!localHash && baseline.hash !== localHash
 }
 
-// Would taking the cloud copy discard the user's work? It may with no synced
-// baseline, which a later cloud Replace doesn't settle: the user resolves it.
+// Would taking the cloud copy discard the user's work? A later cloud
+// Replace doesn't settle a missing or unsynced baseline: the user resolves it.
 function keepsLocalCopy(baseline, localHash) {
   return !baseline?.synced || localChangedSince(baseline, localHash)
 }
@@ -1192,9 +1182,7 @@ async function recordOwnUpload(entry, fileName, tag, meta, content) {
   }
 }
 
-// Runs a delete the user confirmed over the workspace's session: one opened for
-// it alone if there is none, with sync switched off too. An `openWorkspace`
-// meanwhile keeps that open.
+// Works with sync switched off too, over a session opened only for the delete.
 async function deleteOverSession(workspaceId, remove) {
   const existing = sessions.get(workspaceId)
   if (!existing || existing.err) openEntry(workspaceId)
@@ -1202,7 +1190,7 @@ async function deleteOverSession(workspaceId, remove) {
   if (!entry) throw new Error(`Workspace ${workspaceId} could not be opened — not in listWorkspaces()?`)
   if (!existing || existing.temporary) entry.temporary = true
   const deletion = (async () => {
-    // Not for the inventory: a delete needs none, and none comes with sync off.
+    // Not `ready` alone: the inventory it waits for never comes with sync switched off.
     await Promise.race([entry.connected.promise, entry.ready])
     await requireConnectedSession(entry)
     requireKeys(entry)

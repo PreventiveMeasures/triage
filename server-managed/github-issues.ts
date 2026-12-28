@@ -88,7 +88,6 @@ export async function prepareGithubIssue(config: ManagedConfig, db: ManagedDb, s
   if (!installation.ok) throw new IssueError(502, 'github-unavailable')
   let installed: { permissions?: { issues?: string }; suspended_at?: unknown }
   try { installed = await installation.json() } catch { throw new IssueError(502, 'github-unavailable') }
-  // Suspended, it acts on the account no more than if it weren't installed.
   if (installed?.suspended_at != null) return { mode: 'form' as const, labels, recheck }
   if (installed?.permissions?.issues !== 'write') return { mode: 'permissions' as const, authorizationPath: installUrl(config), labels, recheck }
   const token = await ensureUserAccessToken(config, db, session.userId, Date.now(), fetchImpl)

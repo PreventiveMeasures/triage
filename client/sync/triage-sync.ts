@@ -79,7 +79,6 @@ type Session = {
   subscribed: boolean
   subscribeAcked: boolean
   resyncAttempted: boolean
-  // That re-subscribe was answered, so its catch-up is the next chain.
   resyncAcked: boolean
   // One keyframe reset per cycle when catch-up fails to clear a `stale-base`;
   // the next is terminal. Re-armed on ack, applied chain or reconnect, NOT by
@@ -88,8 +87,8 @@ type Session = {
   consecutiveFailures: number
   error: string | null
   keyDerivationGen?: number
-  // Retries a save shed with `busy` or a late `gated`: an idle client would
-  // otherwise never flush the re-armed `pendingSave`.
+  // Retries a save shed with `busy`: an idle client would otherwise never
+  // flush the re-armed `pendingSave`.
   busyRetryTimer: ReturnType<typeof setTimeout> | null
   // `ensureSubscription` callers awaiting the objstore inventory of the NEXT
   // `workspace-subscribed` ack (always fresh: a peer may have changed it).
@@ -628,8 +627,7 @@ function trySendSave(session: Session): void {
       }
       session.pending = { base: sentBase, id: revisionId, changeset, keyframe: isKeyframe }
       session.pendingSave = false
-      // As the server would answer, if the frame didn't close the socket every
-      // open workspace shares.
+      // Checked before sending: an oversized frame can close the socket all workspaces share.
       if (ciphertext.length > MAX_CIPHERTEXT_LEN) {
         handleSaveError(session, { base: sentBase, reason: 'too-large' })
         return
@@ -921,7 +919,7 @@ async function handleChain(session: Session, revisions: unknown): Promise<void> 
         trySendSubscribe(session, true)
         return
       }
-      // Another broadcast over the same gap: the catch-up is still to come.
+      // This is another broadcast over the same gap; the catch-up is still to come.
       if (!session.resyncAcked) return
       console.warn('Triage sync: catch-up also broke continuity; full state push')
       session.baseRevision = null
@@ -1111,8 +1109,7 @@ function applyActive(): void {
   if (isActive()) {
     if (transportAcquire) return
     transportAcquire = transport.acquire()
-    // A socket objstore already holds open (a delete made while sync was off)
-    // doesn't connect again.
+    // A socket objstore already opened (for a delete) won't report connecting again.
     const nonce = transport.getNonce()
     if (nonce != null) onTransportConnected(nonce)
   } else if (transportAcquire) {
@@ -1516,7 +1513,7 @@ onSyncHostInstalled((host) => {
 // such id whose triage never reached state.*.
 function refreshAndPropagate(session: Session): void {
   const url = serverUrl
-  // What the dialog shows: a save while it is open replaces the session's.
+  // The base the dialog shows; a save while it is open replaces the session's.
   const { baseState } = session
   const { conflicts, hydrated } = refreshSessionIds(session)
   ;(async () => {

@@ -14,18 +14,17 @@ export function isPlaceholderNpmPackage(npm) {
 }
 
 // The stamped `package.npm.version` (unless placeholder), else the version in
-// pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null, as
-// for a package nested in that one, whose version the dir doesn't tell.
-// The version follows the first `@` past a scope's: the name may hold a `_`
-// itself, and a peer brings its own `@`.
+// pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null.
 export function packageVersionOf(f) {
   const npm = f?.package?.npm
   const stamped = npm?.version
   if (typeof stamped === 'string' && stamped && !isPlaceholderNpmPackage(npm)) return stamped
   const file = f?.file
   if (!file) return null
+  // Not a package nested inside the pnpm one: the dir doesn't give its version.
   const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\/(?!.*\/node_modules\/)/u.exec(file)
   if (!m) return null
+  // The first `@` after a scope's: a peer adds another, and a name can contain a `_`.
   const atIdx = m[1].indexOf('@', 1)
   if (atIdx < 0) return null
   return m[1].slice(atIdx + 1).split('_')[0] || null
@@ -54,7 +53,7 @@ export function addFindingToBucket(bucket, key, name, f) {
 }
 
 // The caller decides whether the bucket is now empty and recomputes `reports`.
-// The path is the held finding's own: its reports may each give another one.
+// The path comes from the stored finding, as each report may give a different one.
 export function dropKeyFromBucket(bucket, key, keyOf) {
   bucket._keyReports.delete(key)
   bucket.keys.delete(key)

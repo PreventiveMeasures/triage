@@ -66,7 +66,7 @@ export class ScanPage extends LitElement {
     this._pendingSelection = null
     this._nextPromptId = 1
     this._timers = new Set()
-    // Scans run from this page, which its source doesn't tell of.
+    // Scans started here, which `source` doesn't list.
     this._started = new Set()
   }
 
@@ -110,7 +110,7 @@ export class ScanPage extends LitElement {
       : this._bundles.find(item => item.id === this._selectedBundleId && item.repoId === this._selectedRepoId)
         ?? (this.scopeLabel === 'Workspace' ? null : this._bundles.find(item => item.id === this._selectedBundleId))
         ?? (repo ? this._bundles.find(item => item.repoId === repo.id) : this._bundles[0])
-    // The same bundle in a refreshed source, its scope and source filter as they were set.
+    // When `source` refreshes, the same bundle keeps its scope and source filter.
     if (!requested && bundle && bundle.id === this._selectedBundleId && bundle.repoId === this._selectedRepoId) return
     this._show(bundle?.repoId ?? requested?.repoId ?? repo?.id ?? this._repositories[0]?.id ?? null, bundle)
     if (!requested) return

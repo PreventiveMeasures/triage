@@ -2,15 +2,13 @@
   padding: 0;
   container-type: normal;
 }
-/* Its last heading is hidden text, placed in it so it scrolls with it rather
-   than widening the page. */
+/* Positioned, so its last heading's hidden text can't widen the page. */
 .alias-table {
   position: relative;
   overflow-x: auto;
   padding-bottom: .5rem;
 }
-/* Room to type, past which the table scrolls (common.css lets inputs shrink
-   to nothing). */
+/* common.css lets inputs shrink to nothing. */
 .alias-table input {
   min-width: 7rem;
 }

@@ -8,14 +8,12 @@ import { resolved } from '../../npm/files.js'
 // runs-code.js SHELLS).
 const SHELL = new RegExp(String.raw`^(?:.*[\/\\])?${SHELLS}(?:\.exe)?$`, 'iu')
 
-// An expression GitHub substitutes, by what it holds and its `}}`: one in a
-// string isn't its end. One never closed goes on to the text's end, so that
-// its text isn't read again from each `${{` in it.
+// An unclosed `${{` matches to the text's end. Otherwise the text would be scanned
+// again from each `${{` in it, in quadratic time.
 export const EXPRESSION = /\$\{\{((?:[^'}]|'[^']*(?:'|$)|\}(?!\}))*)(\}\}|$)/gu
 
-// A line's text to its comment, a `#` out of quotes that starts a word, and
-// the quote left open, as `quote` was before it. A `$(…)` in one has quotes of
-// its own, which don't end it.
+// A line's text up to its comment, and the quote still open at its end. `quote` is
+// the one open at its start. Quotes inside a `$(…)` don't end the one around it.
 export function uncommented(text, quote = null) {
   for (let at = 0; at < text.length; at++) {
     const char = text[at]
@@ -28,8 +26,8 @@ export function uncommented(text, quote = null) {
   return { code: text, quote }
 }
 
-// A line's end escaped, by a `\`, or by PowerShell's or cmd's after a blank:
-// a backtick elsewhere closes a substitution, a `^` names a commit's parent.
+// PowerShell's backtick and cmd's `^` continue a line only after a blank: elsewhere
+// they close a substitution or name a commit's parent (`HEAD^`).
 const ESCAPED = /(?:(?:^|[^\\])(?:\\\\)*\\|(?:^|\s)[`^])$/u
 
 // A line of a script, its continuations joined (an escaped line's end, or a
@@ -37,12 +35,12 @@ const ESCAPED = /(?:(?:^|[^\\])(?:\\\\)*\\|(?:^|\s)[`^])$/u
 // on, counting from 0.
 export function scriptLines(script) {
   // GitHub substitutes `${{ … }}` before the shell reads the script: read it
-  // as a variable, its lines continuing its first.
+  // as a variable, its lines continuing its first; a `}}` in a string isn't its end.
   const lines = script.replaceAll(EXPRESSION, (expression, _inner, end) => end ? `$EXPRESSION${' \\\n'.repeat(expression.split('\n').length - 1)}` : expression).split('\n')
   const joined = []
   for (let at = 0; at < lines.length; at++) {
     const parts = [], start = at
-    // Each line is looked at alone, as the lines joined may be many.
+    // Each line is tested alone: testing them joined would take quadratic time.
     for (let piped = false, quote = null; ; at++) {
       const last = at + 1 === lines.length, line = lines[at].replace(/\r$/u, '')
       const read = uncommented(line, quote)
@@ -51,7 +49,7 @@ export function scriptLines(script) {
       const text = escaped ? line.slice(0, -1) : line
       parts.push(text)
       quote = read.quote
-      // A blank line leaves a pipe before it open.
+      // A line ending in a pipe, `&&` or `||` stays open across blank lines.
       if (/\S/u.test(text)) piped = /(?:\||&&)\s*$/u.test(text)
       if (last || commented || !(escaped || piped)) break
     }
@@ -64,19 +62,17 @@ const WRAPPERS = new Set(['sudo', 'env', 'time', 'nohup', 'exec', 'command', 'ni
 // A wrapper's options taking a value, as `sudo -u user`, `timeout 10m` do.
 const WRAPPER_VALUES = new Map([['sudo', /^-[ugCDhpRrTU]$/u], ['env', /^-[uC]$/u], ['nice', /^-n$/u], ['timeout', /^-[sk]$/u]])
 
-// A shell's words before a command, or in place of one, and a function's name.
 const KEYWORDS = String.raw`(?:if|then|elif|else|fi|while|until|do|done|esac|!|\{|\}|[\w-]+\(\))`
 const KEYWORD = new RegExp(`^${KEYWORDS}$`, 'u')
 const KEYWORDS_ALONE = new RegExp(String.raw`^\s*(?:${KEYWORDS}\s+)*$`, 'u')
 
-// What a command runs (`argv`): its words past keywords, settings, kept
-// (`env`), and wrappers, a wrapper's options and their values, and
-// `timeout`'s duration; none for `command -v`, which only looks one up.
+// What a command runs (`argv`): its words past settings, kept (`env`), and
+// wrappers, a wrapper's options and their values, and `timeout`'s duration.
 function argvOf(words) {
   const env = {}
   let at = 0
   while (KEYWORD.test(words[at] ?? '')) at++
-  // PowerShell's block ends with no `;` before its `}`.
+  // A PowerShell block needs no `;` before its `}`.
   while (words.at(-1) === '}' && words.length > at) words.pop()
   for (;;) {
     for (; at < words.length && /^[A-Za-z_]\w*=/u.test(words[at]); at++) env[words[at].slice(0, words[at].indexOf('='))] = words[at].slice(words[at].indexOf('=') + 1)
@@ -89,8 +85,8 @@ function argvOf(words) {
   }
 }
 
-// A command's words, quotes taken off, a `$(…)` kept whole, redirections
-// dropped, and the file its output is written to (`> file`, `>> file`), or null.
+// A command's words, quotes taken off, redirections dropped, and the file
+// its output is written to (`> file`, `>> file`), or null.
 function wordsOf(text) {
   const words = []
   let quote = null, word = null
@@ -138,11 +134,10 @@ function closing(text, from) {
 
 // A line's commands, each `{ argv, env, piped, out, nested }`: `piped` where a
 // pipe feeds it, `out` the file it writes to, `nested` its command substitutions'
-// text to read as lines of their own; and those of no command (`nested`). A
-// subshell's `(` and `)`, whose `cd`s are its own, are among them (`subshell`).
+// text to read as lines of their own; and those of no command (`nested`).
 function commandsOf(text) {
   const brackets = [], commands = []
-  // `worded`: the start of a command known to have words before a bracket.
+  // `worded`: the start of a command known to have words before a `(`, to test it once.
   let nested = [], piped = false, quote = null, start = 0, worded = -1
   const end = (at, next) => {
     const { words, out } = wordsOf(text.slice(start, at))
@@ -164,7 +159,7 @@ function commandsOf(text) {
       if (worded !== start && !KEYWORDS_ALONE.test(text.slice(start, at))) worded = start
       brackets.push(worded !== start)
       if (worded !== start) { commands.push({ subshell: true }); start = at + 1 }
-    // One no `(` of its line opens ends a `case`'s pattern, or a subshell of lines.
+    // A `)` with no `(` on its line ends a `case` pattern or a multi-line subshell.
     } else if (char === ')') { if (brackets.pop() ?? true) { end(at, false); commands.push({ subshell: false }); start = at + 1 } }
     else if (char === '#' && (at === 0 || /\s/u.test(text[at - 1]))) { end(at, false); start = text.length; break }
     else if ((char === '&' || char === '|') && text[at + 1] === char) { end(at, false); start = ++at + 1 }
@@ -188,13 +183,12 @@ function shellLine([program, ...words]) {
 // written where a variable, `~`, `-` or an absolute path names it.
 export const pathFrom = (dir, to) => /^[$~/-]/u.test(to) ? to : resolved(dir ? dir.split('/') : [], to)?.join('/') ?? [dir, to].filter(Boolean).join('/')
 
-// A directory of a longer path isn't followed, as each `cd` may add to it.
+// A `cd` to a longer path isn't followed, as each `cd` may make the path longer.
 const MAX_PATH = 500
 
 // Each command of a script in the order they run (`order`), with its `line`,
-// the directory earlier `cd`s moved to (`dir`), and the order of its pipeline's
-// first (`pipeline`). A substitution's commands come before its command's, a
-// shell's command line's (`sh -c`) after.
+// the directory earlier `cd`s moved to (`dir`), and `pipeline`. A substitution's
+// commands come before its command's, a shell's command line's (`sh -c`) after.
 export function scriptCommands(script) {
   const dirs = [], found = []
   let dir = '', read = 0

@@ -34,8 +34,8 @@ const pushTo = (map, key, value) => { keep(map, key, () => []).push(value) }
 
 export const newTriageCounts = () => Object.fromEntries(TRIAGE_STATES.map(t => [t, 0]))
 
-// Tally each of an index bucket's findings into `counts` by triage, and return those
-// in the triage bucket on screen (`state.shownTriage`), with their files and reports.
+// Tally each finding's triage bucket into `counts`, and return those in the
+// bucket on screen (`state.shownTriage`), with their files and reports.
 export function shownFindings(bucket, counts) {
   const shown = []
   const files = new Map()

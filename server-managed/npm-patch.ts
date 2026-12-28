@@ -334,7 +334,7 @@ export async function foundPatch(fullName: string, token: string, patch: Omit<Np
       const hash = hashOfPatch(text), key = patchKey(patch.repoId, hash), value = { commit: patch.commit, path, text }
       if (hash === patch.hash) read.push(value)
       await kept.write(key, value, Date.now())
-      // A write that failed says nothing: the commit is then looked in again.
+      // A failed write doesn't throw, so read it back. If it failed, the commit is looked in again.
       return await kept.read(key) !== null
     })
     if (all.every(Boolean)) located.set(searched, '')

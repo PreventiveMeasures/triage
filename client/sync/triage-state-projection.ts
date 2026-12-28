@@ -74,7 +74,7 @@ export function hydrateStateFromBaseState(baseState: TriageStateMap, ids: Iterab
 
 // `decisions` is keyed `${id}:${property}`. The resolver dialog is async, so
 // an 'imported' choice is skipped when the local value changed meanwhile
-// (that fresh edit wins). `baseState` is the chain's.
+// (that fresh edit wins).
 export function applyHydrationDecisions(
   conflicts: Conflict[],
   decisions: { [key: string]: 'local' | 'imported' },
@@ -92,7 +92,7 @@ export function applyHydrationDecisions(
     } else if (c.property === 'fix') {
       patchEntry(state.triage, c.id, { fix: c.imported })
     } else if (c.property === 'triage') {
-      // Report ignores lost to the local bucket return with the chain's.
+      // Restore the chain's report ignores, which the local bucket had cleared.
       const base = normalizeEntry(baseState[c.id])
       if (!allowsReportIgnores(state.triage.get(c.id)) && allowsReportIgnores(base)) {
         patchEntry(state.triage, c.id, { ignoredReports: base?.ignoredReports, scopedIgnoredReports: base?.scopedIgnoredReports })

@@ -147,15 +147,13 @@
   padding-bottom: .25rem;
   background: var(--bg);
 }
-/* W95 paints the page in the window's face, not --bg. */
 :host-context(body.theme-w95) .risk-results-head { background: var(--surface); }
 .risk-results-head .collection-toolbar { margin-bottom: 0; }
 .risk-results-head .risk-tabs { margin-bottom: 0; }
 .risk-search { display: flex; flex: 1 1 18rem; align-items: center; gap: .75rem; min-width: 0; }
 /* Its hidden check box stays by its track. */
 .switch { position: relative; color: var(--muted); font-size: .75rem; white-space: nowrap; }
-/* A theme that shows the check box shows it at its size, not as a search
-   field grows (common.css .collection-toolbar input). */
+/* Undoes common.css's .collection-toolbar input rule where a theme shows the box. */
 .switch input { flex: none; min-width: 0; }
 .switch .n { align-self: flex-start; margin: -1px 0 0 -.3rem; font-variant-numeric: tabular-nums; font-size: 8.5px; font-weight: 600; }
 /* The shadow root has no link colors of its own: links take the accent, a

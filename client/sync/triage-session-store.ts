@@ -132,8 +132,7 @@ type SessionsMutator = (all: PersistedSessionsMap) => Promise<unknown> | unknown
 // are seen); a `false` return skips the write.
 export async function mutateAllSessions(mutator: SessionsMutator): Promise<void> {
   await navigator.locks.request(SESSION_STATE_LOCK, async () => {
-    // The cache can still hold the value from before a sibling's write (its
-    // `storage` event is a later task), or none while it is being rehydrated.
+    // The cache can lag behind a sibling tab's write, whose `storage` event comes later.
     const r = parseSessions(await syncHost().hydrateSecureItem(SESSION_STATE_KEY))
     if (r.kind === 'unknown-version') {
       setPersistenceDegraded(true)
@@ -153,8 +152,7 @@ export function prunePersistedSessions(currentUrl: string | null = null): void {
     const ids = Object.keys(all)
     if (ids.length === 0) return false
     const live = new Set(syncHost().listWorkspaces().map((w) => w.id))
-    // Unlike `all`, the list comes from a cache, which is empty while the vault
-    // decrypts it again: that must not read as every workspace deleted.
+    // An empty list can mean the vault is still decrypting, not that all were deleted.
     if (live.size === 0) return false
     let changed = false
     for (const id of ids) {

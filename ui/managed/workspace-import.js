@@ -26,7 +26,7 @@ class WorkspaceImport extends ManagedPage {
     this._localChanged = () => {
       this._workspaces = []; this._localId = ''
       if (this._unlocking) return
-      // A local workspace being read, or read and not imported yet.
+      // `_local` stays set after an import, when a change no longer matters.
       const local = this._local && (this._plan || this._busy)
       if (local) this._plan = null
       if (local || this._again) {
@@ -55,7 +55,6 @@ class WorkspaceImport extends ManagedPage {
     this._busy = true; this._error = ''
     try { await work(signal); signal.throwIfAborted() }
     catch (err) {
-      // What it was doing when it ended.
       this._message = ''
       if (!signal.aborted) this._error = String(err?.message ?? err)
     }
@@ -151,8 +150,7 @@ class WorkspaceImport extends ManagedPage {
     if (!this._plan && !this._error) await this._nextFile()
   }
   // `work` on the local data of `source`, once unlocked, stopped by a change to
-  // that data. It clears `_readingLocal` once done reading, as leaving the window
-  // stops it no more. An import names the `families` it writes, and adds what it stored to
+  // that data. An import names the `families` it writes, and adds what it stored to
   // `imported`: earlier batches may have committed even if a later one failed or
   // the session was cancelled before its response arrived.
   async _localWork(again, source, work, families = null) {
@@ -195,7 +193,7 @@ class WorkspaceImport extends ManagedPage {
       let comparison
       try {
         comparison = await prepareLocalTriageComparison({ source, signal,
-          // Read last, after the reports.
+          // The last local read: leaving the window no longer stops the comparison.
           readTriage: async () => { const triage = await reader.read({ signal }); this._readingLocal = false; return triage },
           api: this._api(signal),
           progress: message => { this._message = message },

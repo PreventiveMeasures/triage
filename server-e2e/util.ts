@@ -28,9 +28,8 @@ export function writeJsonError(res: ServerResponse, status: number, error: strin
   res.end(JSON.stringify({ error }))
 }
 
-// Call before answering a request whose body may be left partly unread. A reader
-// that stops early detaches `req` from its socket, which then stays paused:
-// on keep-alive it would serve nothing more, yet never time out.
+// For a request whose body may be left partly unread: its keep-alive socket would
+// stay paused, serving nothing more yet never timing out.
 export function closeAfterResponse(res: ServerResponse): void { res.setHeader('connection', 'close') }
 
 // Last-resort catch for a request handler's promise: log, then end the

@@ -173,7 +173,7 @@ if (mode === 'build') {
   const proxy = createServer((req, res) => {
     // Apply the E2E static server's HTML transform to the source index.html.
     const url = URL.parse(req.url ?? '/', 'http://dev.invalid')
-    // `//` names no host.
+    // `//` doesn't parse: it reads as a URL with an empty host.
     if (url === null) { res.writeHead(404); res.end(); return }
     const index = ['/', '/index.html'].includes(url.pathname)
     const managedPage = !index && parseManagedRoute(url) != null
@@ -190,8 +190,7 @@ if (mode === 'build') {
     const upstream = httpRequest({ host: target.host, port: target.port, method: req.method, path: req.url, headers: req.headers }, (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers)
       upstreamRes.pipe(res)
-      // pipe() passes on an answer's end, not one cut short: an event stream's
-      // page would never know to reconnect.
+      // pipe() doesn't pass on a cut connection, so an event stream would never reconnect.
       upstreamRes.on('close', () => { if (!upstreamRes.complete) res.destroy() })
     })
     upstream.on('error', (err) => {

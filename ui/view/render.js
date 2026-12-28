@@ -368,8 +368,7 @@ let pendingTableItems = null
 
 // The focus view's last index. A triage that drops the focused finding out
 // of the list leaves `state.focusGid` matching nothing; the same index then
-// lands on the finding that shifted up into its slot — the next one. Only
-// within the report or workspace it was in (`focusedIn`): another opens on its first.
+// lands on the finding that shifted up into its slot — the next one.
 let prevFocusedIdx = 0
 let focusedIn = ''
 
@@ -1111,8 +1110,7 @@ function renderBundleGraph(details) {
 
 function renderImpl() {
   if (!getLinksPreview()) closeLinksPreview()
-  // The deps dir before any helper consults it (isModule / packageOf / …). With
-  // no report loaded, that of the report a finding is previewed from.
+  // The deps dir before any helper consults it (isModule / packageOf / …).
   const previewed = state.reports.length === 0 && getLinksPreview()?.group
   configureDepsDir(previewed ? [{ groups: [previewed], treeDependencies: previewed[0]._depsDirectory }] : state.reports)
   mountBundleSourceOverlay()
@@ -1205,8 +1203,7 @@ function renderImpl() {
   }
   // The Files view and the graph view mode need a tree of more than one
   // file. A team's reports tell how many files their trees hold, the trees
-  // loaded once its graph or Files shows. Before anything below reads the
-  // view mode, which leaving the graph changes.
+  // loaded once its graph or Files shows. First, as leaveTrees may change the view.
   const treeData = mergeReportsTree(state.reports)
   const treeFileCount = treeData ? Object.keys(treeData).length : state.reports.reduce((sum, r) => sum + (r.treeFiles ?? 0), 0)
   const treeAvailable = treeFileCount > 1

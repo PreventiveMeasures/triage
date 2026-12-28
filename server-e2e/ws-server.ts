@@ -68,15 +68,15 @@ export function setupPeerConnection(socket: WebSocket, req: HttpRequest, deps: P
   // captured subscribe from another connection).
   send(socket, { type: 'challenge', nonce: peer.challenge })
   send(socket, { type: 'server-info', ...serverInfo })
-  // A typed `busy` NACK clears the client's pending save, which it then retries,
+  // A typed `busy` NACK clears the client's pending save immediately
   // instead of leaving it hanging. It may overtake an earlier save's
   // `stale-base` reply; the client correlates on `base`.
   function nackSave(parsed: IncomingMessage): void {
     const { workspaceTag, base } = parsed as SaveMsg
     if (parsed.type !== 'workspace-save' || typeof workspaceTag !== 'string') return
     const baseField = typeof base === 'string' ? base : null
-    // Called outside a handler's try/catch: keep a taxonomy throw from
-    // escaping to ws's emitter.
+    // The only emit site outside a handler's try/catch: keep a taxonomy
+    // throw from escaping to ws's emitter.
     try {
       sendSaveError(socket, workspaceTag, baseField, 'busy')
     } catch (err) {

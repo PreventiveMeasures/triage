@@ -161,15 +161,13 @@ export async function hydrate() {
 
 // Lazy consumers can load one metadata key without booting local workspaces,
 // sync sessions, or their full-cache hydration listeners in managed mode.
-// The cached value stays readable until the fresh one is in.
 export async function hydrateKey(key) {
   if (!SECURE_KEYS.includes(key)) throw new Error(`secure-storage: unknown secure key "${key}"`)
   const values = await hydrateKeys([key], false)
   return values.get(key) ?? null
 }
 
-// A cached value stays readable until its key is read again: a reader in
-// between would see no data, and could write that back over what is stored.
+// A cached value stays until it is reread: a reader that found none could save over it.
 async function hydrateKeys(keys, notify) {
   const sessionKey = getSessionKey()
   const needsSelfHeal = []
@@ -182,8 +180,7 @@ async function hydrateKeys(keys, notify) {
     const envelopeBytes = tryDecodeEnvelope(raw)
     if (envelopeBytes) {
       if (!sessionKey) {
-        // Locked: no data. With the vault off, a disable is still rewriting
-        // these values as plaintext, and what was read of them holds.
+        // With the vault off, a disable is still rewriting this; the cached value is good.
         if (isEncryptionEnabled()) cache.delete(key)
         else if (cache.has(key)) values.set(key, getItem(key))
         continue
@@ -192,13 +189,12 @@ async function hydrateKeys(keys, notify) {
         const plain = await openEnvelope(sessionKey, envelopeBytes, aadFor(key))
         // A write may have been pinned during the await.
         if (pendingValues.has(key)) { values.set(key, getItem(key)); continue }
-        // Rewritten during the await: read what is stored now instead.
         if (localStorage.getItem(key) !== raw) { queue.push(key); continue }
         const value = decodeUtf8(plain)
         cache.set(key, value)
         values.set(key, value)
       } catch (err) {
-        // Uncached, so consumers see no data.
+        // Left uncached, so consumers see no data.
         console.warn(`secure-storage: decrypt failed for "${key}":`, err)
         if (!pendingValues.has(key) && localStorage.getItem(key) === raw) cache.delete(key)
       }

@@ -20,7 +20,7 @@ async function reportFindingIds(content) {
   return ids
 }
 
-// The importer refuses a whole file past one of its caps, so none is written.
+// The importer refuses a whole file past any of its caps, so don't write one.
 function checkCap(count, cap, what) {
   if (count > cap) throw new Error(`An export file holds at most ${cap} ${what}, and this workspace has ${count}.`)
 }

@@ -176,7 +176,7 @@ export class BundleCompareAll extends BundleCompareCode {
     this._order = order
     if (this._goTo && order.includes(this._goTo)) this._current = this._goTo
     if (!order.includes(this._current)) this._current = order[0] ?? null
-    // Not one only the filter brought to the top, whose tree is all open while it is set.
+    // A file the path filter merely brought to the top opens no folders.
     const moved = this._current !== this._shownPath && (!this._pathQuery() || this._current === this._picked)
     if (this._current && (this._goTo || moved)) openAncestors(this._open, this._current, rail.prefix)
     // A file opened past those drawn draws the batches up to it.

@@ -4,8 +4,8 @@ import { html, nothing } from 'lit'
 import { SEVERITIES, displayedSeverity } from './format.js'
 import { keep, memoized } from './kept-entries.js'
 
-// Paths carry `/` `.` `@`, none valid in an anchor id. Each is spelled out, `_`
-// too, so no two files share one.
+// Paths carry `/` `.` `@`, none valid in an anchor id. `_` is escaped too, so
+// no two files share one.
 export function treeAnchor(file) {
   return 'tree-' + file.replaceAll(/[^a-zA-Z0-9-]/gu, (c) => `_${c.codePointAt(0).toString(16)}_`)
 }

@@ -245,7 +245,7 @@ function untangleBands(bands, edges, byId) {
 
 export function layoutSizeFlow(model, { focus = null, minSize = 0, width = 1100 } = {}) {
   // Crowded packages (see crowded-packages.js), counted over the whole model
-  // so Large never changes whether they show; the followed node's own always does.
+  // so Large never changes whether they show.
   const pkg = id => model.byId.get(id).pkg
   const hiddenPackages = crowdedPackages(model.edges.map(e => [pkg(e.from), pkg(e.to)]), model.packages ? MAX_PACKAGE_EDGES : MAX_FILE_EDGES)
   if (focus && model.byId.has(focus)) hiddenPackages.delete(pkg(focus))

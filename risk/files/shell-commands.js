@@ -106,8 +106,7 @@ const textOf = ({ single, escaped, bare = '' }, quoted) => single ?? (escaped ==
 // What a substitution prints, in a word: a path it is part of isn't followed.
 const PRINTED = '\0'
 
-// The directory a `cd` from `dir` leaves. No file is followed in one longer than
-// macOS takes, or each would be read by all the `cd`s before it.
+// macOS's longest path. A longer one isn't followed, as each `cd` may add to it.
 const MAX_DIRECTORY = 1024
 function entered(dir, word) {
   const path = npmPlaced(dir, word), plain = npmPlain(path)

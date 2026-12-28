@@ -390,8 +390,8 @@ export function npmFileFlags(details, path, alerts = [], base = undefined) {
 }
 
 // The pair's `new-hosts` finding by path, `[{ host, line, was }]` each; null
-// until it arrives, and against another package's version, which risk compares none
-// with. Kept per risk read, so Compare gets the same map.
+// until it arrives, and always for two different packages. Kept per risk read,
+// so Compare gets the same map.
 const newHostsRead = new WeakMap()
 function npmNewHosts(base, other) {
   const against = base && other?.npm ? npmRiskBase(other.npm, base) : null
@@ -468,7 +468,6 @@ const RISK_BADGES = { malware: malwareBadge, deprecated: deprecatedBadge, publis
 const riskChips = (sides, found) => [...Object.entries(RISK_BADGES).map(([id, badge]) => found.has(id) ? badge(sides, found.get(id)) : nothing),
   ...dependencyBadges(sides, found),
   ...fileBadges(sides, found), hostsBadge(found.get('new-hosts')), recentBadge(found.get('too-new'))]
-// The sides of a risk asked of `npm` alone: the version risk picked, where it did, first.
 const pickedSides = (npm, risk) => risk?.oldVersion ? [{ name: npm.name, version: risk.oldVersion }, npm] : [npm]
 const findingsOf = risk => new Map((risk?.findings ?? []).map(finding => [finding.id, finding]))
 
@@ -513,7 +512,7 @@ const hostBadges = found => [...HOST_TAGS.keys()].map(tag => {
     npmExfiltrationNames(rows.map(row => row.found)))
 })
 
-// Per side, each its own package's: none where they couldn't be had, null until they arrive.
+// Per side: none where they couldn't be had, null until they arrive.
 function advisoriesAffecting(sides) {
   const told = sides.map(({ name }) => npmPackageAdvisories(name))
   if (told.some(data => data.status === 'loading')) return null
@@ -527,7 +526,7 @@ function advisoriesAffecting(sides) {
 // `2 → 0`, or one number where both sides have it; `–` for a side that has none.
 const fromTo = (was, now) => was === now ? `${now ?? '–'}` : `${was ?? '–'} → ${now ?? '–'}`
 
-// `list`'s advisories that `other` has none of, by id, as two packages may share one.
+// By id, as two packages may share an advisory.
 const notAmong = (list, other) => list.filter(({ id }) => !other.some(advisory => advisory.id === id))
 const worstOf = advisories => SEVERITY_ORDER.find(severity => advisories.some(advisory => severityOf(advisory) === severity))
 

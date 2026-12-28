@@ -144,9 +144,8 @@ const heldKey = (repoId, number, review, { listed = false, remaining = false } =
   `${repoId}\0${number}\0${review}${listed ? '\0listed' : ''}${review && remaining ? '\0remaining' : ''}`
 
 // What a pull request adds, held, else asked: 'loading', then 'ready' or 'error'; once old,
-// asked again and shown as it was meanwhile (`refreshing`), or longer where that fails.
-// `listed` (by the commits a tile's page names) and `remaining` (those its reader reviewed
-// left out) answers are held apart.
+// asked again and shown as it was meanwhile (`refreshing`). `listed` (by the commits a tile's
+// page names) and `remaining` (those its reader reviewed left out) answers are held apart.
 export function pullDependencies(repoId, number, review = false, { background = false, listed = false, remaining = false } = {}) {
   const data = sessionHeld()
   const key = heldKey(repoId, number, review, { listed, remaining })
@@ -179,9 +178,8 @@ export function pullDependencies(repoId, number, review = false, { background = 
 // Those showing `pull` told again once what it awaits may be built.
 const toldAgain = pull => { setTimeout(() => changed(pull), PENDING_MS).unref?.() }
 
-// What `told` is held as; on a failure, `entry` as read before, asked again RETRY_MS later
-// (on an abort at once), or else the failure (on an abort none). One the server kept (`kept`)
-// may be a week old, which nothing would say: not shown once it can't be read.
+// What `told` is held as; on an abort, `entry` as read before, or none. Any other failure
+// keeps it too, unless the server `kept` it from an earlier read, as it may be a week old.
 function answered(told, entry) {
   let failure = told instanceof Error ? told : null
   if (!failure) {

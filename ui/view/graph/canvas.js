@@ -453,7 +453,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
   // ── Resize / DPR handling ─────────────────────────────────────
   function resize() {
-    // A timer can outlive this attachment, whose canvas the next one draws on.
+    // A timer can outlive this attachment, and the next one draws on the same canvas.
     if (destroyed) return
     const rect = stage.getBoundingClientRect()
     const prevH = H
@@ -720,15 +720,12 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   }
 
   // A focused package's files in one hue: curved edges with arrowheads,
-  // labels on every node, hover and selection dimming what's unconnected,
-  // filters what misses.
+  // labels on every node, hover dimming what's unconnected.
   function drawPackageView(T, selected, sel) {
     const color = pkgColor(graph2.focusedPkg)
     const hubRing = T.hubRing(0.55)
     const connected = new Set([hovered, selected].flatMap((file) => [file, ...neighborsOf(fileGraph, file)]))
     const active = selected || hovered
-    // Hover and selection at full opacity; otherwise the out-of-neighborhood
-    // dim stacks with the filter dim.
     const dimOf = (n) => n.file === selected || n.file === hovered ? 1
       : Math.min(active && !connected.has(n.file) ? 0.15 : 1, nodeIsDimmed(n) ? 0.1 : 1)
 
@@ -1035,7 +1032,6 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       // Keep only a viewport fitted to a laid-out stage: while the graph
       // is being replaced its stage can collapse, and resize() then refits
       // to the 80px floor, which would hand the next attach a near-zero zoom.
-      // Nor one a fullscreen toggle has yet to refit.
       const stageBox = stage.getBoundingClientRect()
       graph2.keptViewport = keepViewport && !needsFit && stageBox.width > 0 && stageBox.height > 0
         ? { key: viewKey, k: viewport.k, tx: viewport.tx, ty: viewport.ty, W, H, layoutW, layoutH }

@@ -62,7 +62,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   ></triage-filter>` : null
   // Path / package filter, dimming the canvas. Its clear button is always
   // rendered and hidden by CSS while empty, so typing redraws the canvas
-  // without re-rendering the topbar; hence `live`, for a filter reset since.
+  // without re-rendering the topbar; hence `live`, for when the filter is reset.
   const pathFilter = html`<div class="toolbar-search g2-path-filter-wrap">
     ${SEARCH_ICON}
     <input

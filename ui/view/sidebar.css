@@ -364,7 +364,7 @@ sidebar-view-button[hidden] { display: none !important; }
   &:hover { color: var(--text); border-color: var(--accent); }
 }
 
-/* Workspace row: the name, then share / export / leave buttons shown on hover or focus. */
+/* Workspace row: the name, then share / export / leave buttons shown on hover. */
 .file-item:is(.workspace-item, .team-item) { display: block; border-radius: var(--ui-radius, 0 5px 5px 0); }
 .workspace-heading { display: flex; align-items: stretch; gap: .15rem; }
 .workspace-meta {
@@ -402,9 +402,8 @@ sidebar-view-button[hidden] { display: none !important; }
 
   &:hover:not(:disabled) { color: var(--text); background: rgb(from var(--text) r g b / .06); border-color: var(--accent); }
 }
-/* Hidden where a pointer can hover, until the row is hovered or focused. Still
-   displayed: Tab from the name blurs it first, and would skip buttons that
-   left with its focus. */
+/* Hidden by opacity, not display: Tab from the name blurs it first, and would then
+   skip buttons that vanish with its focus. */
 @media (hover: hover) {
   .file-item:not(:hover, .team-item:focus-within, :has(button:focus-visible)) :is(.workspace-share, .workspace-export, .workspace-leave) {
     position: absolute; right: 0; opacity: 0; pointer-events: none;

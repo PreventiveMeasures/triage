@@ -57,8 +57,8 @@ const scopeFor = (id, teamId = state.currentManagedTeam) => JSON.stringify([team
 // Edits captured at edit time, per report, so no view switch or later hydrate
 // changes what is sent; a batch failing transiently comes back here.
 const pending = new Map()
-// Per finding ID, the wire key last captured, until the server settles it: an
-// edit is compared with it first, so an undo follows what it undoes.
+// Finding ID → the wire key last captured, until the server settles it. Checked
+// before `baseline`, or undoing an edit still in flight would look like no change.
 const captured = new Map()
 let pushTimer = null
 // A later batch must not overtake an earlier one (whole-entry replace: the
@@ -113,16 +113,15 @@ function queueFor(key, report, teamId) {
   return pending.get(key)
 }
 
-// In one report's queue alone: an older value left in another's could be sent
-// after it.
+// In one queue only, as an older value left in another could be sent after it.
 function capture(q, id, wire) {
   for (const other of pending.values()) if (other !== q) other.changes.delete(id)
   q.changes.set(id, wire)
   captured.set(id, wireKey(wire))
 }
 
-// A newer capture for the same id (made while the batch was in flight, maybe
-// from another report) wins over what didn't land.
+// A newer capture for the same id (made while the batch was in flight) wins
+// over what didn't land.
 function requeue(p, ids) {
   const q = queueFor(p.key, p.report, p.teamId)
   for (const id of ids) {
@@ -132,13 +131,11 @@ function requeue(p, ids) {
   }
 }
 
-// No longer on its way; a newer capture for the same id stays.
 function release(id, wire) {
   if (captured.get(id) === wireKey(wire)) captured.delete(id)
 }
 
-// Nothing is sent, kept or recorded once another account is signed in: the
-// edits are not that account's, and the reset has dropped the rest.
+// Stops once another account is signed in, as the edits aren't that account's.
 async function flush(p, changedFixTeams, viewRefused, userId) {
   if (state.managedSession?.id !== userId) return
   if (!canPushTriage()) {
@@ -258,8 +255,7 @@ export function resetManagedTriage() {
 }
 
 // Client-local ignores are kept unless the server's entry carries a triage
-// bucket (the triage⊻ignore mutex). An edit not landed yet is kept whole, as
-// the server ends with it. Whether it changed.
+// bucket (the triage⊻ignore mutex). An unsettled edit wins. Whether it changed.
 function adopt(id, wire) {
   if (captured.has(id)) return false
   baseline.set(id, { key: wireKey(wire), fix: wire?.fix ?? '' })

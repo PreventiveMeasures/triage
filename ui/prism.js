@@ -32,8 +32,7 @@ import 'prismjs/components/prism-php-extras.js'
 // No highlightAll: Prism reads this on DOMContentLoaded, after this module runs.
 Prism.manual = true
 
-// Prism's own also turns a no-break space into a plain one, which a viewer is
-// to show as what it is (view/control-chars.js).
+// Unlike Prism's own, keeps no-break spaces, which view/control-chars.js marks.
 const encode = tokens => tokens instanceof Prism.Token ? new Prism.Token(tokens.type, encode(tokens.content), tokens.alias)
   : Array.isArray(tokens) ? tokens.map(encode) : tokens.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
 Prism.util.encode = encode

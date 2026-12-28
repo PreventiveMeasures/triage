@@ -280,7 +280,6 @@ function parseRepoUrlMap(raw: string | null): Record<string, string> {
     return {}
   } catch { return {} }
 }
-// This tab's edits until they are stored, '' for a URL removed.
 const unsavedRepoUrls = new Map<string, { url: string }>()
 function putRepoUrl(map: Record<string, string>, name: string, url: string): void {
   if (url) map[name] = url
@@ -312,8 +311,7 @@ export function saveRepoUrlFor(name: string | null | undefined, url: string): vo
   // Managed report metadata belongs to the server; inline edits stay in memory.
   if (isManagedUiMode()) return
   if (!name) return
-  // Callers read the value straight back. Only this edit is stored, over what
-  // sibling tabs wrote: this tab's map may not have it yet.
+  // Callers read the value straight back, before this edit reaches storage.
   const edit = { url }
   unsavedRepoUrls.set(name, edit)
   void mutateSecureItem(REPO_URLS_KEY, (currentFromDisk) => {

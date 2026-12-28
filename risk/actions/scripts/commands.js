@@ -11,7 +11,7 @@ const programOf = word => (word ?? '').split(/[/\\]/u).at(-1).toLowerCase().repl
 const SHELLS = new RegExp(String.raw`^(?:${SHELL_NAMES}|python[\d.]*|node|perl|ruby|php|iex|invoke-expression)$`, 'u')
 const FETCHERS = /^(?:curl|wget|irm|iwr|invoke-restmethod|invoke-webrequest)$/u
 // A script fetched and run on one line: `<(curl …)`, `-c "$(curl …)"`, `iex (irm …)`.
-// Each gap is bounded, as a line may start one of these at every word.
+// Gaps are bounded, or a line repeating `iex` would take quadratic time.
 const FETCHED_AND_RUN = [
   /(?:\b(?:(?:ba|z|da|k)?sh|source)|(?:^|[\s;&|(])\.)\s+(?:-\S+\s+){0,20}<\(\s*(?:curl|wget)\b/iu,
   /\b(?:(?:ba|z|da|k)?sh|python[\d.]*|node|perl|ruby)\s+(?:-\S+\s+){0,20}-c\s+["']?\$\(\s*(?:curl|wget)\b/iu,
@@ -36,11 +36,10 @@ function savedTo(program, argv) {
 }
 
 // A path from the current directory, its `./` (PowerShell's `.\`, its `\`
-// read as an escape) taken off, and the `)` PowerShell's `(…)` ends in.
+// read as an escape) taken off, and the `)` that ends PowerShell's `(…)`.
 const local = path => path.replaceAll(/^\.\/?|\)$/gu, '')
 
-// node's options that take the next word (`--title x`), listed as nothing in
-// their names tells them from the rest.
+// node's options that take the next word: nothing in their names tells them apart.
 const NODE_VALUED = new RegExp([String.raw`^(?:-C|--(?:allow-fs-(?:read|write)|build-snapshot-config|conditions|(?:cpu|heap)-prof-(?:dir|interval|name)|debug-port|diagnostic-dir`,
   String.raw`disable-(?:proto|warning)|dns-result-order|env-file(?:-if-exists)?|experimental-(?:config-file|default-type|sea-config|test-isolation)|heapsnapshot-(?:near-heap-limit|signal)`,
   String.raw`icu-data-dir|input-type|inspect-(?:port|publish-uid)|localstorage-file|max-(?:http-header-size|old-space-size-percentage)|network-family-autoselection-attempt-timeout`,
@@ -48,29 +47,26 @@ const NODE_VALUED = new RegExp([String.raw`^(?:-C|--(?:allow-fs-(?:read|write)|b
   String.raw`test-(?:reporter-destination|rerun-failures|shard|skip-pattern|timeout)|title|tls-(?:cipher-list|keylog)|trace-(?:event-(?:categories|file-pattern)|require-module)`,
   String.raw`unhandled-rejections|use-largepages|v8-pool-size|watch-(?:kill-signal|path)))$`].join('|'), 'u')
 
-// Each interpreter's options naming the code or the module it runs (`code`) and
-// those loading a file besides (`loads`), what is joined to one matched, others
-// taking a value, and one by which every word is a script (`all`); a shell's by
-// default.
+// Options that name the code or module to run (`code`), load a file (`loads`), take a
+// value (`valued`), read the script from stdin (`fed`) or make every word a script
+// (`all`). A group captures a value joined to its option. The last row is for shells.
 const INTERPRETERS = [
   { program: /^python/u, code: /^-[bBdEiIOPqRsSuvx]*[cm](.+)?$/u, valued: /^(?:-[bBdEiIOPqRsSuvx]*[WX]|--check-hash-based-pycs)$/u, all: /^-[bBdEiIOPqRsSuvx]*m/u },
   { program: /^node$/u, code: /^(?:-e|-pe?|--(?:eval|print|run)(?:=(.*))?)$/u, loads: /^(?:-r|--(?:require|import|loader|experimental-loader|test-reporter|test-global-setup|snapshot-blob)(?:=(.+))?)$/u, valued: NODE_VALUED, all: /^--test$/u },
   { program: /^perl$/u, code: /^-[acilnpswW0-7]*[eE](.+)?$/u, valued: /^-[acnpswW]*I$/u },
-  // A name joined to `-r` (`-rjson`) is a library's, a file's a path.
+  // `-rjson` loads a library, `-r./x.rb` a file.
   { program: /^ruby$/u, code: /^-[aclnpsSvwW0-7]*e(.+)?$/u, loads: /^-[aclnpsSvwW0-7]*r([./].*)?$/u, valued: /^(?:-[aclnpsSvwW0-7]*[CEIX]|--(?:(?:(?:ex|in)ternal-)?encoding|enable|disable|dump|parser|backtrace-limit|crash-report))$/u },
   { program: /^php$/u, code: /^(?:-[rR]|--(?:run|process-code)(?:=|$))(.+)?$/u, loads: /^(?:-[dz]|--(?:define|zend-extension)(?:=|$))(.+)?$/u, valued: /^(?:-[BEcSt]|--(?:php-ini|process-begin|process-end|server|docroot))$/u, fed: /^--$/u },
   { program: /^(?:pwsh|powershell)$/u, code: /^-c(?:ommand)?$/iu, valued: /^-(?:ep|ex\w*|\w+format|inp|if|of?|v|version|w|windowstyle|wd|workingdirectory|config\w*|settings\w*|custompipename|psconsolefile)$/iu },
-  // Its options are those of any cmdlet, which name no code: what it is fed
-  // runs, else its words, a file they read (`(Get-Content x)`) too.
+  // The words after `iex` are the code, or read it from a file (`iex (Get-Content x)`).
   { program: /^(?:iex|invoke-expression)$/u, code: /(?!)/u, valued: /^-(?:(?:error|warning|information|progress)action|(?:error|warning|information|out|pipeline)variable|outbuffer|ea|wa|infa|proga|ev|wv|iv|ov|pv|ob)$/iu, all: /(?:)/u },
-  // A `-` ends its options (`ends`), and a script may follow.
+  // A shell's `-` ends its options (`ends`), and a script may follow (`sh - x.sh`).
   { program: /(?:)/u, code: /^-[a-zA-Z]*c[a-zA-Z]*$/u, loads: /^--(?:rcfile|init-file)$/u, valued: /^[-+][a-zA-Z]*[oO][efuvxET]*$/u, fed: /^-[a-zA-Z]*s[a-zA-Z]*$/u, ends: /^-$/u },
 ]
 const STDIN = /^(?:-|\/dev\/stdin|\/dev\/fd\/0|\/proc\/self\/fd\/0)$/u
 
-// What a shell or an interpreter runs: the files its options load and its
-// script (`files`), or what it is fed (`fed`) where it has no script, nor code
-// or a module its options name.
+// The files a shell or an interpreter runs (`files`), and whether it runs its stdin
+// (`fed`), as it does when given no script, code or module.
 function runBy([program, ...words]) {
   const { code, loads, valued, fed, all, ends } = INTERPRETERS.find(each => each.program.test(programOf(program)))
   const files = []
@@ -87,18 +83,16 @@ function runBy([program, ...words]) {
     else if (valued.test(word)) at++
     else if (!/^[-+]/u.test(word)) break
   }
-  // A module may run what it is given (`python -m pdb x.py`), else data to it.
+  // A module may run a script it is given (`python -m pdb x.py`). Other words are data.
   const scripts = every ? words.slice(at).filter(word => !coded || /\.pyw?$/u.test(word)) : words.slice(at, coded ? at : at + 1)
   return { files: [...files, ...scripts], fed: !coded && scripts.length === 0 }
 }
 
-// The files a command runs: its program, and those of a shell or an
-// interpreter, php's by a setting too (`-d auto_prepend_file=x`).
+// php also runs a file that a setting names (`-d auto_prepend_file=x`).
 const filesRun = ({ argv }) => [argv[0], ...SHELLS.test(programOf(argv[0])) ? runBy(argv).files : argv[0] === 'source' || argv[0] === '.' ? [argv[1]] : []]
   .filter(Boolean).map(file => local(file.replace(/^(?:auto_(?:ap|pre)pend_file|(?:zend_)?extension)=/u, '')))
 
-// What pip, pipx and uv read as a path, not a package: the project's own
-// (`.`, `.[dev]`), or a file or a directory.
+// What pip, pipx and uv take for a path (`.[dev]`, `lib/x`, `x.whl`), not a package.
 const isPythonPath = text => /^\.{1,2}(?:\[|$)|(?:^|@\s*)file:/iu.test(text) || (!/:\/\/|^\w+\+/u.test(text) && /\/|\.(?:whl|zip|tgz|tar\.\w+)(?:\[|$)/iu.test(text))
 const pythonPackage = text => {
   if (isPythonPath(text)) return null
@@ -107,7 +101,7 @@ const pythonPackage = text => {
   return m && { name: m[1], spec: m[2] || null, exact: /^===?\s*[\w.!+-]+$/u.test(m[2]), registry: true }
 }
 
-// The packages pip installs by name, not a requirements file's.
+// The packages pip installs by name, not a requirements file's or a path.
 const PIP_VALUED = /^(?:-r|--requirement|-c|--constraint|-e|--editable|-i|--index-url|--extra-index-url|-t|--target|--prefix|--root|-f|--find-links)$/u
 const pip = (tool, argv, from) => optionsOf(argv, from, PIP_VALUED).operands.flatMap(text => fetched(tool, pythonPackage(text), { ecosystem: 'pypi' }))
 // A package named `name@version`, as Go's, crates' and Deno's are.
@@ -116,7 +110,7 @@ const atVersion = (text, exact) => {
   const spec = at > 0 ? text.slice(at + 1) : null
   return { name: at > 0 ? text.slice(0, at) : text, spec, exact: spec !== null && exact(spec), registry: true }
 }
-// uv's own way to name a tool's version, `ruff@0.5.0`, else as pip does.
+// uv also takes a tool's version as `ruff@0.5.0`.
 const uvPackage = text => {
   const read = pythonPackage(text), version = /^@(\S.*)$/u.exec(read?.spec ?? '')?.[1]
   return version ? { ...read, spec: version, exact: /^\d/u.test(version) } : read
@@ -156,7 +150,7 @@ function cargo(argv) {
   return specs.flatMap(spec => fetched(`cargo ${argv[1]}`, { ...spec, spec: spec.spec ?? version, exact: spec.exact || (!git && EXACT_SEMVER(version ?? '')), locked }, { ecosystem: 'crates' }))
 }
 
-// `gem install x [-v 1.2.3]`, `gem install x:1.2.3`, not a gem's own file.
+// `gem install x [-v 1.2.3]`.
 function gem(argv) {
   const options = optionsOf(argv, 2, /^(?:-v|--version|-i|--install-dir|-s|--source|-n|--bindir)$/u), [version = null] = valuesOf(options, '-v', '--version')
   return options.operands.filter(text => !text.endsWith('.gem')).flatMap(text => {
@@ -180,8 +174,7 @@ function others(program, argv) {
   return program === 'deno' && /^(?:run|install|x|compile)$/u.test(argv[1] ?? '') ? deno(argv) : []
 }
 
-// An option of docker's or podman's that takes the next word: a letter's, others
-// before it or not (`-itv`), and any long one but those that take none.
+// docker's and podman's options that take the next word: all long ones but these.
 const DOCKER_VALUED = /^(?:-[ditqP]*[cehlmpuvw]|--(?!(?:detach|interactive|tty|init|rm|rmi|privileged|publish-all|read-only|no-healthcheck|oom-kill-disable|sig-proxy|disable-content-trust|quiet|use-api-socket|all-tags|help|replace|tls-verify|http-proxy|env-host|no-hosts|no-hostname|read-only-tmpfs|passwd|unsetenv-all)$)[a-z\d-]+)$/u
 
 // What a command fetches or runs unpinned, but a script fetched and run.
@@ -233,7 +226,6 @@ export function scriptFinds(script) {
     if (FETCHED_AND_RUN.some(pattern => pattern.test(code))) found.push({ kind: 'remote-script', line, command: excerptOf(line) })
   }
   const commands = scriptCommands(script)
-  // The line each file was saved on, and the last shell each pipeline feeds.
   const saved = new Map(), shells = new Map(commands.filter(({ argv }) => SHELLS.test(programOf(argv[0])) && runBy(argv).fed).map(({ pipeline, order }) => [pipeline, order]))
   for (const command of commands) {
     const program = programOf(command.argv[0])

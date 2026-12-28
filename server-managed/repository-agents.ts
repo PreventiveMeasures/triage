@@ -338,9 +338,8 @@ export async function searchedPulls(fullName: string, token: string, cursor: str
 export const shownPull = ({ bot: _bot, merged: _merged, ...row }: AgentPull & Partial<KeptPull>): AgentPull => row
 
 // The repository's latest issues, as many as AGENT_ISSUES: of those kept
-// (`kept`), where they hold as many as far back as every one is read, or every
-// one the repository has; else read, as those kept hold none updated before the
-// year they are read for.
+// (`kept`), where they hold as many, or every one the repository has; else
+// read, as those kept hold none updated before the year they are read for.
 export async function latestIssues(fullName: string, token: string, kept: Kept['issues'], fetchImpl: typeof fetch = globalThis.fetch): Promise<AgentIssue[]> {
   const list = await kept()
   const read = pullsReadTo(list)

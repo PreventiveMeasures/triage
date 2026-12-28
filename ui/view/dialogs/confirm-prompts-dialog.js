@@ -31,9 +31,8 @@ export function openDeleteBundleDialog({ name, inRemote, remoteKept } = {}) {
 }
 
 // Front dragging a report or bundle out of a workspace whose remote inventory
-// holds it (sidebar.js onSidebarDrop): the drag drops the remote tag too, or a
-// fresh open of the workspace would download it straight back, as it will
-// where the tag is `remoteKept`.
+// holds it (sidebar.js onSidebarDrop): unless `remoteKept`, the drag drops the
+// remote tag too, or a fresh open of the workspace would download it back.
 const detach = (kind) => ({ name, workspaceName, remoteKept } = {}) => confirm({
   title: `Detach ${kind}`, action: 'Detach', notes: remoteNote(kind, { kept: remoteKept, detach: true }),
   body: html`Detach ${quoted(name)} from workspace ${quoted(workspaceName)}?`,

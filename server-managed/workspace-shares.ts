@@ -156,7 +156,7 @@ export function workspaceShareMethods(db: ManagedSql): WorkspaceShareStore {
         reports: rows.map(row => ({ id: row.id, filename: row.filename, byteSize: row.byteSize, sha256: row.sha256,
           repo: { github: row.github, directory: row.directory }, permissions, ...row.confirmedDefault === 1 ? { confirmedDefault: true as const } : {} })),
         catalogKeys: Object.fromEntries(rows.map(row => [row.id, keyOf(row)])),
-        // Its repositories too, as a member's (db-methods.ts userTeams): they tell the team's own findings.
+        // The key covers the repositories too, as they decide which findings are the team's own.
         team: { ...team, permissions, cacheKey: createHash('sha256').update(JSON.stringify([links, repositories])).digest('base64url'),
           repos: repositories.map(repo => ({ repoId: repo.repoId, fullName: repo.github, path: repo.path || null }))
             .toSorted((a, b) => a.fullName.localeCompare(b.fullName) || (a.path ?? '').localeCompare(b.path ?? '')),

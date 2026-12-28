@@ -31,7 +31,7 @@ const SCROLL_ROUNDS = 5
 
 function flash(el) {
   if (flashTimer !== null) clearTimeout(flashTimer)
-  // Held, not queried for: the table's rows are in its shadow root.
+  // `flashed` is kept, as document.querySelector can't see into the table's shadow root.
   flashed?.classList.remove(FLASH_CLASS)
   flashed = el
   el.classList.add(FLASH_CLASS)

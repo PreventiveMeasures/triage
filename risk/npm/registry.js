@@ -135,11 +135,11 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
   if (cache && given !== undefined) {
     const wanted = given === null ? [version] : [version, given]
     const [pkg, ...held] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
-    // One kept when CircleCI, which npm trusts, was taken for an account is read anew.
+    // Kept facts that take CircleCI, a CI npm trusts, for an account are read anew.
     const facts = held.map(fact => fact?.manifest?.publisher === 'CircleCI' ? null : fact)
     const gone = at => Object.hasOwn(pkg.removed, at)
     const stands = oldVersion !== true || fresh(picked) || picked.etag === pkg?.etag
-    // A pick npm has since removed is picked again.
+    // A picked version that npm has since removed is picked again.
     if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at)) && (oldVersion !== true || given === null || !gone(given))) {
       const known = () => ({ versions: new Map(wanted.flatMap((at, i) => gone(at) ? [] : [[at, facts[i]]])), removed: new Map(wanted.filter(gone).map(at => [at, pkg.removed[at]])),
         removals: Object.keys(pkg.removed).length, deprecated: pkg.deprecated, takenDown: pkg.takenDown, oldVersion: given })
@@ -248,15 +248,14 @@ function installedVersion(doc, spec) {
 }
 
 // A public package's `{ created }`, or null where npm has none for anyone;
-// also `missing` where it was unpublished (npm still answers with its times)
-// or taken down (with a placeholder). With `spec`, also `installs`: the version
-// npm picks and whether it has install scripts (its manifest's, node-gyp's, or
-// as the registry says).
+// with `spec`, also `installs`: the version npm picks and whether it has
+// install scripts (its manifest's, node-gyp's, or as the registry says).
 export async function npmPublicFacts(name, context, spec = null) {
   const facts = await kept(context, 'risk/npm/public', spec === null ? name : `${name}@${spec}`, async () => {
     const doc = await packageDocument(name, context, false)
     if (!doc) return { at: context.now, missing: true }
     const created = firstPublished(doc), versions = plainObject(doc.versions) ? doc.versions : {}
+    // npm still answers for a package unpublished (its times) or taken down (a placeholder).
     if (Object.keys(versions).length === 0 || npmPlaceholder(versions[doc['dist-tags']?.latest])) return { at: context.now, created, missing: true, installs: null }
     if (spec === null) return { at: context.now, created }
     const version = installedVersion(doc, spec)

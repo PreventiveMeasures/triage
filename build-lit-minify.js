@@ -2,10 +2,9 @@
 import { transformSync } from 'esbuild'
 import { defaultShouldMinifyCSS, defaultStrategy, minifyHTMLLiterals } from 'minify-html-literals'
 
-// A nested template is an inline fragment: whitespace on its line at its edge,
-// or just within the tags there, is a word's space (`merged${by ? html` by …`}`).
-// The minifier keeps one, but beside a block's tag, only past text: EDGE, taken
-// out after.
+// A nested template is an inline fragment: same-line whitespace at its edge, or
+// just inside its outer tags, separates words (`merged${by ? html` by …`}`). The
+// minifier trims it unless there is text beyond it, so EDGE stands in for that text.
 const SPACED_START = /^(?:<[a-z](?:"[^"]*"|[^">])*>)*[\t ]+\S/u
 const SPACED_END = /\S[\t ]+(?:<\/[^>]+>)*$/u
 const EDGE = '\uE000'

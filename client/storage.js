@@ -90,19 +90,20 @@ function isEmptyPayload(bytes) {
     && bytes.at(-2) === 0 && bytes.at(-1) === 0
 }
 
-// Whether stored bytes are an empty report. Bytes that can't be told are kept.
+// Bytes that can't be decrypted (a locked vault) may be a real report, so not empty.
 async function isEmptyStored(bytes, name) {
   try { return isEmptyPayload(await peelOpfsEnvelope(bytes, name)) } catch { return false }
 }
 
-// Removes a corrupt entry so every probe agrees it is gone, and tells whether
-// the name is worth another read: a save not yet committed reads as empty too.
-// This tab's write-gen (`observedAtGen`) tells of its own saves only, so the
-// entry is looked at again under the lock, and each backend on its own.
+// Removes a corrupt entry so every probe agrees it is gone. Skipped when the
+// write-gen moved since the read (`observedAtGen`): a concurrent writer owns
+// the entry and the empty snapshot is stale.
 async function quarantineEmptyEntry(name, observedAtGen) {
+  // True tells the caller to read the name again.
   if (currentWriteGen(name) !== observedAtGen) return true
   return await navigator.locks.request(VAULT_LOCK, { mode: 'exclusive' }, async () => {
     if (currentWriteGen(name) !== observedAtGen) return true
+    // Look again under the lock: a sibling tab's save reads as empty until it commits.
     let kept = false
     const dir = await getOpfsDir()
     if (dir) {
@@ -111,7 +112,7 @@ async function quarantineEmptyEntry(name, observedAtGen) {
         kept = !await isEmptyStored(new Uint8Array(await file.arrayBuffer()), name)
         if (!kept) await dir.removeEntry(name)
       } catch (err) {
-        // Still there, it would be read again, ahead of any localStorage copy.
+        // Not removed, so another read would find it again, ahead of any localStorage copy.
         if (!(err instanceof DOMException) || err.name !== 'NotFoundError') return false
       }
     }
@@ -204,8 +205,7 @@ function forgetText(name) {
 }
 // Bumped before and after every write's I/O. A read keeps its text only if
 // the gen is unchanged, so neither a read that began before a write nor one
-// that saw its pre-commit snapshot caches stale text; nor is one shared with
-// readers that come after. Never pruned.
+// that saw its pre-commit snapshot caches stale text. Never pruned.
 const writeGen = new Map()
 function bumpWriteGen(name) {
   writeGen.set(name, (writeGen.get(name) ?? 0) + 1)
@@ -565,8 +565,7 @@ async function writeBundleMeta(dir, meta) {
   await replaceBundleFile(dir, BUNDLE_META_FILE, bytes)
 }
 
-// No removeEntry first: the old bytes stay until the new ones commit, so a
-// failed write loses neither the index nor a bundle stored before.
+// No removeEntry first: a failed write must leave the old bytes in place.
 async function replaceBundleFile(dir, name, bytes) {
   const fh = await dir.getFileHandle(name, { create: true })
   try {
@@ -587,8 +586,7 @@ function lockBundleMeta(work) {
 export async function listBundles() {
   const dir = await getOpfsBundlesDir()
   if (!dir) return []
-  // The first write of _meta.json has it empty until it commits, so a reader
-  // shares the writers' lock rather than see an empty collection.
+  // Shares the writers' lock: the first _meta.json reads as empty until it commits.
   const meta = await navigator.locks.request(BUNDLE_META_LOCK, { mode: 'shared' }, () => readBundleMeta(dir))
   return meta.toSorted((a, b) => a.name.localeCompare(b.name))
 }
@@ -632,8 +630,7 @@ export async function saveBundle(name, content) {
   return mutateStoredItem('bundle', integrity, async () => {
     storeBytes = await sealForStorage(storeBytes, sealForBundle, integrity, `bundle "${name}"`)
     await replaceBundleFile(dir, opfsKey, storeBytes)
-    // On a metadata failure the bytes are removed, as nothing could list them,
-    // unless they were listed already.
+    // On a metadata failure the bytes are removed, unless an entry already lists them.
     let listed = false
     try {
       await lockBundleMeta(async () => {

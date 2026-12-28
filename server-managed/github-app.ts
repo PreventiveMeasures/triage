@@ -123,8 +123,8 @@ export function appJwt(appId: string, privateKeyPem: string, now: number = Date.
   return `${signingInput}.${base64url(createSign('RSA-SHA256').update(signingInput).sign(privateKeyPem))}`
 }
 
-// The repositories App's installation ids (one per org/user that installed it), but one
-// its account suspended: GitHub lists it, but gives no token for it.
+// The repositories App's installation ids (one per org/user that installed it).
+// Suspended ones are left out: GitHub lists them, but gives no token for them.
 async function listInstallationIds(jwt: string, fetchImpl: typeof fetch): Promise<number[]> {
   const ids: number[] = []
   for (let page = 1; ; page++) {

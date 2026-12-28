@@ -510,8 +510,7 @@ class TeamDependencies extends StateElement {
 
   // Asks, while the page is seen, which listed versions had reviews published or
   // revoked since it last asked, and makes their pull requests stale. Versions
-  // listed once stay watched (`_watched`), lest a review revoked be missed. One the
-  // server takes none of isn't, lest it refuse them all.
+  // listed once stay watched (`_watched`), lest a review revoked be missed.
   async _askReviews() {
     const csrfToken = state.managedSession?.csrfToken, team = this.team
     if (!team || !csrfToken || this._askingReviews || globalThis.document?.hidden) return
@@ -522,6 +521,7 @@ class TeamDependencies extends StateElement {
       const key = `${pull.repo.repoId}#${pull.item.number}`
       const versions = keep(watched, key, () => new Set())
       for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) {
+        // The server refuses the whole batch for one name or version it doesn't accept.
         if (isNpmPackageName(pkg.name) && isNpmPackageSpec(pkg.version)) versions.add(`${pkg.name}@${pkg.version}`)
       }
       return { pull, versions }

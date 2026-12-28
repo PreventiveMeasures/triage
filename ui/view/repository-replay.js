@@ -737,7 +737,7 @@ class RepositoryReplay extends Shown {
     return nothing
   }
 
-  // The slider's thumb goes back where the replay stands, dragged past what is read.
+  // `live` puts the thumb back when it is dragged past what has been read.
   renderControls(replay, total, buffered) {
     const name = replay.ended ? 'Play again' : replay.playing ? 'Pause' : 'Play'
     const ready = buffered > 0 && Boolean(replay.commits && startOf(replay))

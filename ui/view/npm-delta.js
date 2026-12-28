@@ -29,8 +29,7 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null
 const lines = told => count(told?.additions) === null || count(told?.deletions) === null ? null : { additions: told.additions, deletions: told.deletions }
 const ready = (all, told) => ({ status: 'ready', until: Number.POSITIVE_INFINITY, ...all, best: lines(told.best), binary: told.binary === true })
 const failed = error => ({ status: 'error', until: Date.now() + RETRY_MS, error })
-// A lockfile may lock names and versions the server takes none of: it would
-// refuse all those asked with one.
+// The server refuses a whole batch for one name or version it doesn't accept.
 const askable = (name, version, base, baseName) => isNpmPackageName(name) && isNpmPackageSpec(version) && (base === '(empty)' || (isNpmPackageName(baseName) && isNpmPackageSpec(base)))
 const UNASKABLE = { status: 'error', until: Number.POSITIVE_INFINITY, error: 'Packages of this name or version aren’t read here.' }
 

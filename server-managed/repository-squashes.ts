@@ -12,25 +12,23 @@ import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, co
 export interface SquashedPull { merge: string; number: number; head: string; commits: HistoryCommit[]; more: boolean }
 // One that may have been rebased instead, too few of the commits below `merge` listed yet to tell:
 // apart from one squashed, as an older server takes any with `commits` for one.
-// `empty`: its commits with no changes.
 interface Undecided { undecided: SquashedPull; empty: string[] }
 export type KeptSquash = SquashedPull | Undecided | null
 const undecided = (pull: KeptSquash): pull is Undecided => pull !== null && 'undecided' in pull
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
 export type Squashes = KeptMany<KeptSquash>
-// Bump when what squashedPulls tells of a commit changes: each kept is looked up again.
+// Bump when squashedPulls' answer for a commit changes, so that kept ones are looked up again.
 export const SQUASHES_READ = 1
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
-// commit (null where unknown), complete from `from` till `to`, so a commit well
-// within that window is the merge commit of the one it names, or of none.
+// commit (null where unknown), complete from `from` till `to`, so a commit within
+// that window is the merge commit of the one it names, or of none.
 export interface KnownMerges { numbers: ReadonlyMap<string, number | null>; from: number; to: number }
 // Allows for clock skew between a merge and its commit.
 const KNOWN_SKEW_MS = 5 * 60_000
-// A merge queue makes a merge's commit first, and lands it once its checks pass,
-// up to six hours each by GitHub's settings: one made this near `to` may have
-// merged since.
+// A merge queue creates a merge commit before its checks run, each for up to six hours
+// by GitHub's settings, so one created this close to `to` may have merged after it.
 const KNOWN_QUEUE_MS = 12 * 60 * 60_000
 
 const MAX_SQUASHED = 100

@@ -7,14 +7,12 @@ import { moduleEcosystem } from './bundle-source-tree.js'
 // The SBOM's creating tool: this package.
 const TOOL_NAME = '@preventive/triage'
 
-// The ecosystems a purl type names. Soldeer has none, and a crate vendored from
-// git or a package installed from a directory may be no registry's.
+// Soldeer has no purl type; git crates and directory packages may be in no registry.
 const PURL_TYPES = new Set(['npm', 'cargo', 'composer', 'github'])
 
-// `pkg:npm/%40scope/pkg@1.2.3`, null where no type names the ecosystem. Names
-// are lowercased, but a crate's; an npm scope, Composer vendor or GitHub owner
-// is a percent-encoded namespace; the version is percent-encoded (so a
-// build-metadata `+` survives) but not lowercased, being case-sensitive.
+// `pkg:npm/%40scope/pkg@1.2.3`: the name lowercased (except a crate's), its scope, vendor
+// or owner a percent-encoded namespace; the version percent-encoded (so a build-metadata
+// `+` survives) but not lowercased, being case-sensitive.
 function purlOf(ecosystem, name, version) {
   if (!PURL_TYPES.has(ecosystem)) return null
   const cased = ecosystem === 'cargo' ? name : name.toLowerCase()
@@ -34,10 +32,9 @@ export function sbomBaseName(name) {
 // A module carrying a concrete name and version.
 const named = (info) => info?.name && typeof info.version === 'string' && info.version
 
-// Every named module, de-duped by ecosystem, name and version: its purl, else
-// all three, which is its `ref` in a document. On a collision the workspace
-// root (`.`) claims the slot, so a package pulling a registry copy of itself
-// stays the document root. Empty for sourcemaps and v0 bundles.
+// Every named module, de-duped by its purl, else by ecosystem, name and version. On a
+// collision the workspace root (`.`) claims the slot, so a package pulling a registry
+// copy of itself stays the document root. Empty for sourcemaps and v0 bundles.
 export function bundleSbomComponents(details) {
   const out = []
   if (details?.kind !== 'stasis' || !details.bundle?.modules) return out

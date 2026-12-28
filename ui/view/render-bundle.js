@@ -1624,8 +1624,8 @@ function renderBundleIssuesList(details) {
 const LIST_TRIAGE = { fixed: 'FIXED', invalid: 'INVALID', deleted: 'DELETED', inprogress: 'In progress', ignored: 'Ignored' }
 
 // Findings grouped by file, worst first: the bundle Issues tab's, and the package and repository
-// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub, where the
-// first finding under them was read; a package's are plain, the report chips navigating.
+// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub at their
+// first finding's revision; a package's are plain, the report chips navigating.
 export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = {}) {
   // The shared root shows once, in the summary line.
   const allFiles = [...findingsByFile.keys()]

@@ -154,7 +154,7 @@ async function assembleE2eApp(config: Config, ui: boolean, rollback: AsyncDispos
     getNonce, debug,
     // New-workspace gate for objstore-put-begin, called after sig verify so
     // `unauthorized` only reaches a legitimate signer. `true` denies. The
-    // socket can authenticate during the lookup, so it is asked again.
+    // socket can authenticate during the lookup, hence the second check.
     authGate: async (socket, tag) => requiresAuth(socket) && !await workspaceExists(tag) && requiresAuth(socket),
     sendUnauthorized,
     // A REST request can never be operator-authorized, so the gate collapses

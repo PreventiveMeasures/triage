@@ -102,7 +102,7 @@ async function handlePutBegin(deps: ObjstoreDeps, socket: WebSocket, msg: Objsto
   deps.send(socket, {
     type: 'objstore-put-token',
     workspaceTag: tag, resourceTag,
-    // Tells the reply to a timed-out put-begin from its retry's.
+    // Lets the client tell a timed-out put-begin's reply from its retry's.
     contentHash: msg.contentHash,
     stagingId: result.stagingId,
     urlPath: urlPathFor(tag, resourceTag),

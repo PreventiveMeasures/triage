@@ -5,8 +5,7 @@ import scopes from '@preventive/publishers/npm-scopes.js'
 import { INSTALL_SCRIPTS } from './install-scripts.js'
 
 const NPM_ACCOUNT = /^[\w.-]{1,214}$/u
-// npm's address for a CI it trusts to publish, whose name may be one an
-// account could have (`CircleCI`).
+// npm gives a trusted CI this address. Its name alone could be an account's (`CircleCI`).
 const TRUSTED_EMAIL = 'npm-oidc-no-reply@github.com'
 // Accounts with standing on one of npm's most downloaded packages.
 const KNOWN_PUBLISHERS = new Set(publishers.map(name => name.toLowerCase()))

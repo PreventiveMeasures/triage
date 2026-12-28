@@ -33,9 +33,8 @@ function installs(step, own) {
   return step.run ? installsOf(step.run.script, step.run.production).map(({ into, prod }) => ({ at: directoryOf(step.run.workingDirectory, into), prod })) : []
 }
 
-// The repository's own action or reusable workflow a `uses:` names, read once
-// for a scan, with what is found of it kept (`installs`, `inputs`): one that
-// uses itself, by others too, finds none there. Null for none.
+// Reads each of the repository's own actions and reusable workflows once per scan.
+// `installs` and `inputs` are set empty before they are filled, so that a cycle ends.
 function ownActions(actions) {
   const kept = new Map()
   return ({ kind, path, job = false }) => {
@@ -49,7 +48,6 @@ function ownActions(actions) {
   }
 }
 
-// Where the repository's own action `uses` names installs, by its steps.
 function ownInstalls(own, uses) {
   const action = own(uses)
   if (!action) return []
@@ -79,7 +77,7 @@ function lockedIn(lockfiles, directory, name) {
   return locking.length > 0 && (locking.every(({ dev }) => dev && lockedName(dev, name)) ? 'dev' : true)
 }
 
-// The inputs a text's expressions name (`${{ inputs.title }}`).
+// The inputs a text names (`${{ inputs.title }}`).
 const inputsIn = text => typeof text === 'string' ? [...text.matchAll(EXPRESSION)].flatMap(({ 1: inner }) => [...dotted(inner).matchAll(/\binputs\s*\.\s*([\w-]+)/gu)].map(match => match[1])) : []
 
 // The inputs a step's action, or a job's reusable workflow, writes into a
@@ -128,7 +126,7 @@ function jobFindings(job, triggers, { owner, lockfiles, external, own }) {
     if (!image.read?.digest && !image.text.includes('${{')) found.push({ ...imageFinding(image.text, image.read), line: image.line })
     for (const { index: _index, ...injected } of scriptInjections(image.text, triggers)) found.push({ ...injected, line: image.line })
   }
-  // Each step's installs, an action's own once.
+  // A set, because steps using the same local action share one list of installs.
   const installed = new Set()
   for (const step of job.steps) {
     const finding = step.uses && usesFinding(step.uses, owner)
@@ -137,7 +135,7 @@ function jobFindings(job, triggers, { owner, lockfiles, external, own }) {
       const directory = dir => directoryOf(step.run.workingDirectory, dir)
       const locked = (name, dir) => !external && lockedIn(lockfiles, directory(dir), name)
       const before = (dev, dir) => { const from = directory(dir); return [...installed].some(each => each.some(({ at, prod }) => within(at, from) && !(prod && dev))) }
-      // Not spread, as a call takes only so many arguments.
+      // Not spread into one `push`: a call takes only so many arguments.
       for (const each of scriptFindings(step.run, { locked, installed: before, external, triggers })) found.push(each)
     }
     for (const each of stepFindings(step, triggers, own)) found.push(each)

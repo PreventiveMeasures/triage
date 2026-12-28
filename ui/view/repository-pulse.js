@@ -673,8 +673,7 @@ class RepositoryPulse extends Shown {
   }
 
   // The arrow keys read the column before or after, Home and End the first
-  // and the latest; Enter, or Space, picks it; Escape leaves it. A key pressed
-  // on the button over the plots is the button's.
+  // and the latest; Enter, or Space, picks it; Escape leaves it.
   readColumns(event, columns) {
     if (event.target !== event.currentTarget) return
     const shown = columns.flatMap((column, at) => column.future ? [] : [at])

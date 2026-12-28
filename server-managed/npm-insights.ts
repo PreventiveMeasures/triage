@@ -241,8 +241,7 @@ async function askTags(repo: string, sha: string, version: string, token: string
     headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', 'user-agent': USER_AGENT },
     body: JSON.stringify({ query: TAGS_QUERY, variables: { owner, name, query: version } }),
   })
-  // GitHub answers 200 with errors too, as for a reader past their rate limit
-  // or whose token an organization refuses: a failure, not none.
+  // GitHub sends some errors, such as a rate limit's, with a 200. They don't mean no tags.
   if (isObject(json) && Array.isArray(json['errors']) && !json['errors'].every(notFound)) throw new NpmPackageError(502, 'upstream-unavailable')
   const data = isObject(json) ? json['data'] : null
   const repository = isObject(data) ? data['repository'] : null

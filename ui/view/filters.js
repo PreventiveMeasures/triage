@@ -356,8 +356,7 @@ export function annotationsPresent(groups) {
   return Object.fromEntries(ANNOTATION_FILTERS.map(([key, has]) => [key, groups.some((g) => g.some(has))]))
 }
 
-// The stamped npm package, else the one its dependency path names, past
-// pnpm's `.pnpm` store.
+// The stamped npm package, else the one its dependency path names.
 function npmPackageOfFinding(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
@@ -442,8 +441,7 @@ function confidenceSorter(dir) {
   }
 }
 
-// A finding without a line (some importers write '?') comes first: NaN would
-// compare equal to every other, leaving those around it out of order.
+// Some importers write '?' for the line, and NaN would leave the sort inconsistent.
 const lineOrder = (pa, pb) => (parseInt(pa.line, 10) || 0) - (parseInt(pb.line, 10) || 0)
 
 // Comparators over each group's primary tab.

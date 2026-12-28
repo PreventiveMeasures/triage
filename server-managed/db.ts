@@ -52,8 +52,7 @@ function migrateTeamRepoPaths(db: DatabaseSync): void {
     CREATE INDEX team_repo_repo_idx ON managed_team_repo(repo_id);`))
 }
 
-// A column with what fills it for the rows there, the two together: once added,
-// a column is filled no more. `fill` is an UPDATE of the table.
+// In one transaction: a column added without its fill would never be filled.
 function ensureFilledColumn(db: DatabaseSync, table: string, column: string, type: string, fill: string): void {
   sqliteTransaction(db, 'BEGIN IMMEDIATE', () => { if (ensureColumn(db, table, column, type)) db.exec(fill) })
 }

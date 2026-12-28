@@ -157,9 +157,9 @@ export const ReviewTab = Base => class extends Base {
     if (this._baseKey === key) return
     this._baseKey = key; this._base = null; this._baseError = null; this._key = null
     this._restart()
-    // What the review left was reading or saving, which its own end no longer clears.
+    // The review left behind no longer clears these when it ends.
     this._loading = this._saving = false
-    // Held here over the waits, as each draw sets `_basePatch` to the route's, which names none while resuming.
+    // Local, as each draw sets `_basePatch` to the route's, which names none while resuming.
     let basePatch = this._basePatch
     try {
       const signal = this._controller.signal
@@ -467,7 +467,7 @@ export const ReviewTab = Base => class extends Base {
     if (change.finalStatus && this._continuation) {
       const continued = await this._persistContinuation()
       if (!continued) return null
-      // The panel's draft is the one saved, published as typed again should this fail.
+      // The saved draft is now the panel's, so a retry after a failure sends its revision.
       this._publishRevision = continued.revision
       change = { ...change, reviewId: continued.id, revision: continued.revision }
     }

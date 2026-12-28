@@ -1838,7 +1838,7 @@ const READS = new Map<string, () => unknown>([
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
   const method = req.method ?? 'GET', url = URL.parse(req.url ?? '/', `http://${host}`)
-  // `//` names no host.
+  // Null for a path like `//`, which reads as a URL with no host.
   if (url === null) { sendJson(res, 404, { error: 'not-found' }); return }
 
   const read = READS.get(url.pathname)
@@ -1911,7 +1911,7 @@ export function start(): ReturnType<typeof createServer> {
 }
 
 if (import.meta.main) {
-  // An open page's feed never ends by itself.
+  // An open page's feed would keep the server from closing.
   const server = start(); const stop = () => { server.close(() => process.exit(0)); server.closeAllConnections() }
   process.once('SIGINT', stop); process.once('SIGTERM', stop)
 }

@@ -13,9 +13,8 @@ export function npmRisk(npm, otherVersion = null, signal) {
   return data.status === 'ready' ? data : null
 }
 
-// The version risk is asked of `npm` against where a view compares it with `base` (its
-// details, none of `npm` for no package): null, the one risk picks, for another package's,
-// as risk compares a package's own and may have another by that number.
+// What npmRisk should compare `npm` with in a view comparing it with `base`. Null (risk's
+// own pick) if `base` is another package, whose version number `npm` may have too.
 export function npmRiskBase(npm, base) {
   if (!base?.npm) return '(empty)'
   return base.npm.name === npm.name ? base.npm.version : null

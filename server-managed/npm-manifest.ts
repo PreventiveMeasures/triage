@@ -9,8 +9,7 @@ export const stringRecord = (value: unknown) => isObject(value)
 
 interface NpmPerson { name: string | null; email: string | null }
 const NPM_ACCOUNT = /^[\w.-]{1,214}$/u
-// npm's address for a CI it trusts to publish, whose name may be one an
-// account could have (`CircleCI`).
+// npm gives a trusted CI this address. Its name alone could be an account's (`CircleCI`).
 const TRUSTED_EMAIL = 'npm-oidc-no-reply@github.com'
 // The npm accounts known to publish: those with standing on one of npm's
 // most downloaded packages (@preventive/publishers).
@@ -68,7 +67,7 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   const known = [...new Set([publisher, account?.name])].filter(name => name && KNOWN_PUBLISHERS.has(name.toLowerCase()))
   if (known.length > 0) pick['knownAccounts'] = known
   if (Array.isArray(json['keywords'])) pick['keywords'] = json['keywords'].filter(item => typeof item === 'string').slice(0, 50)
-  // One file is the command npm names as the package, without its scope.
+  // npm names a `bin` of one file after the package, without its scope.
   const bin = typeof json['bin'] === 'string' ? { [String(json['name']).replace(/^@[^/]*\//u, '')]: json['bin'] } : stringRecord(json['bin'])
   if (bin) pick['bin'] = bin
   for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies', 'engines']) {

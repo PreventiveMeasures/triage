@@ -769,7 +769,7 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   font-family: system-ui;
   font-size: .68rem;
   color: var(--muted);
-  /* Code scrolls under it, so the translucent surface is over an opaque color. */
+  /* Code scrolls under it and --surface is translucent. */
   background: linear-gradient(var(--surface), var(--surface)) var(--bg);
   border-bottom: 1px solid var(--border);
 

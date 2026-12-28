@@ -243,8 +243,7 @@ function teamReportIsCurrent(team, r) {
   return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && REPORT_VIEWS.has(state.currentView)
 }
 
-// The tab a bundle opens on: the one shown, where a bundle has it. An npm version's
-// page and a repository's are bundle views too, with tabs of their own.
+// npm version and repository pages are bundle views too, with tabs of their own.
 const keptBundleTab = () => state.currentView === 'bundles' && BUNDLE_TABS.has(state.bundleDetailsTab) ? state.bundleDetailsTab : 'overview'
 
 function teamBundleIsCurrent(team, bundle) {
@@ -527,7 +526,7 @@ async function leaveWorkspaceRow(el) {
 // survive a view switch), else the open report, once confirmed, and only while
 // the selection confirmed is still the one shown.
 async function deleteCurrentArtifact() {
-  // What the prompt says is what happens, whatever sync does while it is open.
+  // Read once: what the prompt says happens, even if sync changes while it is open.
   const remoteKept = !canDeleteFromRemote()
   if (state.currentView === 'bundles' && state.selectedBundle) {
     const integrity = state.selectedBundle
@@ -877,7 +876,7 @@ function episodeDialog(subscribe, active, open, retryAfter, onShown = () => {}) 
     const result = await open()
     inFlight = false
     if (result.shown) {
-      // Closed after its episode cleared, it is not the next one's.
+      // If this episode ended while the dialog was open, the next one gets its own.
       shown = active()
       onShown(result)
       return
@@ -1011,8 +1010,7 @@ function onSidebarDragleave(e) {
 
 // Move a dragged report or bundle from its source workspace to the target (a
 // member of two stays in the other). Where the source's remote holds it, a
-// dialog confirms dropping that copy first, lest the source download it back,
-// or says that it stays where the remote is out of reach.
+// dialog confirms dropping that copy first, lest the source download it back.
 const MOVES = {
   [BUNDLE_DT]: { name: bundleName, inRemote: isBundleInRemoteOrCached, confirmDetach: openDetachBundleDialog, deleteRemoteCopy: deleteBundleFromRemote,
     add: addBundleToWorkspace, remove: removeBundleFromWorkspace },

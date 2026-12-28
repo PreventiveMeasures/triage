@@ -8,8 +8,7 @@ import { loadFindings } from '@preventive/report'
 
 // Read failures propagate: pruning keys a destructive decision on these ids,
 // and an unreadable report would orphan all of its triage. Only a file
-// deleted since `listFiles` (say, by a sibling tab) is skipped. Read as stored:
-// a text this tab kept may lack the findings a sibling tab imported since.
+// deleted since `listFiles` (say, by a sibling tab) is skipped.
 function isReadFileNotFound(err) {
   return err?.name === 'NotFoundError'
     || (typeof err?.message === 'string' && err.message.startsWith('File not found:'))
@@ -19,6 +18,7 @@ async function collectReachableIds(names) {
   for (const name of names) {
     let content
     try {
+      // `readFile` may return a kept text without findings a sibling tab has imported since.
       content = await readFileFresh(name)
     } catch (err) {
       if (isReadFileNotFound(err)) continue

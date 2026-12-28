@@ -30,8 +30,8 @@ function createPackage(text) {
   return { ...spec, name: named }
 }
 
-// Options of npm's tools that take a value, by their letters: pnpm's `-w` is
-// `--workspace-root`, which takes none, and its `-F` `--filter`.
+// Options of npm's tools that take a value.
+// pnpm's `-w` is `--workspace-root`, which takes none.
 const valuedOf = letters => new RegExp(`^(?:-[${letters}]|--(?:package|call|cache|userconfig|registry|workspace|prefix|filter|dir|global-dir|store-dir|loglevel|cwd|spec|location|include|omit|only))$`, 'u')
 const VALUED = valuedOf('pcwC'), VALUED_PNPM = valuedOf('pcCF')
 const valuedBy = ([program]) => /(?:^|[/\\])pnpm(?:[@.]|$)/iu.test(program) ? VALUED_PNPM : VALUED
@@ -58,9 +58,8 @@ const positional = (argv, from) => optionsOf(argv, from).operands
 // The values of `names`' options, in their order.
 export const valuesOf = ({ values }, ...names) => names.flatMap(name => values.get(name) ?? [])
 
-// An exec's own words (`own`), and those of the command it runs (`run`), from
-// its name: `npm exec` reads options past that too, to a `--`, where the
-// others leave them to the command.
+// `npm exec` takes any option before a `--` as its own. The other tools take only
+// those before the command's name, and leave the rest to the command.
 function execWords(tool, argv, from) {
   let at = from
   if (tool.startsWith('npm ')) at = argv.includes('--', from) ? argv.indexOf('--', from) : argv.length
@@ -91,9 +90,9 @@ const installs = (tool, words) => words.flatMap(text => fetched(tool, npmSpec(te
 export const NPM_INSTALLS = 'i|in|ins|inst|insta|instal|install|isnt|isnta|isntal|isntall|add|it|install-test'
 const created = (tool, text) => text ? fetched(tool, createPackage(text)) : []
 const unlocked = tool => [{ kind: 'unlocked-install', tool }]
-// Whether a tool is asked its version or its help alone, whatever it would do.
+// A tool asked for its version or help installs nothing.
 const isAsked = argv => argv.some(word => /^(?:-[vh]|--(?:version|help))$/u.test(word))
-// A path, the project's own or a tarball's, not a package fetched.
+// A local path or tarball, not a package to fetch.
 const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|\/|~\/|file:|link:|workspace:)/u.test(word) || (/\.(?:tgz|tar|tar\.gz)$/iu.test(word) && !word.includes('://'))
 
 function npm(argv) {

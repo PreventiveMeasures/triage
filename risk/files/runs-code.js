@@ -7,9 +7,8 @@ import { stretched } from './characters.js'
 import { npmCommandEvaluated } from './shell-commands.js'
 import { npmInstallCommands } from './install-commands.js'
 
-// Blanks and comments between a call's parts (`Function/* note */(…)`), a
-// comment of 100 characters and 20 of them at most: many run together, each
-// naming a part (`//Function`), would each be read on to the last's end.
+// Blanks and comments between a call's parts (`Function/* note */(…)`).
+// Bounded, or many comments in a row would each be read on to the end of the last.
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
 const GAP = String.raw`\s*(?:(?:${COMMENT})\s*){0,20}`
 // Called directly, optionally, or via call/apply.
@@ -143,9 +142,8 @@ const HOLDS = [
 const SHELL_KINDS = new Set(['gh-token', 'runner-worker', 'process-memory', 'trufflehog', 'shell', 'persistence'])
 const SHELL_HOLDS = HOLDS.filter(([kind]) => SHELL_KINDS.has(kind))
 // Comments, the first group the command before one: `#` outside quotes (and
-// PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`. A line is
-// read from where it starts to no further than another can: `^` takes a CR for
-// a line's end, as PowerShell does and neither a shell nor cmd does.
+// PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`.
+// `(?<![^\n])`, as `^` also matches after a CR, which ends a line only in PowerShell.
 const SHELL_COMMENT = new RegExp(String.raw`(?<![^\n])(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched(String.raw`[^\n]`)}`, 'gu')
 const POWERSHELL = /\.psm?1$/iu
 // A hashbang up to its shell, via a path or env with options, past a BOM.

@@ -651,7 +651,7 @@ async function answerRoute<A extends Asked>(route: Route<A>, asked: A): Promise<
   else send405(asked.res, Object.keys(route).join(', '))
 }
 
-// A mutation of a small JSON body, or one of up to `maxBytes`: `s` is its session, `body` its fields.
+// A mutation of a small JSON body: `s` is its session, `body` its fields.
 const posts = (role: Role, handle: Handle<Posted>, maxBytes?: number): Route<Asked & { s?: UserSession }> => ({ POST: async asked => {
   const { req, res, deps, cookie } = asked
   const s = asked.s ?? await sessionAs('none', res, deps, cookie)
@@ -1545,7 +1545,7 @@ async function handleRepositoryCode({ res, deps, cookie, query, s }: DataAsked):
     const at = { repoId, repo, commit, path }, kept = repositoryCodeKeptOf(deps)
     const atHead = kept !== null && await kept.at(at, ref, reader.defaultBranch)
     if (atHead) {
-      // Released on close, so a response already gone must take none.
+      // A closed response emits no more `close`, so a place taken for it would never be released.
       if (res.destroyed) return
       const keptLoad = kept.read(at)
       res.once('close', keptLoad.release)
@@ -1763,8 +1763,8 @@ const TOLD_RENEWED_MS = 24 * 60 * 60_000
 const TOLD_COMMIT = '', TOLD_STASIS = '\0stasis', TOLD_WEEKS = '\0weeks'
 const toldKey = (userId: string, repoId: number, path: string, kind: string) => `${userId}\0${repoId}\0${path}${kind}`
 
-// Kept per reader, not per repository: a reader sees only what GitHub let them read. None in a view
-// as another user, whose GitHub access isn't what is read with.
+// Kept per reader, not per repository: a reader sees only what GitHub let them read.
+// None when viewing as another user, as reads then don't use that user's GitHub access.
 function toldReader(deps: ManagedHttpDeps, kind: string, told: (body: object) => object): ReplayTold | undefined {
   if (isViewing()) return undefined
   const store = toldRepositoryStore<object>(deps.db, deps.config.debug)
@@ -2834,7 +2834,7 @@ async function keptTeamLines(deps: ManagedHttpDeps, reading: { access: WholeAcce
 }
 
 // One with no review in effect, or unreadable, is dropped, lest a reader be
-// shown what no longer reads. A view leaves the viewed user's as they are.
+// shown what no longer reads.
 async function keepTeamRepository(deps: ManagedHttpDeps, key: string, told: TeamDependencyLine[], began: number) {
   if (isViewing()) return
   const store = keptTeamStore(deps)

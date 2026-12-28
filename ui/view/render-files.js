@@ -31,8 +31,7 @@ export function renderTreeView(treeData, findingCounts) {
     ? allFiles.filter((f, i) => lowerFiles[i].includes(search))
     : allFiles
 
-  // The click is events.js's: only the list draws the anchors, and a followed
-  // fragment would leave a managed report's page.
+  // events.js handles the click: following the fragment would leave a managed report's page.
   const linkOrText = (target) => treeData[target]
     ? html`<a href=${`#${treeAnchor(target)}`} data-tree-link=${target}><span class="name">${target}</span></a>`
     : html`<span class="name">${target}</span>`

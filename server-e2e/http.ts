@@ -54,7 +54,7 @@ function abortWhenIdle(req: HttpRequest, ms: number, debug: boolean, label: stri
   const { socket } = req
   req.setTimeout(ms, () => {
     if (debug) console.warn(`${label} idle ${ms}ms → abort`)
-    // The socket too: a reader that stopped early detached it from `req`.
+    // The socket too, as a reader that stopped early has detached it from `req`.
     try { req.destroy(new Error('idle-timeout')) } catch {}
     socket.destroy()
   })
@@ -141,11 +141,9 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
 function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOriginAllowed: HttpServerDeps['isOriginAllowed']): void {
   httpServer.on('upgrade', (req, socket, head) => {
-    // Node took its own listeners off: a client that resets a rejected upgrade
-    // would otherwise raise an uncaught error. `ws` listens on an accepted one.
+    // Node removes its own listeners on upgrade, so a reset would be an uncaught error.
     socket.on('error', () => {})
-    // Closed once the response is sent: these sockets have no timeout, and one
-    // whose client keeps its side open would hold up a shutdown.
+    // Destroyed once sent: a client keeping its side open would hold up a shutdown.
     const reject = (response: string): void => { socket.end(response, () => { socket.destroy() }) }
     // Combined deployments must not let a managed share capability enter the
     // unscoped sync transport, which bypasses the normal HTTP router.
@@ -154,7 +152,7 @@ function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOrigi
       return
     }
     // Reject with a normal HTTP response so a misconfigured client sees the
-    // body instead of ECONNRESET.
+    // body instead of ECONNRESET. `socket.end(body)` flushes before FIN.
     if (pathOf(req.url) !== WS_UPGRADE_PATH) {
       reject(
         'HTTP/1.1 404 Not Found\r\n' +

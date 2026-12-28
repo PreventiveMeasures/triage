@@ -2,8 +2,7 @@ import { html } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
 
 // A user's avatar (`id`; `query`, after its path), drawn over their letter, which shows where
-// it fails to load. Keyed by the image, so another user's, or a new one of theirs, loads afresh
-// rather than staying hidden.
+// it fails to load. Keyed by the image, so another loads afresh rather than staying hidden.
 export function avatarImage(id, query = '') {
   const src = `/api/avatar/${encodeURIComponent(id)}${query}`
   return keyed(src, html`<img src=${src} alt=""

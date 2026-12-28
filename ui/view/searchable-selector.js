@@ -178,8 +178,7 @@ export class SearchableSelector extends LitElement {
   optionTooltip(option) { return option.label }
 
   // An option's `secondary` line under its name is flagged where it has a
-  // `secondaryWarning`, which its tooltip says. Its tab stop is `live`, the
-  // arrow keys moving it (_keyDown).
+  // `secondaryWarning`, which its tooltip says. `tabindex` is `live`, as the arrow keys set it.
   _option(option, grouped, tabValue) {
     const label = option.displayLabel ?? (grouped ? option.name : option.label)
     const tooltip = this.optionTooltip(option)
@@ -266,7 +265,7 @@ export class SearchableSelector extends LitElement {
       event.preventDefault(); this._query += event.key; input.focus(); return
     } else return
     event.preventDefault()
-    // Tab still reaches the option left for the search field.
+    // Moving to the search field leaves the tab stop on the option last focused.
     if (next >= 0) for (const [i, option] of options.entries()) option.tabIndex = i === next ? 0 : -1
     if (next < 0) input.focus()
     else options[next]?.focus()

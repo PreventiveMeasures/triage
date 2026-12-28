@@ -70,9 +70,8 @@ code,
   overscroll-behavior: none;
   scrollbar-gutter: stable;
 }
-/* A page longer than the window scrolls under the tabs, so they repaint the
-   body's background (styles/theme.css), fixed to the viewport as it is: opaque,
-   with no seam. */
+/* Content scrolls under the tabs, so they repaint the body's background
+   (styles/theme.css), fixed to the viewport so that no seam shows. */
 .manage-header {
   position: sticky;
   top: 0;
@@ -83,11 +82,10 @@ code,
     radial-gradient(ellipse 80% 60% at 50% 110%, var(--gradient-stop-c), transparent 60%),
     var(--bg);
   background-attachment: fixed;
-  /* Not the tabs' own, which it would paint: the page's buttons overhang into
-     it (.page-intro > .btn). */
+  /* Not a margin of the tabs, as this background would then cover the
+     .page-intro > .btn that overhangs into it. */
   margin-bottom: 1.5rem;
 }
-/* W95 paints the page in the window's face instead. */
 :host-context(body.theme-w95) .manage-header { background: var(--surface); }
 /* One bounded pane owns each complete collection, including group titles.
    Headers, upload controls, filters, and history pagination stay in place. */
@@ -513,8 +511,7 @@ input[type=checkbox] {
     width: var(--wco-right-toolbar, 0px);
     height: var(--wco-titlebar-height);
   }
-  /* The halo around the window controls (styles/theme.css), over the background
-     the header hides it with. */
+  /* Repeats the body::after halo (styles/theme.css), which this header hides. */
   .manage-header::after {
     content: '';
     position: absolute;

@@ -59,8 +59,7 @@ class ManagedShareDialog extends AppDialog {
     try { await navigator.clipboard.writeText(this.urls.get(this.selectedId)); this.message = 'Link copied.' }
     catch { this.message = 'Select the link and copy it.' }
   }
-  // The picker's options are bound by property: their attribute is ignored once the
-  // user has picked, and the list changes under the choice.
+  // `.selected`, as the attribute is ignored once the user has picked an option.
   render() {
     const url = this.urls.get(this.selectedId)
     return this.frame(html`Share ${this.team?.name}`, html`

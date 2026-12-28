@@ -66,8 +66,8 @@ const keyOf = (repoId: number, commit: string, config: string, read = STASIS_DEP
 // The files each version reaches (StasisReached), kept apart in the database
 // alone, as no read of the versions needs them.
 export const filesKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0${STASIS_DEPENDENCIES_READ}\0files\0${commit}\0${config}`
-// The branch a commit asked for was last read as the head of (StasisWant `headAt`), as of then: kept
-// apart from its build, as whoever asks for one put off again, or another instance, may not tell.
+// The branch a commit was last seen at the head of. Kept apart from its build, as the
+// instance that builds it, or a later request for it, may not know the branch.
 const headKeyOf = (repoId: number, commit: string, config: string) => `${repoId}\0head\0${commit}\0${config}`
 // The last built at a branch's head with its versions, of any read: told while another is
 // built there, though its commit's own lapsed. Kept before as a commit alone, by read (`read`).
@@ -190,7 +190,6 @@ function lastBuilds(store: KeptStore<unknown>, read: (repoId: number, commit: st
   }
   return {
     keep,
-    // One built, `ready` as above: kept where its commit was read as a branch's head.
     async built(input: LockfileInput, ready?: StasisReady) {
       const head = await store.read(headKeyOf(input.repoId, input.commit, input.config))
       if (typeof head?.value === 'string') await keep({ ...input, branch: head.value }, head.at, ready)

@@ -34,7 +34,7 @@ class LockfileGraph extends LitElement {
       if (this.hasUpdated && this._prep) void this._attach()
       return () => {
         this._detach()
-        // Its fullscreen button goes with it.
+        // The button that leaves fullscreen goes with it.
         document.body.classList.remove('report-fullscreen')
       }
     })

@@ -139,8 +139,7 @@ type WireMessage = { type?: unknown; workspaceTag?: unknown; resourceTag?: unkno
 // that a flapping socket surfaces its error.
 const MAX_SESSION_RESTART_RETRIES = 5
 
-// A relay drops, with no reply, what one socket sends beyond its in-flight cap
-// (64 by default), and discovery asks for up to 100 objects at once.
+// A relay silently drops what a socket sends over its in-flight cap (64 by default).
 const MAX_WS_FETCHES = 16
 
 // A REST GET can race a commit (404) or blob propagation lag (503): re-mint
@@ -207,7 +206,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
   const sessionsByTag = new Map<string, SessionState>()
   const acquiresByTag = new Map<string, AcquireHandle>()
 
-  // Shared across sessions; predicates match on `workspaceTag`.
+  // Shared across sessions; waiter predicates match on `workspaceTag`.
   const waiters: Array<{ predicate: (m: WireMessage) => boolean; resolve: (m: WireMessage) => void; reject: (err: Error) => void }> = []
 
   function noteVersion(state: SessionState, tag: string, incarnation: string, version: number): void {
@@ -302,8 +301,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     }).finally(() => clearTimeout(t))
   }
 
-  // Sends `msg` and waits for the reply. Earlier frames aren't kept: one that
-  // matches answered a request that already timed out.
+  // Only later frames can match: an earlier one answered a request that timed out.
   function request(msg: object, predicate: (m: WireMessage) => boolean): Promise<WireMessage> {
     return new Promise((resolve, reject) => {
       const w: typeof waiters[number] = {
@@ -378,7 +376,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       return
     }
 
-    // First matching waiter wins; the rest are triage-sync's frames or late replies.
+    // First matching waiter wins; unmatched frames are triage-sync's or late replies.
     for (let i = 0; i < waiters.length; i++) {
       if (waiters[i]!.predicate(msg)) {
         const w = waiters[i]!
@@ -431,8 +429,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     return nonce
   }
 
-  // Signs again when a new challenge arrives meanwhile: the server drops a
-  // frame signed for the old one without a reply.
+  // The server silently drops a frame signed for a superseded challenge.
   async function signForSocket(sign: (nonce: string) => Promise<string>): Promise<string> {
     while (true) {
       const nonce = requireNonce()
@@ -455,8 +452,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'workspace-full' }
     | { kind: 'unauthorized' }
 
-  // On a `gated` reply, runs the operator auth flow and retries once, signed
-  // anew: the socket may have been re-challenged behind the prompt.
+  // On a `gated` reply, runs the operator auth flow and retries once, signed anew
+  // because the socket may have been re-challenged during the prompt.
   async function wsPutBegin(state: SessionState, resourceTag: string, fields: ObjstorePutBeginFields): Promise<PutBeginOutcome> {
     let reply: WireMessage
     let attemptedAuth = false
@@ -466,8 +463,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       // in-flight `authenticate` can't satisfy this predicate.
       reply = await request({ type: 'objstore-put-begin', ...fields, signature }, (m) =>
         m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
-          // Older relays don't echo `contentHash`. Another one's token is for
-          // a timed-out attempt, whose ciphertext differs.
+          // A different hash answers a timed-out attempt. Older relays don't echo it.
           (m.type === 'objstore-put-token' && (m['contentHash'] === undefined || m['contentHash'] === fields.contentHash)) ||
           m.type === 'objstore-put-error' ||
           m.type === 'objstore-conflict' ||
@@ -611,7 +607,6 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       if (state.closed) throw new Error('objstore: session closed')
       return await wsFetchTokenNow(state, resourceTag)
     } finally {
-      // The next in line takes over this one's place.
       const next = wsFetchQueue.shift()
       if (next) next()
       else wsFetches--

@@ -54,10 +54,9 @@ export function activeRevalidateKinds(value, partialMode) {
   return kinds
 }
 
-// A finding's place on the 0—10 confidence scale, or undefined; a null score is
-// none. `critical: true` (not `severity`) stands in for a top score, as does any
-// import: its producer emits no confidence, and an unscored finding would
-// disable the range for all.
+// A finding's place on the 0—10 confidence scale, or undefined. `critical: true`
+// (not `severity`) stands in for a top score, as does any import: its producer
+// emits no confidence, and an unscored finding would disable the range for all.
 export function confidenceOnScale(f) {
   if (f.confidence != null) return f.confidence
   if (f.critical === true || f._source) return 10

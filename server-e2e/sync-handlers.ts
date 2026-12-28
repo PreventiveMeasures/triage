@@ -139,8 +139,8 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
       return { kind: 'too-large', base: baseNorm }
     }
     // The TOCTOU against the commit is an accepted soft-policy race: a racer
-    // still needs a valid signature (holds the seed). Asked again after the
-    // lookup: `unauthorized` behind an `authenticated` would prompt once more.
+    // still needs a valid signature (holds the seed). Checked again after
+    // the lookup, as the socket can authenticate during it.
     if (authRequired() && !await workspaceExists(tag) && authRequired()) {
       if (debug) console.warn(`reject save: unauthorized (new workspace ${debugTag(tag)})`)
       return { kind: 'unauthorized', base: baseNorm }

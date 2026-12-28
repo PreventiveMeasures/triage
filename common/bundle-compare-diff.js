@@ -200,7 +200,7 @@ export function computeBundleDiff(base, other, pkgOf, layout = treeLayout(base.k
   const pkgChanged = []
   const pkgUnchanged = []
   for (const [pkg, acc] of pkgs) {
-    // A file both sides hold, an empty one too, alone makes a package present on both.
+    // A file both sides hold, even an empty one, makes a package present on both.
     const onBoth = acc.sharedFiles > 0 || acc.changedFiles > 0
     const onBase = onBoth || acc.baseBytes > 0 || acc.onlyBaseFiles > 0
     const onOther = onBoth || acc.otherBytes > 0 || acc.onlyOtherFiles > 0
