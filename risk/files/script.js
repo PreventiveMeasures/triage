@@ -286,10 +286,10 @@ export function minifiedAverage(whole, { matchAll, droppable, needed }) {
   return lines.length > 0 && length > MINIFIED_AVERAGE * lines.length && dropped < MINIFIED_SPACES * length ? Math.round(length / lines.length) : 0
 }
 
-// JavaScript or TypeScript (node runs .d.ts too), or a node hashbang, which
-// node honours after a BOM in an ES module.
+// JavaScript or TypeScript (node runs .d.ts too), or a hashbang of node or of
+// another that runs it, which node honours after a BOM in an ES module.
 const SCRIPT = /\.[cm]?[jt]sx?$/iu
-const NODE_HASHBANG = new RegExp(String.raw`^\uFEFF?#!${stretched('.')}\bnode\b`, 'u')
+const NODE_HASHBANG = new RegExp(String.raw`^\uFEFF?#!${stretched('.')}\b(?:node(?:js)?|bun|deno|tsx|ts-node)\b`, 'u')
 // `script`: node runs it whatever its name (npm/files.js npmLoadedScripts).
 export const npmIsScript = (path, text, script = false) => typeof text === 'string' && (script || SCRIPT.test(path) || NODE_HASHBANG.test(text))
 // A shell script by its extension or startup file name.
