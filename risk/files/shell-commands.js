@@ -2,7 +2,7 @@
 // package's files, and the code it hands node. A quick read, not a parse, and
 // one that builds its paths goes unseen.
 import { TEXT_ENDS, stretched } from './characters.js'
-import { npmCopied, npmPlaced } from './copies.js'
+import { npmCopied, npmPlaced, npmPlain } from './copies.js'
 
 // node, or bun, handed code to run: its `-e`, `-p`, `--eval` or `--print`
 // past a few other words, up to where the code starts.
@@ -106,6 +106,15 @@ const textOf = ({ single, escaped, bare = '' }, quoted) => single ?? (escaped ==
 // What a substitution prints, in a word: a path it is part of isn't followed.
 const PRINTED = '\0'
 
+// The directory a `cd` from `dir` leaves. No file is followed in one longer than
+// macOS takes, or each would be read by all the `cd`s before it.
+const MAX_DIRECTORY = 1024
+function entered(dir, word) {
+  const path = npmPlaced(dir, word), plain = npmPlain(path)
+  if (path.includes(PRINTED) || plain.length > MAX_DIRECTORY) return PRINTED
+  return plain === '' || plain === '/' ? plain : `${plain}/`
+}
+
 // Both lists' files, in the longer of them, which takes the other's.
 function merged(some, others) {
   const [into, from] = some.length < others.length ? [others, some] : [some, others]
@@ -208,7 +217,7 @@ function take(word, state, tell) {
   } else if (runs === CD) {
     // `cd -P lib`, `cd -- lib`.
     if (word.startsWith('-')) return
-    state.dir = npmPlaced(state.dir, `${word}/`)
+    state.dir = entered(state.dir, word)
     state.runs = RUNS_NONE
     state.names = false
   } else if (runs === FUNCTION) [state.naming, state.runs] = [true, null]
