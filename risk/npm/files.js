@@ -232,7 +232,7 @@ function installRuns(version) {
     .flatMap(([path, text]) => npmInstallCommands(path, text).map(({ command }) => ({ dir: dirOf(path), command })))
 }
 
-// The files those commands run, `{ dir, path, shell }`.
+// The files those commands run, `{ dir, path, by }`.
 function installFiles(version) {
   const commands = new Map()
   for (const { dir, command } of installRuns(version)) {
@@ -329,20 +329,23 @@ export function npmLoadedScripts(version) {
     add(urlJoined(root, from, spec), 'import')
   }
   const read = (text, dir) => { for (const { value, importing } of stringsIn(text, strings)) follow(value, dir, importing) }
-  for (const { dir, path, shell } of installFiles(version)) if (!shell) for (const required of requiredPaths(root, dir, `./${path}`)) requires(required, DIRECTORY.test(path))
+  for (const { dir, path, by } of installFiles(version)) if (by === 'node') for (const required of requiredPaths(root, dir, `./${path}`)) requires(required, DIRECTORY.test(path))
   for (const { dir, command } of installRuns(version)) for (const code of npmCommandEvaluated(command)) read(code, dir)
   for (let index = 0; index < queue.length; index++) read(files.get(queue[index]), dirOf(queue[index]))
   loadedByVersion.set(keyOf(version), loaded)
   return loaded
 }
 
-// Files an install's commands hand a shell by path, whatever their names (`sh setup`).
+// Files an install's commands hand a shell by path, whatever their names (`sh
+// setup`), or run by it alone (`./setup`) with no hashbang to say what reads
+// them, as then a shell does.
 const shelledByVersion = new WeakMap()
 export function npmShelledScripts(version) {
   let shelled = shelledByVersion.get(keyOf(version))
   if (!shelled) {
-    const named = installFiles(version).filter(({ shell }) => shell).map(({ dir, path }) => joined([], dir, path))
-    shelled = new Set(named.length > 0 ? named.flatMap(installedOf(bundleFilesAsMap(version)).installed) : [])
+    const files = bundleFilesAsMap(version), named = installFiles(version).filter(({ by }) => by !== 'node')
+    const { installed } = named.length > 0 ? installedOf(files) : {}
+    shelled = new Set(named.flatMap(({ dir, path, by }) => installed(joined([], dir, path)).filter(file => by === 'sh' || !String(files.get(file)).startsWith('#!'))))
     shelledByVersion.set(keyOf(version), shelled)
   }
   return shelled

@@ -41,11 +41,11 @@ const LOOKUP = 100
 function* sourcesOf(path, limit, at) {
   for (const [place, rest] of splits(path)) {
     yield { limit, paths: [], read: path.length + LOOKUP }
-    for (const { count, dir, from, index } of at.get(place.toLowerCase()) ?? []) {
+    for (const { count, dir, from, index, mixed } of at.get(place.toLowerCase()) ?? []) {
       if (index >= limit) break
       for (let word = 0; word < count; word++) {
         const source = npmPlaced(dir, from[word])
-        yield { limit: index, paths: source.length > MAX_PATH ? [] : originals(plain(source), rest), read: Math.min(source.length, MAX_PATH) + LOOKUP }
+        yield { limit: index, mixed, paths: source.length > MAX_PATH ? [] : originals(plain(source), rest), read: Math.min(source.length, MAX_PATH) + LOOKUP }
       }
     }
   }
@@ -56,13 +56,14 @@ function everyCopied(copies) {
   const lists = new Map()
   for (const { dir, from } of copies) lists.set(from, (lists.get(from) ?? new Set()).add(dir))
   const paths = new Set([...lists].flatMap(([from, dirs]) => [...dirs].flatMap(dir => from.map(path => npmPlaced(dir, path)).filter(path => path.length <= MAX_PATH))))
-  return [...paths].flatMap(path => [false, true].map(shell => ({ path, shell })))
+  return [...paths].flatMap(path => ['node', 'sh'].map(by => ({ path, by })))
 }
 
-// The files that `files`, `{ path, shell }` each, are copies of, and those
-// copied to a script's name (`index.js`, `~/.bashrc`), which something may run
-// later. Each of `copies` puts the first `count` of `from`, paths from `dir`,
-// at `to`. A file may be run before its copy is read, as in a function, but a
+// The files that `files`, `{ path, by }` each (shell-commands.js), are copies of,
+// and those copied to a script's name (`index.js`, `~/.bashrc`), which something
+// may run later. Each of `copies` puts the first `count` of `from`, paths from
+// `dir`, at `to`, `mixed` where with whatever else a command printed: that may
+// be a first line that has node read a file run by its path. A file may be run before its copy is read, as in a function, but a
 // copy holds only what earlier ones put there, so none is followed in a circle.
 // Past MAX_READ characters of paths, which only commands built to stall the
 // reading have, every file copied counts as run.
@@ -79,24 +80,26 @@ export function npmCopied(files, copies) {
     if (place !== null) at.set(place, at.get(place) ?? []).get(place).push({ ...copy, index })
   }
   // Whether it is new; again where more copies may have put it there.
-  const reach = (path, shell, limit) => {
-    const key = `${shell}\0${path}`
+  const reach = (path, by, limit) => {
+    const key = `${by}\0${path}`
     const before = seen.get(key)
     if (path.length > MAX_PATH || before >= limit) return false
     seen.set(key, limit)
-    pending.push({ limit, path, shell })
+    pending.push({ by, limit, path })
     return before === undefined
   }
-  for (const { path, shell } of files) if (path.length <= MAX_PATH) reach(plain(path), shell, copies.length)
+  for (const { path, by } of files) if (path.length <= MAX_PATH) reach(plain(path), by, copies.length)
   for (const place of at.keys()) {
-    if (npmIsScript(place, '')) reach(place, false, copies.length)
-    if (npmNamesShell(place)) reach(place, true, copies.length)
+    if (npmIsScript(place, '')) reach(place, 'node', copies.length)
+    if (npmNamesShell(place)) reach(place, 'sh', copies.length)
   }
-  for (const { limit, path, shell } of pending) {
+  for (const { by, limit, path } of pending) {
     for (const source of sourcesOf(path, limit, at)) {
       read += source.read
       if (read > MAX_READ) return everyCopied(copies)
-      for (const original of source.paths) if (reach(original, shell, source.limit)) found.push({ path: original, shell })
+      const readers = by === 'path' && source.mixed ? [by, 'node'] : [by]
+      const originalsRun = source.paths.flatMap(original => readers.map(reader => ({ path: original, by: reader })))
+      for (const file of originalsRun) if (reach(file.path, file.by, source.limit)) found.push(file)
     }
   }
   return found

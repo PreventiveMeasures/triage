@@ -275,6 +275,7 @@ The managed server's repository scan does so for each package whose result is ov
   Such files are:
   - A file an install's command runs by path (`node lib/data.txt`, `node -r ./hook.txt x.js`, past a `cd`), and one the code it hands `node -e` requires.
     A file it hands a shell (`sh setup`) is read as a shell script.
+    So is one it runs by its path alone (`./setup`, `timeout 5 lib/setup`) that has no hashbang, as a shell then reads it; a hashbang says what does, and node's, Bun's, Deno's, tsx's or ts-node's makes a file a script wherever it is.
     One whose contents node or a shell is handed counts as one it runs: by a pipe (`cat lib/data.txt | node`), in place of a word (`eval "$(cat setup)"`, `sh <(cat setup)`) or as its input (`sh < setup`).
     Any word of a command so piped may be such a file, whatever the command, as many print one (`tail -n +2 setup | sh`).
     One copied, moved, linked or written to another name counts where that is run (`cp lib/data.txt run.js && node run.js`, `cat setup > run; sh run`), by another install script too, or where that is a script's name (`cp lib/data.txt index.js`), as something may run it later.
@@ -284,7 +285,7 @@ The managed server's repository scan does so for each package whose result is ov
     A command in brackets or backticks is read by itself (`(cd lib && node x.txt)`, `echo "$(node x.txt)"`), and what it prints may be run where it stands for a word.
     Quotes are read as a shell reads them: `echo '$(node x.txt)'` runs nothing, but `eval 'node x.txt'` and `echo 'node x.txt' | sh` do.
     A command risk doesn't know may run the one it is given, as a wrapper does (`xvfb-run node x.txt`), so that is read.
-    Not followed: a path a command builds, a copy that code makes (`fs.copyFileSync`), a file run by its path alone (`./run`) and a script run by name (`npm run setup`).
+    Not followed: a path a command builds, a copy that code makes (`fs.copyFileSync`), a file for another interpreter (`python3 setup`) and a script run by name (`npm run setup`).
   - Text that a script of the version names by a relative path, written out whole as a string anywhere in its text, whatever takes it (`require(('./x.txt'))`, `module.require`, a template's `${…}`, a comment or another string too, as code can be written to have its tokens read wrong).
     A path through the package's own name counts too (`'<name>/x.txt'`).
     `require` runs any file but JSON and a native addon (`require('./data.txt')`, `require('./.npmignore')`, the `.gitignore` npm installs as that), and `import` runs one with no extension (`import('./payload')`).
