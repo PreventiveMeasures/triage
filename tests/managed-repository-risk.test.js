@@ -294,8 +294,9 @@ test('a scan reads a yarn.lock with the package.json beside it, as it alone tell
 
 test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but where GitHub failed to give one', async () => {
   const caches = riskCaches()
+  const sourceWith = (beside, more) => sourceOf({ 1: repoOf({ 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') }) }, more)
   const scanned = async beside => {
-    const source = sourceOf({ 1: repoOf({ 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') }) })
+    const source = sourceWith(beside)
     const dev = devOf(await linesOf(source, { caches }))
     return [source.read.toSorted(), dev]
   }
@@ -306,25 +307,22 @@ test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but whe
   caches.lockfiles = riskCaches().lockfiles
   assert.deepEqual(await scanned(unavailable), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
-  // Nor held by that key from what the scan told, as told first from what is kept.
-  const kept = keptRepositories(Object.assign(lineStore(), { remove: () => Promise.resolve() }), { id: 'alice', role: 'admin' })
+  // Nor is it kept by that key where a scan first tells what was kept of the repository.
+  const kept = keptRepositories(lineStore(), { id: 'alice', role: 'admin' })
   caches.lockfiles = riskCaches().lockfiles
   const shown = async beside => {
-    const source = Object.assign(sourceOf({ 1: { fullName: 'org/one', lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }],
-      files: { 'web/yarn.lock': yarnLockfile, 'web/package.json': beside, 'web/.yarnrc.yml': new GithubApiError(404, 'github-not-found') } } }, () => Promise.resolve(noneFound)),
-    { kept, readable: () => Promise.resolve(true) })
-    let told
-    const { open } = source, first = new Promise(resolve => { told = resolve })
-    // Opened once what is kept is told, as GitHub answers later than the database.
-    source.open = async repo => { await first; return open(repo) }
+    const source = sourceWith(beside, { kept, readable: () => Promise.resolve(true) })
+    const { open } = source, told = Promise.withResolvers()
+    // Held until what was kept is told, as GitHub answers later than the database.
+    source.open = async repo => { await told.promise; return open(repo) }
     const lines = []
-    for await (const line of repositoryRiskLines(source, new AbortController().signal, caches, { kept: true })) {
+    for await (const line of scan(source, { caches, kept: true })) {
       lines.push(line)
-      if (line.type === 'lockfile' || beside instanceof Error) told()
+      if (line.type === 'lockfile' || beside === unavailable) told.resolve()
     }
-    return lines.filter(line => line.type === 'lockfile').map(line => devOf([line]))
+    return ofType(lines, 'lockfile').map(line => devOf([line]))
   }
-  assert.deepEqual(await shown(new GithubApiError(502, 'github-unavailable')), [['@scope/thing', 'left-pad']])
+  assert.deepEqual(await shown(unavailable), [['@scope/thing', 'left-pad']])
   assert.deepEqual(await shown(manifest), [['@scope/thing', 'left-pad'], ['@scope/thing', 'left-pad (dev)']], 'told as kept, then read again')
 })
 
@@ -1550,7 +1548,7 @@ test('a lockfile a scan reads is read at a commit, by admins, of a connected rep
   read.length = 0
   assert.deepEqual(JSON.parse((await ask({ query: npm })).text), { text: files['package-lock.json'], manifest: null }, 'a later npm’s, alone')
   assert.deepEqual(read, [`package-lock.json@${commit}`])
-  // pnpm's of a branch, as its gitBranchLockfile names it.
+  // A branch's own lockfile, as pnpm's gitBranchLockfile names it.
   files['web/pnpm-lock.feature!x.yaml'] = 'lockfileVersion: \'9.0\'\n'
   const branch = await ask({ query: `/lockfile?repoId=1&commit=${commit}&path=${encodeURIComponent('web/pnpm-lock.feature!x.yaml')}` })
   assert.deepEqual([branch.status, JSON.parse(branch.text)], [200, { text: files['web/pnpm-lock.feature!x.yaml'], manifest: null }])

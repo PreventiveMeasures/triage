@@ -5,8 +5,9 @@ import { mock, test } from 'node:test'
 import './_polyfills.js'
 import { templateText } from './_lit.js'
 
-let checked = [], refused = new Set()
-const downloads = []
+const checked = ['a.json', 'b.json'].map(identifier => ({ kind: 'report', identifier, label: identifier, resourceTag: identifier, status: 'good' }))
+checked.push({ kind: 'bundle', identifier: 'sha512-c', label: 'c.br', resourceTag: 'c', status: 'good' })
+const downloads = [], refused = new Set(['b.json'])
 const fetched = identifier => { downloads.push(identifier); return Promise.resolve(refused.has(identifier) ? { ok: false, reason: 'offline' } : { ok: true }) }
 // The dialogs opened, latest last, and what each resolves.
 const opened = []
@@ -30,9 +31,6 @@ mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: Tes
 const { openObjstoreRecoveryDialog } = await import('../ui/view/dialogs/objstore-recovery-dialog.js')
 
 test('a report or bundle downloaded from the re-check is no longer offered, one that failed still is', async () => {
-  checked = ['a.json', 'b.json'].map(identifier => ({ kind: 'report', identifier, label: identifier, resourceTag: identifier, status: 'good' }))
-  checked.push({ kind: 'bundle', identifier: 'sha512-c', label: 'c.br', resourceTag: 'c', status: 'good' })
-  refused = new Set(['b.json'])
   const localBundles = [], localFileNames = []
   void openObjstoreRecoveryDialog({ workspaceId: 'ws', cloudCount: 3, localFileNames, localBundles })
   const [recheck] = opened

@@ -1,34 +1,24 @@
-// `render()` (ui/view/render.js) over real reports: what the findings page
-// draws, read off the templates each slot is handed. Lit's own `render` needs
-// a browser, so it only keeps the template here.
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
 import * as lit from 'lit'
 import './_polyfills.js'
 import { templateText } from './_lit.js'
 
+// Lit's own `render` needs a browser: here it only keeps the template each slot is handed.
 mock.module('lit', { namedExports: { ...lit, render: (value, slot) => { slot.value = value } } })
-let whileDeleting = () => {}
+let whileDeleting
 const deleteRemotely = (id) => { whileDeleting(id); return Promise.resolve({ ok: true }) }
 mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), deleteFromRemote: deleteRemotely, deleteBundleFromRemote: deleteRemotely } })
 
-// The little of an element the page's slots are asked for.
 class Slot extends EventTarget {
-  id = ''
   className = ''
   children = []
-  classList = { add() {}, remove() {}, toggle() {}, contains: () => false }
-  style = {}
+  classList = { add() {}, remove() {}, contains: () => false }
   dataset = {}
   get firstElementChild() { return this.children[0] ?? null }
-  append(...nodes) {
-    for (const node of nodes) node.parentElement = this
-    this.children.push(...nodes)
-  }
+  append(...nodes) { this.children.push(...nodes) }
   replaceChildren(...nodes) { this.children = nodes }
   remove() {}
-  setAttribute() {}
-  removeAttribute() {}
   contains(node) { return this === node || this.children.some(child => child.contains(node)) }
   querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
   querySelectorAll(selector) {
@@ -37,44 +27,33 @@ class Slot extends EventTarget {
       ...(name === `#${child.id}` || name === `.${child.className.split(' ')[0]}` ? [child] : []), ...child.querySelectorAll(selector)])
   }
 }
-const page = new Slot()
-const landing = Object.assign(new Slot(), { id: 'drop-zone' })
 const report = Object.assign(new Slot(), { id: 'report' })
-page.append(landing, report)
-globalThis.document = Object.assign(page, { createElement: () => new Slot(), body: new Slot(), documentElement: new Slot() })
+globalThis.document = Object.assign(new Slot(), { createElement: () => new Slot(), body: new Slot() })
+document.append(Object.assign(new Slot(), { id: 'drop-zone' }), report)
 globalThis.requestAnimationFrame = callback => setImmediate(callback)
-globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/'), matchMedia: () => new EventTarget() })
+globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/') })
 
-const { state } = await import('../client/state.ts')
+const { addBundleToWorkspace, addReportToWorkspace, createWorkspace, ensureBundleFindingsIndexed, listFiles, saveFile, saveRepoUrlFor,
+  state, workspaceById } = await import('../client/index.js')
 const { deleteCurrent, deleteCurrentBundle, switchToFile, switchToWorkspace } = await import('../ui/view/ingest.js')
 const { render } = await import('../ui/view/render.js')
 const { canTriageFinding, findingRepoTarget } = await import('../ui/view/group.js')
 const { findingUrl } = await import('../ui/view/format.js')
 const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
-const { listFiles, saveFile } = await import('../client/storage.js')
-const { saveRepoUrlFor } = await import('../client/state.ts')
-const { addBundleToWorkspace, addReportToWorkspace, createWorkspace, workspaceById } = await import('../client/workspaces.js')
-const { ensureBundleFindingsIndexed } = await import('../client/bundle-finding-index.js')
 
-const load = (name, findings, extra = {}) => window.__loadFile(name, JSON.stringify({ type: 'security', ...extra,
-  findings: findings.map(f => ({ severity: 'high', line: 1, title: f.id, description: `About ${f.id}.`, ...f })) }))
+const json = findings => JSON.stringify({ findings: findings.map(f => ({ severity: 'high', line: 1, ...f })) })
+const load = (name, findings) => window.__loadFile(name, json(findings))
+const save = (name, id, file) => saveFile(name, json([{ id, file }]))
 const drawn = id => templateText(document.querySelector(`#${id}`)?.value)
-// Each Kanban column's count, where it holds any.
 const columns = () => Object.fromEntries([...drawn('findings-body-slot').matchAll(/data-kanban-target=(\w+)[\s\S]*?<span class="count">(\d+)<\/span>/gu)]
   .map(([, key, count]) => [key, Number(count)]).filter(([, count]) => count > 0))
 
 beforeEach(() => {
   closeLinksPreview()
   report.replaceChildren()
-  state.reports = []
   state.triage.clear()
-  state.currentView = 'findings'
-  state.viewMode = 'kanban'
-  state.shownTriage = null
-  state.currentWorkspace = null
-  state.sortBy = 'severity'
-  state.currentFile = null
-  state.focusGid = null
+  Object.assign(state, { reports: [], currentView: 'findings', viewMode: 'kanban', shownTriage: null,
+    currentWorkspace: null, sortBy: 'severity', currentFile: null, focusGid: null })
 })
 
 test('a report without a tree opened from the graph draws the whole board', async () => {
@@ -90,7 +69,6 @@ test('a report without a tree opened from the graph draws the whole board', asyn
   assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
 })
 
-// A workspace loads report by report, and the layer can come with a later one.
 test('App view keeps dependency findings from triage once a later report brings the App layer', async () => {
   const triageable = () => Object.fromEntries(state.reports.flatMap(r => r.groups.flat()).map(f => [f.id, canTriageFinding(f)]))
   await load('plain.json', [{ id: 'd1', file: 'node_modules/pkg/a.js', isApp: false }])
@@ -102,9 +80,7 @@ test('App view keeps dependency findings from triage once a later report brings 
 
 test('deleting the last bundle leaves its page where no report is open', async () => {
   const shown = async () => {
-    state.bundles = [{ integrity: 'sha512-x', name: 'x.js.map' }]
-    state.selectedBundle = 'sha512-x'
-    state.currentView = 'bundles'
+    Object.assign(state, { bundles: [{ integrity: 'sha512-x', name: 'x.js.map' }], selectedBundle: 'sha512-x', currentView: 'bundles' })
     render()
     assert.equal(report.firstElementChild.id, 'bundles-slot')
     await deleteCurrentBundle()
@@ -115,7 +91,7 @@ test('deleting the last bundle leaves its page where no report is open', async (
   const { id } = await createWorkspace('Mine')
   state.currentWorkspace = id
   assert.deepEqual(await shown(), ['empty-workspace-slot'], 'the workspace it was opened from')
-  await saveFile('mine.json', JSON.stringify({ findings: [{ id: 'm1', file: 'src/m.js', line: 1, severity: 'high' }] }))
+  await save('mine.json', 'm1', 'src/m.js')
   await addReportToWorkspace('mine.json', id)
   state.reports = []
   assert.equal((await shown())[0], 'header-slot')
@@ -127,27 +103,27 @@ test('deleting the last bundle leaves its page where no report is open', async (
 })
 
 test('a delete goes through in every workspace when another view is opened meanwhile, which stays', async () => {
-  const [one, two] = [await createWorkspace('One'), await createWorkspace('Two')]
-  const asked = []
-  const holders = [one.id, two.id]
+  const { id: one } = await createWorkspace('One')
+  const { id: two } = await createWorkspace('Two')
+  const holders = [one, two]
   const deleteWhile = async (remove, navigate) => {
+    const asked = []
     let navigated
     whileDeleting = (id) => {
       asked.push(id)
       navigated ??= navigate()
     }
     await remove({ deleteFromRemoteWorkspaceIds: holders })
-    whileDeleting = () => {}
     await navigated
-    assert.deepEqual(asked.splice(0), holders)
+    assert.deepEqual(asked, holders)
   }
   const gone = async () => {
-    await saveFile('gone.json', JSON.stringify({ findings: [{ id: 'g1', file: 'src/g.js', line: 1, severity: 'high' }] }))
+    await save('gone.json', 'g1', 'src/g.js')
     for (const id of holders) await addReportToWorkspace('gone.json', id)
     await switchToFile('gone.json')
   }
-  await saveFile('kept.json', JSON.stringify({ findings: [{ id: 'k1', file: 'src/k.js', line: 1, severity: 'high' }] }))
-  await addReportToWorkspace('kept.json', one.id)
+  await save('kept.json', 'k1', 'src/k.js')
+  await addReportToWorkspace('kept.json', one)
 
   await gone()
   await deleteWhile(deleteCurrent, () => switchToFile('kept.json'))
@@ -157,8 +133,8 @@ test('a delete goes through in every workspace when another view is opened meanw
   assert.deepEqual(holders.map(id => workspaceById(id).reports), [['kept.json'], []])
 
   await gone()
-  await deleteWhile(deleteCurrent, () => switchToWorkspace(one.id))
-  assert.equal(state.currentWorkspace, one.id)
+  await deleteWhile(deleteCurrent, () => switchToWorkspace(one))
+  assert.equal(state.currentWorkspace, one)
   assert.deepEqual(state.reports.map(r => r.fileName), ['kept.json'], 'without its findings')
 
   // Opened again, it may be another report imported under its name.
@@ -168,8 +144,7 @@ test('a delete goes through in every workspace when another view is opened meanw
   assert.equal((await listFiles()).includes('gone.json'), true)
 
   for (const id of holders) await addBundleToWorkspace('sha512-gone', id)
-  state.currentView = 'bundles'
-  state.selectedBundle = 'sha512-gone'
+  Object.assign(state, { currentView: 'bundles', selectedBundle: 'sha512-gone' })
   await deleteWhile(deleteCurrentBundle, () => switchToFile('kept.json'))
   assert.equal(state.currentFile, 'kept.json')
   assert.equal(state.selectedBundle, null)
@@ -178,7 +153,7 @@ test('a delete goes through in every workspace when another view is opened meanw
 
 test('the file sort orders by file, then line, in every view', async () => {
   await load('a.json', [['z.js', 5], ['a.js', 9], ['m.js', 1], ['a.js', 2], ['z.js', 1]].map(([file, line]) => ({ id: `${file}:${line}`, file, line })))
-  // The table's rows are a property of an element the static slot holds.
+  // The table goes into this slot, which Lit would build from the template.
   document.querySelector('#findings-body-slot').append(Object.assign(new Slot(), { className: 'finding-table-slot' }))
   state.sortBy = 'file'
   for (const viewMode of ['kanban', 'focus', 'list', 'grouped', 'table']) {
@@ -218,7 +193,7 @@ test('a finding previewed with no report loaded links as it does on its report\'
 test('the Repositories page links a repository typed as any GitHub URL, and its files', async () => {
   const typed = 'github.com/acme/typed/tree/main'
   saveRepoUrlFor('typed.json', typed)
-  await saveFile('typed.json', JSON.stringify({ findings: [{ id: 't1', file: 'src/a.js', line: 3, severity: 'high' }] }))
+  await save('typed.json', 't1', 'src/a.js')
   await ensureBundleFindingsIndexed()
   Object.assign(state, { currentView: 'repositories', selectedRepository: typed, repositoryDetailsTab: 'overview' })
   render()
@@ -242,7 +217,7 @@ test('Focus opens a report on its first finding, wherever the last one was left'
   state.focusGid = 'a:3'
   render()
   assert.equal(position(), '3 / 3')
-  // Read again, as after a sync: the finding picked is still the one shown.
+  // Read again, as after a sync.
   await open('a')
   assert.equal(position(), '3 / 3')
   await open('b')

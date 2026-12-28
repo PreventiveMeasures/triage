@@ -59,10 +59,10 @@ test('the link picker shows the link the buttons act on, whatever was picked bef
     if (!method) return Response.json({ shares: structuredClone(links) })
     if (method === 'POST') links.unshift({ id: 'new', createdBy: 'manager', createdAt: 200, permissions: JSON.parse(body) })
     if (method === 'DELETE') links = links.filter(link => !path.endsWith(link.id))
-    return Response.json({ ok: true, ...(method === 'POST' ? { id: 'new' } : {}) })
+    return Response.json({ id: 'new' })
   })
   const dialog = Object.assign(new Dialog(), { team: { id: 'team', name: 'Team' }, session })
-  // Each option's selectedness by its property, as a browser ignores its attribute once picked.
+  // By the property, as a browser ignores the attribute once an option was picked.
   const selected = () => templates(dialog.render()).flatMap(({ strings, values }) => values.filter((_, at) => strings[at].endsWith('.selected=')))
   await dialog.load()
   assert.deepEqual(selected(), [true, false])

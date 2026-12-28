@@ -491,14 +491,13 @@ test('a team is chosen among buttons, as the scope is, where there are five or f
 })
 
 test('the list of teams shows the one scanned whichever was picked in it before, as Back goes to another', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
+  const page = newRiskPage()
   page._choices = { teams: Array.from({ length: 6 }, (_, at) => ({ id: `t${at}`, name: `Team ${at}`, hidden: false })), repos: [] }
-  // The list's own option, of none, then each team's.
   const shown = () => templates(page._teamPicker(false, '')).map(template => liveAt(template, '.selected'))
   page._choose('team', 't1')
   assert.deepEqual(shown(), [false, false, true, false, false, false, false])
   page._choose('team')
-  assert.deepEqual(shown(), [true, false, false, false, false, false, false])
+  assert.deepEqual(shown(), [true, false, false, false, false, false, false], 'the option of none')
 })
 
 test('teams are offered those with the most repositories first, a repository counted once however many of its directories a team holds', () => {
@@ -811,41 +810,29 @@ test('an advisory whose alerts are dismissed wherever it is used is hidden, and 
 })
 
 test('a lockfile of an open and a dismissed alert of one advisory, each of its own range, is told by the open one, never crossed out', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
-  const ofRange = (number, version, more = {}) => lodashAlert('org/a', number, { versions: [version], ...more })
-  for (const alerts of [[ofRange(2, '4.17.20'), ofRange(1, '3.10.1', { dismissed: tolerable })], [ofRange(1, '3.10.1', { dismissed: tolerable }), ofRange(2, '4.17.20')]]) {
-    page._reset()
-    for (const line of [
-      { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] },
-      ...lockfileOf(1, [locked('lodash', '4.17.20'), locked('lodash', '3.10.1')]),
-      { type: 'dependabot', repo: 1, alerts },
-    ]) page._apply(line)
+  const open = lodashAlert('org/a', 2, { versions: ['4.17.20'] })
+  const dismissed = lodashAlert('org/a', 1, { versions: ['3.10.1'], dismissed: tolerable })
+  for (const alerts of [[open, dismissed], [dismissed, open]]) {
+    const page = riskPage({ _tab: 'advisories', _kind: 'all' },
+      [reposLine('org/a'), ...lockfileOf(1, [locked('lodash', '4.17.20'), locked('lodash', '3.10.1')]), dependabotLine(alerts)])
     const [row] = page._advisoryRows()
     assert.deepEqual([...row.alerts].map(([used, { number }]) => [used, number]), [['org/a/package-lock.json', 2]])
-    const text = templateText(page.render())
+    const text = drawn(page)
     assert.match(text, /class="risk-used-external" href=https:\/\/github\.com\/org\/a\/security\/dependabot\/2 /u, 'linked to the open one')
     assert.doesNotMatch(text, /is-dismissed|Each is dismissed/u)
   }
 })
 
 test('a search that finds no advisory or action says so, scanning or not, never that there are none', () => {
-  const page = new (customElements.get('managed-admin-repo-risk'))()
-  Object.assign(page, { _tab: 'advisories', _actionFilter: 'all', _query: 'lodahs' })
-  for (const line of [
-    { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] },
-    ...lockfileOf(1, [locked('lodash', '4.17.20')]), advisoriesLine(LOCK, [lodashAdvisory]),
-    { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
-    { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', uses: [{ key: 'actions/checkout@v4', line: 3 }], findings: [] },
-  ]) page._apply(line)
-  const said = tab => { page._tab = tab; return templateText(page.render()).match(/<p class="msg">([^<]*)<\/p>/u)?.[1] }
+  const page = riskPage({ _actionFilter: 'all', _query: 'lodahs' },
+    [reposLine('org/a'), ...locksLodash(1), advisoriesLine(LOCK, [lodashAdvisory]), ...workflowLines(usesWorkflow('actions/checkout@v4'))])
+  const said = tab => { page._tab = tab; return drawn(page).match(/<p class="msg">([^<]*)<\/p>/u)?.[1] }
   for (const state of ['running', 'done']) {
     page._state = state
     assert.deepEqual(['advisories', 'actions'].map(said), ['Nothing found.', 'Nothing found.'], state)
   }
-  // Of a kind that has none, searched or not.
   page._kind = 'development'
-  assert.equal(said('advisories'), 'npm has no advisories of the versions only devDependencies need.')
+  assert.equal(said('advisories'), 'npm has no advisories of the versions only devDependencies need.', 'a kind that has none, searched or not')
 })
 
 // Risk's choices: two teams by slug, one repository.
@@ -1206,7 +1193,7 @@ const rustProject = [reposLine('org/rust'), repoLine([]), stasisLine({ path: 'st
 
 test('a repository of no lockfile, a Rust project\'s, forgets its configs\' advisories as it moves on, fails, is archived, renamed or no longer listed', () => {
   for (const ending of [repoLine([], 1, 'b'), { type: 'repo', id: 1, error: 'github-unreachable' }, { type: 'repo', id: 1, archived: true },
-    { type: 'repos', repos: [{ id: 1, fullName: 'org/crab' }] }, { type: 'repos', repos: [] }]) {
+    reposLine('org/crab'), reposLine()]) {
     const page = riskPage({}, rustProject)
     const ids = () => page._advisoryKinds().all.map(row => row.id)
     assert.deepEqual(ids(), ['RUSTSEC-2024-0001'])

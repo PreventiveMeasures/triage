@@ -130,27 +130,19 @@ test('a build read as a branch\'s head is the last built there once made, though
   const lastOf = async one => (await one.last(1, 'main', config))?.commit
   for (const code of ['build-busy', 'build-yielded', 'github-build-failed']) {
     const one = reader()
-    one.build([scan])
-    await tick()
+    await one.ask(scan)
     one.builds.shift().reject(new BundleBuildError(429, code))
     await one.settled()
     t.mock.timers.tick(60_000)
-    one.build([poll])
-    await tick()
-    one.builds.shift().resolve([dep('ms', '2.1.3')])
-    await one.settled()
+    await one.make(poll, [dep('ms', '2.1.3')])
     assert.equal(await lastOf(one), head, code)
   }
-  // Waiting here behind another's, made by another instance meanwhile, and read as the head again before this one comes to it.
   const store = memory(), [one, other] = [reader({ store }), reader({ store })]
-  one.build([want(base)])
-  await tick()
+  await one.ask(want(base))
   one.build([scan])
-  other.build([poll])
-  await tick()
-  other.builds.shift().resolve([dep('ms', '2.1.3')])
-  await other.settled()
+  await other.make(poll, [dep('ms', '2.1.3')])
   assert.equal(await lastOf(other), head, 'made by the other')
+  // Removed, so that only the one that waited can have kept it again.
   store.kept.delete(`1\0last\0main\0${config}`)
   one.builds.shift().resolve([])
   await one.settled()

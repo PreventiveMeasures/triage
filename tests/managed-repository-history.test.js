@@ -326,15 +326,14 @@ test('the pull requests squashed into the history come with it, each with its ow
   // Asked again: each commit's pull request kept, none looked up again.
   assert.deepEqual((await request({ repoId: '1', all: 'true' })).body, body)
   assert.equal(pullQueries(asked).length, looked)
-  // Kept as told by rules since changed: looked up again.
+  // A directory's history is drawn in a line: none looked up.
+  await request({ repoId: '1', ref: 'heads/main', path: 'src/allowed' })
+  assert.equal(pullQueries(asked).length, looked)
+  // Kept under older rules for telling squashes: looked up again.
   const older = await fixture(t, { tokens: userTokens })
-  for (const read of [`${COAUTHORS_READ}`, `${COAUTHORS_READ}.${SQUASHES_READ - 1}`]) await historySquashStore(older.db).write(`1\0${read}\0${squash}`, null, Date.now())
+  for (const read of [COAUTHORS_READ, `${COAUTHORS_READ}.${SQUASHES_READ - 1}`]) await historySquashStore(older.db).write(`1\0${read}\0${squash}`, null, Date.now())
   assert.deepEqual((await older({ repoId: '1', all: 'true' })).body.pulls, body.pulls)
   assert.ok(pullQueries(asked).length > looked)
-  // A directory's history is drawn in a line: none looked up.
-  const before = pullQueries(asked).length
-  await request({ repoId: '1', ref: 'heads/main', path: 'src/allowed' })
-  assert.equal(pullQueries(asked).length, before)
 })
 
 test('a rebase whose commits go on past those listed is told, and kept, once they are listed', async t => {
@@ -544,14 +543,13 @@ test('squashed pull requests asked for while another lookup of the repository ru
 test('a pull request is told rebased by the commits a rebase copies: none of the base branch merged into it, nor an empty one', async () => {
   const [top, below, root, p1, p2, merge] = ['5', '4', '1', '7', '8', '9'].map(char => char.repeat(40))
   const commit = (sha, parent, subject) => ({ sha, parents: [parent], subject, authorName: null, authorLogin: null, committedAt: null })
-  // Of a pull request of `own`, merged as `top`.
+  // The commits told of a pull request that had `own` and was merged as `top`.
   const told = async (own, listed) => {
-    const fetchImpl = (url, options) => {
-      const { query, variables } = JSON.parse(options.body)
-      return Promise.resolve(Response.json({ data: { repository: query.includes('pullRequest(number')
-        ? { p0: { headRefOid: own.at(-1).oid, commits: { totalCount: own.length, nodes: own.map(each => ({ commit: each })) } } }
-        : Object.fromEntries(Object.entries(variables).flatMap(([key]) => /^o\d+$/u.test(key) ? [[`c${key.slice(1)}`, { associatedPullRequests: { nodes: [{ number: 3, mergeCommit: { oid: top } }] } }]] : [])) } }))
-    }
+    const answer = graphqlOf({
+      brought: variables => answerEach(variables, 'c', () => ({ associatedPullRequests: { nodes: [{ number: 3, mergeCommit: { oid: top } }] } })),
+      pull: () => ({ p0: pullOf(own) }),
+    })
+    const fetchImpl = (url, options) => Promise.resolve(Response.json(answer(JSON.parse(options.body))))
     return (await squashedPulls('org/rebased', 'token', listed, keptPages(), Number.POSITIVE_INFINITY, fetchImpl)).pulls.map(pull => pull.commits.map(each => each.sha))
   }
   const updated = [node(p1, [root], 'Fix, part 1'), node(merge, [p1, root], "Merge branch 'main' into fix"), node(p2, [merge], 'Fix, part 2')]
@@ -590,17 +588,17 @@ test('a commit no merge the Pulse last read names is looked up where made hours 
   const [queued, named, direct, p1, root] = ['5', '6', '7', '8', '1'].map(char => char.repeat(40))
   const at = Date.UTC(2026, 9, 10, 12)
   const asked = []
+  const answer = graphqlOf({
+    brought: variables => answerEach(variables, 'c', sha => ({ associatedPullRequests: { nodes: sha === queued ? [{ number: 7, mergeCommit: { oid: queued } }] : [] } })),
+    pull: variables => answerEach(variables, 'p', () => pullOf([node(p1, [root], 'Start')]), 'n'),
+  })
   const fetchImpl = (url, options) => {
-    const { query, variables } = JSON.parse(options.body)
-    const of = letter => Object.entries(variables).flatMap(([key, value]) => new RegExp(`^${letter}\\d+$`, 'u').test(key) ? [value] : [])
-    asked.push([...of('n'), ...of('o')])
-    return Promise.resolve(Response.json({ data: { repository: query.includes('pullRequest(number')
-      ? Object.fromEntries(of('n').map((number, index) => [`p${index}`, { headRefOid: p1, commits: { totalCount: 1, nodes: [{ commit: { oid: p1, message: 'Start',
-        committedDate: '2026-10-09T00:00:00Z', author: null, parents: { nodes: [{ oid: root }] } } }] } }]))
-      : Object.fromEntries(of('o').map((sha, index) => [`c${index}`, { associatedPullRequests: { nodes: sha === queued ? [{ number: 7, mergeCommit: { oid: queued } }] : [] } }])) } }))
+    const body = JSON.parse(options.body)
+    asked.push([...askedOf(body.variables, 'n'), ...askedOf(body.variables)])
+    return Promise.resolve(Response.json(answer(body)))
   }
   const commit = (sha, committedAt) => ({ sha, parents: [root], subject: 'Work', authorName: null, authorLogin: null, committedAt })
-  // #7's commit made at `at`, and landed half an hour later; the Pulse read before it did.
+  // #7's commit was made at `at` but landed half an hour later, after the Pulse's last read.
   const known = { numbers: new Map([[named, 6]]), from: at - 7 * 1440 * MINUTE, to: at + 10 * MINUTE }
   const { pulls } = await squashedPulls('org/queued', 'token', [commit(queued, at), commit(named, at - MINUTE), commit(direct, at - 1440 * MINUTE)], keptPages(),
     Number.POSITIVE_INFINITY, fetchImpl, known)

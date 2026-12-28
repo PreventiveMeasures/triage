@@ -117,7 +117,7 @@ test('a failed metadata write keeps every bundle stored before listed', async ()
   await assert.rejects(storage.saveBundle('third.stasis', 'third bytes'), /metadata write failed/u)
   assert.deepEqual(await storage.listBundles(), [first, second])
   assert.deepEqual([...files.keys()].toSorted(), ['_meta.json', key(first.integrity), key(second.integrity)].toSorted())
-  // Dropped again under another name, it stays under the one it is listed by.
+  // A bundle saved again under another name keeps the name it is listed by.
   await assert.rejects(storage.saveBundle('renamed.stasis', 'first bytes'), /metadata write failed/u)
   assert.deepEqual(await storage.listBundles(), [first, second])
   assert.equal(new TextDecoder().decode(await storage.readBundle(first.integrity)), 'first bytes')

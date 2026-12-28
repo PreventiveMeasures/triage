@@ -128,7 +128,6 @@ describe('fileUrl — repository directory', () => {
     assert.equal(githubRefLabel('https://github.com/o/r/blob/HEAD/100%.js#L7'), 'o/r/100%.js:7')
   })
 
-  // As copied from the browser's address bar into the repo chip.
   it('reads a typed GitHub URL down to its repository for every link', () => {
     for (const typed of ['https://github.com/o/r', 'https://github.com/o/r.git', 'https://github.com/o/r/tree/main', 'https://github.com/o/r?tab=readme-ov-file',
       'https://github.com/o/r#readme', 'http://www.github.com/o/r/', 'github.com/o/r/tree/main', ' o/r ']) {

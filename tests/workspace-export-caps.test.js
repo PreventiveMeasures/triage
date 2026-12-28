@@ -1,27 +1,13 @@
-// A workspace export within the importer's caps, or none: a file past one
-// can't be opened again. Needs an OPFS, as bundles are stored nowhere else.
+// A file past one of the importer's caps can't be opened again, so exporting it
+// is refused. Needs an OPFS, as bundles are stored nowhere else.
 import './_polyfills.js'
 import './_password-crypto-mock.js'
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
+import { createOpfsRoot } from './_local-storage.js'
 
-const files = new Map()
-const missing = () => new DOMException('Missing', 'NotFoundError')
-const dir = {
-  getFileHandle(name, { create = false } = {}) {
-    if (!files.has(name)) { if (!create) throw missing(); files.set(name, new Uint8Array()) }
-    return {
-      getFile: () => ({ size: files.get(name).length, arrayBuffer: () => files.get(name).slice().buffer, text: () => new TextDecoder().decode(files.get(name)) }),
-      createWritable: () => {
-        let pending
-        return { write: (bytes) => { pending = bytes.slice() }, close: () => files.set(name, pending), abort: () => {} }
-      },
-    }
-  },
-  removeEntry(name) { if (!files.delete(name)) throw missing() },
-  *entries() { for (const name of [...files.keys()]) yield [name, null] },
-}
-navigator.storage = { getDirectory: () => ({ getDirectoryHandle: () => dir }) }
+const dirs = new Map()
+navigator.storage = { getDirectory: () => createOpfsRoot(dirs) }
 
 const { saveBundle, saveFile } = await import('../client/storage.js')
 const { buildRawReportsExportGzip, buildWorkspaceExportBundle } = await import('../client/workspace-export.js')
@@ -46,7 +32,7 @@ it('writes the bytes of as many bundles as the importer takes, and refuses more'
 
 it('refuses a bundle too large for the importer', async () => {
   const { integrity } = await saveBundle('huge.js', 'huge')
-  files.set(integrity.replaceAll('/', '_'), new Uint8Array(100 * 1024 * 1024 + 1))
+  dirs.get('deepview-bundles').set(integrity.replaceAll('/', '_'), new Uint8Array(100 * 1024 * 1024 + 1))
   await assert.rejects(buildWorkspaceExportBundle(workspace({ bundles: [integrity] }), { includeBundleBytes: true }), /huge\.js .*100 MiB/u)
 })
 

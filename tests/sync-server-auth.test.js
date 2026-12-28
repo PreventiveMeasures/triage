@@ -28,7 +28,6 @@ import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { bootServer as bootSharedServer } from './_helpers.js'
@@ -467,20 +466,17 @@ describe('triage-sync server: first-action password gate (password configured)',
   })
 })
 
-// In-process, so that the workspace lookups can be held while the socket
-// authenticates.
+// In-process, to hold the workspace lookups while the socket authenticates.
 describe('triage-sync server: authenticating with first actions in flight', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'deepview-sync-auth-race-'))
   const password = 'correct horse battery staple'
-  let lookups = [], server, url
+  let onLookup, server, url
   before(async () => {
     const db = await import('../server-e2e/db.ts')
     const mocked = mock.module('../server-e2e/db.ts', { exports: { ...db, openDb: (file) => {
       const handle = db.openDb(file), { headFor } = handle
       return { ...handle, headFor: { get: async (tag) => {
-        const { promise, resolve } = Promise.withResolvers()
-        lookups.push(resolve)
-        await promise
+        await onLookup()
         return headFor.get(tag)
       } } }
     } } })
@@ -497,23 +493,23 @@ describe('triage-sync server: authenticating with first actions in flight', () =
     rmSync(dir, { recursive: true, force: true })
   })
 
-  const start = async (c, frame) => {
+  // The answer to `frame`, sent before the socket authenticates.
+  const answerTo = async (c, frame) => {
+    const { promise: lookingUp, resolve: started } = Promise.withResolvers()
+    const { promise: authenticated, resolve: release } = Promise.withResolvers()
+    onLookup = () => { started(); return authenticated }
     c.ws.send(JSON.stringify(frame))
-    while (lookups.length === 0) await delay(5)
+    await lookingUp
     c.ws.send(JSON.stringify({ type: 'authenticate', password }))
     await c.recv((m) => m.type === 'authenticated')
-    for (const resolve of lookups) resolve()
-    // The commit's own lookups are not held.
-    lookups = { length: 0, push: (resolve) => resolve() }
-    const answer = await c.recv((m) => m.type !== 'authenticated')
-    lookups = []
-    return answer
+    release()
+    return await c.recv((m) => m.type !== 'authenticated')
   }
 
   it('a save commits once its socket is authorized', async () => {
     const { sk, tag } = await makeKp()
     const c = await connect(url)
-    const answer = await start(c, await buildSave(sk, tag, null, 'in-flight'))
+    const answer = await answerTo(c, await buildSave(sk, tag, null, 'in-flight'))
     assert.equal(answer.type, 'workspace-save-ack')
     c.ws.close()
   })
@@ -523,7 +519,7 @@ describe('triage-sync server: authenticating with first actions in flight', () =
     const fields = { workspaceTag: tag, resourceTag: 'res-in-flight', prevVersion: null, prevIncarnation: null, expectedLength: 64, contentHash: b64url(new Uint8Array(32)) }
     const c = await connect(url)
     const signature = await buildObjstorePut(sk, tag, fields.resourceTag, null, null, 64, fields.contentHash, c.connectionNonce)
-    const answer = await start(c, { type: 'objstore-put-begin', ...fields, signature })
+    const answer = await answerTo(c, { type: 'objstore-put-begin', ...fields, signature })
     assert.equal(answer.type, 'objstore-put-token')
     c.ws.close()
   })

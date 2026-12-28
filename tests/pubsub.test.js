@@ -46,7 +46,6 @@ after(async () => {
 //   `clients`          — collects every client made, newest last.
 function makeFakeClientFactory({ failConnects = 0, onConnect = null, connecting = null, dropOnListen = 0, clients = [] } = {}) {
   let connectsLeft = failConnects
-  let dropsLeft = dropOnListen
   return () => {
     const pg = sharedInstance()
     let unsub = null
@@ -73,10 +72,7 @@ function makeFakeClientFactory({ failConnects = 0, onConnect = null, connecting 
         const m = /^LISTEN\s+(\w+)/iu.exec(text)
         if (m) {
           unsub = await pg.listen(m[1], (payload) => { client.emit('notification', { channel: m[1], payload }) })
-          if (dropsLeft > 0) {
-            dropsLeft -= 1
-            client.drop()
-          }
+          if (clients.length <= dropOnListen) client.drop()
           return { rows: [] }
         }
         return await pg.query(text, params)
@@ -255,7 +251,7 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     await ps.start((msg) => { seen.push(msg); return Promise.resolve() })
     try {
       if (!dropOnListen) assert.doesNotThrow(() => clients[0].drop())
-      // Sent again until the new client listens.
+      // Keeps sending until the new client listens.
       const pg = sharedInstance()
       const envelope = JSON.stringify({ sender: 'remote', kind: 'rev', tag: 't', id: 'after-drop' })
       await waitFor(async () => {
@@ -299,9 +295,11 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     await startPromise
   })
 
+  const stopsInTime = (ps) => Promise.race([ps.stop().then(() => true), new Promise((resolve) => { setTimeout(resolve, 5_000, false) })])
+
   it('stop waits for no client stuck in `c.connect()`, and one that connects later is ended', async () => {
-    // Neon WS blackhole during handshake: awaiting `c.connect()` would hang
-    // SIGTERM, and the driver's `end()` throws from a timer that early.
+    // Waiting for a connect that Neon never answers would hang SIGTERM, and the
+    // driver's `end()` throws from a timer that early.
     const clients = [], { promise: connecting, resolve: connected } = Promise.withResolvers()
     const ps = createNeonPubSub({
       newClient: makeFakeClientFactory({ connecting, clients }),
@@ -309,8 +307,7 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     })
     const startPromise = ps.start(() => Promise.resolve())
     const end = mock.method(clients[0], 'end'), query = mock.method(clients[0], 'query')
-    const stopped = ps.stop().then(() => true)
-    assert.equal(await Promise.race([stopped, new Promise((resolve) => { setTimeout(resolve, 5_000, false) })]), true, 'stop should not hang on a stuck connect')
+    assert.equal(await stopsInTime(ps), true, 'stop should not hang on a stuck connect')
     assert.equal(end.mock.callCount(), 0)
     connected()
     await startPromise
@@ -323,8 +320,7 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     const ps = createNeonPubSub({ newClient: makeFakeClientFactory({ clients }), debug: false })
     await ps.start(() => Promise.resolve())
     const end = mock.method(clients[0], 'end', () => new Promise(() => {}))
-    const stopped = ps.stop().then(() => true)
-    assert.equal(await Promise.race([stopped, new Promise((resolve) => { setTimeout(resolve, 5_000, false) })]), true)
+    assert.equal(await stopsInTime(ps), true)
     assert.equal(end.mock.callCount(), 1)
   })
 

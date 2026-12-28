@@ -6,7 +6,6 @@ import assert from 'node:assert/strict'
 import { validateHeaderValue } from 'node:http'
 import { Readable } from 'node:stream'
 import { createVerify, generateKeyPairSync, randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setImmediate } from 'node:timers/promises'
 import { brotliDecompressSync } from 'node:zlib'
@@ -32,7 +31,6 @@ import { avatarStore } from './_managed-mutation-safety.js'
 import { serverConfig as config, repo, userTokens } from './_managed-repository.js'
 import { ask, cookieOf, openDb, routesOf, signIn } from './_managed-server.js'
 import { readTeamResponse } from './_team-response.js'
-import { tempDir } from './_temp-dir.js'
 
 // One key pair for every test: some verify real signatures, none needs a key of its own.
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' } })
@@ -174,30 +172,22 @@ test('last seen migration: only known session creation is backfilled, and reopen
 })
 
 test('an upgrade cut short between adding a column and filling it from what was there fills it on the next open', async t => {
-  const path = join(await tempDir(t), 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  t.after(() => db.close())
+  const { path, db } = await openDbFile(t), raw = new DatabaseSync(path)
+  t.after(() => raw.close())
   const user = await db.upsertUser(identity(1, 'ann', 'Ann'), 100)
   await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 200)
   await db.insertReport({ id: 'report', filename: 'r.json', contentType: 'application/json', byteSize: 1, sha256: 'x', uploadedBy: user, repoId: null, visible: true }, 100)
   for (const [table, column, filled] of [['managed_user', 'github_name', 'Ann'], ['managed_user', 'last_seen_at', 200], ['managed_report', 'visible', 1]]) {
-    await db.close()
-    const raw = new DatabaseSync(path)
     raw.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
-    raw.close()
-    const mocks = ['exec', 'prepare'].map(method => {
-      const real = DatabaseSync.prototype[method]
-      return t.mock.method(DatabaseSync.prototype, method, function (sql) {
-        if (sql.startsWith(`UPDATE ${table} SET ${column} = `)) throw new Error('cut short')
-        return real.call(this, sql)
-      })
+    const { exec } = DatabaseSync.prototype
+    const { mock } = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql.startsWith(`UPDATE ${table} SET ${column} = `)) throw new Error('cut short')
+      return exec.call(this, sql)
     })
     assert.throws(() => openSqliteManagedDb(path), /cut short/u)
-    for (const { mock } of mocks) mock.restore()
-    db = openSqliteManagedDb(path)
-    const read = new DatabaseSync(path)
-    assert.equal(read.prepare(`SELECT ${column} AS value FROM ${table}`).get().value, filled, column)
-    read.close()
+    mock.restore()
+    await openSqliteManagedDb(path).close()
+    assert.equal(raw.prepare(`SELECT ${column} AS value FROM ${table}`).get().value, filled, column)
   }
 })
 

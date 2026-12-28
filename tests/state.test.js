@@ -37,7 +37,7 @@ function clearState() {
   state.repoEditing = false
 }
 
-// The stored map, once the saves before are in it.
+// Queued behind the saves made so far, so the map includes them.
 async function storedRepoUrls() {
   await mutate(REPO_URLS_KEY, () => null)
   return JSON.parse(localStorage.getItem(REPO_URLS_KEY))

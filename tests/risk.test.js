@@ -1205,9 +1205,10 @@ test('a trusted publisher replaced by an account is told, red, unless the proven
 
 test('a package moving to a CI npm trusts and names in a word, `CircleCI`, changes no publisher; one kept as published by an account so named is read anew', async t => {
   const by = user => ({ dependencies: {}, scripts: {}, _npmUser: user })
+  const account = by({ name: 'someone', email: 'a@example.com' })
   const ci = by({ name: 'CircleCI', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'circleci', oidcConfigId: 'oidc:1' } })
   const of = (number, extra, days) => version('circled', number, { 'package.json': '{}' }, extra, ago(days))
-  const asked = npm(t, [{ name: 'circled', versions: [of('1.0.0', by({ name: 'someone', email: 'a@example.com' }), 400), of('1.0.1', ci, 300), of('1.0.2', by({ name: 'someone', email: 'a@example.com' }), 200)] }])
+  const asked = npm(t, [{ name: 'circled', versions: [of('1.0.0', account, 400), of('1.0.1', ci, 300), of('1.0.2', account, 200)] }])
   const cache = store()
   const told = async (number, oldVersion) => (await assessNpm('circled', number, { oldVersion, now: NOW, downloads: false, advisories: false, cache })).findings
   assert.deepEqual(await told('1.0.1', '1.0.0'), [])
@@ -2123,9 +2124,8 @@ test('a literal, a comment or a line of millions of characters past Latin-1 read
 })
 
 // What risk reads of a script and a shell script as before their runs were
-// read by stretches: across a stretch's end; and a literal left open at the
-// text's end, a `\` last, to that end, or each quote it escapes would be read on
-// from anew.
+// read by stretches: across a stretch's end, and a literal left open at the
+// text's end, a `\` last, to that end, so no quote it escapes opens another.
 test('a script\'s literals and findings read as they were, across a stretch\'s end too', () => {
   const script = ['#!/usr/bin/env node', '// Reads https://docs.example.org/ for its notes',
     "const { exec } = require('child_process'), re = /[\"'`]https?:\\/\\/[^/]+\\//g",
@@ -2288,8 +2288,7 @@ test('a new dependency only a comment names, its package first published since t
   assert.deepEqual(assessment.findings, [{ id: 'new-deps', severity: 'critical', dependencies: [{ name: 'plain-crypto-like', kind: null, range: '^4.2.1', ...freshCrypto }] }, tooNew])
 })
 
-// npm answers an unpublished package with its times alone, and one it took
-// down with a placeholder of its own.
+// npm keeps only an unpublished package's times, and puts a placeholder where it took one down.
 test('a new dependency whose package was unpublished or taken down is told as one npm has for no one, red where it was first published since the version compared with', async t => {
   const unpublished = days => ({ name: 'gone', time: { created: ago(days), modified: ago(0.5), '1.0.0': ago(days), unpublished: { time: ago(0.5), versions: ['1.0.0'] } } })
   const takenDown = days => ({ name: 'gone', 'dist-tags': { latest: '0.0.1-security' }, time: { created: ago(days), modified: ago(0.5), '1.0.0': ago(days), '0.0.1-security': ago(0.5) },

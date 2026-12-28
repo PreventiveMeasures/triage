@@ -206,10 +206,34 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
-  // Opens a workspace with the relay out of reach until opening it failed.
-  // The 10 s the client waits for a connection are cut short.
+  // Turns sync back on, then deletes `ws` and `files`, as the test ends.
+  function cleanUpAfter(t, ws, ...files) {
+    t.after(async () => {
+      triageSync.setProtocolLocked(false)
+      triageSync.setEnabled(true)
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      for (const fileName of files) await deleteFile(fileName).catch(() => {})
+    })
+  }
+
+  async function openPeerFor(t, ws) {
+    const peer = await openPeerSession(ws)
+    t.after(() => peer.close())
+    return peer
+  }
+
+  async function putReport(peer, fileName, text, prev = null) {
+    const put = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(text)), prev })
+    assert.equal(put.ok, true)
+    return put.meta
+  }
+
+  // Opens a workspace with the relay out of reach until opening it failed,
+  // cutting short the 10 s the client waits for a connection.
   async function openWithoutRelay(t, name) {
     const ws = await createWorkspaceWithReports(name, [])
+    cleanUpAfter(t, ws)
     triageSync.setProtocolLocked(true)
     const { setTimeout } = globalThis
     const shortened = t.mock.method(globalThis, 'setTimeout', (cb, ms, ...args) => setTimeout(cb, ms === 10_000 ? 50 : ms, ...args))
@@ -223,38 +247,25 @@ describe('client/sync/objstore-presence', () => {
 
   it('a workspace that failed to open is reopened once sync is back online', async (t) => {
     const { ws } = await openWithoutRelay(t, 'presence-reopened-online')
-    const peer = await openPeerSession(ws)
-    try {
-      assert.equal((await peer.put({ fileName: 'theirs.json', content: await gzipBytes(encodeUtf8(reportJson('peer'))), prev: null })).ok, true)
-      triageSync.setProtocolLocked(false)
-      await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'cloud report seen')
-      assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
-    } finally {
-      triageSync.setProtocolLocked(false)
-      peer.close()
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-      await deleteFile('theirs.json').catch(() => {})
-    }
+    t.after(() => deleteFile('theirs.json').catch(() => {}))
+    const peer = await openPeerFor(t, ws)
+    await putReport(peer, 'theirs.json', reportJson('peer'))
+    triageSync.setProtocolLocked(false)
+    await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'cloud report seen')
+    assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
   })
 
   it('openWorkspace tries again after it failed to open', async (t) => {
     const { ws, failed } = await openWithoutRelay(t, 'presence-reopened-by-hand')
-    try {
-      openWorkspace(ws.id)
-      const entry = __test__.getEntry(ws.id)
-      assert.notEqual(entry, failed)
-      assert.equal(failed.disposed, true)
-      triageSync.setProtocolLocked(false)
-      assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
-      assert.equal(__test__.getEntry(ws.id), entry, 'one still opening is left alone')
-      openWorkspace(ws.id)
-      assert.equal(__test__.getEntry(ws.id), entry, 'so is an open one')
-    } finally {
-      triageSync.setProtocolLocked(false)
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-    }
+    openWorkspace(ws.id)
+    const entry = __test__.getEntry(ws.id)
+    assert.notEqual(entry, failed)
+    assert.equal(failed.disposed, true)
+    triageSync.setProtocolLocked(false)
+    assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
+    assert.equal(__test__.getEntry(ws.id), entry, 'one still opening is left alone')
+    openWorkspace(ws.id)
+    assert.equal(__test__.getEntry(ws.id), entry, 'so is an open one')
   })
 
   it('openWorkspace → empty remote → isInRemote stays false for known reports', async () => {
@@ -325,18 +336,13 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
-  it('a report joining a workspace while sync is switched off opens no presence session', async () => {
+  it('a report joining a workspace while sync is switched off opens no presence session', async (t) => {
     const ws = await createWorkspace('presence-sync-off')
-    try {
-      triageSync.setEnabled(false)
-      await setReportWorkspace('added-while-off.json', ws.id)
-      assert.equal(__test__.getEntry(ws.id), undefined)
-      assert.equal(triageSync.connected, false)
-    } finally {
-      triageSync.setEnabled(true)
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-    }
+    cleanUpAfter(t, ws)
+    triageSync.setEnabled(false)
+    await setReportWorkspace('added-while-off.json', ws.id)
+    assert.equal(__test__.getEntry(ws.id), undefined)
+    assert.equal(triageSync.connected, false)
   })
 
   const DELETED_BUNDLE = 'sha512-deleted-from-closed'
@@ -346,84 +352,82 @@ describe('client/sync/objstore-presence', () => {
     ['bundle', (id) => setBundleWorkspace(DELETED_BUNDLE, id), (peer) => peer.putBundle({ integrity: DELETED_BUNDLE, name: 'b.js', content: Buffer.from('payload'), prev: null }),
       (id) => deleteBundleFromRemote(id, DELETED_BUNDLE)],
   ]) {
-    it(`a ${what} deleted while sync is switched off leaves the remote at once, and sync stays off`, async () => {
+    it(`a ${what} deleted while sync is switched off leaves the remote at once, and sync stays off`, async (t) => {
       const ws = await createWorkspace(`presence-off-${what}`)
-      const peer = await openPeerSession(ws)
-      try {
-        assert.equal((await put(peer)).ok, true)
-        triageSync.setEnabled(false)
-        const started = performance.now()
-        const deleting = remove(ws.id)
-        // The rest of the app still opens nothing, this session included.
-        openWorkspace(ws.id)
-        assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
-        assert.ok(performance.now() - started < 5_000, 'no wait for an inventory that never comes')
-        assert.equal(__test__.getEntry(ws.id), undefined)
-        assert.deepEqual([triageSync.isEnabled(), triageSync.status, triageSync.connected], [false, 'off', false])
-        const verify = await openPeerSession(ws)
-        assert.deepEqual(await verify.list(), [])
-        verify.close()
-      } finally {
-        peer.close()
-        triageSync.setEnabled(true)
-        closeWorkspace(ws.id)
-        await deleteWorkspace(ws.id)
-      }
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
+      assert.equal((await put(peer)).ok, true)
+      triageSync.setEnabled(false)
+      const started = performance.now()
+      const deleting = remove(ws.id)
+      // Opening it, as the rest of the app does, still does nothing.
+      openWorkspace(ws.id)
+      assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
+      assert.ok(performance.now() - started < 5_000, 'no wait for an inventory that never comes')
+      assert.equal(__test__.getEntry(ws.id), undefined)
+      assert.deepEqual([triageSync.isEnabled(), triageSync.status, triageSync.connected], [false, 'off', false])
+      const verify = await openPeerFor(t, ws)
+      assert.deepEqual(await verify.list(), [])
     })
 
-    it(`a ${what} deleted from a workspace that isn't open leaves its cache, which keeps the rest`, async () => {
+    it(`a ${what} deleted from a workspace that isn't open leaves its cache, which keeps the rest`, async (t) => {
       const ws = await createWorkspace(`presence-cached-${what}`)
-      const peer = await openPeerSession(ws)
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
       const cached = () => {
         const { names = {}, bundles = {} } = loadPresenceCache(ws.id) ?? {}
         return [...Object.values(names), ...Object.values(bundles)]
       }
-      try {
-        assert.equal((await peer.put({ fileName: 'kept.json', content: Buffer.from('payload'), prev: null })).ok, true)
-        await setReportWorkspace('kept.json', ws.id)
-        await claim(ws.id)
-        for (const [enabled, closed] of [[true, false], [true, true], [false, false]]) {
-          assert.equal((await put(peer)).ok, true)
-          openWorkspace(ws.id)
-          await awaitPresence(() => cached().length === 2, 'both cached')
-          closeWorkspace(ws.id)
-          triageSync.setEnabled(enabled)
-          const deleting = remove(ws.id)
-          if (closed) {
-            await __test__.getEntry(ws.id).connected.promise
-            closeWorkspace(ws.id)
-          }
-          assert.equal((await deleting).ok, true)
-          assert.deepEqual(cached(), ['kept.json'])
-        }
-      } finally {
-        peer.close()
-        triageSync.setEnabled(true)
+      await putReport(peer, 'kept.json', 'payload')
+      await setReportWorkspace('kept.json', ws.id)
+      await claim(ws.id)
+      for (const [enabled, closed] of [[true, false], [true, true], [false, false]]) {
+        assert.equal((await put(peer)).ok, true)
+        openWorkspace(ws.id)
+        await awaitPresence(() => cached().length === 2, 'both cached')
         closeWorkspace(ws.id)
-        await deleteWorkspace(ws.id)
+        triageSync.setEnabled(enabled)
+        const deleting = remove(ws.id)
+        if (closed) {
+          await __test__.getEntry(ws.id).connected.promise
+          closeWorkspace(ws.id)
+        }
+        assert.equal((await deleting).ok, true)
+        assert.deepEqual(cached(), ['kept.json'])
       }
+    })
+
+    it(`a workspace opened while a ${what} is deleted from it stays open`, async (t) => {
+      const ws = await createWorkspace(`presence-kept-open-${what}`)
+      cleanUpAfter(t, ws)
+      const deletions = [remove(ws.id), remove(ws.id)]
+      const entry = __test__.getEntry(ws.id)
+      openWorkspace(ws.id)
+      await Promise.all(deletions)
+      assert.equal(__test__.getEntry(ws.id), entry)
+      assert.equal(entry.disposed, false)
+      closeWorkspace(ws.id)
+      // With nobody else wanting it, it is open for as long as the last one takes.
+      const [first, last] = [remove(ws.id), remove(ws.id)]
+      await first
+      await last
+      assert.equal(__test__.getEntry(ws.id), undefined)
     })
   }
 
-  it('sync switched on while a delete made with it off still runs comes online', async () => {
+  it('sync switched on while a delete made with it off still runs comes online', async (t) => {
     const ws = await createWorkspaceWithReports('presence-on-during-delete', ['theirs.json'])
-    const peer = await openPeerSession(ws)
-    try {
-      triageSync.setEnabled(false)
-      const deleting = deleteFromRemote(ws.id, 'gone.json')
-      await __test__.getEntry(ws.id).connected.promise
-      triageSync.setEnabled(true)
-      openWorkspace(ws.id)
-      assert.equal((await deleting).ok, true)
-      await awaitSyncOnline()
-      assert.equal((await peer.put({ fileName: 'theirs.json', content: Buffer.from('payload'), prev: null })).ok, true)
-      await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'broadcast received')
-    } finally {
-      peer.close()
-      triageSync.setEnabled(true)
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-    }
+    cleanUpAfter(t, ws)
+    const peer = await openPeerFor(t, ws)
+    triageSync.setEnabled(false)
+    const deleting = deleteFromRemote(ws.id, 'gone.json')
+    await __test__.getEntry(ws.id).connected.promise
+    triageSync.setEnabled(true)
+    openWorkspace(ws.id)
+    assert.equal((await deleting).ok, true)
+    await awaitSyncOnline()
+    await putReport(peer, 'theirs.json', 'payload')
+    await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'broadcast received')
   })
 
   for (const [what, enabled, close] of [
@@ -432,37 +436,30 @@ describe('client/sync/objstore-presence', () => {
     // As ui/view/client-sync.js switches it off.
     ['sync is switched off', true, (id) => { closeWorkspace(id); triageSync.setEnabled(false) }],
   ]) {
-    it(`a delete still running when ${what} goes through, and a workspace opened meanwhile lists what is left`, async () => {
+    it(`a delete still running when ${what} goes through, and a workspace opened meanwhile lists what is left`, async (t) => {
       const ws = await createWorkspaceWithReports('presence-closed-during-delete', ['kept.json', 'gone.json'])
-      const peer = await openPeerSession(ws)
-      const put = (fileName) => peer.put({ fileName, content: Buffer.from('payload'), prev: null })
-      try {
-        assert.equal((await put('kept.json')).ok, true)
-        for (const reopen of [false, true]) {
-          assert.equal((await put('gone.json')).ok, true)
-          triageSync.setEnabled(enabled)
-          const deleting = deleteFromRemote(ws.id, 'gone.json')
-          close(ws.id)
-          assert.equal(__test__.getEntry(ws.id), undefined)
-          if (reopen) {
-            triageSync.setEnabled(true)
-            openWorkspace(ws.id)
-          }
-          assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
-          if (reopen) {
-            await awaitPresence(() => isInRemote(ws.id, 'kept.json'), 'inventory')
-            assert.equal(remoteCount(ws.id), 1)
-          } else if (!triageSync.isEnabled()) {
-            // Nothing holds the socket once the delete is done.
-            await new Promise((resolve) => { setImmediate(resolve) })
-            assert.equal(triageSync.connected, false)
-          }
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
+      await putReport(peer, 'kept.json', 'payload')
+      for (const reopen of [false, true]) {
+        await putReport(peer, 'gone.json', 'payload')
+        triageSync.setEnabled(enabled)
+        const deleting = deleteFromRemote(ws.id, 'gone.json')
+        close(ws.id)
+        assert.equal(__test__.getEntry(ws.id), undefined)
+        if (reopen) {
+          triageSync.setEnabled(true)
+          openWorkspace(ws.id)
         }
-      } finally {
-        peer.close()
-        triageSync.setEnabled(true)
-        closeWorkspace(ws.id)
-        await deleteWorkspace(ws.id)
+        assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
+        if (reopen) {
+          await awaitPresence(() => isInRemote(ws.id, 'kept.json'), 'inventory')
+          assert.equal(remoteCount(ws.id), 1)
+        } else if (!triageSync.isEnabled()) {
+          // Nothing holds the socket once the delete is done.
+          await new Promise((resolve) => { setImmediate(resolve) })
+          assert.equal(triageSync.connected, false)
+        }
       }
     })
   }
@@ -922,32 +919,6 @@ describe('client/sync/objstore-presence', () => {
       await deleteWorkspace(ws.id)
     }
   })
-
-  for (const [what, remove] of [
-    ['report', (id) => deleteFromRemote(id, 'gone.json')],
-    ['bundle', (id) => deleteBundleFromRemote(id, `sha512-${'A'.repeat(86)}==`)],
-  ]) {
-    it(`a workspace opened while a ${what} is deleted from it stays open`, async () => {
-      const ws = await createWorkspace(`presence-kept-open-${what}`)
-      try {
-        const deletions = [remove(ws.id), remove(ws.id)]
-        const entry = __test__.getEntry(ws.id)
-        openWorkspace(ws.id)
-        await Promise.all(deletions)
-        assert.equal(__test__.getEntry(ws.id), entry)
-        assert.equal(entry.disposed, false)
-        closeWorkspace(ws.id)
-        // With nobody else wanting it, it is open for as long as the last one takes.
-        const [first, last] = [remove(ws.id), remove(ws.id)]
-        await first
-        await last
-        assert.equal(__test__.getEntry(ws.id), undefined)
-      } finally {
-        closeWorkspace(ws.id)
-        await deleteWorkspace(ws.id)
-      }
-    })
-  }
 
   it('deleteFromRemote race: a delete that lands while auto-download is in flight does NOT re-save the file', async () => {
     // Reproduces the user-reported race: a peer-uploaded report
@@ -2644,128 +2615,92 @@ describe('client/sync/objstore-presence', () => {
     }
   })
 
-  // Loses the connection as the next object is downloaded, resolving once it
-  // is lost. `setProtocolLocked(false)` brings it back.
-  function dropConnectionOnDownload(t) {
+  // Answers the next object's download with `answer()`; resolves as it is asked for.
+  function answerNextDownload(t, answer) {
     const { fetch } = globalThis
-    const { promise: dropped, resolve: drop } = Promise.withResolvers()
+    const { promise: asked, resolve } = Promise.withResolvers()
     const mocked = t.mock.method(globalThis, 'fetch', (url, init) => {
       if (init?.method !== 'GET') return fetch(url, init)
       mocked.mock.restore()
-      triageSync.setProtocolLocked(true)
-      drop()
-      return Promise.reject(new TypeError('Failed to fetch'))
+      resolve()
+      return answer()
     })
-    return dropped
+    return asked
+  }
+  const failDownload = () => Promise.reject(new TypeError('Failed to fetch'))
+  // Down until `setProtocolLocked(false)`.
+  const loseConnection = () => {
+    triageSync.setProtocolLocked(true)
+    return failDownload()
   }
 
   it('a Replace whose download the connection interrupted lands once sync is back online', async (t) => {
     const fileName = 'interrupted-replace.json'
     const newer = reportJson('newer')
     const { ws, put } = await openSyncedReport('presence-interrupted-replace', fileName, reportJson('synced'))
-    const peer = await openPeerSession(ws)
-    try {
-      const dropped = dropConnectionOnDownload(t)
-      assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(newer)), prev: put.meta })).ok, true)
-      await dropped
-      await localChecksFinished(ws.id)
-      triageSync.setProtocolLocked(false)
-      assert.equal(await waitForLocalText(fileName, newer), newer)
-      assert.deepEqual(differingReports(ws.id), [])
-    } finally {
-      triageSync.setProtocolLocked(false)
-      peer.close()
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-      await deleteFile(fileName).catch(() => {})
-    }
+    cleanUpAfter(t, ws, fileName)
+    const peer = await openPeerFor(t, ws)
+    const dropped = answerNextDownload(t, loseConnection)
+    await putReport(peer, fileName, newer, put.meta)
+    await dropped
+    await localChecksFinished(ws.id)
+    triageSync.setProtocolLocked(false)
+    assert.equal(await waitForLocalText(fileName, newer), newer)
+    assert.deepEqual(differingReports(ws.id), [])
   })
 
   it('a download that fails only after the connection is back is tried again', async (t) => {
     const fileName = 'interrupted-late.json'
     const newer = reportJson('newer')
     const { ws, put } = await openSyncedReport('presence-interrupted-late', fileName, reportJson('synced'))
-    const peer = await openPeerSession(ws)
-    try {
-      const { fetch } = globalThis
-      const { promise: started, resolve: start } = Promise.withResolvers()
-      const { promise: hung, reject: fail } = Promise.withResolvers()
-      const mocked = t.mock.method(globalThis, 'fetch', (url, init) => {
-        if (init?.method !== 'GET') return fetch(url, init)
-        mocked.mock.restore()
-        start()
-        return hung
-      })
-      assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(newer)), prev: put.meta })).ok, true)
-      await started
-      triageSync.setProtocolLocked(true)
-      triageSync.setProtocolLocked(false)
-      await awaitSyncOnline()
-      fail(new TypeError('Failed to fetch'))
-      assert.equal(await waitForLocalText(fileName, newer), newer)
-    } finally {
-      triageSync.setProtocolLocked(false)
-      peer.close()
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-      await deleteFile(fileName).catch(() => {})
-    }
+    cleanUpAfter(t, ws, fileName)
+    const peer = await openPeerFor(t, ws)
+    const { promise: hung, reject: fail } = Promise.withResolvers()
+    const started = answerNextDownload(t, () => hung)
+    await putReport(peer, fileName, newer, put.meta)
+    await started
+    triageSync.setProtocolLocked(true)
+    triageSync.setProtocolLocked(false)
+    await awaitSyncOnline()
+    fail(new TypeError('Failed to fetch'))
+    assert.equal(await waitForLocalText(fileName, newer), newer)
   })
 
   it('the downloads of a first open the connection interrupted go on once sync is back online', async (t) => {
     const names = ['interrupted-open-1.json', 'interrupted-open-2.json']
     const ws = await createWorkspaceWithReports('presence-interrupted-open', [])
-    const peer = await openPeerSession(ws)
-    try {
-      for (const fileName of names) {
-        assert.equal((await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson(fileName))), prev: null })).ok, true)
-      }
-      const dropped = dropConnectionOnDownload(t)
-      openWorkspace(ws.id)
-      await dropped
-      await Promise.all(__test__.getEntry(ws.id).inFlight.values())
-      triageSync.setProtocolLocked(false)
-      for (const fileName of names) assert.equal(await waitForLocalText(fileName, reportJson(fileName)), reportJson(fileName))
-    } finally {
-      triageSync.setProtocolLocked(false)
-      peer.close()
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-      for (const fileName of names) await deleteFile(fileName).catch(() => {})
-    }
+    cleanUpAfter(t, ws, ...names)
+    const peer = await openPeerFor(t, ws)
+    for (const fileName of names) await putReport(peer, fileName, reportJson(fileName))
+    const dropped = answerNextDownload(t, loseConnection)
+    openWorkspace(ws.id)
+    await dropped
+    await Promise.all(__test__.getEntry(ws.id).inFlight.values())
+    triageSync.setProtocolLocked(false)
+    for (const fileName of names) assert.equal(await waitForLocalText(fileName, reportJson(fileName)), reportJson(fileName))
   })
 
   it('a cloud Replace does not overwrite a local copy that was never compared with the cloud', async (t) => {
-    // The discovery fetch that would compare them fails, so there's no
-    // baseline when the peer's Replace arrives.
     const fileName = 'never-compared.json'
     const localText = reportJson('mine, never uploaded')
     const ws = await createWorkspaceWithReports('presence-never-compared', [fileName])
+    cleanUpAfter(t, ws, fileName)
     await saveFileBytes(fileName, await gzipBytes(encodeUtf8(localText)))
-    const peer = await openPeerSession(ws)
-    try {
-      const v1 = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson('cloud'))), prev: null })
-      assert.equal(v1.ok, true)
-      const { promise: failed, resolve: fail } = Promise.withResolvers()
-      t.mock.method(globalThis, 'fetch', () => { fail(); return Promise.reject(new TypeError('Failed to fetch')) }, { times: 1 })
-      openWorkspace(ws.id)
-      await failed
-      const e = __test__.getEntry(ws.id)
-      await Promise.all(e.inFlight.values())
-      assert.equal(e.baselines.size, 0)
-      const v2 = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(reportJson('cloud-newer'))), prev: v1.meta })
-      assert.equal(v2.ok, true)
-      for (const until = Date.now() + 5_000; e.baselines.size === 0 && Date.now() < until;) {
-        await new Promise((resolve) => { setTimeout(resolve, 20) })
-      }
-      assert.equal(await localReportText(fileName), localText, 'local copy kept')
-      assert.deepEqual(differingReports(ws.id), [fileName], 'left to the user')
-    } finally {
-      peer.close()
-      closeWorkspace(ws.id)
-      await deleteWorkspace(ws.id)
-      await deleteFile(fileName).catch(() => {})
+    const peer = await openPeerFor(t, ws)
+    const synced = await putReport(peer, fileName, reportJson('cloud'))
+    // The download that would compare the two copies.
+    const failed = answerNextDownload(t, failDownload)
+    openWorkspace(ws.id)
+    await failed
+    const e = __test__.getEntry(ws.id)
+    await Promise.all(e.inFlight.values())
+    assert.equal(e.baselines.size, 0)
+    await putReport(peer, fileName, reportJson('cloud-newer'), synced)
+    for (const until = Date.now() + 5_000; e.baselines.size === 0 && Date.now() < until;) {
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
     }
+    assert.equal(await localReportText(fileName), localText, 'local copy kept')
+    assert.deepEqual(differingReports(ws.id), [fileName], 'left to the user')
   })
 
   it('a peer Replace landing while our upload is in flight is not clobbered by the upload\'s baseline (review r4098898714)', async () => {

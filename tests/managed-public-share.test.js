@@ -267,10 +267,10 @@ test('whole-repository bundles stay scoped and directory shares expose only cite
 
 test('a hidden bundle\'s source is read by no public link, as by no viewer', async t => {
   const h = await fixture(t), tokens = [await h.mint(), await h.mint('whole')]
-  let during = () => {}, opened = 0
+  let opened = 0, whileOpening = () => {}
   h.deps.reportSourcesCache = { async open() {
     opened++
-    await during()
+    await whileOpening()
     return { stream: Readable.from(['{}']), size: 2, repo: { github: 'org/repo1' } }
   } }
   const read = async as => (await h.request('/api/reports/visible/sources?team=whole', as)).status
@@ -283,9 +283,8 @@ test('a hidden bundle\'s source is read by no public link, as by no viewer', asy
   assert.equal(await read({ role: 'view' }), 204)
   assert.equal(opened, 0)
   assert.equal(await read({ role: 'manage' }), 200, 'its managers keep theirs')
-  // Hidden while its source is read.
   await h.db.setBundleVisible('bundle', true)
-  during = () => h.db.setBundleVisible('bundle', false)
+  whileOpening = () => h.db.setBundleVisible('bundle', false)
   assert.equal(await shared(tokens[0]), 404)
 })
 
@@ -377,16 +376,14 @@ test('link permissions are independent opt-ins and edits filter cached findings,
 
 test('a link\'s catalog follows its team\'s repositories, as they tell which findings are the team\'s own', async t => {
   const h = await fixture(t)
-  // A dependency of another repository's own: hidden from the link, unless that repository is the team's.
+  // A finding in a dependency of another repository: hidden from the link, unless the team has that repository.
   await h.seed('dep', { findings: [{ id: 'dep-finding', file: 'node_modules/foo/index.js', package: { npm: { name: 'foo', version: '1.0.0' } },
     advisory: { ghsa: 'GHSA-aaaa-bbbb-cccc', package: 'foo' }, repo: { github: 'org/repo2' } }] })
-  // Another team of the same reports.
   await h.db.createTeam('twin', 'Twin', Date.now())
   await h.db.setTeamRepo('twin', 1, 'app')
   await h.db.setTeamRepo('twin', 2, 'docs')
   await h.db.setTeamMember('twin', h.sessions.manage.userId, { dependencies: true, security: true })
   const tokens = { team: await h.mint(), twin: await h.mint('twin') }
-  // Whether the catalog lists the report, and its body's findings.
   const dep = async team => {
     const as = { token: tokens[team] }
     const listed = (await h.request(`/api/teams/${team}/shared`, as)).body.team.reports.some(report => report.id === 'dep')

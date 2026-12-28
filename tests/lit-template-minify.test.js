@@ -60,8 +60,7 @@ describe('build: minifying Lit templates', () => {
   })
 
   it('keeps a nested template\'s edge space beside an inline tag too, or just within one', () => {
-    // ui/view/repository-pulse.js: today's tip read "Thu, Oct 15today";
-    // ui/view/landing-managed.js: a total read "3/ 4".
+    // Without it, repository-pulse.js showed "Thu, Oct 15today" and landing-managed.js "3/ 4".
     assert.equal(minify('html`<span>${day}${today ? html` <span>today</span>` : nothing}</span>`'),
       'html`<span>${day}${today ? html` <span>today</span>` : nothing}</span>`')
     assert.equal(minify('html`<b>${done}</b>${total ? html`<span> / ${total}</span>` : nothing}`'),

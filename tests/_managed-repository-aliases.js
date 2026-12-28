@@ -95,8 +95,7 @@ export async function checkRepositoryRenames(db) {
   assert.deepEqual(new Set(await ourRepositoryNames(db)), new Set(['org/renamed', 'org/four', 'org/repo1', 'org/repo2', 'org/second']),
     'org/second still by its alias of a directory, to repository 1')
 
-  // Another repository takes the old name since, connected or renamed to it: the
-  // name is its own, but where an administrator maps it while it has it.
+  // An old name taken by another repository is that repository's, unless an administrator maps it.
   const located = async github => (await db.getRepositoryImportLocation(github, 'src')).repoId
   await connect(11, 'org/app')
   await connect(12, 'org/app-next')

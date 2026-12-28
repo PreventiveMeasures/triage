@@ -36,7 +36,7 @@ await import('./_polyfills.js')
 
 const { state } = await import('../client/state.ts')
 const { readTriageBlob, saveTriage, reloadTriageFromStorage, setTriageReloadNotifier } = await import('../client/triage.js')
-const { triageSync } = await import('../client/sync/triage-sync.ts')
+const { mutateAllSessions, triageSync } = await import('../client/sync/triage-sync.ts')
 const { patchEntry, setReportIgnored, isReportIgnored } = await import('../client/triage-entry.ts')
 
 const FINDING_A = '00000000-0000-4000-8000-00000000000a'
@@ -386,8 +386,16 @@ describe('reloadTriageFromStorage (cross-tab triage)', () => {
       'sibling\'s entry from compressed blob still present')
   })
 
-  // Holds the next read of the stored triage until `letRead`.
-  function holdNextRead(t) {
+  // Saves `entries` as the whole triage and returns the stored blob.
+  async function storeTriage(entries) {
+    state.triage.clear()
+    for (const [id, fields] of Object.entries(entries)) patchEntry(state.triage, id, fields)
+    await saveTriage()
+    return globalThis.localStorage.getItem('deepview.triage')
+  }
+
+  // Starts a reload and holds its read of the stored triage until `letRead()`.
+  async function startHeldReload(t) {
     const { promise: held, resolve: letRead } = Promise.withResolvers()
     const { promise: reading, resolve: started } = Promise.withResolvers()
     const mocked = t.mock.method(Response.prototype, 'arrayBuffer', async function arrayBuffer() {
@@ -396,36 +404,28 @@ describe('reloadTriageFromStorage (cross-tab triage)', () => {
       await held
       return this.arrayBuffer()
     })
-    return { reading, letRead }
+    const reloaded = reloadTriageFromStorage()
+    await reading
+    return { reloaded, letRead }
   }
 
   it("a sibling tab's later save, read while the one before still is, wins", async (t) => {
-    const stored = []
-    for (const comment of ['first', 'second']) {
-      patchEntry(state.triage, FINDING_A, { comment })
-      await saveTriage()
-      stored.push(globalThis.localStorage.getItem('deepview.triage'))
-    }
+    const first = await storeTriage({ [FINDING_A]: { comment: 'first' } })
+    const second = await storeTriage({ [FINDING_A]: { comment: 'second' } })
     state.triage.clear()
-    const { reading, letRead } = holdNextRead(t)
-    globalThis.localStorage.setItem('deepview.triage', stored[0])
-    const first = reloadTriageFromStorage()
-    await reading
-    globalThis.localStorage.setItem('deepview.triage', stored[1])
-    const second = reloadTriageFromStorage()
+    globalThis.localStorage.setItem('deepview.triage', first)
+    const { reloaded, letRead } = await startHeldReload(t)
+    globalThis.localStorage.setItem('deepview.triage', second)
+    const reloadedAgain = reloadTriageFromStorage()
     letRead()
-    await Promise.all([first, second])
+    await Promise.all([reloaded, reloadedAgain])
     assert.deepEqual(Object.fromEntries(state.triage), { [FINDING_A]: { comment: 'second' } })
-    assert.equal(globalThis.localStorage.getItem('deepview.triage'), stored[1])
+    assert.equal(globalThis.localStorage.getItem('deepview.triage'), second)
   })
 
   it('a view cleared while the stored triage is read is filled again', async (t) => {
-    patchEntry(state.triage, FINDING_A, { color: 'red' })
-    await saveTriage()
-    const stored = globalThis.localStorage.getItem('deepview.triage')
-    const { reading, letRead } = holdNextRead(t)
-    const reloaded = reloadTriageFromStorage()
-    await reading
+    const stored = await storeTriage({ [FINDING_A]: { color: 'red' } })
+    const { reloaded, letRead } = await startHeldReload(t)
     state.triage.clear()
     letRead()
     await reloaded
@@ -436,19 +436,11 @@ describe('reloadTriageFromStorage (cross-tab triage)', () => {
   for (const [when, settle] of [['still being saved', () => {}], ['saved by then', (saved) => saved]]) {
     it(`an edit made while a sibling tab's save is read outlives it, ${when}`, async (t) => {
       const base = { color: 'red', comment: 'old', fix: 'patch' }
-      // The sibling's save: another colour for A, and an entry of its own.
-      patchEntry(state.triage, FINDING_A, { ...base, color: 'green' })
-      patchEntry(state.triage, FINDING_B, { comment: 'theirs' })
-      await saveTriage()
-      const theirs = globalThis.localStorage.getItem('deepview.triage')
-      state.triage.clear()
-      patchEntry(state.triage, FINDING_A, base)
-      await saveTriage()
+      const theirs = await storeTriage({ [FINDING_A]: { ...base, color: 'green' }, [FINDING_B]: { comment: 'theirs' } })
+      await storeTriage({ [FINDING_A]: base })
       globalThis.localStorage.setItem('deepview.triage', theirs)
 
-      const { reading, letRead } = holdNextRead(t)
-      const reloaded = reloadTriageFromStorage()
-      await reading
+      const { reloaded, letRead } = await startHeldReload(t)
       patchEntry(state.triage, FINDING_A, { comment: 'mine', fix: undefined })
       patchEntry(state.triage, FINDING_C, { triage: 'fixed' })
       const saved = saveTriage()
@@ -581,7 +573,6 @@ describe('sessions blob persistence (Web Locks)', () => {
     // read and write. Without the lock those microtasks would
     // interleave and one entry would be lost; with the lock they
     // serialize and both entries land.
-    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
     const order = []
     await Promise.all([
       mutateAllSessions(async (all) => {
@@ -615,60 +606,58 @@ describe('sessions blob persistence (Web Locks)', () => {
     assert.ok(firstWriteIdx < secondReadIdx, 'first writer releases before second reader acquires')
   })
 
+  const addSessions = (sessions) => mutateAllSessions((all) => { Object.assign(all, sessions) })
+  const storedSessions = () => JSON.parse(localStorage.getItem('deepview.sync.sessions')).sessions
+
   it('a sibling tab\'s write is kept when ours was waiting for its lock', async () => {
-    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
-    await mutateAllSessions((all) => { Object.assign(all, { A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } }) })
+    await addSessions({ A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } })
     const sibling = navigator.locks.request('deepview.sync.sessions', () => {
       // Its `storage` event is a later task, so it fires after our turn.
       localStorage.setItem('deepview.sync.sessions', JSON.stringify({ version: 1, sessions: { A: { baseRevision: 'a1' }, B: { baseRevision: 'b2' } } }))
     })
     await Promise.all([sibling, mutateAllSessions((all) => { all.A = { baseRevision: 'a2' } })])
-    assert.deepEqual(JSON.parse(localStorage.getItem('deepview.sync.sessions')).sessions, { A: { baseRevision: 'a2' }, B: { baseRevision: 'b2' } })
+    assert.deepEqual(storedSessions(), { A: { baseRevision: 'a2' }, B: { baseRevision: 'b2' } })
   })
 
-  it('other workspaces\' entries are kept, and stay readable, while the vault\'s copy is being decrypted again', async () => {
-    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
+  it('other workspaces\' entries are kept, and stay readable, while the vault\'s copy is being decrypted again', async (t) => {
     const { loadAllSessionsResult } = await import('../client/sync/triage-session-store.ts')
     const { hydrate } = await import('../client/secure-storage.js')
     const { importContentKey } = await import('../client/passkey-crypto.ts')
     const { __test__: vault } = await import('../client/passkey-vault.js')
     vault.setSessionKeyForTesting(await importContentKey(crypto.getRandomValues(new Uint8Array(32))))
-    try {
-      await mutateAllSessions((all) => { Object.assign(all, { A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } }) })
-      const hydrating = hydrate()
-      await mutateAllSessions((all) => { all.A = { baseRevision: 'a2' } })
-      await hydrating
-      const both = { A: { baseRevision: 'a2' }, B: { baseRevision: 'b1' } }
-      assert.deepEqual(loadAllSessionsResult(), { kind: 'v1', map: both })
-      const reads = new Set()
-      const poll = setInterval(() => reads.add(loadAllSessionsResult().kind), 0)
-      const saving = mutateAllSessions(() => new Promise((resolve) => { setTimeout(resolve, 5, false) }))
-      for (let i = 0; i < 20; i += 1) {
-        reads.add(loadAllSessionsResult().kind)
-        await Promise.resolve()
-      }
-      await saving
-      clearInterval(poll)
-      assert.deepEqual([...reads], ['v1'])
-    } finally {
+    t.after(async () => {
       vault.setSessionKeyForTesting(null)
       localStorage.clear()
       await hydrate()
+    })
+    await addSessions({ A: { baseRevision: 'a1' }, B: { baseRevision: 'b1' } })
+    const hydrating = hydrate()
+    await addSessions({ A: { baseRevision: 'a2' } })
+    await hydrating
+    assert.deepEqual(loadAllSessionsResult(), { kind: 'v1', map: { A: { baseRevision: 'a2' }, B: { baseRevision: 'b1' } } })
+    const reads = new Set()
+    const poll = setInterval(() => reads.add(loadAllSessionsResult().kind), 0)
+    const saving = mutateAllSessions(() => new Promise((resolve) => { setTimeout(resolve, 5, false) }))
+    for (let i = 0; i < 20; i += 1) {
+      reads.add(loadAllSessionsResult().kind)
+      await Promise.resolve()
     }
+    await saving
+    clearInterval(poll)
+    assert.deepEqual([...reads], ['v1'])
   })
 
   it('only deleted workspaces lose their entries, not ones that are not decrypted yet', async () => {
-    const { mutateAllSessions } = await import('../client/sync/triage-sync.ts')
     const { prunePersistedSessions } = await import('../client/sync/triage-session-store.ts')
     const { __test__: cache, hydrate } = await import('../client/secure-storage.js')
     const { createWorkspace } = await import('../client/workspaces.js')
     const kept = await createWorkspace('kept')
     const entry = { serverUrl: 'wss://relay.test', baseRevision: 'r1' }
-    await mutateAllSessions((all) => { Object.assign(all, { [kept.id]: entry, gone: entry }) })
+    await addSessions({ [kept.id]: entry, gone: entry })
     const prune = async () => {
       prunePersistedSessions(entry.serverUrl)
       await navigator.locks.request('deepview.sync.sessions', () => {})
-      return Object.keys(JSON.parse(localStorage.getItem('deepview.sync.sessions')).sessions).toSorted()
+      return Object.keys(storedSessions()).toSorted()
     }
     // On disk but not in the cache, as while a hydrate waits for the vault.
     cache.reset()

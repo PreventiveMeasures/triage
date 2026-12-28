@@ -16,11 +16,10 @@ import { after, before, describe, it } from 'node:test'
 import { rmSync } from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { signObjstoreDeleteRest } from '../client/sync/objstore-crypto.ts'
-import { bootServer } from './_helpers.js'
+import { bootServer, sendUnfinished } from './_helpers.js'
 
 const SUBSCRIBE_DOMAIN = 'deepview-triage-sync.v1.subscribe'
 const PUT_DOMAIN = 'deepview-objstore.v1.put'
@@ -1181,7 +1180,6 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
   })
 
   it('REST PUT failing with its body unread closes the connection', async () => {
-    const { default: net } = await import('node:net')
     const { sk, tag } = await makeKp()
     const c = await connect(serverUrl)
     await subscribeWS(c, sk, tag)
@@ -1194,15 +1192,8 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
     const tok = await c.recv((m) => m.type === 'objstore-put-token' && m.resourceTag === 'r-unread')
     rmSync(path.join(serverDir, 'objstore', tag, '.staging'), { recursive: true, force: true })
-    const tcp = net.connect({ host: '127.0.0.1', port: new URL(httpOrigin).port })
-    tcp.on('error', () => {})  // the reset of what was still being sent
-    tcp.resume()
-    const closed = new Promise((resolve) => { tcp.once('close', () => resolve(true)) })
-    tcp.write(`PUT ${tok.urlPath} HTTP/1.1\r\nHost: relay\r\nAuthorization: Bearer ${tok.token}\r\nContent-Length: ${fields.expectedLength}\r\n\r\n`)
-    tcp.write(Buffer.alloc(fields.expectedLength - 1))
-    try {
-      assert.equal(await Promise.race([closed, delay(5_000, false)]), true)
-    } finally { tcp.destroy() }
+    const head = `PUT ${tok.urlPath} HTTP/1.1\r\nAuthorization: Bearer ${tok.token}`
+    assert.notEqual(await sendUnfinished(new URL(httpOrigin).port, head, fields.expectedLength), null)
     c.ws.close()
   })
 

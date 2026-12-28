@@ -7,7 +7,7 @@ import { runViewing } from '../server-managed/view-as.ts'
 import { identity, signInAs } from './_managed-accounts.js'
 import { openDbFile } from './_managed-db-file.js'
 import { readLines } from './_managed-lines.js'
-import { serverConfig as config, repo, userTokens } from './_managed-repository.js'
+import { serverConfig as config, mockGithub, publicMetadata, repo, userTokens } from './_managed-repository.js'
 import { ask, cookieOf, openDb, routesOf } from './_managed-server.js'
 import { unread } from './_managed-unread.js'
 import { checkViewSessions } from './_managed-view-sessions.js'
@@ -107,7 +107,6 @@ for (const access of ['private', 'public']) {
     await h.db.selectRepo({ ...repo, repoId: 2, fullName: 'org/kept', private: access === 'private' }, now)
     await h.db.setTeamRepo('team', 2, null)
     await h.db.setRepoDependencyReview(2, { enabled: true, required: 1, since: 'd'.repeat(40) })
-    // Each as their own reads kept it.
     const dependencies = teamDependencyStore(h.db), told = toldRepositoryStore(h.db)
     const other = { repoId: 2, fullName: 'org/kept' }, risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' })
     const toldKeys = ['', '\0weeks', '\0stasis'].map(kind => [viewed.userId, 2, kind].join('\0'))
@@ -120,9 +119,7 @@ for (const access of ['private', 'public']) {
     const kept = async () => [await told.readMany(toldKeys), await dependencies.read(dependencyKey), await risk.read([other])]
     const before = await kept()
     assert.deepEqual([before[0].size, before[1]?.at, before[2].size], [3, now, 1])
-    t.mock.method(globalThis, 'fetch', input => Promise.resolve(access === 'public' && new URL(typeof input === 'string' ? input : input.url).pathname === '/repos/org/kept'
-      ? Response.json({ id: 2, full_name: 'org/kept', private: false, visibility: 'public', default_branch: 'main' }) : Response.json({ message: 'Not Found' }, { status: 404 })))
-    t.mock.method(console, 'warn', () => {})
+    mockGithub(t, ({ pathname }) => access === 'public' && pathname === '/repos/org/kept' ? { ...publicMetadata, id: 2, full_name: 'org/kept' } : null)
 
     const link = async options => (await h.request('/api/teams', options)).body.teams.find(team => team.id === 'team').repos.find(({ repoId }) => repoId === 2)
     const viewing = await h.view('viewed')

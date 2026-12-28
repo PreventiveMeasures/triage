@@ -87,6 +87,28 @@ async function fixture({ ackResources = [] } = {}) {
   }
 }
 
+const sent = (f, type) => f.messages.filter((m) => m.type === type)
+
+// Sends a workspace's first revision and waits for it.
+async function receiveRoot(f, changeset) {
+  const root = await f.revision(null, changeset)
+  f.send({ type: 'workspace-state', revisions: [root] })
+  await waitFor(() => f.info().baseRevision === root.id, 'root received')
+  return root
+}
+
+// Attaches a report whose finding C differs from the peer's; returns what answers the dialog.
+async function openAttachDialog(f, peer, local) {
+  await receiveRoot(f, { C: peer })
+  patchEntry(state.triage, 'C', local)
+  state.reports[0].groups[0].push({ id: 'C' })
+  let resolveDialog
+  setHydrationConflictResolver(() => new Promise((resolve) => { resolveDialog = resolve }))
+  triageSync.refreshSession(f.workspaceId)
+  await waitFor(() => resolveDialog != null, 'attach dialog open')
+  return resolveDialog
+}
+
 it('an acknowledgment carrying no resources is not an empty inventory', async () => {
   const f = await fixture({ ackResources: null })
   // Registered before the reconnect below, so the next subscribe ack is
@@ -194,23 +216,22 @@ it('projects a verified chain prefix before recovering from a later gap', async 
 
 it('waits for the requested catch-up when more broadcasts arrive over the gap', async () => {
   const f = await fixture()
-  const root = await f.revision(null, { A: { triage: 'inprogress' } })
-  f.send({ type: 'workspace-state', revisions: [root] })
-  await waitFor(() => f.info().baseRevision === root.id && state.triage.get('A')?.triage === 'inprogress', 'root applied')
+  const root = await receiveRoot(f, { A: { triage: 'inprogress' } })
+  await waitFor(() => state.triage.get('A')?.triage === 'inprogress', 'root applied')
   const lost = await f.revision(root.id, { A: { triage: 'fixed' } })
   const second = await f.revision(lost.id, { B: { comment: 'second' } })
   const third = await f.revision(second.id, { B: { comment: 'third' } })
-  const initialSubs = f.messages.filter((m) => m.type === 'workspace-subscribe').length
+  const initialSubs = sent(f, 'workspace-subscribe').length
   f.send({ type: 'workspace-state', revisions: [second] })
   f.send({ type: 'workspace-state', revisions: [third] })
-  await waitFor(() => f.messages.filter((m) => m.type === 'workspace-subscribe').length > initialSubs, 'gap resubscribe')
-  assert.equal(f.messages.findLast((m) => m.type === 'workspace-subscribe').from, root.id)
+  await waitFor(() => sent(f, 'workspace-subscribe').length > initialSubs, 'gap resubscribe')
+  assert.equal(sent(f, 'workspace-subscribe').at(-1).from, root.id)
   f.send({ type: 'workspace-state', revisions: [lost, second, third] })
   await waitFor(() => state.triage.get('B')?.comment === 'third', 'catch-up applied')
   assert.equal(f.info().baseRevision, third.id)
   assert.equal(state.triage.get('A')?.triage, 'fixed', 'the peer edit in the lost broadcast is not reverted')
-  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [], 'no full-state reset')
-  assert.equal(f.messages.filter((m) => m.type === 'workspace-subscribe').length, initialSubs + 1)
+  assert.deepEqual(sent(f, 'workspace-save'), [], 'no full-state reset')
+  assert.equal(sent(f, 'workspace-subscribe').length, initialSubs + 1)
 })
 
 it('resumes a deferred edit when gap recovery returns an empty catch-up', async () => {
@@ -609,15 +630,7 @@ it('a server switch during a chain dialog discards the old chain and its queued 
 
 it('a choice in the report-attach conflict dialog applies after a reconnect', async () => {
   const f = await fixture()
-  const remote = await f.revision(null, { C: { color: 'blue' } })
-  f.send({ type: 'workspace-state', revisions: [remote] })
-  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
-  patchEntry(state.triage, 'C', { color: 'amber' })
-  state.reports[0].groups[0].push({ id: 'C' })
-  let resolveDialog
-  setHydrationConflictResolver(() => new Promise((resolve) => { resolveDialog = resolve }))
-  triageSync.refreshSession(f.workspaceId)
-  await waitFor(() => resolveDialog != null, 'attach dialog open')
+  const resolveDialog = await openAttachDialog(f, { color: 'blue' }, { color: 'amber' })
   await f.reconnect()
   resolveDialog({ 'C:color': 'imported' })
   await waitFor(() => state.triage.get('C')?.color === 'blue', 'the chosen value applied')
@@ -626,13 +639,8 @@ it('a choice in the report-attach conflict dialog applies after a reconnect', as
 it('choosing the chain in the report-attach conflict dialog takes its report ignores along with its triage', async () => {
   const f = await fixture()
   const peer = { triage: 'ignored', ignoredReports: ['x.md'], scopedIgnoredReports: ['x.md'] }
-  const remote = await f.revision(null, { C: peer })
-  f.send({ type: 'workspace-state', revisions: [remote] })
-  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
-  patchEntry(state.triage, 'C', { triage: 'fixed' })
-  state.reports[0].groups[0].push({ id: 'C' })
-  setHydrationConflictResolver(() => Promise.resolve({ 'C:triage': 'imported' }))
-  triageSync.refreshSession(f.workspaceId)
+  const resolveDialog = await openAttachDialog(f, peer, { triage: 'fixed' })
+  resolveDialog({ 'C:triage': 'imported' })
   await waitFor(() => state.triage.get('C')?.triage === 'ignored', 'the chosen value applied')
   assert.deepEqual({ ...state.triage.get('C') }, peer)
 })
@@ -640,19 +648,11 @@ it('choosing the chain in the report-attach conflict dialog takes its report ign
 it('the report-attach conflict dialog applies the chain it showed, though an edit saved meanwhile replaced it', async () => {
   const f = await fixture()
   const peer = { triage: 'ignored', ignoredReports: ['x.md'] }
-  const remote = await f.revision(null, { C: peer })
-  f.send({ type: 'workspace-state', revisions: [remote] })
-  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
-  patchEntry(state.triage, 'C', { triage: 'fixed' })
-  state.reports[0].groups[0].push({ id: 'C' })
-  let resolveDialog
-  setHydrationConflictResolver(() => new Promise((resolve) => { resolveDialog = resolve }))
-  triageSync.refreshSession(f.workspaceId)
-  await waitFor(() => resolveDialog != null, 'attach dialog open')
+  const resolveDialog = await openAttachDialog(f, peer, { triage: 'fixed' })
   patchEntry(state.triage, 'A', { color: 'red' })
   triageSync.notify()
-  await waitFor(() => f.messages.some((m) => m.type === 'workspace-save'), 'edit saved')
-  const save = f.messages.find((m) => m.type === 'workspace-save')
+  await waitFor(() => sent(f, 'workspace-save').length > 0, 'edit saved')
+  const [save] = sent(f, 'workspace-save')
   assert.equal((await f.decryptSave(save)).C.triage, 'fixed')
   const id = await cryptoMod.computeRevisionId({ publicKeyB64: save.workspaceTag, base: save.base, keyframe: save.keyframe === true, nonceB64: save.nonce, ciphertextB64: save.ciphertext })
   f.send({ type: 'workspace-save-ack', base: save.base, id })
@@ -664,8 +664,7 @@ it('the report-attach conflict dialog applies the chain it showed, though an edi
 
 it('choosing the chain in a chain conflict dialog keeps a peer\'s report ignores, and local ones they can join', async () => {
   const f = await fixture()
-  const root = await f.revision(null, { A: { triage: 'invalid' }, B: { triage: 'inprogress' } })
-  f.send({ type: 'workspace-state', revisions: [root] })
+  const root = await receiveRoot(f, { A: { triage: 'invalid' }, B: { triage: 'inprogress' } })
   await waitFor(() => state.triage.get('A')?.triage === 'invalid', 'root applied')
   patchEntry(state.triage, 'A', { triage: 'fixed' })
   patchEntry(state.triage, 'B', { triage: 'ignored', ignoredReports: ['mine.md'] })
@@ -702,9 +701,7 @@ it('a server switch invalidates a report-attach conflict dialog', async () => {
 it('setting the server after a session opened fills in peer triage of a report that was not loaded when it arrived', async () => {
   const f = await fixture()
   const url = triageSync.getServerUrl()
-  const remote = await f.revision(null, { C: { triage: 'fixed', comment: 'peer note' } })
-  f.send({ type: 'workspace-state', revisions: [remote] })
-  await waitFor(() => f.info().baseRevision === remote.id, 'out-of-scope finding received')
+  const remote = await receiveRoot(f, { C: { triage: 'fixed', comment: 'peer note' } })
   await navigator.locks.request('deepview.sync.sessions', () => {})
   assert.equal(state.triage.get('C'), undefined)
   // As after a reload with sync off: the session opens before the server is known.
@@ -719,7 +716,7 @@ it('setting the server after a session opened fills in peer triage of a report t
   assert.equal(f.info().baseRevision, remote.id)
   await waitFor(() => !f.info().encrypting, 'nothing left to encrypt')
   await new Promise((resolve) => { setTimeout(resolve, 75) })
-  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [], 'the absence is not sent as a deletion')
+  assert.deepEqual(sent(f, 'workspace-save'), [], 'the absence is not sent as a deletion')
 })
 
 it('a save refused by a `gated` reply that arrives after `authenticated` is sent again, without a prompt', async () => {
@@ -730,30 +727,27 @@ it('a save refused by a `gated` reply that arrives after `authenticated` is sent
   setAuthenticationResolver(() => assert.fail('no prompt: the socket is authenticated'))
   cleanups.push(() => setAuthenticationResolver(null))
   const f = await fixture()
-  const sent = (type) => f.messages.filter((m) => m.type === type)
   // Another request was gated first, so the socket authenticates while the save is in flight.
   f.send({ type: 'unauthorized', kind: 'gated', resourceTag: 'resource' })
-  await waitFor(() => sent('authenticate').length === 1, 'cached password replayed')
+  await waitFor(() => sent(f, 'authenticate').length === 1, 'cached password replayed')
   patchEntry(state.triage, 'A', { color: 'red' })
   triageSync.notify()
-  await waitFor(() => sent('workspace-save').length === 1, 'first save')
+  await waitFor(() => sent(f, 'workspace-save').length === 1, 'first save')
   f.send({ type: 'authenticated' })
   f.send({ type: 'unauthorized', kind: 'gated', base: null })
-  await waitFor(() => sent('workspace-save').length === 2, 'the save goes out again')
-  assert.deepEqual(await f.decryptSave(sent('workspace-save')[1]), { A: { color: 'red' } })
-  assert.equal(sent('authenticate').length, 1)
+  await waitFor(() => sent(f, 'workspace-save').length === 2, 'the save goes out again')
+  assert.deepEqual(await f.decryptSave(sent(f, 'workspace-save')[1]), { A: { color: 'red' } })
+  assert.equal(sent(f, 'authenticate').length, 1)
 })
 
 it('a save over the ciphertext limit is an error at once, never a frame that could close the shared socket', async () => {
   const f = await fixture()
-  const remote = await f.revision(null, { A: { color: 'red' } })
-  f.send({ type: 'workspace-state', revisions: [remote] })
-  await waitFor(() => f.info().baseRevision === remote.id, 'base applied')
+  await receiveRoot(f, { A: { color: 'red' } })
   patchEntry(state.triage, 'A', { comment: randomBytes(3 * 1024 * 1024).toString('base64') })
   triageSync.notify()
-  await waitFor(() => f.info().error != null || f.messages.some((m) => m.type === 'workspace-save'), 'the save settled')
+  await waitFor(() => f.info().error != null || sent(f, 'workspace-save').length > 0, 'the save settled')
   assert.equal(f.info().error, 'server rejected save: too-large')
-  assert.deepEqual(f.messages.filter((m) => m.type === 'workspace-save'), [])
+  assert.deepEqual(sent(f, 'workspace-save'), [])
   assert.equal(triageSync.status, 'error')
   assert.equal(f.info().pending, null)
 })

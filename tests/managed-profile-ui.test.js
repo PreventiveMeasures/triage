@@ -103,8 +103,7 @@ test('profile choices save through the API and tell the account control, keeping
 test('a profile read from the server keeps each account\'s GitHub id, which one unlinked is known by', async t => {
   const { fetchProfile } = await import('../client/managed/profile.js')
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ profile: { ...profile, accounts: [work, { ...work, githubId: '4' }] } })))
-  const read = await fetchProfile()
-  assert.deepEqual(read.accounts, [work, { ...work, githubId: null }])
+  assert.deepEqual((await fetchProfile()).accounts, [work, { ...work, githubId: null }])
 })
 
 test('profile is read only in an admin\'s view and the preview; link refusals are explained', async () => {

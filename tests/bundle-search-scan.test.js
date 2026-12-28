@@ -59,7 +59,7 @@ describe('buildSearchMatcher', () => {
   })
 
   it('regex mode passes a zero-width match at a surrogate pair', () => {
-    // In a child process, as a spinning scan blocks this one past any test timeout.
+    // In a child process, since a scan that never ends would block this one past any test timeout.
     const scan = new URL('../ui/view/bundle-search-scan.js', import.meta.url).href
     const cases = [['foo|', "foo = '\u{1F389}' foo"], ['^', '\u{1F389} done'], [String.raw`\s*`, "'\u{1F389}' x"], ['x?', '\u{1F389}\u{1F389}x'], ['{|', '\u{1F389}{']]
     const script = `import { buildSearchMatcher } from ${JSON.stringify(scan)}

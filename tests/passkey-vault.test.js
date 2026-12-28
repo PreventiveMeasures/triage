@@ -224,51 +224,47 @@ describe('passkey-vault — hasOrphanedUserId / CLEAN_DISABLE_KEY semantics', ()
 })
 
 describe('passkey-vault — enableEncryption', () => {
-  // The registration ceremony stands in for the OS prompt; `register` decides it.
-  let register
-  const globals = {}
+  class PublicKeyCredential {
+    rawId = new Uint8Array(16).fill(9).buffer
+    getClientExtensionResults() { return { prf: { results: { first: new Uint8Array(32).fill(5).buffer } } } }
+  }
+  const browser = { window: globalThis, location: { hostname: 'deepview.test' }, PublicKeyCredential }
 
   beforeAll(() => {
-    for (const name of ['window', 'location', 'PublicKeyCredential']) globals[name] = globalThis[name]
-    class PublicKeyCredential {
-      rawId = new Uint8Array(16).fill(9).buffer
-      getClientExtensionResults() { return { prf: { results: { first: new Uint8Array(32).fill(5).buffer } } } }
-    }
-    Object.assign(globalThis, { window: globalThis, location: { hostname: 'deepview.test' }, PublicKeyCredential })
-    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create: async () => await register() } })
+    Object.assign(globalThis, browser)
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create: () => Promise.resolve(new PublicKeyCredential()) } })
   })
   afterAll(() => {
-    for (const [name, value] of Object.entries(globals)) {
-      if (value === undefined) delete globalThis[name]
-      else globalThis[name] = value
-    }
+    for (const name of Object.keys(browser)) delete globalThis[name]
     delete navigator.credentials
   })
   beforeEach(() => {
     resetVault()
     globalThis.localStorage.clear()
-    register = () => new globalThis.PublicKeyCredential()
   })
 
-  it('a cancelled registration leaves nothing behind, and enabling again works', async () => {
-    register = () => { throw new DOMException('cancelled', 'NotAllowedError') }
-    await assert.rejects(async () => { await vault.enableEncryption({}) }, { name: 'NotAllowedError' })
+  async function cancelRegistration(t) {
+    const cancelled = () => Promise.reject(new DOMException('cancelled', 'NotAllowedError'))
+    t.mock.method(navigator.credentials, 'create', cancelled, { times: 1 })
+    await assert.rejects(() => vault.enableEncryption({}), { name: 'NotAllowedError' })
+  }
+
+  it('a cancelled registration leaves nothing behind, and enabling again works', async (t) => {
+    await cancelRegistration(t)
     assert.equal(globalThis.localStorage.length, 0)
     assert.equal(vault.hasOrphanedUserId(), false)
-    register = () => new globalThis.PublicKeyCredential()
     assert.equal(await vault.enableEncryption({}), true)
     assert.equal(vault.isEncryptionEnabled(), true)
   })
 
-  it('a full localStorage leaves the vault off, and later saves in plaintext', async () => {
+  it('a full localStorage leaves the vault off, and later saves in plaintext', async (t) => {
     const { setItem } = globalThis.localStorage
-    globalThis.localStorage.setItem = (key, value) => {
+    const full = t.mock.method(globalThis.localStorage, 'setItem', (key, value) => {
       if (key === 'deepview.passkey.v1') throw new DOMException('full', 'QuotaExceededError')
       setItem(key, value)
-    }
-    try {
-      await assert.rejects(async () => { await vault.enableEncryption({}) }, { name: 'QuotaExceededError' })
-    } finally { globalThis.localStorage.setItem = setItem }
+    })
+    await assert.rejects(() => vault.enableEncryption({}), { name: 'QuotaExceededError' })
+    full.mock.restore()
     assert.equal(vault.isEncryptionEnabled(), false)
     assert.equal(vault.isUnlocked(), false)
     assert.equal(vault.hasOrphanedUserId(), false)
@@ -277,13 +273,12 @@ describe('passkey-vault — enableEncryption', () => {
     assert.equal(globalThis.localStorage.getItem('deepview.lastFile'), 'report.md')
   })
 
-  it('a cancelled registration after a clean disable keeps the user id for the next', async () => {
+  it('a cancelled registration after a clean disable keeps the user id for the next', async (t) => {
     await vault.enableEncryption({})
     const userId = globalThis.localStorage.getItem('deepview.passkey.userId')
     assert.notEqual(userId, null)
     await vault.disableEncryption({})
-    register = () => { throw new DOMException('cancelled', 'NotAllowedError') }
-    await assert.rejects(async () => { await vault.enableEncryption({}) }, { name: 'NotAllowedError' })
+    await cancelRegistration(t)
     assert.equal(globalThis.localStorage.getItem('deepview.passkey.userId'), userId)
     assert.equal(vault.hasOrphanedUserId(), false)
   })

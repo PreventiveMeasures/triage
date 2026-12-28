@@ -440,10 +440,10 @@ test('a text reads in time as its length, what is left open read to its end', { 
     [`${'[/'.repeat(5e5)}\neval(1)\n`, { eval: [2] }],
     [`"${'\\"'.repeat(5e5)}\neval(1)\n`, { eval: [2] }],
     [`\`${'\\`'.repeat(5e5)}\neval(1)\n`, null],
-    // Left open to the text's end, its last character a `\` that escapes nothing.
+    // A quote never closed, in a text that ends in a lone `\`.
     ...[['"'], ["'"], ['`'], ['`${x}', '`'], ['`${`', '`'], ['function f() {} / 1; `', '`']]
       .map(([open, quote = open]) => [`eval(1)\n${open}${`\\${quote}`.repeat(5e5)}\\`, { eval: [1] }]),
-    // Comments run together, each naming what a call starts with.
+    // Runs of comments, each holding a word a call can start with.
     [`${'//Function\n'.repeat(1e5)}eval(1)\n`, { eval: [1e5 + 1] }],
     [`function f() {} / 1; eval(1)\n${'//.\n//JSON\n//window\n'.repeat(5e4)}`, { eval: [1] }],
   ]) assert.deepEqual(found('a.js', text), runs)

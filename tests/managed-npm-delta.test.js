@@ -210,19 +210,17 @@ test('Compare\'s copies read where kept, those printed kept for it; a count not 
   assert.equal(await npmDelta(side('sha512-late-base', before), side('sha512-late-other', after), store), late, 'held')
 })
 
-test('a count whose time runs out as it finds whether JSON is folded is not whole, though of the last file', async () => {
+test('a count whose time runs out as it finds whether JSON is folded is not whole, though of the last file', async t => {
   const items = from => `${JSON.stringify({ items: Array.from({ length: 20 }, (_, id) => ({ id: id + from, name: `item ${id}` })) }, null, 2)}\n`
-  // The worker's clock: past `prettyUntil` in foldsOffered alone, where the file's folding is looked for.
-  const clock = 'Date.now = () => new Error().stack.includes("at foldsOffered ") ? late : 0'
+  // The worker's clock, past `prettyUntil` only inside foldsOffered, which looks for the file's folding.
+  const clock = late => `Date.now = () => new Error().stack.includes("at foldsOffered ") ? ${late} : 0`
   const counted = async late => {
     const worker = new Worker(new URL('../server-managed/npm-delta-worker.js', import.meta.url), { workerData: { base: [['items.json', items(0)]], other: [['items.json', items(100)]], copies: [], proves: true, prints: true, prettyUntil: 1 },
-      execArgv: ['--disable-warning=ExperimentalWarning', '--import', `data:text/javascript,const late = ${late}; ${encodeURIComponent(clock)}`] })
-    try {
-      for await (const [told] of on(worker, 'message')) if (!told.sofar) return [told.best, told.complete]
-    } finally { await worker.terminate() }
+      execArgv: ['--import', `data:text/javascript,${encodeURIComponent(clock(late))}`] })
+    t.after(() => worker.terminate())
+    for await (const [told] of on(worker, 'message')) if (!told.sofar) return [told.best, told.complete]
   }
-  const counts = await Promise.all([0, 1].map(counted))
-  assert.deepEqual(counts, [[{ additions: 20, deletions: 20 }, true], [{ additions: 20, deletions: 20 }, false]])
+  assert.deepEqual(await Promise.all([0, 1].map(counted)), [[{ additions: 20, deletions: 20 }, true], [{ additions: 20, deletions: 20 }, false]])
 })
 
 test('a symlink is no text to count, and told of as a binary file is', async () => {

@@ -195,33 +195,26 @@ test('typing where two sections meet leaves each toggle its own section alone', 
   const link = 'Triage: https://triage.test/f'
   const drafted = createIssueDraft({ description: 'Summary.', impact: 'Impact text', reproduction: 'Steps' }, { findingLink: 'https://triage.test/f' })
   const whole = toggleIssueDraftSection(drafted, 'reproduction', true)
-  // Keys typed one by one, the first where `range` starts.
-  const type = (draft, range, ...keys) => {
-    let at = range.start
-    return keys.reduce((d, key) => {
-      const from = key === '\b' ? at - 1 : at
-      const body = d.body.slice(0, from) + (key === '\b' ? '' : key) + d.body.slice(at)
-      at = key === '\b' ? from : from + key.length
-      return editIssueDraft(d, body)
-    }, draft)
-  }
-  const steps = whole.sections.find(s => s.id === 'reproduction')
+  // Deletes the blank line before `at` a key at a time, then puts each of `gaps` there in turn.
+  const retype = (draft, at, ...gaps) => ['\n', '', ...gaps]
+    .reduce((d, gap) => editIssueDraft(d, draft.body.slice(0, at - 2) + gap + draft.body.slice(at)), draft)
+  const steps = whole.sections.find(s => s.id === 'reproduction').start
   const off = (draft, id) => toggleIssueDraftSection(draft, id, false)
   const impactText = '> [!IMPORTANT]\n> **Impact:**\n> Impact text', stepsText = '> [!NOTE]\n> **Reproduction:**\n> Steps'
-  // The blank line between them deleted, then typed back, at once or a key at a time.
-  for (const back of [['\n\n'], ['\n', '\n']]) {
-    const draft = type(whole, steps, '\b', '\b', ...back)
+  // Typed back at once, or a key at a time.
+  for (const back of [['\n\n'], ['\n', '\n\n']]) {
+    const draft = retype(whole, steps, ...back)
     assert.equal(draft.body, whole.body)
     assert.equal(off(draft, 'impact').body, `Summary.\n\n${stepsText}\n\n${link}`)
     assert.equal(off(draft, 'reproduction').body, `Summary.\n\n${impactText}\n\n${link}`)
     const none = off(off(draft, 'impact'), 'reproduction')
     assert.equal(none.body, `Summary.\n\n${link}`)
     assert.equal(toggleIssueDraftSection(none, 'reproduction', true).body, `Summary.\n\n${stepsText}\n\n${link}`)
-    // The one above the finding link too: the next section still goes over the link.
-    const parted = type(drafted, drafted.footer, '\b', '\b', ...back)
+    // The same just above the finding link: the next section still goes before it.
+    const parted = retype(drafted, drafted.footer.start, ...back)
     assert.equal(toggleIssueDraftSection(parted, 'reproduction', true).body, whole.body)
   }
-  const joined = type(whole, steps, '\b', '\b', 'N', 'B')
+  const joined = retype(whole, steps, 'N', 'NB')
   assert.equal(off(joined, 'reproduction').body, `Summary.\n\n${impactText}NB\n\n${link}`)
   assert.equal(off(off(joined, 'reproduction'), 'impact').body, `Summary.\n\n${link}`)
 })

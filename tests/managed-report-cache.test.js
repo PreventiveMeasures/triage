@@ -26,14 +26,14 @@ function network(t) {
   })
 }
 
-// The network's requests, answered by hand: `asked` waits for the nth.
+// Requests answered by hand. `asked` checks that `count` were made, and gives the ids of the last.
 function heldNetwork(t) {
   const answers = []
   const calls = t.mock.method(globalThis, 'fetch', () => new Promise(done => { answers.push(done) }))
   const asked = async count => {
-    for (let turn = 0; turn < 50 && answers.length < count; turn++) await setImmediate()
+    await setImmediate()
     assert.equal(answers.length, count)
-    return JSON.parse(calls.mock.calls[count - 1].arguments[1].body).ids
+    return askedFor(calls, count - 1)
   }
   const answer = (at, ids, as = '') => answers[at](Response.json({ reports: ids.map(id => ({ id, ...content(id + as) })) }))
   return { answers, calls, asked, answer }

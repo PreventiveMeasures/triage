@@ -16,12 +16,11 @@ if (globalThis.localStorage === undefined) {
 }
 
 const { analyzeContent, getCount, getKind, removeCount, setCount } = await import('../client/counts.js')
-
 const { hydrate, mutate } = await import('../client/secure-storage.js')
 
 const COUNTS_KEY = 'deepview.fileCounts'
 
-// The stored counts, once the changes before are in them.
+// Queued behind the changes made so far, so the counts include them.
 async function storedCounts() {
   await mutate(COUNTS_KEY, () => null)
   return JSON.parse(globalThis.localStorage.getItem(COUNTS_KEY))
@@ -247,7 +246,6 @@ describe('counts cache (setCount / getCount / removeCount / getKind)', () => {
 })
 
 describe('counts another tab stored', () => {
-  // As the other tab's write and its storage event have it.
   async function storeElsewhere(entries) {
     await storedCounts()
     globalThis.localStorage.setItem(COUNTS_KEY, JSON.stringify({ __v: 4, ...entries }))

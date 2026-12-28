@@ -356,7 +356,7 @@ test('the latest issues as kept for the Pulse too, where they hold as many, or a
   await store.write(key, { rows: [], since: pulseSince(52, now), through: null, all: true, next: null }, Date.now())
   assert.deepEqual((await request({ repoId: '1' })).body.issues, [])
   assert.equal(queries(asked, 'issues(first: 100, orderBy').length, 1)
-  // Its older ones kept too, read back this time only as far as the Pulse asked: those between not read.
+  // An older issue is kept too, but this read went back only a week: those between were not read.
   await repositoryReadStore(request.db).remove(ANSWER_KEPT)
   const old = { number: 5, title: 'Old', author: null, authorId: null, state: 'open', createdAt: now - 60 * DAY, updatedAt: now - 60 * DAY, closedAt: null, reason: null }
   await store.write(key, { rows: [old], since: pulseSince(52, now), through: now, reach: now - 7 * DAY, below: 'on', all: true, next: null }, Date.now())

@@ -72,6 +72,18 @@ async function open(id, findingIds) {
   load(id, findingIds)
   await hydrateManagedReportTriage(id)
 }
+// Opens reports A and B together, each with the findings `idsOf` gives it.
+async function openBoth(idsOf) {
+  state.managedReports = [{ id: 'A' }, { id: 'B' }]
+  state.reports = ['A', 'B'].map(id => ({ _managedReportId: id, groups: idsOf(id).map(f => [{ id: f }]) }))
+  await hydrateManagedReportTriage('A')
+  await hydrateManagedReportTriage('B')
+}
+function holdPushes() {
+  const answer = Promise.withResolvers()
+  pushStatus = () => answer.promise
+  return answer
+}
 async function edit(id, patch) {
   patchEntry(state.triage, id, patch)
   await saveTriage()
@@ -366,8 +378,7 @@ test('an edit undone before it is sent, or while it is, ends on the server as it
   const stored = () => Object.assign({}, ...pushes().map(({ entries }) => entries))
   assert.deepEqual(stored(), { n: null, y: { color: 'blue' } })
 
-  const answer = Promise.withResolvers()
-  pushStatus = () => answer.promise
+  const answer = holdPushes()
   await edit('n', { triage: 'fixed' })
   await drain()
   assert.deepEqual(pushes().at(-1).entries, { n: { triage: 'fixed' } })
@@ -382,16 +393,11 @@ test('an edit undone before it is sent, or while it is, ends on the server as it
 })
 
 test('a failed edit is not sent again over a newer one made in another report carrying the finding', async () => {
-  const [a, b] = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: 'x' }]] }))
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [a, b]
-  await hydrateManagedReportTriage('A')
-  await hydrateManagedReportTriage('B')
-  const answer = Promise.withResolvers()
-  pushStatus = () => answer.promise
+  await openBoth(() => ['x'])
+  const answer = holdPushes()
   await edit('x', { color: 'red' })
   await drain()
-  state.reports = [b]
+  state.reports = [state.reports[1]]
   await edit('x', { color: 'green' })
   answer.resolve(503)
   await settle()
@@ -401,14 +407,10 @@ test('a failed edit is not sent again over a newer one made in another report ca
 })
 
 test('an edit made again in another report is sent once, whichever of the two was edited first', async () => {
-  const [a, b] = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: 'x' }], [{ id: `of-${id}` }]] }))
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [a, b]
-  await hydrateManagedReportTriage('A')
-  await hydrateManagedReportTriage('B')
+  await openBoth(id => ['x', `of-${id}`])
   await edit('of-B', { color: 'red' })
   await edit('x', { color: 'red' })
-  state.reports = [b]
+  state.reports = [state.reports[1]]
   await edit('x', { color: 'green' })
   await drain()
   assert.deepEqual(pushes(), [push('B', { 'of-B': { color: 'red' }, x: { color: 'green' } })])
@@ -423,7 +425,6 @@ test('an edit whose push failed transiently stays shown when its report is opene
   await open('B', ['y', 'w'])
   assert.equal(state.triage.get('y').color, 'red')
   assert.equal(state.triage.get('w').color, 'green')
-  // The finding previewed on another page meanwhile.
   annotationResult = { B: { entries: { y: { color: 'blue' } }, issues: {} } }
   await readPreviewAnnotations('one', 'B', ['y'], () => true)
   assert.equal(state.triage.get('y').color, 'red')
@@ -438,18 +439,13 @@ test('an edit whose push failed transiently stays shown when its report is opene
 
 test('edits still being sent when the account changes are not sent as the next one', async () => {
   state.managedSession = { id: 'alice', role: 'triage', csrfToken: 'alice' }
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = ['A', 'B'].map(id => ({ _managedReportId: id, groups: [[{ id: `of-${id}` }]] }))
-  await hydrateManagedReportTriage('A')
-  await hydrateManagedReportTriage('B')
-  const answer = Promise.withResolvers()
-  pushStatus = () => answer.promise
+  await openBoth(id => [`of-${id}`])
+  const answer = holdPushes()
   await edit('of-A', { color: 'red' })
   await edit('of-B', { color: 'red' })
   await drain()
   state.managedSession = { id: 'bob', role: 'triage', csrfToken: 'bob' }
   resetManagedTriage()
-  state.triage.clear()
   pushStatus = 200
   answer.resolve(403)
   await settle()

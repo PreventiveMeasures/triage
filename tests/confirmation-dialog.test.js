@@ -93,7 +93,7 @@ test('a prompt says the remote copy goes where the delete reaches it, and that i
 })
 
 test('the leave prompt claims a copy on the sync server only of what was synced', () => {
-  const { dialog } = createDialog('leave-workspace', { name: 'W', reportCount: 1, bundleCount: 0 })
+  const { dialog } = createDialog('leave-workspace')
   assert.match(templateText(dialog.render()), /Anything the workspace synced stays on the sync server/u)
 })
 

@@ -410,33 +410,30 @@ describe('vercel blob backend — error & race surfaces', () => {
 
   for (const [what, size] of [['fits the stream buffers', 5_000], ['is still being sent', 2_000_000]]) {
     it(`REST PUT → 400 aborted when the store refuses an upload whose body ${what}`, async (t) => {
-      const f = await freshVercelHandle()
+      const { handle, sdk, cleanup } = await freshVercelHandle()
       const secret = newTokenSecret()
-      const server = createServer((req, res) => {
-        void handleRest({ handle: f.handle, secret, broadcast: () => {}, publishObjPut: () => {}, publishObjDeleted: () => {}, restPutGate: () => Promise.resolve(false), debug: false }, req, res)
-      })
-      try {
-        // The SDK reads the body only once its first call has been answered.
-        f.sdk.put = async () => {
-          await delay(20)
-          throw new Error('Vercel Blob: This store has been suspended')
-        }
-        t.mock.method(console, 'warn', () => {})
-        const begin = await beginPut(f.handle, fakeBegin({ workspaceTag: 'w-refused', expectedLength: size }))
-        assert.equal(begin.ok, true)
-        const { token } = mintPutToken(secret, 'w-refused', 'res-1', begin.stagingId, size)
-        server.listen(0, '127.0.0.1')
-        await once(server, 'listening')
-        const res = await fetch(`http://127.0.0.1:${server.address().port}/api/objstore/w-refused/res-1`, {
-          method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: Buffer.alloc(size), signal: AbortSignal.timeout(5_000),
-        })
-        assert.equal(res.status, 400)
-        assert.deepEqual(await res.json(), { error: 'aborted' })
-      } finally {
+      const server = createServer((req, res) => { void handleRest(restDepsFor(handle, secret), req, res) })
+      t.after(() => {
         server.closeAllConnections()
         server.close()
-        f.cleanup()
+        cleanup()
+      })
+      // The SDK reads the body only once its first call has been answered.
+      sdk.put = async () => {
+        await delay(20)
+        throw new Error('Vercel Blob: This store has been suspended')
       }
+      t.mock.method(console, 'warn', () => {})
+      const begin = await beginPut(handle, fakeBegin({ expectedLength: size }))
+      assert.equal(begin.ok, true)
+      const { token } = mintPutToken(secret, 'ws-1', 'res-1', begin.stagingId, size)
+      server.listen(0, '127.0.0.1')
+      await once(server, 'listening')
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/objstore/ws-1/res-1`, {
+        method: 'PUT', headers: { authorization: `Bearer ${token}` }, body: Buffer.alloc(size), signal: AbortSignal.timeout(5_000),
+      })
+      assert.equal(res.status, 400)
+      assert.deepEqual(await res.json(), { error: 'aborted' })
     })
   }
 

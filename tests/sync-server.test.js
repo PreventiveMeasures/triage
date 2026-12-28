@@ -20,7 +20,7 @@ import { setTimeout as delay, setImmediate } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { createHttpServer } from '../server-e2e/http.ts'
-import { bootServer } from './_helpers.js'
+import { bootServer, sendUnfinished } from './_helpers.js'
 
 // Native WebSocket is the same constructor the browser uses, so the
 // tests exercise the exact API surface the production client lives
@@ -400,25 +400,15 @@ describe('triage-sync server', { concurrency: true }, () => {
   })
 
   it('a request body cut short at its limit closes the connection', async () => {
-    const { default: net } = await import('node:net')
     const KiB = 1024, id = 'A'.repeat(43)
     await Promise.all([
       ['/api/sync/save', 4096 * KiB, 400],
       [`/api/objstore/${id}/${id}`, 4 * KiB, 400],
       ['/api/npm-advisories', 1024 * KiB, 413],
     ].map(async ([url, limit, status]) => {
-      // More than the server reads ahead, and never all of it.
-      const size = limit + 300 * KiB
-      const tcp = net.connect({ host: '127.0.0.1', port: server.port })
-      let response = ''
-      tcp.on('data', (chunk) => { response += chunk })
-      tcp.on('error', () => {})  // the reset of what was still being sent
-      const closed = new Promise((resolve) => { tcp.once('close', () => resolve(true)) })
-      tcp.write(`POST ${url} HTTP/1.1\r\nHost: relay\r\nContent-Length: ${size}\r\n\r\n`)
-      tcp.write(Buffer.alloc(size - 1, 'x'))
-      try {
-        assert.equal(await Promise.race([closed, delay(5_000, false)]), true, `${url} left the connection open`)
-      } finally { tcp.destroy() }
+      // Past the limit by more than the server reads ahead.
+      const response = await sendUnfinished(server.port, `POST ${url} HTTP/1.1`, limit + 300 * KiB)
+      assert.notEqual(response, null, `${url} left the connection open`)
       // The reset can overtake the response.
       if (response) assert.match(response, new RegExp(`^HTTP/1\\.1 ${status} [^]*\r\nconnection: close\r\n`, 'iu'), url)
     }))
@@ -1265,25 +1255,22 @@ describe('triage-sync server', { concurrency: true }, () => {
 })
 
 describe('triage-sync server: a failing database', () => {
-  it('answers a save it could not store with a retryable `busy`, and takes the retry', async () => {
+  it('answers a save it could not store with a retryable `busy`, and takes the retry', async (t) => {
     const { serverUrl, serverDir, teardown } = await bootServer()
     const db = new DatabaseSync(path.join(serverDir, 'data.db'))
-    try {
-      const { sk, tag } = await makeKp()
-      const c = await connect(serverUrl)
-      const { msg, id } = await buildSave(sk, tag, null, 'stored on the retry')
-      db.exec('BEGIN IMMEDIATE')
-      c.ws.send(JSON.stringify(msg))
-      assert.deepEqual(await c.recv((m) => m.type === 'workspace-save-error'),
-        { type: 'workspace-save-error', workspaceTag: tag, base: null, reason: 'busy' })
-      db.exec('ROLLBACK')
-      c.ws.send(JSON.stringify(msg))
-      assert.equal((await c.recv((m) => m.type === 'workspace-save-ack')).id, id)
-      c.ws.close()
-    } finally {
-      db.close()
-      await teardown()
-    }
+    t.after(() => db.close())
+    t.after(teardown)
+    const { sk, tag } = await makeKp()
+    const c = await connect(serverUrl)
+    const { msg, id } = await buildSave(sk, tag, null, 'stored on the retry')
+    db.exec('BEGIN IMMEDIATE')
+    c.ws.send(JSON.stringify(msg))
+    assert.deepEqual(await c.recv((m) => m.type === 'workspace-save-error'),
+      { type: 'workspace-save-error', workspaceTag: tag, base: null, reason: 'busy' })
+    db.exec('ROLLBACK')
+    c.ws.send(JSON.stringify(msg))
+    assert.equal((await c.recv((m) => m.type === 'workspace-save-ack')).id, id)
+    c.ws.close()
   })
 })
 
@@ -1311,28 +1298,25 @@ describe('triage-sync server: rejected WS upgrades', () => {
     }
   })
 
-  it('a client that keeps its side open gets the whole response, and its socket is closed', async () => {
+  it('a client that keeps its side open gets the whole response, and its socket is closed', async (t) => {
     const { default: net } = await import('node:net')
     const server = createServer()
     server.listen(0, '127.0.0.1')
     await once(server, 'listening')
-    const clients = []
-    try {
-      for (const { url, headers } of rejected) {
-        const tcp = net.connect({ host: '127.0.0.1', port: server.address().port, allowHalfOpen: true })
-        clients.push(tcp)
-        tcp.on('error', () => {})
-        let response = ''
-        tcp.on('data', (chunk) => { response += chunk })
-        tcp.write([`GET ${url} HTTP/1.1`, 'Host: relay', 'Upgrade: websocket', 'Connection: Upgrade',
-          ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'))
-        await once(tcp, 'end')
-        const [, length, body] = /^HTTP\/1\.1 40[34] [^]*\r\nContent-Length: (\d+)\r\n[^]*?\r\n\r\n([^]*)$/u.exec(response)
-        assert.equal(body.length, Number(length))
-      }
-      const closed = new Promise((resolve) => { server.close(() => resolve(true)) })
-      assert.equal(await Promise.race([closed, delay(2_000, false)]), true, 'no rejected socket holds the server open')
-    } finally { for (const tcp of clients) tcp.destroy() }
+    for (const { url, headers } of rejected) {
+      const tcp = net.connect({ host: '127.0.0.1', port: server.address().port, allowHalfOpen: true })
+      t.after(() => tcp.destroy())
+      tcp.on('error', () => {})
+      let response = ''
+      tcp.on('data', (chunk) => { response += chunk })
+      tcp.write([`GET ${url} HTTP/1.1`, 'Host: relay', 'Upgrade: websocket', 'Connection: Upgrade',
+        ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'))
+      await once(tcp, 'end')
+      const [, length, body] = /^HTTP\/1\.1 40[34] [^]*\r\nContent-Length: (\d+)\r\n[^]*?\r\n\r\n([^]*)$/u.exec(response)
+      assert.equal(body.length, Number(length))
+    }
+    const closed = new Promise((resolve) => { server.close(() => resolve(true)) })
+    assert.equal(await Promise.race([closed, delay(2_000, false)]), true, 'no rejected socket holds the server open')
   })
 })
 

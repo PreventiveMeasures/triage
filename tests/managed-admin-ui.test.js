@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import './_polyfills.js'
 import '../ui/client-managed.js'
 import './_scan-bundle.js'
+import { answerFetch } from './_fetch.js'
 import { ManagedPage } from '../ui/managed/page.js'
 import { adminNavigation } from '../ui/managed/navigation.js'
 import { ROLES } from '../common/managed/roles.ts'
@@ -241,7 +242,7 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
 
 test('a lockfile a dependency review is held to stays ticked as one listed before it, unticked, is gone', async (t) => {
   const page = createPage(Repositories)
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ head: 'a'.repeat(40), lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], configs: [] })))
+  answerFetch(t, () => ({ head: 'a'.repeat(40), lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], configs: [] }))
   const boxes = paths => templates(page._lockfileScope(repo, { adding: '', scope: { mode: 'exclude', paths } }, false))
     .filter(template => template.strings[0].startsWith('<li>')).map(template => [template.values.find(value => typeof value === 'string'), liveAt(template, '.checked')])
   boxes([])
@@ -322,18 +323,18 @@ test('teams are drawn by id, so that a path or scope typed in one\'s stays with 
 
 test('an open icon picker reads its organizations again as its team\'s repositories change, another team\'s not', async (t) => {
   const page = createPage(customElements.get('managed-admin-teams'))
-  page.session = adminSession
   const team = { id: 't', name: 'Team', repos: [], members: [] }
   const other = { ...team, id: 'o', name: 'Other' }
-  page._data = { teams: [team, other], repos: [{ repoId: 7, fullName: 'acme/app' }] }
-  let linked = false
-  const asked = []
-  t.mock.method(globalThis, 'fetch', url => {
-    const { pathname } = new URL(url, 'https://triage.test')
-    if (pathname === '/api/admin/teams/icons') asked.push(url)
-    else if (pathname === '/api/admin/teams/set-repo' || pathname === '/api/admin/teams/remove-repo') linked = pathname.endsWith('/set-repo')
-    return Promise.resolve(Response.json(pathname === '/api/admin/teams' ? { ...page._data, teams: [{ ...team, repos: linked ? [{ repoId: 7, fullName: 'acme/app', path: null }] : [] }, other] }
-      : pathname === '/api/admin/teams/icons' ? { organizations: linked ? [{ id: 5, login: 'acme' }] : [], unchecked: [] } : { ok: true }))
+  const app = { repoId: 7, fullName: 'acme/app', path: null }
+  let asked = 0, linked = false
+  answerFetch(t, url => {
+    if (url === '/api/admin/teams') return { repos: [app], teams: [{ ...team, repos: linked ? [app] : [] }, other] }
+    if (url.startsWith('/api/admin/teams/icons')) {
+      asked++
+      return { organizations: linked ? [{ id: 5, login: 'acme' }] : [], unchecked: [] }
+    }
+    if (/\/(?:set|remove)-repo$/u.test(url)) linked = url.endsWith('/set-repo')
+    return { ok: true }
   })
   const settled = async () => { while (page._busy || page._iconPicker?.choices === null) await setImmediate() }
   const link = to => { page._repoChoices = new Map([[to.id, 7]]); page._addRepo(to, { target: { closest: () => null } }); return settled() }
@@ -341,12 +342,12 @@ test('an open icon picker reads its organizations again as its team\'s repositor
   assert.match(templateText(page._iconChoices(team)), /Link a repository owned by an organization/u)
   await link(team)
   assert.match(templateText(page._iconChoices(page._data.teams[0])), />acme<[^]*Organizations that own this team’s repositories\./u)
-  const remove = templates(page._repoRow(team, { repoId: 7, fullName: 'acme/app', path: null }))[0].values.findLast(value => typeof value === 'function')
+  const remove = templates(page._repoRow(team, app))[0].values.findLast(value => typeof value === 'function')
   remove()
   await settled()
   assert.match(templateText(page._iconChoices(page._data.teams[0])), /Link a repository owned by an organization/u)
   await link(other)
-  assert.equal(asked.length, 3, 'opened, linked and removed')
+  assert.equal(asked, 3, 'opened, linked and removed')
 })
 
 test('a member\'s permission is put back as it is where a change of it failed', () => {

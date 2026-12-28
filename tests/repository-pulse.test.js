@@ -346,7 +346,7 @@ test('a contributor clicked: their commits alone in the plots, named over them, 
   assert.doesNotMatch(text, /is-picking|is-person|class="pulse-rank-name" aria-pressed=true/u)
   view.showPerson('@grace')
   assert.match(templateText(view.render()), /<span>a day by<\/span>[^]*<p class="pulse-note">No commits by grace in the period\.<\/p>/u, 'one with none in the period')
-  // The keys pressed on their name are its own, not the plots' it is within.
+  // Keys pressed on the name are for its button, not for the plots around it.
   const pressed = ['Enter', ' ', 'Home', 'Escape'].map(key => ({ key, target: {}, currentTarget: {}, prevented: false, preventDefault() { this.prevented = true } }))
   for (const event of pressed) view.readColumns(event, pulseColumns(pulse(), NOW))
   assert.deepEqual([pressed.map(event => event.prevented), view._picked, view._column], [[false, false, false, false], null, null])

@@ -306,14 +306,17 @@ test('a report not known yet asks for both its copies at once, the original answ
 })
 
 test('a report another reader converts while its copies are asked for is read, its compressed copy missed before it was written and its original once deleted', async () => {
-  const asked = [], body = '{"findings":[]}', compressed = new Map()
-  const opened = bytes => (bytes ? { size: bytes.length, stream: Readable.from([bytes]) } : null)
+  const asked = [], body = '{"findings":[]}'
+  let compressed = null
   const store = createReportStore({ async open() {
-    // Its compressed copy asked for by now: it is written, and the original deleted.
+    // By now its compressed copy was asked for and missed: it is written, and the original deleted.
     await setImmediate()
-    compressed.set('converted', brotliCompressSync(Buffer.from(body)))
+    compressed = brotliCompressSync(body)
     return null
-  } }, { open(id) { asked.push(id); return Promise.resolve(opened(compressed.get(id))) } }, () => assert.fail('converted elsewhere'))
+  } }, { open(id) {
+    asked.push(id)
+    return Promise.resolve(compressed && { size: compressed.length, stream: Readable.from([compressed]) })
+  } }, () => assert.fail('converted elsewhere'))
   assert.equal((await store.get('converted'))?.toString(), body)
   assert.deepEqual(asked, ['converted', 'converted'])
 })

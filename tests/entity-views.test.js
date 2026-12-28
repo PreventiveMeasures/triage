@@ -1,5 +1,3 @@
-// The Packages and Repositories views (ui/view/render-packages.js,
-// render-repositories.js), drawn from reports as saved and indexed.
 import assert from 'node:assert/strict'
 import { afterEach, mock, test } from 'node:test'
 import './_polyfills.js'
@@ -9,58 +7,53 @@ mock.module('../ui/view/render.js', { exports: { render() {} } })
 mock.module('../ui/view/dom.js', { exports: { report: null } })
 mock.module('../ui/view/ingest.js', { exports: { bundleKind: () => null } })
 mock.module('../ui/view/scan-navigation.js', { exports: { canScanBundle: () => false, openScan() {} } })
-const { ensureBundleFindingsIndexed, saveRepoUrlFor, state } = await import('../client/index.js')
-const { deleteFile, saveFile } = await import('../client/storage.js')
+const { deleteFile, ensureBundleFindingsIndexed, listFiles, saveFile, saveRepoUrlFor, state } = await import('../client/index.js')
 const { renderPackagesView } = await import('../ui/view/render-packages.js')
 const { renderRepositoriesView } = await import('../ui/view/render-repositories.js')
 
 const initial = { ...state }
-const saved = []
-async function save(name, data, repoUrl = null) {
-  await saveFile(name, JSON.stringify(data))
-  saved.push(name)
-  if (repoUrl) saveRepoUrlFor(name, repoUrl)
-  await ensureBundleFindingsIndexed()
-}
 afterEach(async () => {
   Object.assign(state, initial)
   state.triage.clear()
-  for (const name of saved.splice(0)) await deleteFile(name)
+  for (const name of await listFiles()) await deleteFile(name)
 })
-const finding = (id, file, more = {}) => ({ id, file, line: 3, severity: 'high', description: `About ${id}`, ...more })
-
+async function save(name, findings, repo) {
+  await saveFile(name, JSON.stringify({ repo, findings }))
+  await ensureBundleFindingsIndexed()
+}
+const finding = (id, file, more = {}) => ({ id, file, severity: 'high', ...more })
 const drawn = (view, shown) => {
   Object.assign(state, shown)
   return templateText(view()).replaceAll(/\s+/gu, ' ')
 }
-const githubLinks = text => [...text.matchAll(/href=(https?:[^ ]+)/gu)].map(([, href]) => href)
+const repositoryLinks = (selectedRepository, repositoryDetailsTab) =>
+  [...drawn(renderRepositoriesView, { selectedRepository, repositoryDetailsTab }).matchAll(/href=(https?:[^ ]+)/gu)].map(([, href]) => href)
 
 test('a repository links to GitHub however its URL was typed', async () => {
   for (const [typed, name] of [['github.com/acme/app', 'one'], ['https://github.com/acme/app/', 'two'], ['acme/app', 'three']]) {
-    await save(`${name}.json`, { findings: [finding(name, 'src/a.js')] }, typed)
-    assert.deepEqual(githubLinks(drawn(renderRepositoriesView, { selectedRepository: typed, repositoryDetailsTab: 'overview' })), ['https://github.com/acme/app'], typed)
-    assert.deepEqual(githubLinks(drawn(renderRepositoriesView, { selectedRepository: typed, repositoryDetailsTab: 'issues' })), ['https://github.com/acme/app/blob/HEAD/src/a.js'], typed)
+    saveRepoUrlFor(`${name}.json`, typed)
+    await save(`${name}.json`, [finding(name, 'src/a.js')])
+    assert.deepEqual(repositoryLinks(typed, 'overview'), ['https://github.com/acme/app'], typed)
+    assert.deepEqual(repositoryLinks(typed, 'issues'), ['https://github.com/acme/app/blob/HEAD/src/a.js'], typed)
   }
 })
 
 test('a repository\'s files link where its report read them: its directory, at its commit', async () => {
   const commit = '0123456789abcdef0123456789abcdef01234567'
   const repo = { github: 'babel/babel', directory: 'packages/babel-core', commit }
-  await save('core.json', { repo, findings: [finding('core', 'src/index.js')] })
-  // One stamped with a repository of its own is on that one, at its root.
-  await save('stamped.json', { repo, findings: [finding('own', 'src/index.js', { repo: { github: 'babel/website' } })] })
-  const files = repository => githubLinks(drawn(renderRepositoriesView, { selectedRepository: repository, repositoryDetailsTab: 'issues' }))
-  assert.deepEqual(files('babel/babel'), [`https://github.com/babel/babel/blob/${commit}/packages/babel-core/src/index.js`])
-  assert.deepEqual(files('babel/website'), ['https://github.com/babel/website/blob/HEAD/src/index.js'])
+  await save('core.json', [finding('core', 'src/index.js')], repo)
+  await save('stamped.json', [finding('own', 'src/index.js', { repo: { github: 'babel/website' } })], repo)
+  assert.deepEqual(repositoryLinks('babel/babel', 'issues'), [`https://github.com/babel/babel/blob/${commit}/packages/babel-core/src/index.js`])
+  assert.deepEqual(repositoryLinks('babel/website', 'issues'), ['https://github.com/babel/website/blob/HEAD/src/index.js'])
 })
 
 test('a package and a repository count and list the reports of the findings shown alone', async () => {
-  const npm = version => ({ package: { npm: { name: 'left-pad', version } } })
-  const own = { repo: { github: 'acme/left' } }
-  await save('open.json', { findings: [finding('p1', 'node_modules/left-pad/a.js', npm('1.0.0')), finding('r1', 'src/a.js', own)] })
-  await save('done.json', { findings: [finding('p2', 'node_modules/left-pad/a.js', npm('1.0.0')), finding('r2', 'src/a.js', own)] })
+  const dependency = (id, version) => finding(id, 'node_modules/left-pad/a.js', { package: { npm: { name: 'left-pad', version } } })
+  const own = id => finding(id, 'src/a.js', { repo: { github: 'acme/left' } })
+  await save('open.json', [dependency('p1', '1.0.0'), own('r1')])
+  await save('done.json', [dependency('p2', '1.0.0'), own('r2')])
   // The open one again, at another version.
-  await save('other.json', { findings: [finding('p1', 'node_modules/left-pad/a.js', npm('2.0.0'))] })
+  await save('other.json', [dependency('p1', '2.0.0')])
   state.triage.set('p2', { triage: 'fixed' })
   state.triage.set('r2', { triage: 'fixed' })
   const listed = text => [...text.matchAll(/data-package-report=(\S+\.json)/gu)].map(([, report]) => report)
@@ -78,7 +71,7 @@ test('a package and a repository count and list the reports of the findings show
   assert.match(fixed, /1 finding across 1 report</u)
   assert.deepEqual(listed(fixed), ['done.json'])
 
-  // The slide goes by its own tabs, its live one with the fixed.
+  // The slide goes by its own triage tabs, the live one counting the fixed too.
   const slide = shown => /bundles-slide-integrity">([^<]*)</u.exec(drawn(renderRepositoriesView, { repositoryDetailsTab: 'issues', ...shown }))[1]
   assert.equal(slide({ shownTriage: null, repositorySlideTriage: null }), '2 issues · 1 file · 2 reports')
   state.triage.set('r2', { triage: 'invalid' })

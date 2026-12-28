@@ -1309,8 +1309,7 @@ describe('socket-transport: auth flow', () => {
     FakeWebSocket.last.simulateMessage({ type: 'unauthorized', kind: 'auth-failed' })
     assert.equal(await p1, false)
     const framesAfterFirst = FakeWebSocket.last.frames.length
-    // A password lands in the cache (e.g. typed in another tab). Re-arm +
-    // run again — should fire another cached-replay authenticate frame.
+    // Such as one typed in another tab.
     await setCachedSyncPassword('cached-pw')
     t.resetCachedReplayGuard()
     const p2 = t.runAuthFlow()
@@ -1321,13 +1320,10 @@ describe('socket-transport: auth flow', () => {
     t.close()
   })
 
-  it('an authenticated session answers true at once; a new challenge starts over', async () => {
+  it('an authenticated session answers true at once; a new challenge starts over', async ctx => {
     await setCachedSyncPassword('cached-pw')
-    let resolverCount = 0
-    const t = makeTransport({ authResolver: () => {
-      resolverCount += 1
-      return Promise.resolve(null)
-    } })
+    const authResolver = ctx.mock.fn(() => Promise.resolve(null))
+    const t = makeTransport({ authResolver })
     t.acquire()
     const ws = FakeWebSocket.last
     ws.handshake('n0')
@@ -1345,7 +1341,7 @@ describe('socket-transport: auth flow', () => {
     assert.equal(ws.frames.length, 2)
     ws.simulateMessage({ type: 'authenticated' })
     assert.equal(await p2, true)
-    assert.equal(resolverCount, 0)
+    assert.equal(authResolver.mock.callCount(), 0)
     t.close()
   })
 

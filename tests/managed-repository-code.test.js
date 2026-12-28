@@ -178,7 +178,7 @@ async function fixture(t, { role = 'admin', storage = false, key = null } = {}) 
   return Object.assign(requestOf(handler), {
     db, raw: stores?.raw,
     elsewhere: () => requestOf(handlerOf(Object.create(db))),
-    // A directory asked for by a reader gone before it is answered.
+    // Asks for a directory as a reader who leaves before the answer.
     left: path => requestOf(async (req, res) => { await once(res.destroy(), 'close'); return handler(req, res) })(path),
     settle: async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) },
     // Byte storage's paths, of either generation.
@@ -419,7 +419,7 @@ test('a reader gone before a kept directory is read takes no place among the act
   for (const path of directories) assert.equal((await request(path, '')).status, 200, path)
   await request.settle()
   assert.equal((await request.kept()).length, directories.length)
-  // As many as there are places, each of another directory.
+  // One for each place among the active loads, each of a different directory.
   for (const path of directories.slice(0, 4)) await request.left(path)
   assert.equal((await request('src')).status, 200)
 })

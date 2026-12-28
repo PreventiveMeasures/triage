@@ -1,11 +1,11 @@
 // `ui/view/sbom.js` — SBOM (CycloneDX 1.5 + SPDX 2.3) serializers for
-// stasis bundles. No DOM or state, so the test imports it straight, like
-// `bundle-pkg-of.test.js`.
+// stasis bundles. Pure module (no DOM / state), so the test
+// imports it straight, like `bundle-pkg-of.test.js`.
 //
 // Under test: the stasis `modules` inventory (Map<dir, {name, version,
 // files}>) maps onto SBOM components — the `.` workspace module is the
 // document's root/primary component, `node_modules/...` modules are its
-// dependencies, an ecosystem's name@version is de-duped, purls encode scopes, and
+// dependencies, name@version is de-duped, npm purls encode scopes, and
 // both documents pin their nondeterministic bits via the `{ now, uuid }`
 // options.
 
@@ -199,7 +199,7 @@ test('a package of another ecosystem has its own purl, or none where no purl typ
     ['vendor/Inflector', 'Inflector', '0.11.4', 'cargo'],
     ['vendor/forked', 'forked', '1.0.0', 'cargo-git'],
     ['vendor/Monolog/monolog', 'Monolog/monolog', '3.7.0', 'composer'],
-    // Recorded before modules had an ecosystem.
+    // As older bundles recorded it, with no ecosystem.
     ['vendor/psr/log', 'psr/log', '3.0.0', undefined, { 'src/LoggerInterface.php': '<?php' }],
     ['.github/actions/checkout', 'Actions/Checkout', '4.1.0', 'github'],
     ['.github/actions/checkout-copy', 'actions/checkout', '4.1.0', 'github'],

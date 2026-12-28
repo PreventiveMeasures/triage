@@ -95,11 +95,10 @@ test('a delete reaches the remote with sync switched off once it has loaded, and
     await proxy.deleteBundleFromRemote('first', 'sha512-a')
     return calls.splice(0)
   }
-  const deletes = [['delete', 'first', 'report.json'], ['delete', 'first', 'sha512-a']]
   await proxy.loadSync()
   proxy.triageSync.setEnabled(false)
   assert.equal(proxy.canDeleteFromRemote(), true)
-  assert.deepEqual(await remove(), deletes)
+  assert.deepEqual(await remove(), [['delete', 'first', 'report.json'], ['delete', 'first', 'sha512-a']])
   assert.equal(proxy.triageSync.isEnabled(), false)
   toggleClientMode()
   assert.equal(proxy.canDeleteFromRemote(), false)

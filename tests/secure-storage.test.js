@@ -215,33 +215,28 @@ describe('secure-storage: onAfterHydrate late-subscriber catch-up', () => {
 describe('secure-storage: rehydrate under an unlocked vault', () => {
   const [WORKSPACES, SESSIONS] = ss.SECURE_KEYS
 
-  async function unlock() {
-    const { importContentKey } = await import('../client/passkey-crypto.ts')
-    vault.__test__.setSessionKeyForTesting(await importContentKey(new Uint8Array(32).fill(7)))
-  }
-
   beforeEach(async () => {
     ss.__test__.reset()
     vault.__test__.reset()
     globalThis.localStorage.clear()
-    // As enabled; the tests only need the fields to be there.
     globalThis.localStorage.setItem('deepview.passkey.v1', JSON.stringify({
       enabled: true, credentialId: 'test-cred', prfSalt: 's', userId: 'test-user',
     }))
-    await unlock()
+    const { importContentKey } = await import('../client/passkey-crypto.ts')
+    vault.__test__.setSessionKeyForTesting(await importContentKey(new Uint8Array(32).fill(7)))
     await ss.setItem(WORKSPACES, 'w1')
     await ss.setItem(SESSIONS, 's1')
     await ss.hydrate()
   })
 
-  it('stored values stay readable while they are decrypted again', async () => {
+  it('stored values stay readable while they are decrypted again', async (t) => {
     const seen = []
     const { decrypt } = crypto.subtle
-    crypto.subtle.decrypt = function (...args) {
+    t.mock.method(crypto.subtle, 'decrypt', function (...args) {
       seen.push(ss.getItem(WORKSPACES), ss.getItem(SESSIONS))
       return decrypt.apply(this, args)
-    }
-    try { await ss.hydrate() } finally { delete crypto.subtle.decrypt }
+    })
+    await ss.hydrate()
     assert.deepEqual(seen, ['w1', 's1', 'w1', 's1'])
   })
 
@@ -279,8 +274,7 @@ describe('secure-storage: rehydrate under an unlocked vault', () => {
   })
 
   it('values stay readable while a disable rewrites them', async () => {
-    let release
-    const migrating = new Promise((resolve) => { release = resolve })
+    const { promise: migrating, resolve: release } = Promise.withResolvers()
     const disabled = vault.disableEncryption({
       migrate: async ({ open }) => {
         await migrating

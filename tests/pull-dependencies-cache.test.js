@@ -116,32 +116,28 @@ test('one grown old is shown as it was while read again, its versions worked out
   }
 })
 
-test('one grown old, or whose reviews changed, is kept as it was where reading it again fails, and asked for again half a minute later', async () => {
-  mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
-  try {
-    asked.length = 0
-    pullDependencies(7, 1, true)
-    pending.shift().resolve(answer('a'))
+test('one grown old, or whose reviews changed, is kept as it was where reading it again fails, and asked for again half a minute later', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  asked.length = 0
+  pullDependencies(7, 1, true)
+  pending.shift().resolve(answer('a'))
+  await setImmediate()
+  const { lockfiles } = pullDependencies(7, 1, true)
+  for (const grownOld of [() => t.mock.timers.tick(5 * 60_000 + 1), () => t.mock.timers.tick(30_001), () => staleReviews([{ repoId: 7, number: 1 }])]) {
+    grownOld()
+    assert.equal(pullDependencies(7, 1, true).refreshing, true)
+    pending.shift().reject(new Error('GitHub could not be reached.'))
     await setImmediate()
-    const { lockfiles } = pullDependencies(7, 1, true)
-    for (const grownOld of [() => mock.timers.tick(5 * 60_000 + 1), () => mock.timers.tick(30_001), () => staleReviews([{ repoId: 7, number: 1 }])]) {
-      grownOld()
-      assert.equal(pullDependencies(7, 1, true).refreshing, true)
-      pending.shift().reject(new Error('GitHub could not be reached.'))
-      await setImmediate()
-      const kept = pullDependencies(7, 1, true)
-      assert.deepEqual([kept.status, kept.error, kept.refreshing, kept.lockfiles === lockfiles], ['ready', undefined, undefined, true])
-      assert.equal(pending.length, 0, 'not asked for again at once')
-    }
-    mock.timers.tick(30_001)
-    pullDependencies(7, 1, true)
-    pending.shift().resolve(answer('b'))
-    await setImmediate()
-    assert.deepEqual(addedVersions(pullDependencies(7, 1, true)).versions.map(pkg => pkg.name), ['b'])
-    assert.deepEqual(asked, [1, 1, 1, 1, 1])
-  } finally {
-    mock.timers.reset()
+    const kept = pullDependencies(7, 1, true)
+    assert.deepEqual([kept.status, kept.error, kept.refreshing, kept.lockfiles === lockfiles], ['ready', undefined, undefined, true])
+    assert.equal(pending.length, 0, 'not asked for again at once')
   }
+  t.mock.timers.tick(30_001)
+  pullDependencies(7, 1, true)
+  pending.shift().resolve(answer('b'))
+  await setImmediate()
+  assert.deepEqual(addedVersions(pullDependencies(7, 1, true)).versions.map(pkg => pkg.name), ['b'])
+  assert.deepEqual(asked, [1, 1, 1, 1, 1])
 })
 
 test('one the server kept of an earlier read is shown while read again, and gives way to the failure where that fails', async () => {

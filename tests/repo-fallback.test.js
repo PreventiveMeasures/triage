@@ -20,10 +20,9 @@ import { beforeEach, describe, it } from 'node:test'
 import './_polyfills.js'
 
 const { state } = await import('../client/state.ts')
-const { saveFile } = await import('../client/storage.js')
-const { ensureBundleFindingsIndexed } = await import('../client/bundle-finding-index.js')
+const { ensureBundleFindingsIndexed, saveFile } = await import('../client/index.js')
 const { findingRepo, findingRepoFallback, findingRepoTarget } = await import('../ui/view/group.js')
-const { configureDepsDir, configureRevalidation, findingUrl } = await import('../ui/view/format.js')
+const { configureRevalidation, findingUrl } = await import('../ui/view/format.js')
 const { applyFilters, applyScopeFilters, repoOfFinding, repositoryFilterValues, resetFilters } = await import('../ui/view/filters.js')
 const { dropForeignRepo, ignoresOwnRepo } = await import('../common/finding-repo.js')
 
@@ -139,26 +138,25 @@ describe('findingRepo', () => {
     assert.equal(findingRepo(finding({ _repoFallback: '' })), null)
   })
 
-  // Every stored report is indexed, not just the open one, and two projects
-  // can hold a file at the same path.
+  // Every stored report is indexed, not just the open one.
   it('takes no repo from another report that names the same path or package', async () => {
-    configureDepsDir([{ groups: [[{ file: 'node_modules/lodash/index.js' }]] }])
-    const named = (name) => ({ npm: { name, version: '1.0.0' } })
+    const named = (name) => ({ npm: { name } })
     await saveFile('other.json', JSON.stringify({ findings: [
-      { id: 'o1', file: 'src/a.js', description: 'one', package: named('project-a'), repo: { github: 'acme/a' } },
-      { id: 'o2', file: 'src/b.js', description: 'two', package: named('project-b') },
-      { id: 'o3', file: 'node_modules/lodash/index.js', description: 'three', repo: { github: 'lodash/lodash' } },
-      { id: 'o4', file: 'node_modules/lodash/index.js', description: 'four', repo: { github: 'https://github.com/lodash/lodash' } },
-      { id: 'o5', file: 'node_modules/ms/index.js', description: 'five', repo: { github: 'vercel/ms' } },
+      { id: 'o1', file: 'src/a.js', package: named('project-a'), repo: { github: 'acme/a' } },
+      { id: 'o2', file: 'src/b.js', package: named('project-b') },
+      { id: 'o3', file: 'node_modules/lodash/index.js', repo: { github: 'lodash/lodash' } },
+      { id: 'o4', file: 'node_modules/lodash/index.js', repo: { github: 'https://github.com/lodash/lodash' } },
+      { id: 'o5', file: 'node_modules/ms/index.js', repo: { github: 'vercel/ms' } },
     ] }))
     await ensureBundleFindingsIndexed()
-    assert.equal(findingRepo(finding({ _repoFallback: 'acme/b' })), 'acme/b')
-    assert.equal(findingRepo(finding({ repo: { github: 'acme/c' }, _repoFallback: 'acme/b' })), 'acme/c')
-    assert.equal(findingRepo(finding({ file: 'src/b.js', package: named('project-b'), _repoFallback: 'acme/b' })), 'acme/b')
-    assert.equal(findingRepo(finding({ file: 'node_modules/lodash/index.js', repo: { github: 'lodash/lodash' }, _repoFallback: 'acme/b' })), 'lodash/lodash')
+    const repoOf = (extra) => findingRepo(finding({ _repoFallback: 'acme/b', ...extra }))
+    assert.equal(repoOf(), 'acme/b')
+    assert.equal(repoOf({ repo: { github: 'acme/c' } }), 'acme/c')
+    assert.equal(repoOf({ file: 'src/b.js', package: named('project-b') }), 'acme/b')
+    assert.equal(repoOf({ file: 'node_modules/lodash/index.js', repo: { github: 'lodash/lodash' } }), 'lodash/lodash')
     // A dependency naming none still takes the one its package is known by.
-    assert.equal(findingRepo(finding({ file: 'node_modules/ms/index.js', _repoFallback: 'acme/b' })), 'vercel/ms')
-    assert.equal(findingRepo(finding({ file: 'node_modules/lodash/index.js', _repoFallback: 'acme/b' })), null)
+    assert.equal(repoOf({ file: 'node_modules/ms/index.js' }), 'vercel/ms')
+    assert.equal(repoOf({ file: 'node_modules/lodash/index.js' }), null)
   })
 })
 

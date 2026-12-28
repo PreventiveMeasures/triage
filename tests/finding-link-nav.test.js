@@ -1,41 +1,32 @@
-// A followed link's ring (ui/view/finding-link-nav.js): one finding wears it
-// at a time, the table's rows too, which are in a shadow root.
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
-
-const mocks = {
-  './dom.js': { report: { querySelector: name => (name === 'finding-table' ? table : null) } },
-  './finding-link.js': { unhideFinding: group => group[0].id },
-  './finding-link-route.js': { locateLinkedFinding: ({ id }) => ({ group: [{ id }] }), locateReportFinding() {} },
-  './group.js': { findGroupById: () => null, groupKey: group => group[0].id, syncGroupTriage() {} },
-  './ingest.js': { switchToFile() {}, switchToManagedTeam() {}, switchToWorkspace() {} },
-  './lazy-render.js': { scrollRootOf: () => null },
-  './render.js': { render() {} },
-  './sidebar.js': { renderSidebar() {} },
-}
-for (const [path, namedExports] of Object.entries(mocks)) mock.module(new URL(path, new URL('../ui/view/', import.meta.url)).href, { namedExports })
 
 function row(id) {
   const classes = new Set()
   return {
     group: [{ id }],
-    isConnected: true,
     classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
-    getBoundingClientRect: () => ({ top: 10, bottom: 30, height: 20 }),
+    getBoundingClientRect: () => ({ top: 10, bottom: 30 }),
     scrollIntoView() {},
   }
 }
 const rows = ['a', 'b'].map(row)
-const table = { shadowRoot: { querySelectorAll: () => rows } }
-Object.assign(globalThis, {
-  CSS: { escape: String },
-  // As the browser's: a query doesn't reach into the table's shadow root.
-  document: { querySelectorAll: () => [] },
-  requestAnimationFrame: callback => setImmediate(callback),
-})
-globalThis.window ??= globalThis
-window.innerHeight = 600
+const mocks = {
+  dom: { report: { querySelector: () => ({ shadowRoot: { querySelectorAll: () => rows } }) } },
+  'finding-link': { unhideFinding: group => group[0].id },
+  'finding-link-route': { locateLinkedFinding: ({ id }) => ({ group: [{ id }] }), locateReportFinding() {} },
+  group: { findGroupById: () => null, groupKey: group => group[0].id, syncGroupTriage() {} },
+  ingest: { switchToFile() {}, switchToManagedTeam() {}, switchToWorkspace() {} },
+  render: { render() {} },
+  sidebar: { renderSidebar() {} },
+}
+for (const [name, exports] of Object.entries(mocks)) mock.module(`../ui/view/${name}.js`, { exports })
+// As in a browser, a query doesn't reach into the table's shadow root.
+globalThis.document = { querySelectorAll: () => [] }
+globalThis.CSS = { escape: String }
+globalThis.requestAnimationFrame = callback => setImmediate(callback)
+globalThis.window = globalThis
 
 const { state } = await import('../client/state.ts')
 const { revealFinding } = await import('../ui/view/finding-link-nav.js')

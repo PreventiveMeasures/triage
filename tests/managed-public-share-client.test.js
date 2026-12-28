@@ -65,7 +65,7 @@ test('public startup uses only scoped bootstrap and clears revoked access withou
 })
 
 test('a public link keeps its workspace through a failed read, and only a refusal empties it', async t => {
-  const fallback = [{ id: 'team', slug: 'team', name: 'Shared workspace', repos: [], reports: [], bundles: [] }]
+  const fallback = [{ id: 'team' }]
   let answer
   t.mock.method(globalThis, 'fetch', () => answer())
   for (const failure of [

@@ -82,41 +82,40 @@ test('published entry points include their complete runtime dependency graph', a
   assert.deepEqual(undeclared, [], `undeclared runtime dependencies:\n  ${undeclared.join('\n  ')}`)
 })
 
-// Node strips no types under node_modules, and the hook the bins register reaches
-// no worker. Vercel compiles each .ts file to a .js one and rewrites the imports in
-// it alone: a .js file it copies as it is would ask for a .ts file that isn't there.
-test('no .js file a worker or a Vercel function loads imports a .ts file', async () => {
+// Every file loaded from the tracked ones at `paths`, with what it imports.
+async function inputsOf(paths, options) {
   const root = fileURLToPath(new URL('..', import.meta.url))
-  const entryPoints = execSync("git ls-files 'server-*/*-worker.js' 'api/*.ts' server.ts", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
+  const entryPoints = execSync(`git ls-files ${paths}`, { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
   const { metafile } = await build({
     absWorkingDir: root, entryPoints, bundle: true, platform: 'node', format: 'esm',
-    packages: 'external', metafile: true, write: false, outdir: 'unused', logLevel: 'silent',
+    metafile: true, write: false, outdir: 'unused', logLevel: 'silent', ...options,
   })
-  const typed = Object.entries(metafile.inputs).filter(([path]) => path.endsWith('.js')).flatMap(([path, { imports }]) => imports
+  return metafile.inputs
+}
+
+// Node strips no types under node_modules, and the hook the bins register doesn't
+// reach workers. Vercel compiles .ts files to .js and rewrites only their imports,
+// so a .js file, copied as it is, would import a .ts file that isn't there.
+test('no .js file a worker or a Vercel function loads imports a .ts file', async () => {
+  const inputs = await inputsOf("'server-*/*-worker.js' 'api/*.ts' server.ts", { packages: 'external' })
+  const typed = Object.entries(inputs).filter(([path]) => path.endsWith('.js')).flatMap(([path, { imports }]) => imports
     .filter(entry => !entry.external && entry.path.endsWith('.ts')).map(entry => `${path} → ${entry.path}`))
   assert.deepEqual(typed, [], `.js files importing a .ts file:\n  ${typed.join('\n  ')}`)
 })
 
-// Vercel puts in a function the packages its files, or their packages', import by
-// name. One a package takes by a name it works out has to be named here too.
+// Vercel ships a function only the packages it finds imported by name, so one
+// that a package loads by a computed name must be imported by name as well.
 test('every runtime dependency is imported by name on the way from a Vercel function', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url))
   const { dependencies } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
-  const entryPoints = execSync("git ls-files 'server-*/*-worker.js' 'api/*.ts'", { cwd: root, encoding: 'utf8' }).trim().split('\n').map(path => `./${path}`)
-  // Packages our own bring along aren't followed.
   const ours = { name: 'ours', setup({ onResolve }) {
-    // esbuild reads the pattern as Go's, which has no such flag.
+    // esbuild runs this pattern in Go, which has no `u` flag.
     // oxlint-disable-next-line require-unicode-regexp
     onResolve({ filter: /^[^./#]/ }, ({ path, kind }) => {
       const name = path.split('/').slice(0, path.startsWith('@') ? 2 : 1).join('/')
       return kind === 'entry-point' || Object.hasOwn(dependencies, name) ? undefined : { external: true }
     })
   } }
-  const { metafile } = await build({
-    absWorkingDir: root, entryPoints, bundle: true, platform: 'node', format: 'esm',
-    plugins: [ours], metafile: true, write: false, outdir: 'unused', logLevel: 'silent',
-  })
-  const reached = Object.keys(metafile.inputs)
+  const reached = Object.keys(await inputsOf("'server-*/*-worker.js' 'api/*.ts'", { plugins: [ours] }))
   const missing = Object.keys(dependencies).filter(name => !reached.some(path => path.includes(`node_modules/${name}/`)))
   assert.deepEqual(missing, [], `dependencies no import names:\n  ${missing.join('\n  ')}`)
 })

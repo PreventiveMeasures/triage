@@ -19,8 +19,7 @@ export const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.
 export const isGuard = value => value?.['_$litDirective$'] === GUARD
 export const guarded = value => value.values[1]()
 
-// What a template binds `live` at `name` (`.checked`), as a control's must be
-// for a render to put back what the user changed; undefined where it doesn't.
+// What a template binds `live` at `name`, such as `.checked`; undefined where it doesn't.
 export function liveAt(template, name) {
   const value = template.values[template.strings.findIndex(part => part.endsWith(`${name}=`))]
   return value?.['_$litDirective$'] === LIVE ? value.values[0] : undefined

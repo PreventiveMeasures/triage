@@ -58,6 +58,16 @@ describe('Scan scopes', () => {
   })
 
 
+  // Starts a scan of a scope with a source filter. Returns it with the files it covers.
+  const runFiltered = page => {
+    page._changeReason('app')
+    page._toggleModule('@acme/auth')
+    page._toggleFile({ path: 'src/config/env.ts' }, false)
+    const { included } = page._scanFiles()
+    page._runScan()
+    return { scan: page._scans[0], included }
+  }
+
   test('a refreshed source keeps the selected bundle\'s scope, source filter and the scans started', async t => {
     const page = new ScanPage()
     t.after(() => page.disconnectedCallback())
@@ -70,17 +80,11 @@ describe('Scan scopes', () => {
     }
     await show()
     assert.equal(page._reason, 'all')
-    page._changeReason('app')
-    page._toggleModule('@acme/auth')
-    page._toggleFile({ path: 'src/config/env.ts' }, false)
-    const { included } = page._scanFiles()
-    page._runScan()
-    const [started] = page._scans
+    const { scan, included } = runFiltered(page)
     await show()
     assert.equal(page._reason, 'app')
     assert.deepEqual(page._scanFiles().included, included)
-    assert.deepEqual(page._scans.map(scan => scan.id), [started.id, 'told'])
-    // Its scope gone from the bundle, the first is shown.
+    assert.deepEqual(page._scans.map(({ id }) => id), [scan.id, 'told'])
     bundles[0].reasons = bundles[0].reasons.filter(reason => reason.id !== 'app')
     await show()
     assert.equal(page._reason, 'all')
@@ -93,17 +97,11 @@ describe('Scan scopes', () => {
     t.after(() => page.disconnectedCallback())
     page.source = { bundles: cloneScanFixtures(), scans: [] }
     page.willUpdate(new Map([['source', null]]))
-    page._changeReason('app')
-    page._toggleModule('@acme/auth')
-    page._toggleFile({ path: 'src/config/env.ts' }, false)
-    const { included } = page._scanFiles()
-    page._runScan()
-    const [scan] = page._scans
+    const { scan, included } = runFiltered(page)
     page._stopScan(scan)
     page._selectBundleById('bundle-checkout')
     assert.notEqual(page._scanFiles().included.length, included.length)
     page._restartScan(scan)
-    // Its bundle read again, where its details are fetched.
     await page._loadSelectedBundle()
     assert.equal(page._reason, 'app')
     assert.deepEqual(page._scanFiles().included, included)
@@ -117,7 +115,6 @@ describe('Scan scopes', () => {
       { path: 'dep/index.js', module: 'dep', bytes: 20 }, { path: 'app.js', module: '__own__', bytes: 10 },
     ], reasons: [{ id: 'all', filePaths: null }] }] }
     page.willUpdate(new Map([['source', null]]))
-    // Each file's checkbox: whether it is ticked, and disabled.
     const files = () => templates(page._newScan()).filter(({ strings }) => strings[0].startsWith('<label class=') && strings.some(part => part.includes('file-path')))
       .map(({ strings, values }) => ['.checked=', '?disabled='].map(name => values[strings.findIndex(part => part.endsWith(name))]))
     assert.deepEqual(files(), [[true, false], [true, false]])

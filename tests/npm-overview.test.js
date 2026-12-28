@@ -19,7 +19,6 @@ mock.module('../ui/view/graph/state.js', { exports: { cleanupGraph2() {}, graph2
 const answers = { advisories: {}, stats: {}, socket: {}, provenance: {}, versions: {}, malware: {}, told: {} }
 // Each version Socket was asked about.
 const socketAsked = []
-// Each version risk was asked of, as `name@version..other`.
 const riskAsked = []
 mock.module('../ui/view/client-managed.js', { exports: {
   fetchNpmAdvisories: name => Promise.resolve(answers.advisories[name] ?? { versions: [], advisories: [] }), fetchNpmStats: name => Promise.resolve(answers.stats[name] ?? {}),
@@ -314,11 +313,12 @@ test('code minified into shorter lines is minified too, by its lines\' length an
 test('a stylesheet\'s average told in time as its length, whatever repeats in it', { timeout: 10_000 }, () => {
   const minified = `${'.a{color:red;margin:0 auto}'.repeat(12)}\n`
   const lines = repeated => `${repeated.repeat(Math.floor(900 / repeated.length))}\n`.repeat(500)
-  assert.equal(npmFileReadability('dist/a.css', `${minified}${lines('\\/*')}`).category, 'minified', 'a comment never closed is one to its end')
-  assert.equal(npmFileReadability('dist/a.css', `${minified}"${'\\"\\\n'.repeat(1e6)}\n`).category, 'minified', 'a string never closed one to its line\'s, past those a `\\` joins to it')
-  assert.equal(npmFileReadability('dist/a.css', `${minified}"${`${'\\"'.repeat(100)}\\\n`.repeat(5000)}\\`).category, 'minified', 'to the text\'s where a `\\` is its last')
-  assert.equal(npmFileReadability('dist/a.css', `${minified}${`.a${' '.repeat(900)}.b\n`.repeat(4500)}`).category, 'minified', 'blanks a selector needs')
-  for (const repeated of ['.a + .b ', '--a + ', '--a:1 + ']) assert.equal(npmFileReadability('src/a.css', `${minified}${lines(repeated)}`).category, repeated.includes(':') ? 'minified' : 'ascii', repeated)
+  const category = (path, text) => npmFileReadability(path, `${minified}${text}`).category
+  assert.equal(category('dist/a.css', lines('\\/*')), 'minified', 'a comment never closed is one to its end')
+  assert.equal(category('dist/a.css', `"${'\\"\\\n'.repeat(1e6)}\n`), 'minified', 'a string never closed one to its line\'s, past those a `\\` joins to it')
+  assert.equal(category('dist/a.css', `"${`${'\\"'.repeat(100)}\\\n`.repeat(5000)}\\`), 'minified', 'to the text\'s where a `\\` is its last')
+  assert.equal(category('dist/a.css', `.a${' '.repeat(900)}.b\n`.repeat(4500)), 'minified', 'blanks a selector needs')
+  for (const repeated of ['.a + .b ', '--a + ', '--a:1 + ']) assert.equal(category('src/a.css', lines(repeated)), repeated.includes(':') ? 'minified' : 'ascii', repeated)
 })
 
 test('an obfuscator\'s fingerprint is 20 of its _0x names or more, or the loop it turns its strings with', () => {
@@ -1072,7 +1072,7 @@ test('Review against another package\'s version asks risk of nothing by that ver
   const version = (name, ver, publisher, code, extra = {}) => held({ integrity: `${name}@${ver}`, kind: 'sourcemap', json: { version: 3, sources: ['a.js'], sourcesContent: [code] },
     npm: { name, version: ver, published: new Date(Date.now() - (300 - Number(ver[0]) * 100) * 24 * 60 * 60_000).toISOString(), manifest: { publisher, ...extra } } })
   const base = version('upstream', '1.5.0', 'owner', 'module.exports = 1\n')
-  // The fork's own version by the base's number, which the base isn't.
+  // The fork has a 1.5.0 of its own, which is not the base.
   version('forked', '1.5.0', 'someone', 'module.exports = 5\n')
   version('forked', '1.0.0', 'first', 'module.exports = 0\n')
   const other = version('forked', '2.0.0', 'second', 'get("https://collect.evil-host.dev")\n', { dependencies: { anew: 'github:a/b' } })

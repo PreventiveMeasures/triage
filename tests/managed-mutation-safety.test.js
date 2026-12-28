@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { endSession } from '../server-managed/session.ts'
 import { openDbFile } from './_managed-db-file.js'
 import { config, harness, memoryStore, removal, seedBundle, seedReport, setup } from './_managed-mutation-safety.js'
+import { sri } from './_managed-npm.js'
 import { cookieOf, openDb, signIn } from './_managed-server.js'
 
 async function fixture(t, db = openDb(t)) {
@@ -81,11 +82,11 @@ for (const target of ['report', 'bundle']) {
 for (const change of ['stored', 'stored where its uploader cannot read it', 'deleted']) {
   test(`a source bundle ${change} while a report naming it is being stored is ${change === 'stored' ? 'linked to it' : 'not linked to it'}`, async t => {
     const f = await fixture(t), put = f.reports.put
-    const source = Buffer.from('{"version":3,"sources":["a.js"],"sourcesContent":["code"],"mappings":""}')
-    const integrity = `sha512-${createHash('sha512').update(source).digest('base64')}`
+    const source = Buffer.from('source bundle')
+    const integrity = sri(source)
     const uploadSource = async () => JSON.parse((await f.send('/api/admin/bundles', { session: f.session, body: source, headers: { 'x-repo-id': '1' } })).body).id
-    let session = f.session, stored = change === 'deleted' ? await uploadSource() : null
-    if (change.includes('cannot')) session = await signIn(f.db, 'manager', { role: 'manage', githubUserId: 2, config })
+    const session = change.includes('cannot') ? await signIn(f.db, 'manager', { role: 'manage', githubUserId: 2, config }) : f.session
+    let stored = change === 'deleted' ? await uploadSource() : null
     t.mock.method(f.reports, 'put', async (id, bytes) => {
       await put(id, bytes)
       if (change === 'deleted') await f.send(`/api/admin/bundles/${stored}`, { session: f.session, method: 'DELETE' })

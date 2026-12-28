@@ -118,12 +118,11 @@ describe('Links finding preview', () => {
     assert.equal(finding.revalidate, 'revalidation')
   })
 
-  // No report is loaded under a links file, so the dependency directory is
-  // told by the finding's own report alone.
   it('reads and writes a dependency finding\'s ignore for its own report', async () => {
+    // As under a links file, which loads no report to tell the dependency directory by.
     configureDepsDir([])
     for (const file of ['node_modules/lodash/index.js', 'vendor/acme/lib/a.php']) {
-      const name = await fixture({ findings: [{ id: 'A', file: 'src/a.js' }, { id: 'D', file }] })
+      const name = await fixture({ findings: [{ id: 'D', file }] })
       state.triage.clear()
       setReportIgnored(state.triage, 'D', name, true, true)
       await openLinksPreview('D', name)

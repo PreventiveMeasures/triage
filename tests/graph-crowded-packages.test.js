@@ -140,7 +140,7 @@ test('Size flow shows a crowded package while one of its files, or its bar, is f
     const host = new Flow()
     host.graph = graphOf(301); host.packages = packages; host.willUpdate(new Map([['graph', null]]))
     assert.equal(host.layout.byId.has(id), false)
-    // From the Imports list of a file that imports it, which names it still.
+    // As from the Imports list of a file that imports it, which still names it.
     host.follow(id); host.willUpdate(new Map())
     assert.deepEqual(host.layout.nodes.map(n => n.id), shown)
     assert.equal(host.selection.node, id)

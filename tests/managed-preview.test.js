@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { fetchReport, fetchReports, fetchTeamReports, probeTeams } from '../client/managed/session.js'
 import { managedRouteForIds, managedRoutePath, resolveManagedRoute } from '../common/managed/routes.js'
@@ -144,7 +143,7 @@ test('managed preview triage persists in memory and stays scoped to the requeste
 })
 
 test('the fixture server stops on a signal while a page holds its feed', async t => {
-  const proc = spawn(process.execPath, [fileURLToPath(new URL('../server-managed/test-server.ts', import.meta.url))], {
+  const proc = spawn(process.execPath, ['server-managed/test-server.ts'], {
     env: { ...process.env, MANAGED_TEST_PORT: '0', MANAGED_TEST_ROLE: 'admin' }, stdio: ['ignore', 'pipe', 'inherit'] })
   t.after(() => { proc.kill('SIGKILL') })
   const [told] = await once(proc.stdout.setEncoding('utf8'), 'data')
@@ -153,5 +152,4 @@ test('the fixture server stops on a signal while a page holds its feed', async t
   const exited = once(proc, 'exit', { signal: AbortSignal.timeout(5000) })
   proc.kill('SIGTERM')
   assert.deepEqual(await exited, [0, null])
-  await feed.body.cancel().catch(() => {})
 })

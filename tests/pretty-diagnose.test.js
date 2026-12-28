@@ -1,4 +1,4 @@
-// The script reads @preventive/compare's own check steps, which move between its modules.
+// The script reaches into @preventive/compare for check steps it doesn't export, which can move between its modules.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'

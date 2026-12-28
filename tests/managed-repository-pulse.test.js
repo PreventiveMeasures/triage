@@ -1188,7 +1188,7 @@ test('the pulse\'s pull requests and issues narrowed to a day or a week and a co
   assert.equal(searches().length, read, 'kept')
   await items({ from: '2026-09-20' })
   assert.equal(searches().at(-1).variables.merged, 'repo:org/repo is:pr is:merged merged:>=2026-09-20 sort:updated-desc', 'another narrowing read apart')
-  // Older accounts' hyphens, one ending a login or two in a row, as the Pulse tells them.
+  // Logins of older accounts may end in a hyphen or have two in a row.
   assert.equal((await items({ from: '2026-09-28', authors: 'some-one-,a--b' })).status, 200)
   assert.match(searches().at(-1).variables.merged, / author:a--b author:some-one- /u)
   // Kept a while ago: told so, for the reader to ask again shortly for what is read behind it.

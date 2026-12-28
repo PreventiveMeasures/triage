@@ -46,8 +46,8 @@ const notFound = () => new DOMException('A requested file or directory could not
 
 // In-memory OPFS directory: name → Uint8Array. `failNextWrite`
 // injects a mid-flight write failure (quota / closed handle) into the
-// next writable's write() call, and `beforeNextWrite` is a promise it
-// waits for (`beforeNextRead` one the next read does). Other methods return synchronously (the
+// next writable's write() call, and `beforeNextWrite` / `beforeNextRead`
+// are promises the next one waits for. Other methods return synchronously (the
 // client `await`s every call, which handles plain values, and its
 // try/catch blocks catch a sync throw at the same await); `entries()`
 // is a sync generator — `for await` falls back to Symbol.iterator.
@@ -275,24 +275,18 @@ describe('storage OPFS branch — corruption artifacts read as missing', () => {
     await deleteFile(name)
   })
 
-  it('a corrupt OPFS entry that cannot be removed reads as missing, its localStorage copy kept', async () => {
+  it('a corrupt OPFS entry that cannot be removed reads as missing, its localStorage copy kept', async (t) => {
     const name = uniqueName('stuck')
     const dir = await reportsDir()
     dir.files.set(name, new Uint8Array(0))
     const stored = (await gzipBytes(encodeUtf8(REPORT))).toBase64()
     localStorage.setItem(LS_REPORT_PREFIX + name, stored)
-    const { removeEntry } = dir
-    let tries = 0
-    dir.removeEntry = (entry) => {
-      // Ends the read even if it asks again and again.
-      if (++tries > 3) return removeEntry(entry)
-      throw new DOMException('in use', 'NoModificationAllowedError')
-    }
-    try {
-      await assert.rejects(readFile(name), NOT_FOUND_SHAPE)
-      assert.equal(tries, 1)
-      assert.equal(localStorage.getItem(LS_REPORT_PREFIX + name), stored)
-    } finally { dir.removeEntry = removeEntry }
+    // `times` ends even a read that would ask again and again.
+    const removal = t.mock.method(dir, 'removeEntry', () => { throw new DOMException('in use', 'NoModificationAllowedError') }, { times: 3 })
+    await assert.rejects(readFile(name), NOT_FOUND_SHAPE)
+    assert.equal(removal.mock.callCount(), 1)
+    assert.equal(localStorage.getItem(LS_REPORT_PREFIX + name), stored)
+    removal.mock.restore()
     assert.equal(await readFile(name), REPORT, 'served once the entry can be removed')
     await deleteFile(name)
   })
@@ -323,27 +317,26 @@ describe('storage OPFS branch — a read under way when a write commits', () => 
     ['saveFileBytes', async (name, text) => saveFileBytes(name, await gzipBytes(encodeUtf8(text)))],
     ['saveFile', saveFile],
   ]) {
-    it(`a read begun after ${what} gets the new text, however long the earlier one takes`, async () => {
+    it(`a read begun after ${what} gets the new text, however long the earlier one takes`, async (t) => {
       const name = uniqueName('read-under-way')
       const dir = await reportsDir()
       await saveFile(name, REPORT)
       storageTest.forgetAll()
-      // Too large to keep, as only a read then answers the next one.
+      // A text kept in memory would answer the later read.
       storageTest.setMaxKeptChars(10)
-      try {
-        const { promise: held, resolve: letRead } = Promise.withResolvers()
-        dir.beforeNextRead = held
-        const earlier = readFile(name)
-        while (dir.beforeNextRead) await sleep(1)
-        await save(name, REPORT + ' ')
-        const later = readFile(name)
-        letRead()
-        assert.equal(await later, REPORT + ' ')
-        assert.equal(await earlier, REPORT)
-      } finally {
+      t.after(async () => {
         storageTest.setMaxKeptChars(64 * 1024 * 1024)
         await deleteFile(name)
-      }
+      })
+      const { promise: held, resolve: letRead } = Promise.withResolvers()
+      dir.beforeNextRead = held
+      const earlier = readFile(name)
+      while (dir.beforeNextRead) await sleep(1)
+      await save(name, REPORT + ' ')
+      const later = readFile(name)
+      letRead()
+      assert.equal(await later, REPORT + ' ')
+      assert.equal(await earlier, REPORT)
     })
   }
 })

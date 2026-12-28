@@ -649,7 +649,7 @@ test('an admin sets a repository\'s review: whether it is enabled, how many revi
   }
   assert.equal((await send(SETTING, { body: { ...setting, repoId: 999 } })).status, 404)
   assert.equal((await send(SETTING, { who: 'alice', body: setting })).status, 403)
-  // As many paths as long as may be named, none of them ASCII.
+  // The most paths allowed, each as long as allowed and mostly not ASCII.
   const most = excluding(...Array.from({ length: 100 }, (_, n) => `${String(n).padStart(3, '0')}/${'\u4E2D'.repeat(281)}/pnpm-lock.yaml`))
   assert.equal(most.paths[0].length, 300)
   const saved = await send(SETTING, { body: { ...setting, lockfiles: most } })
@@ -829,32 +829,31 @@ test('where the host reads an open pull request\'s comments, the reviews they ma
 
 test('a reader losing access while what their review reads of GitHub is asked for is refused it, all else of the answer kept', async t => {
   const reads = {
-    'the baseline of a pull request': { path: 'pull-dependencies?repoId=1&number=5&review=1', since, asked: url => url.includes(since) },
-    'the baseline of the default branch': { path: 'branch-dependencies?repoId=1', since, asked: url => url.includes(since) },
-    'a pull request\'s comments': { path: 'pull-dependencies?repoId=1&number=5&review=1', since: null, asked: url => url.endsWith('/graphql'),
+    'the baseline of a pull request': { from: since, asked: since, read: ({ pull }) => pull({ review: '1' }) },
+    'the baseline of the default branch': { from: since, asked: since, read: ({ branch }) => branch() },
+    'a pull request\'s comments': { from: null, asked: '/graphql', read: ({ pull }) => pull({ review: '1' }),
       more: { reviewedDependencies: { lookup: () => Promise.resolve(false), parseComments: () => Promise.resolve([]) } } },
   }
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
-  for (const [name, read] of Object.entries(reads)) {
+  for (const [name, { from, asked, read, more }] of Object.entries(reads)) {
     coldInstance()
-    const { db, users, send } = await fixture(t, read.more)
-    const none = { pageInfo: { hasNextPage: false }, nodes: [] }
-    github(t, { ...PULL, graphql: () => ({ repository: { defaultBranchRef: { name: 'main', target: { oid: head } }, pullRequest: { state: 'OPEN', comments: none, reviews: none } } }) })
+    const { db, users, ...asking } = await fixture(t, more)
+    github(t, { ...PULL, graphql: () => ({ repository: { ...commented().repository, defaultBranchRef: { target: { oid: head } } } }) })
     await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: null })
-    assert.equal((await send(`/api/admin/repositories/${read.path}`)).status, 200, name)
-    // The rest is kept from here, a pull request's comments a minute alone.
-    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: read.since })
+    assert.equal((await read(asking)).status, 200, name)
+    // All else is kept from here on, a pull request's comments only for a minute.
+    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: from })
     t.mock.timers.setTime(Date.now() + 61_000)
     const answered = globalThis.fetch
     let lost = false
     t.mock.method(globalThis, 'fetch', async (input, init) => {
-      if (read.asked(String(typeof input === 'string' ? input : input.url))) {
+      if (String(input.url ?? input).includes(asked)) {
         lost = true
         await db.setUserRole(users.admin.userId, 'none')
       }
       return answered(input, init)
     })
-    const { status } = await send(`/api/admin/repositories/${read.path}`)
+    const { status } = await read(asking)
     assert.deepEqual([lost, status], [true, 403], name)
   }
 })

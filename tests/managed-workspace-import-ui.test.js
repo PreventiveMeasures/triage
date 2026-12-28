@@ -371,8 +371,6 @@ test('a failed import shows its error alone, no file as still importing', async 
 
 test('a change to local data leaves a finished import of a local workspace as it is told', async t => {
   const p = page()
-  p.dispatchEvent = () => {}
-  p._catalog.aliases = []
   p.localDeps = {
     ...triageDeps(() => ({})), onFileMutated: () => () => {}, onBundleMutated: () => () => {},
     hydrateKey: key => key === 'deepview.workspaces' ? JSON.stringify([{ id: 'local', name: 'Mine', reports: ['r.json'] }]) : '{}',
@@ -401,15 +399,14 @@ test('a change to local data leaves a finished import of a local workspace as it
 
 test('leaving the window stops a read of local data, not the dialogs and uploads after it', async t => {
   const p = page(), { value } = contentSource(p, 'bundle')
-  p.dispatchEvent = () => {}
   const signals = []
-  p.confirmContentImport = ({ signal }) => { p._blur(); signals.push(signal.aborted); return { confirmed: true, selected: [value] } }
-  p.showTriageComparison = ({ signal }) => { p._blur(); signals.push(signal.aborted) }
+  const leave = ({ signal }) => { p._blur(); signals.push(signal.aborted) }
+  p.confirmContentImport = options => { leave(options); return { confirmed: true, selected: [value] } }
+  p.showTriageComparison = leave
   t.mock.method(globalThis, 'fetch', (path, options) => {
     if (path === '/api/admin/uploads/key') return new Response('', { status: 404 })
     if (!options.body) return Response.json({ bundles: [] })
-    p._blur()
-    signals.push(options.signal.aborted)
+    leave(options)
     return Response.json({ id: 'stored', repoId: null })
   })
   await p._importLocalContent('bundle')

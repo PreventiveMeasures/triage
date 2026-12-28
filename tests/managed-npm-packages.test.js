@@ -1924,10 +1924,9 @@ test('team npm scopes are admin-only, normalized, listed with teams and recorded
 
 test('as many npm scopes as a team may list, as long as npm\'s names may be, are saved, one removed too', async t => {
   const h = await setup(t)
-  const save = scopes => h.send('/api/admin/teams/set-npm-scopes', 'admin', { method: 'POST', body: { teamId: 'team', scopes } })
   const scopes = Array.from({ length: MAX_TEAM_NPM_SCOPES }, (_, n) => `@${'a'.repeat(209)}-${String(n).padStart(3, '0')}`)
   for (const list of [scopes, scopes.slice(1)]) {
-    const res = await save(list)
+    const res = await h.send('/api/admin/teams/set-npm-scopes', 'admin', { method: 'POST', body: { teamId: 'team', scopes: list } })
     assert.equal(res.status, 200)
     assert.deepEqual(res.json().scopes, list)
   }

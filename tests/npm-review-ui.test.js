@@ -636,7 +636,7 @@ test('Review resumes the latest saved base while explicit links and new reviews 
 
 test('Review resumes the latest review against its base as a patch changes it, however often drawn while that loads', async () => {
   const basePatch = 'e'.repeat(64), page = component(), saved = { ...review, basePatchHash: basePatch }
-  page.details = { kind: 'sourcemap', npm: entry.npm, integrity: entry.integrity, json: { version: 3, sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.details = { ...entry, kind: 'sourcemap', json: { sources: ['index.js'], sourcesContent: ['new\n'] } }
   page.request = { bundle: entry.integrity, resume: true }
   page._key = null
   latestAnswer = saved
@@ -713,7 +713,7 @@ test('a review against its base as a patch kept changes it, named by its hash al
 
 test('a review left while its reviews load, for one whose base\'s patch isn\'t kept, leaves the selectors to pick another', async () => {
   const location = { bundle: entry.integrity, reviewPackage: '@scope/lib', reviewSpec: '1.0.0' }, page = component(), reading = Promise.withResolvers()
-  page.details = { kind: 'sourcemap', npm: entry.npm, integrity: entry.integrity, json: { version: 3, sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.details = { ...entry, kind: 'sourcemap', json: { sources: ['index.js'], sourcesContent: ['new\n'] } }
   page.request = location
   page._key = null
   answer = reading.promise

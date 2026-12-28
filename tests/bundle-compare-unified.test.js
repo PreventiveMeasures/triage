@@ -70,7 +70,7 @@ test('a version whose files moved under a directory removes and adds each, those
     const paths = sections.flatMap(section => [...new Set([section.from, section.to])]).filter(path => path !== null)
     assert.deepEqual(paths, [...new Set(paths)], 'each path once, as git apply takes them')
     assert.equal(paths.includes('same.js'), false)
-    assert.deepEqual(applied(unifiedDiff(sections), from), Object.fromEntries(Object.entries(to).toSorted(([a], [b]) => a.localeCompare(b))))
+    assert.deepEqual(applied(unifiedDiff(sections), from), to)
   }
 })
 

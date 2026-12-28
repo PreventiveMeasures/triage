@@ -1348,10 +1348,11 @@ test('a match after letters that lower to two is sought at its own place, as pub
   pretty.set('b51:dist/tr.min.js', 'var s = "İİİ",\n  a = x(1);\nq(Y);\n')
   pretty.set('b52:dist/tr.min.js', 'var s = "İİİİ",\n  a = x(1),\n  b = x(1);\nq(X);\n')
   state.bundleSourcePretty = 'indented'
-  for (let i = 0; i < 200 && /is-loading/u.test(renderText(element.render())); i++) await new Promise(resolve => { setTimeout(resolve, 5) })
-  const { pretty: copies, model } = element._fileState('dist/tr.min.js', element._entries.get('dist/tr.min.js'))
+  await paintUntil(element, markup => !/is-loading/u.test(markup))
+  const entry = element._entries.get('dist/tr.min.js')
+  const { pretty: copies, model } = element._fileState('dist/tr.min.js', entry)
   element._sought = { path: 'dist/tr.min.js', side: 'b', line: 0, at: 22, query: 'x(1)' }
-  assert.deepEqual(element._soughtLine('dist/tr.min.js', element._entries.get('dist/tr.min.js'), copies, model), { side: 'b', line: 2 })
+  assert.deepEqual(element._soughtLine('dist/tr.min.js', entry, copies, model), { side: 'b', line: 2 })
 })
 
 // A comparison's files as one of its scopes lists them (bundleCompareFiles):
@@ -2861,7 +2862,7 @@ test('a file\'s line model is found again where its texts, or the blocks or mark
 
 test('a file shows from its top once it is newly shown, another comparison\'s of the same path too, and stays as scrolled otherwise', () => {
   const element = view('src/api.js'), pane = { scrollTop: 0 }
-  // What updated() does once it's drawn, its pane stood in for.
+  // updated() scrolls this pane, which only a browser would draw.
   element.querySelector = selector => selector === '.bundle-compare-diff' ? pane : null
   element.querySelectorAll = () => []
   const scrolled = () => { pane.scrollTop = 900; element.render(); element.updated(); return pane.scrollTop }
@@ -3150,14 +3151,14 @@ test('shared whole-diff scrolling updates selection without a scroll feedback lo
 
 test('directories collapsed are closed again once the filter that opened them all is cleared, a file picked or not', async () => {
   const { BundleCompareAll } = await import('../ui/view/bundle-compare-all.js')
-  // Each directory's `<details>` as drawn: its path, whether it is open, and what its toggle does.
+  // Each directory drawn: its path, whether it is open, and its toggle handler.
   const directories = value => templates(value).filter(({ strings }) => strings.some(part => part.includes('@toggle=')))
     .map(({ values: [open, toggle, ...summary] }) => [/data-tooltip=([^\s>]+)>/u.exec(renderText(summary))[1], open.values[0], toggle])
   for (const [Viewer, path] of [[CompareCode, null], [CompareCode, 'src/features/search.js'], [BundleCompareAll, 'src/features/search.js']]) {
     const source = view(path, [{ 'lib/a.js': '1\n', 'other/b.js': '1\n' }, { 'lib/a.js': '2\n', 'other/b.js': '2\n' }]), viewer = new Viewer()
     for (const key of ['base', 'other', 'files', 'path']) viewer[key] = source[key]
     viewer.willUpdate(new Map([['files'], ['path']]))
-    // As a browser draws each `<details>`, telling of every one that opens or closes, the filter's too.
+    // A browser fires `toggle` for every `<details>` that opens or closes, those the filter opens too.
     const drawn = new Map()
     const draw = () => {
       const shown = directories(viewer.render())
@@ -3387,7 +3388,7 @@ test('a search is made again as type-only changes are hidden, signed where that 
   const element = view('types/s.d.ts', [{ 'types/s.d.ts': 'declare const s: A\nexport default s\n' }, { 'types/s.d.ts': 'declare const s: B\nexport default s;\n' }])
   element.base.managedId = 'b109'
   element.other.managedId = 'b110'
-  // Its copies kept no lines that run, so it is drawn as published once its types are hidden.
+  // With no lines that run kept for these copies, the file is drawn as published once its types are hidden.
   pretty.set('b109:types/s.d.ts', 'declare const s: A;\nexport default s;\n')
   pretty.set('b110:types/s.d.ts', 'declare const s:\n  B;\nexport default s;\n')
   await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
@@ -3414,7 +3415,7 @@ test('a search lists no file whose changes, in types alone, are hidden, as publi
     { 'types/p.d.ts': 'export interface P { a: number }\n', 'types/q.d.ts': 'declare const q: { a: number }\nexport default q;\n', 'types/run.d.ts': 'export interface R {}\nconsole.log(1);\n' }])
   element.base.managedId = 'b111'
   element.other.managedId = 'b112'
-  // Printed, what runs in it reads alike.
+  // The code that runs in it is printed the same on both sides.
   printedCopies([['b111:types/q.d.ts', 'declare const q: { a: string };\nexport default q;\n', [[1, 2]]],
     ['b112:types/q.d.ts', 'declare const q: { a: number };\nexport default q;\n', [[1, 2]]]])
   prefs.ignoreTypes = true
