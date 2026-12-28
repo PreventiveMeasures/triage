@@ -5,6 +5,9 @@
 import { getSecureItem, readCachedServerInfo, state } from '#client/index.js'
 import { applyDefaultSyncHost } from '#client/sync-host.js'
 import { loadPresenceCache } from '../../client/sync/presence-cache.js'
+import { isAppUpdated, lazyEntry } from './lazy-entry.js'
+
+const entry = lazyEntry('./client-sync.js')
 
 let realModule = null
 let loadPromise = null
@@ -34,10 +37,8 @@ export function loadSync() {
   if (loadPromise) return loadPromise
   if (syncBlockedByMode() && !realModule) return Promise.resolve(null)
   loadPromise = (async () => {
-    // In a variable, so esbuild can't resolve it statically.
-    const path = './client-sync.js'
     try {
-      const mod = await import(path)
+      const mod = await entry.load()
       // From the main bundle: installed from the chunk, its duplicated `client/triage.js`
       // would get the notifier and no change would fan out.
       applyDefaultSyncHost(mod)
@@ -45,8 +46,8 @@ export function loadSync() {
       drainPending()
       return mod
     } catch (err) {
-      // Not pinned to a rejection: a transient failure retries on the next call.
-      loadPromise = null
+      // Pinned to a rejection only where the app was updated: a transient failure retries on the next call.
+      if (!isAppUpdated(err)) loadPromise = null
       throw err
     }
   })()
@@ -133,9 +134,10 @@ export function putBundleToRemote(...args) { return callIfWanted('putBundleToRem
 export function deleteFromRemote(...args) { return callIfWanted('deleteFromRemote', args) }
 export function deleteBundleFromRemote(...args) { return callIfWanted('deleteBundleFromRemote', args) }
 export function openWorkspace(...args) { return callIfWanted('openWorkspace', args) }
-// Teardown must still run after a switch to managed; it never loads sync.
+// Teardown must still run after a switch to managed; it never loads sync, and has
+// nothing to do where it didn't load.
 export async function closeWorkspace(...args) {
-  const mod = realModule ?? (loadPromise ? await loadPromise : null)
+  const mod = realModule ?? await loadPromise?.catch(() => null)
   return mod?.closeWorkspace(...args)
 }
 export function recheckRemoteStorage(...args) { return callIfWanted('recheckRemoteStorage', args) }

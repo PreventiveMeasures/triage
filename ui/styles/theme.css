@@ -524,6 +524,8 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
   transform: translate(-50%, 0);
 }
 #app-toast.warning { border-color: var(--warning); }
+#app-toast button { margin-left: .5rem; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; visibility: hidden; }
+#app-toast.visible button { visibility: visible; pointer-events: auto; }
 
 #main-content {
   flex: 1; min-width: 0; display: flex; flex-direction: column;

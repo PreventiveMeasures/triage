@@ -30,7 +30,8 @@ mock.module('../ui/view/client-managed.js', { exports: {
 } })
 // The Activity views' first reads asked for as their bundle loads.
 const prefetches = []
-mock.module('../ui/view/activity-load.js', { exports: { prefetchActivityView(...args) { prefetches.push(args) } } })
+let idleLoads = 0
+mock.module('../ui/view/activity-load.js', { exports: { loadActivityWhenIdle() { idleLoads++ }, prefetchActivityView(...args) { prefetches.push(args) } } })
 const { openRepositoryCodeRoute, openRepositoryCodeTab, repositoryRefs, repositoryCodeDetails, repositoryCodeEntries, repositoryCodeEntry, repositoryCodePending, repositoryCodeRoute, shownRevision } = await import('../ui/view/repository-code.js')
 const { bundleFileGithub } = await import('../ui/view/bundle-file-github.js')
 const { repositoryCompareSource } = await import('../ui/view/repository-compare.js')
@@ -432,6 +433,27 @@ test('Issues, Pull requests, Agents, Pulse and Replay, reading none of the direc
   assert.equal(parse(`/repo/7/${commit}/issues/2`), null, 'only Code names a file')
 })
 
+test('Issues, Pull requests, Agents and Pulse, the whole repository\'s, show before the commit is read, Commits and Replay once it is; one that can\'t be read replaces them', async () => {
+  const opening = () => { const { commit: read, error, historyOnly = false, tab } = state.repositoryCodeOpening; return { read, error, historyOnly, tab } }
+  for (const tab of ['issues', 'pulls', 'agents', 'pulse', 'commits', 'replay']) {
+    const early = !['commits', 'replay'].includes(tab)
+    const listed = Promise.withResolvers()
+    contents = () => listed.promise
+    const opened = open(at(tab, { commit: null }))
+    assert.deepEqual(opening(), { read: null, error: null, historyOnly: early, tab })
+    assert.deepEqual(showings.at(-1)[2], state.repositoryCodeOpening, 'its address with it')
+    listed.resolve({ commit, entries: [] })
+    assert.deepEqual(await opened, at(tab))
+    assert.deepEqual(opening(), { read: commit, error: null, historyOnly: true, tab })
+  }
+  for (const [answered, error] of [[Promise.reject(new Error('This repository is not available to you.')), 'This repository is not available to you.'],
+    [Promise.resolve({ entries: [] }), 'The server answered with no commit.']]) {
+    contents = () => answered
+    assert.deepEqual(await open(at('pulse', { commit: null })), at('pulse', { commit: null }))
+    assert.deepEqual(opening(), { read: null, error, historyOnly: false, tab: 'pulse' })
+  }
+})
+
 test('Risk, reading none of the directory\'s files, opens alone at a route of its own, asking for no Activity view\'s read', async () => {
   const route = at('risk')
   assert.equal(managedRoutePath(route), `/repo/7/${commit}/risk`)
@@ -453,13 +475,24 @@ test('Risk, reading none of the directory\'s files, opens alone at a route of it
 const sub = (tab, subtab = null, path = '') => at(tab, { path, ...subtab ? { subtab } : {} })
 
 test('an Activity view\'s route opening asks for its first read as its bundle loads, before the commit it opens at is read, in the sub-tab it names; Code\'s none', async () => {
-  for (const route of [at('issues'), sub('pulls', 'closed'), at('agents'), sub('pulse', 'year')]) await open(route)
-  assert.deepEqual(prefetches, [[7, 'issues'], [7, 'pulls'], [7, 'agents'], [7, 'pulse']])
+  for (const route of [at('issues'), sub('pulls', 'closed'), at('agents'), sub('pulse', 'year', 'src')]) await open(route)
+  assert.deepEqual(prefetches, [[7, 'issues', ''], [7, 'pulls', ''], [7, 'agents', ''], [7, 'pulse', 'src']])
   assert.equal(activitySubtab('pulse'), 'year', 'its sub-tab shown as it asks')
   await open(at('pulls'))
   await open(at('pulse'))
   await open(at('code'))
   assert.equal(prefetches.length, 6, 'Code reads its files')
+})
+
+test('Activity\'s code loads once the page is idle, whichever tab a repository opens on, its files too large to open or not', async () => {
+  idleLoads = 0
+  await open(at('risk'))
+  assert.equal(idleLoads, 1)
+  await open(at('code'))
+  assert.equal(idleLoads, 2)
+  answer = () => Promise.reject(Object.assign(new Error('Too large.'), { code: 'directory-too-large' }))
+  await open(at('code', { commit: develop }))
+  assert.equal(idleLoads, 3)
 })
 
 test('an Activity view\'s sub-tab past its first is in its route, kept as another view or directory opens, and picked, an entry of its own', async () => {

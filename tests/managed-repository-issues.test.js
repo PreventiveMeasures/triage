@@ -1,15 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { config, userTokens } from './_managed-repository.js'
-import { mockGraphql, stampAnswer } from './_managed-repository-graphql.js'
-import { repositoryRoute } from './_managed-repository-routes.js'
-import { signIn } from './_managed-server.js'
+import { userTokens } from './_managed-repository.js'
+import { STAMP, TIMED_OUT, holdGraphql, holdQueries, mockGraphql, rateLimited, stampAnswer, turns } from './_managed-repository-graphql.js'
+import { FORBIDDEN, MINUTE, deniedMeanwhile, mockClock, mockWaits, repositoryRoute } from './_managed-repository-routes.js'
 
-// The endpoint, on a deployment `serverless` or not, its reader signed in as
-// long as the tests move on.
-const fixture = (t, { serverless = false, ...options } = {}) =>
-  repositoryRoute(t, 'issues', { tokens: userTokens, config: { ...config, sessionTtlMs: 60 * 24 * 60 * 60_000, serverless }, ...options })
+// The endpoint, on a deployment `serverless` or not.
+const fixture = (t, options) => repositoryRoute(t, 'issues', { tokens: userTokens, ...options })
 
 // A cursor as GitHub gives one, base64url.
 const cursor = 'Y3Vyc29yOnYyOpK0MjAyNi0xMC0xNVQwODozNToxN1rOrK_u7Q=='
@@ -20,6 +17,20 @@ const labels = (...names) => ({ totalCount: names.length + 1, nodes: names.map(n
 // A page of one issue, or pull request, open.
 const listing = title => page([{ number: 2, title, state: 'OPEN', stateReason: null, createdAt: null, updatedAt: null, closedAt: null, author: null,
   comments: { totalCount: 0 }, labels: labels() }])
+
+// GitHub, any list or item of its titled `title`, its stamp moving with that; or
+// answering them what `failing` is. `asked`, its queries; `stamps` counts those of
+// its stamp, `reads` all others.
+function issuesGithub(t) {
+  const github = { title: 'Kept', failing: null }
+  const asked = mockGraphql(t, ({ query }) => {
+    if (query.includes(STAMP)) return stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: github.title }] } })
+    if (github.failing) return github.failing
+    return query.includes('item: ') ? { data: { repository: { item: { __typename: 'Issue', number: 2, title: github.title, issueState: 'OPEN' } } } } : listing(github.title)
+  })
+  const stamps = () => asked.filter(({ query }) => query.includes(STAMP)).length
+  return Object.assign(github, { asked, stamps, reads: () => asked.length - stamps() })
+}
 
 test('concurrent cold issues requests share the GitHub query and populate the persistent cache', async t => {
   const request = await fixture(t)
@@ -150,7 +161,7 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
   const request = await fixture(t)
   assert.deepEqual(await request({ repoId: '1', kind: 'pulls' }), { status: 502, body: { error: 'github-malformed' } })
   assert.match(warned.mock.calls[0].arguments.join(' '), /No such type EnterpriseTeam/u)
-  answer = { data: null, errors: [{ message: 'Something went wrong while executing your query. This may be the result of a timeout, or it could be a GitHub bug.' }] }
+  answer = TIMED_OUT
   assert.deepEqual(await request({ repoId: '1', kind: 'issues' }), { status: 502, body: { error: 'github-timeout' } })
   assert.equal(warned.mock.callCount(), 2)
   // A field a token lacks the scope for, refused as a field a GitHub App
@@ -163,6 +174,38 @@ test('a list GitHub rejects unread, refuses for a scope its token lacks, or take
   answer = { ...page([]), errors: [{ type: 'FORBIDDEN', path: ['repository', 'page', 'nodes', 0, 'commits', 'nodes', 0, 'commit', 'statusCheckRollup'] }] }
   assert.equal((await request({ repoId: '1', kind: 'pulls', state: 'closed' })).status, 200)
   assert.equal(warned.mock.callCount(), 3)
+})
+
+test('a page of pull requests GitHub is too slow for asks for fewer, as do its next reads and the page after it, all again once a day has passed; issues as many as ever', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const nodes = Array.from({ length: 90 }, (_, at) => ({ number: 90 - at, title: `Pull ${90 - at}`, state: 'OPEN', isDraft: false, labels: labels(), commits: { nodes: [] } }))
+  // How many GitHub answers in its time.
+  let most = 20
+  const asked = []
+  mockGraphql(t, ({ query, variables: { after } }) => {
+    if (query.includes(STAMP)) return { data: { repository: null } }
+    const first = Number(/page: \w+\(states: \[OPEN\], first: (\d+)/u.exec(query)[1]), from = Number(after ?? 0)
+    asked.push(first)
+    return first > most ? TIMED_OUT : page(nodes.slice(from, from + first), { hasNextPage: from + first < nodes.length, endCursor: String(from + first) })
+  })
+  const later = mockClock(t), request = await fixture(t)
+  const pulls = { repoId: '1', kind: 'pulls' }
+  const askedAfter = async (ms, query = pulls) => {
+    later(ms)
+    await request.done(query)
+    return asked.splice(0)
+  }
+  const { body } = await request(pulls)
+  assert.deepEqual([body.items.length, body.items.at(-1).number, body.more, body.after, 'slow' in body], [20, 71, true, '20', false])
+  assert.deepEqual(asked.splice(0), [50, 20])
+  assert.deepEqual([await askedAfter(0, { ...pulls, after: '20' }), await askedAfter(3 * MINUTE)], [[20], [20]])
+  const hours = 9 * 60 * MINUTE
+  assert.deepEqual([await askedAfter(hours), await askedAfter(hours), await askedAfter(hours)], [[20], [20], [50, 20]], 'a day on, however often read meanwhile')
+  most = 1
+  assert.deepEqual(await request({ ...pulls, after: '90' }), { status: 502, body: { error: 'github-timeout' } })
+  assert.deepEqual(asked.splice(0), [20, 5])
+  assert.equal((await request({ repoId: '1', kind: 'issues' })).status, 502)
+  assert.deepEqual(asked, [50])
 })
 
 test('a list that names no kind or state, or a cursor that isn\'t one, is a bad request', async t => {
@@ -229,38 +272,60 @@ test('a page read is kept for every reader: answered as kept a while, then at on
   assert.equal((await first({ repoId: '1', kind: 'pulls' })).body.items[0].title, 'After', 'the next to ask has what was read behind it')
 })
 
+test('a later page of issues or pull requests, and an item\'s popup, asked for once each, are read again before they are told where kept over two minutes, and told as kept where GitHub fails', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const github = issuesGithub(t), later = mockClock(t), request = await fixture(t)
+  const asks = [[{ repoId: '1', kind: 'issues', after: cursor }], [{ repoId: '1', kind: 'pulls', after: cursor }], [{ repoId: '1', number: '2' }, { path: 'item' }]]
+  const told = () => Promise.all(asks.map(async ([query, options]) => {
+    const { status, body } = await request(query, options)
+    return [status, body.items ? body.items[0].title : body.title ?? body.error, body.readAt, 'stale' in body]
+  }))
+  const each = answer => asks.map(() => answer)
+  const first = Date.now()
+  assert.deepEqual(await told(), each([200, 'Kept', first, false]))
+  later(MINUTE)
+  github.title = 'Changed'
+  assert.deepEqual(await told(), each([200, 'Kept', first, false]), 'a minute on, as kept')
+  assert.equal(github.reads(), 3)
+  const second = later(20 * 60 * MINUTE)
+  assert.deepEqual(await told(), each([200, 'Changed', second, false]))
+  assert.equal(github.reads(), 6)
+  const now = later(3 * MINUTE)
+  Object.assign(github, { failing: TIMED_OUT, title: 'Not told' })
+  assert.deepEqual(await told(), each([200, 'Changed', second, false]), 'GitHub too slow: as kept, said when it was read')
+  assert.deepEqual(await deniedMeanwhile(request, asks, holdGraphql(t)), each(FORBIDDEN), 'told only one who may still read it once GitHub has failed')
+  github.failing = { data: null, errors: [{ type: 'FORBIDDEN' }] }
+  assert.deepEqual(await told(), each([502, 'github-status-403', undefined, false]), 'refused')
+  Object.assign(github, { failing: null, title: 'Allowed' })
+  assert.deepEqual(await told(), each([200, 'Allowed', now, false]), 'none of it kept past the refusal')
+})
+
 test('a page of issues kept is read again behind its readers only where its repository\'s stamp moved since it was read whole, or an hour on; one of pull requests, their checks with them, each time', async t => {
-  let issueAt = '2026-10-19T00:00:00Z'
-  const asked = mockGraphql(t, ({ query }) => query.includes('pushedAt') ? stampAnswer({ issues: { totalCount: 9, nodes: [{ updatedAt: issueAt }] } }) : listing('Kept'))
-  const request = await fixture(t)
-  const count = () => [asked.filter(({ query }) => query.includes('pushedAt')).length, asked.filter(({ query }) => !query.includes('pushedAt')).length]
-  let now = Date.now()
-  t.mock.timers.enable({ apis: ['Date'], now })
-  const later = async (minutes, kind = 'issues') => {
-    t.mock.timers.setTime(now += minutes * 60_000)
-    const answer = await request({ repoId: '1', kind })
-    await request.settled()
-    return answer
+  const github = issuesGithub(t), later = mockClock(t), request = await fixture(t)
+  const count = () => [github.stamps(), github.reads()]
+  const readAfter = (minutes, kind = 'issues') => {
+    later(minutes * MINUTE)
+    return request.done({ repoId: '1', kind })
   }
-  await later(0)
+  await readAfter(0)
   assert.deepEqual(count(), [0, 1], 'read the first time, none\'s stamp asked')
-  await later(3)
+  await readAfter(3)
   assert.deepEqual(count(), [1, 2], 'no longer fresh: read whole once more, its stamp asked before it')
-  await later(3)
+  await readAfter(3)
   assert.deepEqual(count(), [2, 2], 'its stamp where it was: kept as read now')
-  const touched = now
-  assert.equal((await later(1)).body.readAt, touched, 'fresh again, as read when its stamp was asked')
+  const touched = Date.now()
+  assert.equal((await readAfter(1)).body.readAt, touched, 'fresh again, as read when its stamp was asked')
   assert.deepEqual(count(), [2, 2])
-  issueAt = '2026-10-19T01:00:00Z'
-  await later(2)
+  github.title = 'Updated'
+  await readAfter(2)
   assert.deepEqual(count(), [3, 3], 'an issue updated since: read whole again')
-  await later(3)
+  await readAfter(3)
   assert.deepEqual(count(), [4, 3])
-  await later(58)
+  await readAfter(58)
   assert.deepEqual(count(), [5, 4], 'an hour on from when it was read whole, read whole again, its stamp where it was')
   // A page of pull requests, their checks moving none of the stamp, read again each time, none asked.
-  await later(0, 'pulls')
-  await later(3, 'pulls')
+  await readAfter(0, 'pulls')
+  await readAfter(3, 'pulls')
   assert.deepEqual(count(), [5, 6])
 })
 
@@ -268,10 +333,10 @@ test('a page none kept asked for by several readers at once is read once, with t
   const held = Promise.withResolvers()
   const asked = mockGraphql(t, () => held.promise.then(() => listing('Shared')))
   const request = await fixture(t)
-  const other = await signIn(request.db, 'other', { role: 'admin', tokens: { ...userTokens, accessToken: 'other-token' }, githubUserId: 2 })
+  const other = await request.another()
   const answers = Promise.all([request({ repoId: '1', kind: 'issues' }), request({ repoId: '1', kind: 'issues' }, { as: other }), request({ repoId: '1', kind: 'pulls' })])
   while (asked.length < 2) await setImmediate()
-  for (let turn = 0; turn < 50; turn++) await setImmediate()
+  await turns()
   assert.equal(asked.length, 2, 'the issues read once, the pull requests their own')
   assert.ok(asked.every(({ auth }) => auth === 'Bearer login-token'))
   held.resolve()
@@ -281,6 +346,129 @@ test('a page none kept asked for by several readers at once is read once, with t
   await request({ repoId: '1', kind: 'issues' })
   await request.settled()
   assert.equal(asked.length, 4, 'a day on, its stamp and the page asked again behind it')
+})
+
+// The issues, kept three minutes ago as titled 'Kept', now 'Changed': `list` as
+// first asked for, `again` as asked for again.
+async function keptIssues(t) {
+  t.mock.method(console, 'warn', () => {})
+  const github = issuesGithub(t), later = mockWaits(t), readAt = Date.now(), request = await fixture(t)
+  const list = { repoId: '1', kind: 'issues' }
+  await request(list)
+  github.title = 'Changed'
+  later(3 * MINUTE)
+  return { github, request, later, list, again: { ...list, again: '1' }, readAt }
+}
+const titleOf = ({ body }) => [body.items?.[0].title ?? body.error, body.stale]
+
+test('a list asked for again is answered once it is read, every one waiting by the one read; after five seconds, as kept', async t => {
+  const { github, request, later, list, again, readAt } = await keptIssues(t)
+  let answered = 0, release = holdGraphql(t)
+  const waiting = [request(again), request(again, { as: await request.another() })].map(async answer => { const told = await answer; answered++; return told })
+  await turns()
+  assert.deepEqual(titleOf(await request(list)), ['Kept', readAt], 'asked for first, at once')
+  await turns()
+  assert.deepEqual([answered, release.held.length], [0, 1])
+  release()
+  assert.deepEqual((await Promise.all(waiting)).map(titleOf), [['Changed', undefined], ['Changed', undefined]])
+  assert.equal(github.reads(), 2)
+  await request.settled()
+  const changedAt = Date.now()
+  later(61 * MINUTE)
+  release = holdGraphql(t)
+  const late = request(again)
+  await turns()
+  t.mock.timers.tick(5000)
+  assert.deepEqual(titleOf(await late), ['Changed', changedAt])
+  release()
+  await request.settled()
+  assert.deepEqual(titleOf(await request(again)), ['Changed', undefined])
+  assert.equal(github.reads(), 3)
+})
+
+for (const kind of ['issues', 'pulls']) {
+  test(`${kind} their reader comes back to, asked for again, are told as they are now where kept over half a minute, a later page too; as ever to one who opens them`, async t => {
+    const github = issuesGithub(t), later = mockWaits(t), request = await fixture(t)
+    const beyond = { repoId: '1', kind, after: cursor }, list = { repoId: '1', kind }
+    for (const query of [list, beyond]) assert.deepEqual(titleOf(await request.done(query)), ['Kept', undefined])
+    github.title = 'Changed'
+    const before = github.asked.length
+    later(25_000)
+    for (const query of [list, beyond]) assert.deepEqual(titleOf(await request({ ...query, again: '1' })), ['Kept', undefined])
+    assert.equal(github.asked.length, before, 'read lately')
+    later(10_000)
+    const release = holdGraphql(t)
+    assert.deepEqual([titleOf(await request(list)), github.asked.length, release.held.length], [['Kept', undefined], before, 0])
+    let answered = false
+    const waiting = request({ ...list, again: '1' }).then(answer => { answered = true; return answer })
+    await turns()
+    assert.equal(answered, false)
+    release()
+    assert.deepEqual(titleOf(await waiting), ['Changed', undefined])
+    assert.deepEqual(titleOf(await request.done({ ...beyond, again: '1' })), ['Changed', undefined])
+    assert.equal(github.reads(), 4)
+  })
+}
+
+test('one waiting for a list who may no longer read it is told so, however that ends: five seconds gone by, found unchanged, or read', async t => {
+  const { request, later, again } = await keptIssues(t)
+  for (const [minutes, ofStamp, ends] of [[0, false, () => t.mock.timers.tick(5000)], [3, true], [61, false]]) {
+    later(minutes * MINUTE)
+    const release = holdQueries(t, ({ query }) => query.includes(STAMP) === ofStamp)
+    assert.deepEqual(await deniedMeanwhile(request, [[again]], ends ?? release), [FORBIDDEN], `${minutes} minutes on`)
+    release()
+    await request.settled()
+  }
+})
+
+test('a list GitHub fails as it is waited for is told as kept, to be asked for again; what it refuses is told, then kept no longer', async t => {
+  const { github, request, list, again, readAt } = await keptIssues(t)
+  github.failing = TIMED_OUT
+  assert.deepEqual(titleOf(await request(again)), ['Kept', readAt])
+  github.failing = { data: null, errors: [{ type: 'FORBIDDEN' }] }
+  assert.deepEqual(titleOf(await request.done(again)), ['github-status-403', undefined])
+  assert.deepEqual(titleOf(await request(list)), ['github-status-403', undefined])
+  github.failing = null
+  assert.deepEqual(titleOf(await request(again)), ['Changed', undefined])
+})
+
+test('while GitHub has a reader\'s token wait, what is kept is told at once and nothing read of it again; another\'s reads on, and so does theirs once it may', async t => {
+  const { github, request, later, list, again, readAt } = await keptIssues(t)
+  github.failing = rateLimited(120)
+  assert.deepEqual(titleOf(await request(again)), ['Kept', readAt])
+  github.failing = null
+  const before = github.asked.length
+  for (const query of [again, list, again]) assert.deepEqual(titleOf(await request(query)), ['Kept', readAt])
+  assert.equal(github.asked.length, before, 'its stamp not asked either')
+  // A list none keeps is read all the same.
+  assert.equal(titleOf(await request({ ...again, state: 'closed' }))[0], 'Changed')
+  later(119_000)
+  assert.deepEqual(titleOf(await request(again)), ['Kept', readAt])
+  later(2000)
+  assert.deepEqual(titleOf(await request(again)), ['Changed', undefined])
+  // Another's meanwhile.
+  later(61 * MINUTE)
+  github.failing = rateLimited(120)
+  assert.notEqual((await request(again)).body.stale, undefined)
+  github.failing = null
+  assert.deepEqual(titleOf(await request(again, { as: await request.another() })), ['Changed', undefined])
+  assert.equal(github.asked.at(-1).auth, 'Bearer other-token')
+})
+
+test('what is asked for again, waiting for GitHub, holds no database connection; first asked for, one', async t => {
+  const { request } = await keptIssues(t)
+  let leases = 0
+  request.db.withRequest = work => { leases++; return work() }
+  for (const [path, query] of [['issues', { kind: 'issues' }], ['issues', { kind: 'pulls' }], ['agents', { part: 'branches' }], ['pulse', {}], ['pulse/items', { from: '2026-10-01' }], ['history', { all: 'true' }]]) {
+    leases = 0
+    await request({ repoId: '1', ...query }, { path })
+    assert.equal(leases, 1, path)
+    await request({ repoId: '1', ...query, again: '1' }, { path })
+    await request({ again: '1', repoId: '1', ...query }, { path })
+    assert.equal(leases, 1, path)
+    await request({ repoId: '1', ...query, again: '10' }, { path })
+    assert.equal(leases, 2, path)
+  }
 })
 
 test('an item is one issue or pull request as its popup shows it: as its tile, with its description\'s Markdown and what it closes or what closes it', async t => {

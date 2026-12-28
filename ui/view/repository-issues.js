@@ -4,6 +4,7 @@
 import { html, nothing } from 'lit'
 import { StateElement } from '@rray/frontend/state-element'
 import { classMap } from 'lit/directives/class-map.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryIssues } from './client-managed.js'
 import { timeAgo } from './repository-history.js'
@@ -20,8 +21,14 @@ const MAX_LABELS = 8
 // The new package versions a tile's tooltip names, those past them counted.
 const TOLD_PACKAGES = 20
 
+// How long before its reader comes to it a list was read to be asked for again;
+// a page of pull requests is read whole, their checks with it (http.ts).
+const RENEW_MS = { issues: 30_000, pulls: 60_000 }
+// How far apart a list's first two pages may be read and still tell of one time.
+const TOGETHER_MS = 5000
+
 const sessionLists = sessionKept(new Map())
-const { Shown, shown: shownLists, repaint } = shownElements(StateElement)
+const { Shown, shown: shownLists, repaint, showing } = shownElements(StateElement)
 watchActivitySubtabs(tab => { if (tab === 'issues' || tab === 'pulls') repaint() })
 // Each list drawn again as its repository's pull requests have their
 // dependencies read, or all may have changed.
@@ -38,14 +45,32 @@ function checked(answer) {
     readAt: readAtOf(answer), stale: staleOf(answer) }
 }
 
-// A list's first page read again: those past it, read before, stay beneath it,
-// with where they go on from; those it no longer holds, in the span it does, go.
+// A list's first page read again: those past it, read before or being read, stay
+// beneath it, with where they go on from; those it no longer holds, in the span
+// it does, go. None stay where it ends newer than all held: some between were
+// read by neither.
 function renewed(held, answer) {
   const oldest = answer.items.at(-1)?.updatedAt ?? 0
-  const past = held.paged && answer.more ? held.items.filter(item => (item.updatedAt ?? 0) <= oldest) : []
+  const paged = (held.paged || held.loadingMore) && answer.more && oldest <= (held.items[0]?.updatedAt ?? 0)
+  const past = paged ? held.items.filter(item => (item.updatedAt ?? 0) <= oldest) : []
   Object.assign(held, { items: withNew(answer.items, past, item => item.number), readAt: answer.readAt, moreError: null },
-    held.paged && answer.more ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
+    paged ? {} : { more: answer.more, after: answer.after, paged: false }, answer.readAt >= held.countsAt ? { counts: answer.counts, countsAt: answer.readAt } : {})
   return held
+}
+
+// Its second page read again, on from the `first` as read again: those neither
+// holds, in the span they do, go too, unless the two were read apart: one
+// updated in between has moved above the second, and the first lacks it. It
+// goes on from there where it holds, or is reading, none past it.
+function renewedNext(held, first, answer) {
+  const oldest = answer.more ? answer.items.at(-1)?.updatedAt ?? 0 : Number.NEGATIVE_INFINITY
+  const past = item => (item.updatedAt ?? 0) <= oldest
+  const together = Math.abs(answer.readAt - first.readAt) <= TOGETHER_MS
+  const read = withNew(first.items, answer.items, item => item.number)
+  const items = withNew(read, held.items.filter(item => !together || past(item)), item => item.number)
+  const further = items.slice(read.length).some(past)
+  Object.assign(held, { items: items.toSorted((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)) },
+    further || held.loadingMore ? {} : { more: answer.more, after: answer.after })
 }
 
 // A list as now known: each item as read latest, those read since that are
@@ -177,19 +202,23 @@ class RepositoryIssues extends Shown {
   list(listState) {
     const { repoId } = this.repository
     const kind = this.kind
-    const ask = after => fetchRepositoryIssues(repoId, kind, { state: listState, after }).then(checked).then(answer => {
+    const ask = (after, asked) => fetchRepositoryIssues(repoId, kind, { state: listState, after, ...asked }).then(checked).then(answer => {
       knowItems(repoId, answer.items, answer.readAt, kind)
       return answer
     })
-    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: () => ask(null), next: ask, message: 'The list could not be read.', repaint,
+    const counted = (entry, answer) => {
+      if (answer.readAt >= entry.countsAt) rebase(repoId, kind, Object.assign(entry, { counts: answer.counts, countsAt: answer.readAt }))
+    }
+    return pagedRead(sessionLists, `${repoId}\0${kind}\0${listState}`, { first: asked => ask(null, asked), next: ask, message: 'The list could not be read.',
+      repaint, showing, renewMs: RENEW_MS[kind],
       ready: entry => rebase(repoId, kind, { ...entry, countsAt: entry.readAt }), renew: (held, answer) => rebase(repoId, kind, renewed(held, answer)),
+      renewNext: (held, first, answer) => {
+        renewedNext(held, first, answer)
+        counted(held, answer)
+      },
       merge: (entry, answer) => {
         entry.items = withNew(entry.items, answer.items, item => item.number)
-        if (answer.readAt >= entry.countsAt) {
-          entry.counts = answer.counts
-          entry.countsAt = answer.readAt
-          rebase(repoId, kind, entry)
-        }
+        counted(entry, answer)
       } })
   }
 
@@ -226,7 +255,7 @@ class RepositoryIssues extends Shown {
     const repo = this.repo ?? this.repository.repo
     const path = this.kind === 'pulls' ? 'pull' : 'issues'
     return html`<div class="issues-scroll">
-      ${shown.length === 0 ? html`<p class="history-note">None of the ${what} read match.</p>` : html`<ol class="issues-grid" aria-label=${what}>${shown.map(item => {
+      ${shown.length === 0 ? html`<p class="history-note">None of the ${what} read match.</p>` : html`<ol class="issues-grid" aria-label=${what}>${repeat(shown, item => item.number, item => {
         const [stateClass, stateName] = issueState(this.kind, item)
         const body = this.renderTile(item, stateClass, stateName)
         return html`<li class=${classMap({ 'issue-tile': true, [`is-${stateClass}`]: true })}>${repo

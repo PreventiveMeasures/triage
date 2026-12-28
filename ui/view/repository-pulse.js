@@ -12,7 +12,8 @@ import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, readin
 import { grouped, plural } from './count.js'
 
 // How long apart a year still being read, or counted by GitHub, is asked
-// again; each answer reading no more doubles the wait, up to MAX_WAIT_MS.
+// again, once it has been at once; each answer reading no more doubles the
+// wait, up to MAX_WAIT_MS.
 // None read further for STALLED_MS waits till the pulse is next drawn.
 const READING_MS = 1_000
 const PENDING_MS = 5_000
@@ -37,7 +38,7 @@ const narrowedReads = new Map()
 const lastShown = new Map()
 const lastYear = new Map()
 const sessionReads = sessionKept(new Map(), narrowedReads, lastShown, lastYear)
-const { Shown, shown: shownPulses, repaint } = shownElements(LitElement)
+const { Shown, shown: shownPulses, repaint, showing } = shownElements(LitElement)
 // The pull requests and issues the reader last picked; the period shown is
 // its route's sub-tab's (repository-activity.js pulseWeeks).
 const shownLists = { pulls: 'merged', issues: 'closed' }
@@ -119,49 +120,58 @@ const progress = answer => answer.reading ?? answer.pulls
 const staleAlone = answer => progress(answer) === null && !answer.pending && answer.readAt !== null
 // How long after an answer to ask again: while the year is read, while
 // GitHub computes its statistics, while the server reads it again; null, not
-// again. Longer after each of `stalls` answers in a row reading no more.
-const waitFor = (answer, stalls = 0) => {
+// again. At once the first time (`again` false), the server then waiting for
+// more, but for GitHub; longer after each of `stalls` answers in a row reading no more.
+const waitFor = (answer, stalls, again) => {
   const wait = progress(answer) === null ? answer.pending ? PENDING_MS : answer.readAt !== null && stalls < STALE_TRIES ? STALE_MS : null : READING_MS
-  return wait === null ? null : Math.min(MAX_WAIT_MS, wait * 2 ** stalls)
+  if (wait === null) return null
+  return again || wait === PENDING_MS ? Math.min(MAX_WAIT_MS, wait * 2 ** stalls) : 0
 }
 
 // One whose year is not read whole yet, or whose statistics GitHub is still
 // computing, is asked again till it is (askAgain).
 function pulseRead(repoId, weeks) {
   const key = `${repoId}\0${weeks}`
-  const read = keptRead(sessionReads(), key, () => fetchRepositoryPulse(repoId, weeks).then(checked), {
-    ready: answer => ({ answer, stalls: 0, asking: false, moved: Date.now() }),
+  showing.shows(key)
+  const read = keptRead(sessionReads(), key, asked => fetchRepositoryPulse(repoId, weeks, asked).then(checked), {
+    ready: answer => ({ answer, stalls: 0, again: false, asking: false, moved: Date.now() }),
     settled: entry => { keep(repoId, entry) },
-    message: 'The repository’s pulse could not be read.', repaint,
+    message: 'The repository’s pulse could not be read.', repaint, showing,
   })
-  const wait = read.status === 'ready' && !read.asking ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0) : null
+  const wait = read.status === 'ready' && !read.asking && !read.rereading ? waitFor(read.answer, staleAlone(read.answer) ? read.stalls : 0, read.again) : null
   if (wait !== null) askAgain(key, read, repoId, weeks, wait)
   return read
 }
 
 // Asked again `wait` later, as long as waitFor says: more slowly after each
 // answer reading no more, or failing, afresh as soon as one reads more or the
-// server still reads behind its answer (`behind`).
+// server still reads behind its answer (`behind`). One no pulse shows any more
+// is let go of, for the next drawn to ask.
 function askAgain(key, entry, repoId, weeks, wait) {
   entry.asking = true
   setTimeout(() => {
     if (sessionReads().get(key) !== entry) return
+    if (shownPulses.size === 0) { entry.asking = false; return }
     if (Date.now() - entry.moved >= STALLED_MS) { entry.asking = false; entry.moved = Date.now(); return }
-    fetchRepositoryPulse(repoId, weeks).then(checked).then(answer => {
+    const first = !entry.again
+    entry.again = true
+    fetchRepositoryPulse(repoId, weeks, { again: true, signal: showing.signal }).then(checked).then(answer => {
       if (sessionReads().get(key) !== entry) return null
       const further = answer.behind || (progress(answer) !== null && progress(entry.answer) !== null && progress(answer) > progress(entry.answer))
       entry.answer = answer
       entry.until = Date.now() + KEEP_MS
-      entry.stalls = further ? 0 : entry.stalls + 1
+      entry.landed = Date.now()
+      entry.stalls = further || first ? 0 : entry.stalls + 1
       if (further) entry.moved = Date.now()
-      const next = waitFor(answer, entry.stalls)
+      const next = waitFor(answer, entry.stalls, true)
       if (next === null) entry.asking = false
       else askAgain(key, entry, repoId, weeks, next)
       return null
-    }, () => {
+    }, err => {
       if (sessionReads().get(key) !== entry) return null
-      entry.stalls++
-      askAgain(key, entry, repoId, weeks, waitFor(entry.answer, entry.stalls) ?? Math.min(MAX_WAIT_MS, READING_MS * 2 ** entry.stalls))
+      if (err?.name === 'AbortError') { entry.asking = false; return null }
+      if (!first) entry.stalls++
+      askAgain(key, entry, repoId, weeks, waitFor(entry.answer, entry.stalls, true) ?? Math.min(MAX_WAIT_MS, READING_MS * 2 ** entry.stalls))
       return null
     }).finally(repaint)
   }, wait)
@@ -173,10 +183,10 @@ function askAgain(key, entry, repoId, weeks, wait) {
 function narrowedRead(repoId, weeks, narrowing) {
   sessionReads()
   const key = [repoId, weeks, narrowing.from, narrowing.to ?? '', narrowing.authors.join(',')].join('\0')
-  return keptRead(narrowedReads, key, () => fetchRepositoryPulseItems(repoId, weeks, narrowing), {
+  return keptRead(narrowedReads, key, asked => fetchRepositoryPulseItems(repoId, weeks, narrowing, asked), {
     ready: answer => ({ answer: toldOf(answer) }),
     failed: err => ({ status: 'error', until: Date.now() + RETRY_MS, error: err?.message || 'These couldn’t be read.' }),
-    repaint,
+    repaint, showing,
   })
 }
 
@@ -338,8 +348,13 @@ export function niceScale(max) {
 
 const compactNumber = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const compact = value => compactNumber.format(value)
-const day = (at, year = false, weekday = false) => new Date(at).toLocaleDateString('en-US', { ...weekday ? { weekday: 'short' } : {}, month: 'short', day: 'numeric',
-  ...year ? { year: 'numeric' } : {}, timeZone: 'UTC' })
+// Made once: every column is named again each time the pointer moves to another.
+const dateFormat = options => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format
+const monthName = dateFormat({ month: 'short' })
+const weekdayName = dateFormat({ weekday: 'short' })
+// A day without its weekday, then with it; each without its year, then with it.
+const dayFormats = [{}, { weekday: 'short' }].map(weekday => [{}, { year: 'numeric' }].map(year => dateFormat({ ...weekday, month: 'short', day: 'numeric', ...year })))
+const day = (at, year = false, weekday = false) => dayFormats[Number(weekday)][Number(year)](at)
 const isoDay = at => new Date(at).toISOString().slice(0, 10)
 const otherYear = (at, now) => new Date(at).getUTCFullYear() !== new Date(now).getUTCFullYear()
 // A period's days, the years named where they differ.
@@ -360,12 +375,12 @@ const columnText = (column, now, apart = {}) => `${columnName(column, now)}: ${p
 // it starts, January by its year.
 function columnLabel(columns, at, span) {
   const date = new Date(columns[at].from)
-  if (span === 1) return `${date.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'UTC' })} ${date.getUTCDate()}`
+  if (span === 1) return `${weekdayName(date)} ${date.getUTCDate()}`
   if (span === 4) return date.getUTCDay() === 0 ? day(columns[at].from) : ''
   if (span === 13) return at % 2 === 0 ? day(columns[at].from) : ''
   const month = date.getUTCMonth()
   const starts = at === 0 ? columns.length > 3 && new Date(columns[3].from).getUTCMonth() === month : new Date(columns[at - 1].from).getUTCMonth() !== month
-  return starts ? month === 0 ? String(date.getUTCFullYear()) : date.toLocaleDateString('en-US', { month: 'short', timeZone: 'UTC' }) : ''
+  return starts ? month === 0 ? String(date.getUTCFullYear()) : monthName(date) : ''
 }
 // A figure beside what the same days a period earlier gave, how much more
 // or less where that was any.
@@ -423,13 +438,6 @@ class RepositoryPulse extends Shown {
     this._allDirect = false
   }
 
-  // Another repository's pulse (the element is kept from one to another):
-  // none of its columns pointed at or picked, its plots everyone's.
-  willUpdate(changed) {
-    if (!changed.has('repository') || changed.get('repository')?.repoId === this.repository?.repoId) return
-    Object.assign(this, { _column: null, _picked: null, _everyone: false, _person: null, _allDirect: false })
-  }
-
   pick(weeks) {
     pickActivitySubtab(this.repository, 'pulse', PERIODS.find(([shown]) => shown === weeks)[1].toLowerCase())
     this.periodShown()
@@ -462,7 +470,7 @@ class RepositoryPulse extends Shown {
     const shown = answer ? { answer, asking: entry.asking === true } : faded
     // The year shown while a later one is read, said at the bar's end.
     const updating = shown?.answer.stats && (progress(shown.answer) !== null || shown.answer.pending) ? waitingText(shown.answer, true)
-      : own ? staleText(own.readAt, entry.asking) : null
+      : own ? staleText(own.readAt ?? entry.stale, entry.asking || entry.updating) : null
     return html`<div class="history-bar">
         ${activityPicker('pulse')}${modeButtons('Period', PERIODS, weeks, period => () => this.pick(period))}${shown ? html`<span class="pulse-range">${rangeName(shown.answer.since, now)}</span>` : nothing}
         ${updating ? html`<span class="activity-updating" role="status">${updating}</span>` : nothing}

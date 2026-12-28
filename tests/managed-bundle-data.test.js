@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { constants, createGzip } from 'node:zlib'
 import { beforeEach, test } from 'node:test'
 import { fetchBundleAdvisories, fetchBundleContents, fetchBundleMetadata, fetchBundleOrigin, fetchManagedBundleCatalog, fetchNpmPackage, fetchNpmRisk,
-  fetchRepositoryAgents, fetchRepositoryIssues, fetchRepositoryPulse, fetchTeamDependencies, prefetchActivity, prefetchNpmPackage }
+  fetchRepositoryAgents, fetchRepositoryHistory, fetchRepositoryIssues, fetchRepositoryPulse, fetchRepositoryPulseItems, fetchTeamDependencies, prefetchActivity, prefetchNpmPackage }
   from '../ui/managed/bundle-data.js'
 import { managedAppState } from '../ui/managed/state.js'
 import { beginViewNavigation, currentViewSignal } from '../ui/view/view-navigation.js'
@@ -266,6 +266,17 @@ test('an Activity view\'s first read asked for ahead is taken by the first to re
   assert.deepEqual(await fetchRepositoryAgents(7, 'commits'), { read: 12 })
   assert.deepEqual(await fetchRepositoryAgents(7, 'pulls', { after: '9.1' }), { read: 13 })
   assert.equal(asked.at(-1), '/api/admin/repositories/agents?repoId=7&part=pulls&pulls=9.1')
+  // Asked for again, the server to wait for what is new.
+  const before = asked.length
+  await fetchRepositoryIssues(7, 'issues', { again: true })
+  await fetchRepositoryAgents(7, 'branches', { again: true })
+  await fetchRepositoryPulse(7, 4, { again: true })
+  await fetchRepositoryPulseItems(7, 4, { from: '2026-09-20' }, { again: true })
+  await fetchRepositoryHistory(7, '', '', { all: true, again: true })
+  assert.deepEqual(asked.slice(before), ['issues?repoId=7&kind=issues&state=open&again=1', 'agents?repoId=7&part=branches&again=1', 'pulse?repoId=7&weeks=4&again=1',
+    'pulse/items?repoId=7&weeks=4&from=2026-09-20&again=1', 'history?repoId=7&ref=&path=&page=1&all=true&again=1'].map(url => `/api/admin/repositories/${url}`))
+  await fetchRepositoryIssues(7, 'issues', { after: 'p_1', again: true })
+  assert.equal(asked.at(-1), '/api/admin/repositories/issues?repoId=7&kind=issues&state=open&after=p_1&again=1')
 })
 
 test('a package version read ahead is taken by the read of it, a patched one\'s not', async t => {

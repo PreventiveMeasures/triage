@@ -169,6 +169,9 @@ const REPOSITORY_CODE_ERRORS = {
   502: 'GitHub couldn’t be reached.',
 }
 
+// What an Activity view asks for `again`, for what is new of it: the server
+// waits a while for that before it answers.
+const reread = ({ again = false } = {}) => again ? { again: '1' } : {}
 const requestRepository = (part, params, signal, errors = REPOSITORY_CODE_ERRORS) =>
   request(`/api/admin/repositories/${part}?${new URLSearchParams(params)}`, errors, json, signal)
 
@@ -201,10 +204,13 @@ const REPOSITORY_HISTORY_ERRORS = {
 }
 
 // The History tab's commits, a `page` at a time from a revision, or across
-// the most recently updated branches (`all`), on from those `from` names.
-export function fetchRepositoryHistory(repoId, ref, path, { page = 1, all = false, fresh = false, from = null, signal } = {}) {
-  return requestRepository('history', { repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {},
-    ...from ? { from: from.join(',') } : {} }, signal, REPOSITORY_HISTORY_ERRORS)
+// the most recently updated branches (`all`), on from those `from` names; with
+// `now`, what the server has of them, told at once, or `only` a page's 'pulls'.
+const historyUrl = (repoId, ref, path, { page = 1, all = false, fresh = false, now = false, only = null, from = null, ...how }) =>
+  `/api/admin/repositories/history?${new URLSearchParams({ repoId, ref, path, page, ...all ? { all: 'true' } : {}, ...fresh ? { fresh: 'true' } : {}, ...now ? { now: '1' } : {},
+    ...reread(how), ...only ? { only } : {}, ...from ? { from: from.join(',') } : {} })}`
+export function fetchRepositoryHistory(repoId, ref, path, { signal, ...how } = {}) {
+  return request(historyUrl(repoId, ref, path, how), REPOSITORY_HISTORY_ERRORS, json, signal)
 }
 
 // What a team's Repositories tab's row shows of the default branch within `path`
@@ -245,9 +251,9 @@ const REPOSITORY_ISSUES_ERRORS = {
 
 // The Issues and Pull requests tabs' tiles (`kind` 'issues' or 'pulls'), a page
 // at a time from the cursor `after`.
-const issuesUrl = (repoId, kind, state, after) => `/api/admin/repositories/issues?${new URLSearchParams({ repoId, kind, state, ...after ? { after } : {} })}`
-export function fetchRepositoryIssues(repoId, kind, { state = 'open', after = null, signal } = {}) {
-  return request(issuesUrl(repoId, kind, state, after), REPOSITORY_ISSUES_ERRORS, json, signal)
+const issuesUrl = (repoId, kind, state, after, how) => `/api/admin/repositories/issues?${new URLSearchParams({ repoId, kind, state, ...after ? { after } : {}, ...reread(how) })}`
+export function fetchRepositoryIssues(repoId, kind, { state = 'open', after = null, signal, ...how } = {}) {
+  return request(issuesUrl(repoId, kind, state, after, how), REPOSITORY_ISSUES_ERRORS, json, signal)
 }
 
 const REPOSITORY_AGENTS_ERRORS = {
@@ -260,9 +266,9 @@ const REPOSITORY_AGENTS_ERRORS = {
 // A part of the Agents tab, each asked for apart: agents' pull requests or
 // default-branch commits, read on from the cursor `after`, branches or issues.
 const AGENT_PARTS = ['pulls', 'commits', 'branches', 'issues']
-const agentsUrl = (repoId, part, after) => `/api/admin/repositories/agents?${new URLSearchParams({ repoId, part, ...after ? { [part]: after } : {} })}`
-export function fetchRepositoryAgents(repoId, part, { after = null, signal } = {}) {
-  return request(agentsUrl(repoId, part, after), REPOSITORY_AGENTS_ERRORS, json, signal)
+const agentsUrl = (repoId, part, after, how) => `/api/admin/repositories/agents?${new URLSearchParams({ repoId, part, ...after ? { [part]: after } : {}, ...reread(how) })}`
+export function fetchRepositoryAgents(repoId, part, { after = null, signal, ...how } = {}) {
+  return request(agentsUrl(repoId, part, after, how), REPOSITORY_AGENTS_ERRORS, json, signal)
 }
 
 const REPOSITORY_ITEM_ERRORS = {
@@ -405,23 +411,25 @@ const REPOSITORY_PULSE_ERRORS = {
 
 // The Pulse tab: the default branch's statistics over the last year, and the
 // pull requests and issues of the last `weeks` weeks.
-const pulseUrl = (repoId, weeks) => `/api/admin/repositories/pulse?${new URLSearchParams({ repoId, weeks })}`
-export function fetchRepositoryPulse(repoId, weeks, { signal } = {}) {
-  return request(pulseUrl(repoId, weeks), REPOSITORY_PULSE_ERRORS, json, signal)
+const pulseUrl = (repoId, weeks, how) => `/api/admin/repositories/pulse?${new URLSearchParams({ repoId, weeks, ...reread(how) })}`
+export function fetchRepositoryPulse(repoId, weeks, { signal, ...how } = {}) {
+  return request(pulseUrl(repoId, weeks, how), REPOSITORY_PULSE_ERRORS, json, signal)
 }
 
 // The first reads an Activity view opening on `tab` makes, prefetched while
-// its bundle loads (repository-code.js).
+// its bundle loads (repository-code.js); Commits' of every branch, as it opens
+// at a repository's root.
 export function prefetchActivity(repoId, tab, { state = 'open', weeks = 4 } = {}) {
   if (tab === 'issues' || tab === 'pulls') prefetch(issuesUrl(repoId, tab, state, null))
   else if (tab === 'agents') for (const part of AGENT_PARTS) prefetch(agentsUrl(repoId, part, null))
   else if (tab === 'pulse') prefetch(pulseUrl(repoId, weeks))
+  else if (tab === 'commits') prefetch(historyUrl(repoId, '', '', { all: true, now: true }))
 }
 
 // The Pulse tab's pull requests and issues from `from` to `to` (YYYY-MM-DD,
 // open-ended without), by any of `authors` (GitHub logins).
-export function fetchRepositoryPulseItems(repoId, weeks, { from, to = null, authors = [] }, { signal } = {}) {
-  return requestRepository('pulse/items', { repoId, weeks, from, ...to === null ? {} : { to }, ...authors.length > 0 ? { authors: authors.join(',') } : {} },
+export function fetchRepositoryPulseItems(repoId, weeks, { from, to = null, authors = [] }, { signal, ...how } = {}) {
+  return requestRepository('pulse/items', { repoId, weeks, from, ...to === null ? {} : { to }, ...authors.length > 0 ? { authors: authors.join(',') } : {}, ...reread(how) },
     signal, REPOSITORY_PULSE_ERRORS)
 }
 

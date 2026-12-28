@@ -5,6 +5,7 @@ import { render } from './render.js'
 import { SCAN_ICON_SVG } from './icons.js'
 import { trustedHTML } from './trusted-types.js'
 import { availableScanServer } from '../scan/availability.js'
+import { isAppUpdated, tellAppUpdated } from './lazy-entry.js'
 import { loadScanPage } from './scan-load.js'
 import { showToast } from './toast.js'
 
@@ -39,9 +40,13 @@ export async function openScan(entry = null, { mode } = {}) {
   if (!currentScanServer()) return
   // `<local-scan-page>` comes with Scans' own bundle, loaded before leaving
   // the view, so one that doesn't load leaves the view as it was.
-  const loaded = await loadScanPage().then(() => true, () => false)
+  const failure = await loadScanPage().then(() => null, err => err)
   if (!currentScanServer() || initialGeneration !== currentViewGeneration()) return
-  if (!loaded) { showToast('Couldn’t load Scans. Try again.', { kind: 'warning' }); return }
+  if (failure) {
+    if (isAppUpdated(failure)) tellAppUpdated()
+    else showToast('Couldn’t load Scans. Try again.', { kind: 'warning' })
+    return
+  }
   const home = goHome()
   const generation = currentViewGeneration()
   await home

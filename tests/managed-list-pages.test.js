@@ -1,0 +1,146 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { readIssues, readPulls } from '../server-managed/repository-pulls.ts'
+import { STARTS, TIMED_OUT, rateLimited, turns } from './_managed-repository-graphql.js'
+
+const HOUR = 3_600_000
+const since = Date.UTC(2025, 9, 19)
+const now = since + 360 * 24 * HOUR
+// A repository's pull requests, or issues, `count` of them, `apart` from each other, the
+// highest number updated last.
+const listed = (count, apart = HOUR) => new Map(Array.from({ length: count }, (_, at) => [count - at, { number: count - at, at: now - at * apart, title: 'As opened' }]))
+const node = ({ number, at, title }) => ({ number, title, state: 'OPEN', createdAt: new Date(since).toISOString(), updatedAt: new Date(at).toISOString(), author: null, headRefName: 'fix/x' })
+const newest = (one, other) => other.at - one.at || other.number - one.number
+// GitHub, listing `items` as they are when it answers, the most recently updated first, from
+// where a cursor names, by when the last before it was updated and its number; or as `answer`
+// has it; each told once `sent`. `asked`: how many each page asked for, and from which number on; `looked`: from
+// where each query of where the next page starts alone did. `read` reads the pull requests on from those kept.
+function github(items, answer = () => null, sent = () => null) {
+  const asked = [], looked = []
+  const fetch = async (_url, { body }) => {
+    const { query, variables: { first, after } } = JSON.parse(body)
+    const [at, number = null] = after?.split('.').map(Number) ?? [Infinity]
+    const starts = query.includes(STARTS)
+    if (starts) looked.push(number)
+    else asked.push([first, number])
+    const answered = await answer({ first, number, starts })
+    if (answered) return answered
+    const left = [...items.values()].toSorted(newest).filter(item => newest(item, { at, number }) > 0)
+    const nodes = left.slice(0, first)
+    const last = nodes.at(-1)
+    const connection = query.includes('issues(') ? 'issues' : 'pullRequests'
+    const told = Response.json({ data: { repository: { [connection]: { pageInfo: { hasNextPage: left.length > first, endCursor: last ? `${last.at}.${last.number}` : null },
+      nodes: nodes.map(item => starts ? { number: item.number, updatedAt: new Date(item.at).toISOString() } : node(item)) } } } })
+    await sent({ number, starts })
+    return told
+  }
+  return { asked, looked, fetch, read: (kept = null, ...how) => readPulls('org/repo', 'token', since, kept, fetch, ...how) }
+}
+const tooSlow = () => Response.json(TIMED_OUT)
+const numbers = list => list.rows.map(row => row.number)
+const all = items => [...items.values()].toSorted(newest).map(item => item.number)
+
+test('a page GitHub is too slow for is read in halves, ending where the whole would, down to a few, or once where GitHub isn\'t reached; past those, or refused, it fails', async t => {
+  t.mock.method(console, 'warn', () => {})
+  for (const read of [readPulls, readIssues]) {
+    const items = listed(250)
+    // No page holding number 110 answered where it asks for more than 15.
+    const { asked, fetch } = github(items, ({ first, number, starts }) => !starts && first > 15 && number > 110 && number - first <= 110 ? tooSlow() : null)
+    const list = await read('org/repo', 'token', since, null, fetch)
+    assert.deepEqual([numbers(list), list.next, list.all], [all(items), null, true], 'every one of them')
+    assert.deepEqual(asked.toSorted(([one, from], [other, on]) => (on ?? 999) - (from ?? 999) || other - one), [[100, null], [100, 151], [50, 151], [25, 151], [25, 126], [13, 126], [12, 113], [50, 101], [100, 51]])
+  }
+  for (const [answer, message, asks] of [[tooSlow, 'github-timeout', 5], [() => new Response(null, { status: 504 }), 'github-status-504', 5],
+    [() => { throw new TypeError('fetch failed') }, 'github-unreachable', 2], [() => new Response(null, { status: 500 }), 'github-status-500', 1],
+    [() => Response.json({}, { status: 403 }), 'github-status-403', 1]]) {
+    const { asked, read } = github(listed(250), answer)
+    await assert.rejects(read(), { message })
+    assert.equal(asked.length, asks, message)
+  }
+})
+
+test('a page GitHub fails ends an answer that read some before it, the next going on from there; one it refuses, none', async t => {
+  t.mock.method(console, 'warn', () => {})
+  const items = listed(450)
+  let failing = null
+  const { asked, read } = github(items, ({ number, starts }) => number === 251 && !starts ? failing?.() ?? null : null)
+  for (failing of [() => rateLimited(60), tooSlow, () => new Response('not JSON')]) {
+    const part = await read()
+    assert.deepEqual([numbers(part), part.through, part.next], [all(items).slice(0, 200), null, { after: `${items.get(251).at}.251`, from: now, stop: since, read: 200, to: items.get(251).at }])
+    await assert.rejects(read(part, since, true), { name: 'GithubApiError' }, 'none read')
+    failing = null
+    asked.length = 0
+    const list = await read(part, since, true)
+    assert.deepEqual([numbers(list), list.through, list.next, asked[0]], [all(items), now, null, [100, 251]])
+  }
+  for (const [refusal, message] of [[() => new Response(null, { status: 401 }), 'github-unauthorized'], [() => Response.json({}, { status: 403 }), 'github-status-403'],
+    [() => Response.json({ errors: [{ type: 'NOT_FOUND' }] }), 'github-not-found']]) {
+    failing = refusal
+    await assert.rejects(read(), { message })
+  }
+})
+
+test('pages are read five at once from where a light query finds each starts, two at once once many are read, each once and in order', async () => {
+  const items = listed(2000)
+  let most = 0, running = 0
+  const { asked, looked, read } = github(items, async ({ starts }) => {
+    if (!starts) most = Math.max(most, ++running)
+    await turns(starts ? 1 : 20)
+    if (!starts) running--
+  })
+  let list = null
+  for (const [pages, peak] of [[5, 5], [5, 5], [5, 5], [5, 2]]) {
+    most = 0
+    const from = list?.rows.length ?? 0
+    list = await read(list, since, true)
+    assert.deepEqual(asked.splice(0), Array.from({ length: pages }, (_, page) => [100, from + page === 0 ? null : 2001 - from - page * 100]))
+    assert.deepEqual([looked.splice(0).length, most, list.next?.read], [4, peak, list.rows.length === 2000 ? undefined : list.rows.length])
+  }
+  assert.deepEqual([numbers(list), list.all], [all(items), true])
+})
+
+// The list as told, once those updated since are read, and as the repository has it.
+const told = list => list.rows.map(row => [row.number, row.updatedAt, row.title])
+const had = items => [...items.values()].toSorted(newest).map(item => [item.number, item.at, item.title])
+
+// What a read GitHub fails leaves kept.
+const unread = list => err => { if (err.name !== 'GithubApiError') throw err; return list }
+
+test('a list read while it moves ends as one read once it no longer does', async t => {
+  t.mock.method(console, 'warn', () => {})
+  let seed = 1
+  const random = count => { seed = seed * 48_271 % 2_147_483_647; return seed % count }
+  for (let round = 0; round < 150; round++) {
+    // Some updated in the same second as others, some opened since.
+    const items = listed(350 + random(400), (1 + random(20)) * HOUR), together = 1 + random(4)
+    for (const item of items.values()) item.at = items.get(Math.min(items.size, Math.ceil(item.number / together) * together)).at
+    let clock = 0, moving = true
+    const move = () => {
+      const number = random(20) === 0 ? items.size + 1 : 1 + random(items.size)
+      items.set(number, { number, at: now + Math.floor(++clock / 2) * 1000, title: `Updated ${clock}` })
+    }
+    const often = 1 + random(6), slow = 1 + random(12)
+    const { read } = github(items, async ({ starts }) => {
+      await turns(random(starts ? 3 : 3 * slow))
+      if (moving && random(often) === 0) move()
+      return moving && random(25) === 0 ? tooSlow() : moving && random(40) === 0 ? new Response(null, { status: 500 }) : null
+    }, () => turns(random(slow)))
+    let list = null
+    for (let answers = 0; answers < 6 || list === null; answers++) {
+      // The year, a period of it, or as far as was read before, else a page; or as far as one
+      // left unfinished got (http.ts keptList, agentPullsAnswer).
+      const before = list ? list.next ? since : list.reach ?? since : Infinity
+      const need = [since, since, now - 60 * 24 * HOUR, before, list?.next?.to ?? before][random(5)]
+      list = await read(list, need, random(2) === 0).catch(unread(list))
+      if (list?.next?.stop === since) assert.equal(list.next.read, list.rows.length, 'each counted once')
+    }
+    moving = false
+    let still = null
+    do list = await read(list); while (list.next)
+    do still = await read(still); while (still.next)
+    // Those told otherwise than they are.
+    const [as, is] = [told(list), had(items).filter(([, at]) => at >= since)].map(rows => rows.map(String))
+    assert.deepEqual([as.filter(row => !is.includes(row)), is.filter(row => !as.includes(row))], [[], []], `round ${round}`)
+    assert.deepEqual(list, still)
+  }
+})

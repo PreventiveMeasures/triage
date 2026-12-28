@@ -2,6 +2,7 @@
 import { guard } from 'lit/directives/guard.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { live } from 'lit/directives/live.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../ui/view/style-map.js'
 
 // `styleMap`'s and `guard`'s directives, to know their results by.
@@ -9,6 +10,7 @@ const STYLE_MAP = styleMap({})['_$litDirective$']
 const GUARD = guard([], () => null)['_$litDirective$']
 const LIVE = live(null)['_$litDirective$']
 const KEYED = keyed(null, null)['_$litDirective$']
+const REPEAT = repeat([], () => null)['_$litDirective$']
 
 // What a `keyed` draws, its key aside; null for any other value.
 export const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.values[1] : null
@@ -26,6 +28,10 @@ function repeated(value) {
     ? [...items].map((item, i) => template(item, i)) : null
 }
 
+// What `repeat` tells its items apart by; null for any other value, and one
+// that tells them apart by their place alone.
+export const repeatKeys = value => value?.['_$litDirective$'] === REPEAT && value.values.length === 3 ? [...value.values[0]].map(value.values[1]) : null
+
 // A template's text, its values spelled out in place: arrays joined, and
 // `repeat`'s items, a `guard`'s, a `keyed`'s; a `styleMap`'s declarations as `name: value; …`;
 // `nothing` and other symbols, null and undefined as none, anything else
@@ -39,11 +45,15 @@ export const templateText = value => Array.isArray(value) ? value.map(templateTe
   : repeated(value) ? templateText(repeated(value))
   : typeof value === 'symbol' ? '' : String(value ?? '')
 
+// The keys of every `repeat` a value draws, one after another.
+export const drawnKeys = value => templates(value).flatMap(template => template.values).flatMap(drawn => repeatKeys(drawn) ?? [])
+
 // Every template in a value, depth first: those it holds in arrays and
-// values too, and a `guard` or `keyed` draws.
+// values too, and a `guard`, `keyed` or `repeat` draws.
 export function templates(value) {
   if (Array.isArray(value)) return value.flatMap(templates)
   if (isGuard(value)) return templates(guarded(value))
   if (keyedValue(value)) return templates(keyedValue(value))
+  if (repeated(value)) return templates(repeated(value))
   return value?.strings ? [value, ...value.values.flatMap(templates)] : []
 }

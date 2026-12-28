@@ -38,6 +38,12 @@ test('package.json "files" includes every exports and bin target', () => {
   assert.deepEqual(missing, [], `entry points missing from "files":\n  ${missing.join('\n  ')}`)
 })
 
+// The managed server goes on without it, so its absence would show nowhere.
+test('package.json "files" includes the names of the chunks an Activity view\'s page preloads', () => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+  assert.ok(pkg.files.includes('out/activity-preload.json'))
+})
+
 // The tarball ships the license texts beside the modules. They have to be
 // named in `files`: pnpm packs a LICENSE-* file regardless, but npm only packs
 // LICENSE or LICENSE.<ext> unasked, so `npm publish` would ship neither.

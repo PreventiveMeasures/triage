@@ -10,7 +10,7 @@ import { type GraphActor, accountOf, commitAccount, linkNoreplyUsers } from './g
 import { repositoryGraphql } from './github-graphql.ts'
 import { githubJson, repoApi } from './github-requests.ts'
 import { MAX_NAME, isId, isSha, nameOf, refCommits, timeOf } from './github-values.ts'
-import { inTurns } from './queue.ts'
+import { alone, inTurns } from './queue.ts'
 
 export const HISTORY_PAGE = 100
 // The deepest page read, as far as Older commits goes.
@@ -200,23 +200,35 @@ export type Connection<T> = { pageInfo?: { hasNextPage?: unknown; endCursor?: un
 export const nextCursor = (page: { hasNextPage?: unknown; endCursor?: unknown } | null | undefined) =>
   page?.hasNextPage === true && typeof page.endCursor === 'string' ? page.endCursor : null
 
-// `cut` where branches past MAX_HEAD_PAGES are left out.
-async function repositoryHeads(fullName: string, token: string, fetchImpl: typeof fetch) {
+// `cut` where branches past MAX_HEAD_PAGES are left out. `cursors` is where its pages ended: from those
+// of the read before (`was`) they are read at once, each taken only where the page before it ended
+// there again, the rest read one after another.
+async function repositoryHeads(fullName: string, token: string, was: string[], fetchImpl: typeof fetch) {
   const heads: (HistoryRef & { at: number | null })[] = []
+  const cursors: string[] = []
+  const ask = (after: string | null) => repositoryGraphql<HeadsPage>(fullName, HEADS_QUERY, { after, tags: ALL_TAGS, first: after === null }, token, fetchImpl)
   let first: HeadsPage | null = null
   let after: string | null = null
-  for (let page = 0; page < MAX_HEAD_PAGES; page++) {
-    const repository = await repositoryGraphql<HeadsPage>(fullName, HEADS_QUERY, { after, tags: ALL_TAGS, first: page === 0 }, token, fetchImpl)
-    if (!repository) throw new GithubApiError(404, 'github-not-found')
-    first ??= repository
-    for (const ref of repository.branches?.nodes ?? []) {
-      const sha = ref?.target?.oid
-      if (typeof ref?.name === 'string' && ref.name && isSha(sha)) heads.push({ name: ref.name.slice(0, MAX_NAME), sha, at: timeOf(ref.target?.committedDate) })
+  let ahead = true
+  const inTurn = inTurns(PAGES_PARALLEL)
+  const pages = new Map([null, ...was.slice(0, MAX_HEAD_PAGES - 1)].map(from => [from, alone(inTurn(() => ahead ? ask(from) : Promise.resolve(null)))]))
+  try {
+    for (let page = 0; page < MAX_HEAD_PAGES; page++) {
+      const read: ReturnType<typeof ask> | undefined = ahead ? pages.get(after) : undefined
+      ahead = read !== undefined
+      const repository = await (read ?? ask(after))
+      if (!repository) throw new GithubApiError(404, 'github-not-found')
+      first ??= repository
+      for (const ref of repository.branches?.nodes ?? []) {
+        const sha = ref?.target?.oid
+        if (typeof ref?.name === 'string' && ref.name && isSha(sha)) heads.push({ name: ref.name.slice(0, MAX_NAME), sha, at: timeOf(ref.target?.committedDate) })
+      }
+      after = nextCursor(repository.branches?.pageInfo)
+      if (after === null) return { heads, repository: first, cut: false, cursors }
+      cursors.push(after)
     }
-    after = nextCursor(repository.branches?.pageInfo)
-    if (after === null) return { heads, repository: first, cut: false }
-  }
-  return { heads, repository: first, cut: true }
+    return { heads, repository: first, cut: true, cursors }
+  } finally { ahead = false }
 }
 
 // Histories read in a GraphQL query, and queries at once: each counts its
@@ -253,8 +265,9 @@ export const graphCommit = (node: GraphCommit | null | undefined) => historyComm
 
 // A page from each of `starts` (kept, else read and kept), listed whole, then
 // kept pages glued on at unlisted parents, or else at listed commits oldest first
-// (where each goes on furthest), until HISTORY_GLUED are listed.
-export async function historyFrom(fullName: string, token: string | null, starts: string[], pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch) {
+// (where each goes on furthest), until `most` are listed.
+export async function historyFrom(fullName: string, token: string | null, starts: string[], pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch,
+  most = HISTORY_GLUED) {
   const kept = await pages.read(starts)
   const unread = starts.filter(top => !kept.has(top))
   // Kept only as GitHub listed it from its top: none for a commit it named nothing of.
@@ -264,7 +277,7 @@ export async function historyFrom(fullName: string, token: string | null, starts
   const add = (commits: HistoryCommit[]) => { for (const commit of commits) if (!listed.has(commit.sha)) listed.set(commit.sha, commit) }
   for (const top of starts) add(kept.get(top) ?? read.get(top) ?? [])
   const looked = new Set(starts)
-  for (let round = 0; round < MAX_GLUE_ROUNDS && listed.size < HISTORY_GLUED; round++) {
+  for (let round = 0; round < MAX_GLUE_ROUNDS && listed.size < most; round++) {
     const parents = [...new Set([...listed.values()].flatMap(commit => commit.parents.filter(parent => !listed.has(parent) && !looked.has(parent))))].slice(0, GLUE_LOOKUP)
     const within = [...listed.keys()].toReversed().filter(sha => !looked.has(sha)).slice(0, GLUE_LOOKUP)
     if (parents.length === 0 && within.length === 0) break
@@ -281,7 +294,7 @@ export async function historyFrom(fullName: string, token: string | null, starts
     // Those at commits listed, unread where a parent's answered, are looked up again.
     for (const sha of asked ?? (first ? parents : [...parents, ...within])) looked.add(sha)
     for (const commit of [...glued.values()].flat()) {
-      if (listed.size >= HISTORY_GLUED) break
+      if (listed.size >= most) break
       if (!listed.has(commit.sha)) listed.set(commit.sha, commit)
     }
   }
@@ -289,12 +302,13 @@ export async function historyFrom(fullName: string, token: string | null, starts
   return { commits, more: commits.some(commit => commit.parents.some(parent => !listed.has(parent))), read: unread.length }
 }
 
-export type AllHeads = { heads: (HistoryRef & { at: number | null })[]; defaultBranch: string | null; tags: HistoryRef[]; cut: boolean }
+// `cursors` is for the next read of them, absent from those kept before it was.
+export type AllHeads = { heads: (HistoryRef & { at: number | null })[]; defaultBranch: string | null; tags: HistoryRef[]; cut: boolean; cursors?: string[] }
 
 // `--all`'s branches, the default one among them wherever its name sorts, and
 // the latest tags, each by the commit it tags.
-export async function repositoryAllHeads(fullName: string, token: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<AllHeads> {
-  const { heads, repository, cut } = await repositoryHeads(fullName, token, fetchImpl)
+export async function repositoryAllHeads(fullName: string, token: string, was: AllHeads | null = null, fetchImpl: typeof fetch = globalThis.fetch): Promise<AllHeads> {
+  const { heads, repository, cut, cursors } = await repositoryHeads(fullName, token, was?.cursors ?? [], fetchImpl)
   const defaultBranch = nameOf(repository?.defaultBranchRef?.name)
   // The default branch, where its name sorts past the heads read.
   const defaultTip = repository?.defaultBranchRef?.target?.oid
@@ -309,22 +323,24 @@ export async function repositoryAllHeads(fullName: string, token: string, fetchI
     const sha = target?.__typename === 'Commit' ? target.oid : null
     return typeof ref?.name === 'string' && isSha(sha) ? [{ name: ref.name.slice(0, MAX_NAME), sha }] : []
   })
-  return { heads, defaultBranch, tags, cut }
+  return { heads, defaultBranch, tags, cut, cursors }
 }
 
-// `--all`: the default and most recently committed to branches' latest commits;
-// `unread` the branches left, newest first, where reading on goes.
-export async function repositoryAllHistory(fullName: string, token: string, { heads, defaultBranch, tags, cut }: AllHeads, pages: HistoryPages,
-  fetchImpl: typeof fetch = globalThis.fetch) {
-  const newest = heads.toSorted((a, b) => Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || (b.at ?? 0) - (a.at ?? 0))
-  const shown = newest.slice(0, ALL_BRANCHES)
-  const read = await historyFrom(fullName, token, [...new Set(shown.map(head => head.sha))], pages, fetchImpl)
-  const listed = new Set(read.commits.map(commit => commit.sha))
-  const more = cut || heads.length > shown.length || read.more
+const newestFirst = ({ heads, defaultBranch }: AllHeads) =>
+  heads.toSorted((a, b) => Number(b.name === defaultBranch) - Number(a.name === defaultBranch) || (b.at ?? 0) - (a.at ?? 0))
+// The latest commits of the default and most recently committed to branches, which `--all` lists from.
+export const allStarts = (all: AllHeads) => [...new Set(newestFirst(all).slice(0, ALL_BRANCHES).map(head => head.sha))]
+export const repositoryAllHistory = async (fullName: string, token: string, all: AllHeads, pages: HistoryPages, fetchImpl: typeof fetch = globalThis.fetch) =>
+  allListed(all, (await historyFrom(fullName, token, allStarts(all), pages, fetchImpl)).commits)
+// `--all`, its `commits` listed from allStarts; `unread` the branches left, newest first, where reading on goes.
+export function allListed(all: AllHeads, commits: HistoryCommit[]) {
+  const { heads, defaultBranch, tags, cut } = all
+  const listed = new Set(commits.map(commit => commit.sha))
+  const more = cut || heads.length > ALL_BRANCHES || commits.some(commit => commit.parents.some(parent => !listed.has(parent)))
   // Every branch naming a commit listed, those not read among them.
   const branches = heads.flatMap(({ name: branch, sha }) => listed.has(sha) ? [{ name: branch, sha }] : [])
-  const unread = newest.slice(ALL_BRANCHES).filter(head => !listed.has(head.sha))
-  return { commits: read.commits, branches, tags, defaultBranch, unread, cut, more }
+  const unread = newestFirst(all).slice(ALL_BRANCHES).filter(head => !listed.has(head.sha))
+  return { commits, branches, tags, defaultBranch, unread, cut, more }
 }
 
 const chunked = <T>(items: T[], size: number) => Array.from({ length: Math.ceil(items.length / size) }, (_, at) => items.slice(at * size, (at + 1) * size))

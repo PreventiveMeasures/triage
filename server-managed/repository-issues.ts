@@ -2,7 +2,7 @@
 // newest updated first, a page at a time. Pull request tiles need GraphQL, so a token;
 // a nonpublic repository's App reads pull requests only with their own permission.
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
-import { GithubApiError } from './github-errors.ts'
+import { GithubApiError, TOO_SLOW } from './github-errors.ts'
 import { type GraphqlError, repositoryGraphql } from './github-graphql.ts'
 import { count, isId, isSha, nameOf, timeOf, titleOf } from './github-values.ts'
 import { pullRefs, touchesLockfile } from './pull-dependencies.ts'
@@ -38,11 +38,11 @@ const files = `files(first: ${LISTED_FILES}) { totalCount nodes { path } }`
 const connection = { issues: 'issues', pulls: 'pullRequests' }
 const states = { issues: { open: '[OPEN]', closed: '[CLOSED]' }, pulls: { open: '[OPEN]', closed: '[CLOSED, MERGED]' } }
 
-const pageQuery = (kind: IssuesKind, state: IssuesState) => `query($owner: String!, $name: String!, $after: String) {
+const pageQuery = (kind: IssuesKind, state: IssuesState, first: number) => `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     open: ${connection[kind]}(states: ${states[kind].open}) { totalCount }
     closed: ${connection[kind]}(states: ${states[kind].closed}) { totalCount }
-    page: ${connection[kind]}(states: ${states[kind][state]}, first: ${ISSUES_PAGE}, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
+    page: ${connection[kind]}(states: ${states[kind][state]}, first: ${first}, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) {
       pageInfo { hasNextPage endCursor }
       nodes { ${fields[kind]}${kind === 'pulls' && state === 'open' ? ` baseRefOid headRefOid isCrossRepository ${files} ${reviewFields(TILE_THREADS, false)}` : ''} }
     }
@@ -165,10 +165,16 @@ export async function repositoryLabel(fullName: string, token: string, label: st
   return { label: typeof named === 'string' && named !== '' ? named : null }
 }
 
-// Open pull requests' `commits` are never told to the code viewer (http.ts
-// handleRepositoryIssues).
-export async function repositoryIssues(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, fetchImpl: typeof fetch = globalThis.fetch) {
-  const repository = await repositoryGraphql<Page>(fullName, pageQuery(kind, state), { after }, token, fetchImpl, partRefused)
+// Open pull requests' `commits`, and the `size` a page of pull requests was
+// answered at where fewer than ISSUES_PAGE, are never told to the code viewer
+// (http.ts handleRepositoryIssues).
+export function repositoryIssues(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, size: number = ISSUES_PAGE,
+  fetchImpl: typeof fetch = globalThis.fetch) {
+  const page = (first: number) => issuesPage(fullName, token, kind, state, after, first, fetchImpl)
+  return kind === 'issues' ? page(ISSUES_PAGE) : shorter(page, sizesFrom(size), TOO_SLOW)
+}
+async function issuesPage(fullName: string, token: string, kind: IssuesKind, state: IssuesState, after: string | null, size: number, fetchImpl: typeof fetch) {
+  const repository = await repositoryGraphql<Page>(fullName, pageQuery(kind, state, size), { after }, token, fetchImpl, partRefused)
   if (!repository) throw new GithubApiError(404, 'github-not-found')
   const next = pageCursor(repository.page?.pageInfo)
   const open = kind === 'pulls' && state === 'open'
@@ -179,7 +185,7 @@ export async function repositoryIssues(fullName: string, token: string, kind: Is
   return {
     items: tiles.map(({ node, tile }) => open ? { ...tile, reviews: pullReviews(node, tile.author) } : tile),
     counts: { open: count(repository.open?.totalCount), closed: count(repository.closed?.totalCount) },
-    more: next !== null, after: next,
+    more: next !== null, after: next, ...size < ISSUES_PAGE ? { size } : {},
     ...open ? { commits: tiles.flatMap(({ node, tile }) => commitsOf(tile.number, node)) } : {},
   }
 }
@@ -201,16 +207,16 @@ export const OPEN_PULLS_READ = 2
 // How many a page asks for: ISSUES_PAGE, then, where GitHub fails to answer
 // that many in its time, fewer, and fewer again.
 export const OPEN_PULLS_SIZES = [ISSUES_PAGE, 20, 5]
-// GitHub not answering a query in its time: its gateway's 502 or 504, the
-// timeout it tells of itself, or ours of it. Fewer asked for may be answered.
-const SLOW = new Set(['github-status-502', 'github-status-504', 'github-timeout', 'github-unreachable'])
+function sizesFrom(size: number) {
+  const fitting = OPEN_PULLS_SIZES.filter(one => one <= size)
+  return fitting.length > 0 ? fitting : OPEN_PULLS_SIZES.slice(-1)
+}
 
 // Asks `size`, then each smaller of OPEN_PULLS_SIZES while GitHub is too slow;
 // the `size` answered is told so the pages after it ask no more.
 export function repositoryOpenPulls(fullName: string, token: string, after: string | null, label: string | null, size: number = ISSUES_PAGE,
   fetchImpl: typeof fetch = globalThis.fetch) {
-  const fitting = OPEN_PULLS_SIZES.filter(one => one <= size)
-  return shorter(first => openPullsPage(fullName, token, after, label, first, fetchImpl), fitting.length > 0 ? fitting : OPEN_PULLS_SIZES.slice(-1), SLOW)
+  return shorter(first => openPullsPage(fullName, token, after, label, first, fetchImpl), sizesFrom(size), TOO_SLOW)
 }
 async function openPullsPage(fullName: string, token: string, after: string | null, label: string | null, first: number, fetchImpl: typeof fetch) {
   const repository = await repositoryGraphql<Page>(fullName, openPullsQuery(label !== null), { first, after, ...label === null ? {} : { labels: [label] } }, token, fetchImpl, checksRefused)

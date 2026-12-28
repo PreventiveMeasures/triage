@@ -1,8 +1,11 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { mock, test } from 'node:test'
 import { configureClientMode, state, toggleClientMode } from '../client/state.ts'
 import { SERVER_MODE_KEY, writeCachedServerInfo } from '../client/sync/server-mode.ts'
+
+const toasts = []
+mock.module('../ui/view/toast.js', { exports: { showToast: message => { toasts.push(message) } } })
 
 async function fixture(t, name) {
   const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
@@ -26,6 +29,19 @@ test('switching to managed while sync imports prevents the pending local workspa
   toggleClientMode()
   await opening
   assert.deepEqual(calls, [], 'a late sync import must not open local data on the managed surface')
+})
+
+test('sync of a build since replaced is asked for once, and said once, and a workspace then closes', async (t) => {
+  const { nameLazyFiles } = await import('../ui/view/lazy-entry.js')
+  const { proxy } = await fixture(t, 'updated')
+  let probes = 0
+  t.mock.method(globalThis, 'fetch', () => { probes++; return Promise.resolve({ status: 404 }) })
+  t.after(() => nameLazyFiles({}))
+  nameLazyFiles({ './client-sync.js': './chunk-client-sync-gone.js' })
+  for (let i = 0; i < 2; i++) await assert.rejects(proxy.openWorkspace('first'), /The app was updated/u)
+  await proxy.closeWorkspace('first')
+  assert.equal(probes, 1)
+  assert.deepEqual(toasts, ['The app was updated.'])
 })
 
 test('workspace teardown waits for an existing sync import and still runs after switching to managed', async (t) => {

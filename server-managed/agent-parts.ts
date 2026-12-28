@@ -3,7 +3,7 @@
 // agentPartAnswer). Pull requests and commits come from what the Pulse keeps too, a whole year of them at once.
 import { type AgentPull, agentBranch } from '../common/managed/agent-tasks.ts'
 import { AGENT_BRANCH_PREFIXES } from './app-agents.ts'
-import { type AuthoredCommits, type CommitPulls, authoredCommits, directCommits, frontier, positionOf, pullsReadTo, readFrom, searchedPulls, shownPull, yearUnread } from './repository-agents.ts'
+import { type AuthoredCommit, type CommitPulls, directCommits, frontier, positionOf, pullsReadTo, readFrom, searchedPulls, shownPull, yearUnread } from './repository-agents.ts'
 import type { HistoryCommit } from './repository-history.ts'
 import type { PullList } from './repository-pulls.ts'
 
@@ -63,9 +63,8 @@ export async function agentPullsPart(fullName: string, token: string, cursor: st
 
 // The default branch's year of commits as the Pulse walks it (pulse-walk.ts yearCommits): those agents pushed
 // without a pull request, how many are read where not all are yet (`reading`), and where those past it go on
-// from (`after`).
-export async function agentCommitsPart(fullName: string, token: string, { head, walked, reading, merged }: { head: string | null; walked: HistoryCommit[]; reading: number | null
-  merged: ReadonlySet<string> }, pulled: CommitPulls, authored: AuthoredCommits, fetchImpl: typeof fetch = globalThis.fetch) {
-  const nodes = head === null ? [] : await authoredCommits(fullName, token, head, authored, fetchImpl)
-  return { commits: await directCommits(fullName, token, walked, nodes, pulled, fetchImpl, merged), after: reading === null ? frontier(walked, []) : null, reading }
+// from (`after`). `authored`: those the agents' own accounts authored (repository-agents.ts authoredCommits).
+export async function agentCommitsPart(fullName: string, token: string, { walked, reading, merged, authored }: { walked: HistoryCommit[]; reading: number | null
+  merged: ReadonlySet<string>; authored: AuthoredCommit[] }, pulled: CommitPulls, fetchImpl: typeof fetch = globalThis.fetch) {
+  return { commits: await directCommits(fullName, token, walked, authored, pulled, fetchImpl, merged), after: reading === null ? frontier(walked, []) : null, reading }
 }

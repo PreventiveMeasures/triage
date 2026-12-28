@@ -90,4 +90,8 @@ test('Scans stays closed, with a toast, when its bundle cannot load', async () =
   assert.equal(state.selectedBundle, 'shared', 'the open bundle stays open')
   assert.equal(state.scanSelection, null)
   assert.deepEqual(toasts, ['Couldn’t load Scans. Try again.'])
+  scanPage = Promise.reject(Object.assign(new Error('The app was updated. Reload the page.'), { code: 'app-updated' }))
+  await openScan({ integrity: 'shared' })
+  assert.equal(state.currentView, 'bundles')
+  assert.deepEqual(toasts.slice(1), ['The app was updated.'], 'a page of a build since replaced is not told to try again')
 })

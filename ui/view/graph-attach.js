@@ -1,9 +1,9 @@
 // Lazy loader keeping `<graph-layout>`, its CSS and the canvas logic out of
 // the main bundle.
 import { html, render as litRender } from 'lit'
-import { lazyEntry } from './lazy-entry.js'
+import { lazyEntry, loadFailure } from './lazy-entry.js'
 
-const entry = lazyEntry('./graph.js')
+const entry = lazyEntry('./graph.js', { quiet: true })
 
 export const loadGraph = entry.load
 // For refreshing the open graph's panels in place, so the canvas and its hover
@@ -26,8 +26,7 @@ export async function attachGraphLayout(slot, prep, options) {
     mod.attachGraph2Interaction(slot, graph, refreshSidebar, refreshTopPkgs)
     return host
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err)
-    slot.textContent = `Graph failed to load: ${msg}`
+    litRender(loadFailure('Graph', err), slot)
     return null
   }
 }

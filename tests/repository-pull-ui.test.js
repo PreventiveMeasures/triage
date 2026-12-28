@@ -37,7 +37,7 @@ mock.module('../ui/view/client-managed.js', { exports: {
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {},
   fetchBundleRenameDiff() {}, fetchNpmRenameDiff() {}, fetchBundleRenameDiffs() {}, fetchNpmRenameDiffs() {}, fetchBundleTypeOnly() {}, fetchNpmTypeOnly() {},
 } })
-mock.module('../ui/view/activity-load.js', { exports: { prefetchActivityView() {} } })
+mock.module('../ui/view/activity-load.js', { exports: { loadActivityWhenIdle() {}, prefetchActivityView() {} } })
 // The viewer, as the page asks it to draw the comparison.
 mock.module('../ui/view/bundle-compare-view.js', { exports: { renderComparisonViewer: options => { viewed.push(options); return 'viewer' } } })
 const { RepositoryPull } = await import('../ui/view/repository-pull.js')

@@ -1388,13 +1388,14 @@ function repositoryFilelessTab(repository, tab) {
       .riskView=${state.riskView}></managed-admin-repo-risk>`)
       : html`<p class="bundles-slide-placeholder">Only admins scan a repository’s risk.</p>`
   }
-  prefetchActivityView(repository.repoId, tab)
-  return withRepositoryActivity(() => tab === 'commits' ? html`<repository-history .repository=${repository} .repo=${repositoryFullName(repository)}
+  prefetchActivityView(repository.repoId, tab, repository.path)
+  // An element a repository, not left filtered or scrolled as another's was.
+  return keyed(repository.repoId, withRepositoryActivity(() => tab === 'commits' ? html`<repository-history .repository=${repository} .repo=${repositoryFullName(repository)}
     .refs=${repositoryRefs(repository.repoId)}></repository-history>`
     : tab === 'agents' ? html`<repository-agents .repository=${repository} .repo=${repositoryFullName(repository)}></repository-agents>`
     : tab === 'pulse' ? html`<repository-pulse .repository=${repository} .repo=${repositoryFullName(repository)}></repository-pulse>`
     : tab === 'replay' ? html`<repository-replay .repository=${repository} .repo=${repositoryFullName(repository)}></repository-replay>`
-    : html`<repository-issues .repository=${repository} .repo=${repositoryFullName(repository)} .kind=${tab}></repository-issues>`)
+    : html`<repository-issues .repository=${repository} .repo=${repositoryFullName(repository)} .kind=${tab}></repository-issues>`))
 }
 
 // A crumb of the slide's header, back to where the bundle was listed.
@@ -1452,14 +1453,15 @@ export function renderNpmOpening({ name, spec, tab }) {
 }
 
 // A repository directory opening (repository-code.js openRepositoryCodeRoute), or why it didn't.
-// Fileless tabs show at its commit alone (`historyOnly`) or where its files failed to open; its
-// Treemap draws from the tree's sizes while the files are read or are too many to open.
+// Fileless tabs show alone (`historyOnly`), those needing no commit while it is read, or at its
+// commit where its files failed to open; its Treemap draws from the tree's sizes while the files
+// are read or are too many to open.
 export function renderRepositoryCodeOpening(opening) {
   const { repoId, commit, path, tab, repo, revision, error, code, historyOnly = false } = opening
   const what = repo ? repositoryCodeName({ repo, path }) : path || 'the repository'
   const at = commit ? ` at ${commit.slice(0, 7)}` : ''
   const repository = { repoId, repo, commit, path, revision }
-  const tabsOpen = Boolean(commit && (historyOnly || error))
+  const tabsOpen = historyOnly || Boolean(commit && error)
   return bundleSlideView({ repository }, tab, repositoryCodeTabs(tab), tabsOpen && REPOSITORY_FILELESS_TABS.has(tab)
     ? repositoryFilelessTab(repository, tab)
     : tab === 'treemap' && commit && (!error || code === 'directory-too-large')
@@ -1467,7 +1469,7 @@ export function renderRepositoryCodeOpening(opening) {
       : error
         ? html`<div class="bundles-slide-placeholder is-error repository-code-failed"><p role="alert">Couldn't open ${what}${at}: ${error}</p>${repositoryCodeListing(opening)}</div>`
         : html`<div class="bundles-slide-placeholder" role="status">Opening ${what}${at}…</div>`,
-  { opening: !historyOnly, onTab: key => openRepositoryCodeTab(opening, key) })
+  { opening: !historyOnly || !commit, onTab: key => openRepositoryCodeTab(opening, key) })
 }
 
 // The bundles view: the selected bundle's slide, its tab (state.bundleDetailsTab) coerced where

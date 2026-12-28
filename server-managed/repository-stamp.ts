@@ -5,7 +5,7 @@ import { GithubApiError } from './github-errors.ts'
 import { repositoryGraphql } from './github-graphql.ts'
 
 // Part of a stamp's key, so stamps read under other rules never match (http.ts stampOf).
-export const STAMP_READ = 2
+export const STAMP_READ = 3
 
 const STAMP_QUERY = `query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -30,3 +30,7 @@ export async function repositoryStamp(fullName: string, token: string, fetchImpl
   return { stamp: JSON.stringify([repository.pushedAt ?? null, repository.defaultBranchRef?.name ?? null, heads?.totalCount, tags?.totalCount, ...latest(pullRequests),
     ...latest(issues)]) }
 }
+
+// What a stamp tells but of issues, which no branch, tag or pull request's head moves with. Its pull
+// requests stay: a merge is told by its own update too, not only by when the repository was pushed to.
+export const besideIssues = (stamp: string) => JSON.stringify((JSON.parse(stamp) as unknown[]).slice(0, 6))

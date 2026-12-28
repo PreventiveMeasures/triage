@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { readOn, settled, stopClock } from './_activity.js'
+import { drawnKeys, templateText } from './_lit.js'
 
 const state = {}
 const requests = []
@@ -14,7 +15,7 @@ mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
   // The lines a version changes, asked by rows not drawn here.
   fetchNpmDeltas: () => new Promise(() => {}),
-  fetchRepositoryIssues(repoId, kind, options) { requests.push([repoId, kind, options]); return answer(repoId, kind, options) },
+  fetchRepositoryIssues(repoId, kind, { signal: _signal, ...options }) { requests.push([repoId, kind, options]); return answer(repoId, kind, options) },
   fetchRepositoryHistory: () => new Promise(() => {}),
   fetchPullDependencies(repoId, number, options) { dependencyRequests.push([repoId, number]); dependencyOptions.push(options); return dependencies(repoId, number) },
   // Those waiting for a turn, read together: each told its own.
@@ -38,11 +39,12 @@ const { knowGithubUsers } = await import('../ui/view/github-users.js')
 const Issues = customElements.get('repository-issues')
 
 let session = 0
-beforeEach(() => {
+// A session of its own each, so nothing kept from another test answers.
+const anew = () => {
   requests.length = 0
-  // A session of its own each, so nothing kept from another test answers.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
-})
+}
+beforeEach(anew)
 
 const issue = (number, more = {}) => ({ number, title: `Issue ${number}`, author: 'octo', createdAt: 0, updatedAt: Date.now() - 3 * 3_600_000, closedAt: null, comments: 0,
   labels: [], moreLabels: 0, state: 'open', reason: null, ...more })
@@ -70,6 +72,7 @@ test('the issues open read first, as tiles opening on GitHub, each its state, nu
   assert.match(text, /aria-label=1,234 comments [^]*<span>1\.2K<\/span>/u, 'a count of thousands as compact as its rail')
   assert.match(text, /\(no title\)/u)
   assert.equal(text.split('<li ').length - 1, 2, 'one GitHub names no number for left out')
+  assert.deepEqual(drawnKeys(view.render()), [12, 9], 'each tile its item\'s, for the focus to stay on as others come above')
   // Closed reads its own list, the counts read kept while it does.
   view.pick('closed')
   const reading = templateText(view.render())
@@ -382,7 +385,7 @@ test('more read on from the cursor a page ended at, each once, as their button n
   assert.doesNotMatch(text, />More</u)
 })
 
-test('a list the server kept a while ago is said to be updating and asked for again a second later: what it is now shows in its place, those read past it kept', async t => {
+test('a list the server kept a while ago is said to be updating and asked for again at once: what it is now shows in its place, those read past it kept', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const at = Date.now()
   const old = at - 2 * 24 * 3_600_000
@@ -392,6 +395,7 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /class="activity-updating" role="status">Updating…</u)
+  assert.deepEqual(requests.at(-1), [7, 'issues', { state: 'open', after: null, again: true }], 'the server to wait for what is new')
   view.list('open').more()
   await setImmediate()
   // Issue 8 closed since, 10 opened, 9 renamed.
@@ -401,7 +405,7 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   view.render()
   await setImmediate()
   const text = templateText(view.render())
-  assert.equal(requests.length, 3)
+  assert.deepEqual(requests.slice(3).map(([, , { after, again }]) => [after, again]), [[null, true], ['p_new', true]], 'the one past it asked for again too')
   assert.deepEqual(view.list('open').entry.items.map(item => item.number), [10, 9, 7, 3])
   assert.match(text, /Renamed/u)
   assert.doesNotMatch(text, /Updating…|Issue 8/u)
@@ -411,7 +415,55 @@ test('a list the server kept a while ago is said to be updating and asked for ag
   assert.equal(requests.at(-1)[2].after, 'p_2', 'on from the last page read')
 })
 
-test('a list still kept from a while ago is asked for again a second after, twice as long each, six times, then said as of when it was', async t => {
+// Issues told a page at a time, each `[number, updatedAt]`; those a view lists; and where each read went on from.
+const listPage = (items, more) => ({ items: items.map(([number, updatedAt]) => issue(number, { updatedAt })), counts: { open: 9, closed: 0 }, more: true, readAt: Date.now(), ...more })
+const numbers = view => view.list('open').entry.items.map(item => item.number)
+const afters = () => requests.map(([, , { after }]) => after)
+const LIMITED = new Error('GitHub’s API rate limit has been reached.')
+
+// A list `first` told as kept five minutes ago, then, asked for again as the page past it is, as `again`; what `lands` settles that page.
+async function readTogether(t, first, again, past) {
+  anew()
+  const next = Promise.withResolvers(), old = Date.now() - 5 * 60_000
+  answer = (repoId, kind, { after }) => after === 'p_1' ? next.promise : after ? Promise.resolve(past)
+    : requests.length > 1 ? again : Promise.resolve(listPage(first, { after: 'p_1', stale: old, readAt: old }))
+  const view = shown()
+  await settled(view)
+  t.mock.timers.tick(1100)
+  view.render()
+  await readOn(view.list('open'))
+  return { view, async lands(how, what) {
+    next[how](what)
+    await setImmediate()
+  } }
+}
+
+test('a list read again while its next page is read keeps those the new ones push off its first page, and the page goes on beneath them', async t => {
+  stopClock(t)
+  const now = Date.now(), old = now - 5 * 60_000
+  const { view, lands } = await readTogether(t, [[7, old], [6, old - 1], [5, old - 2]], Promise.resolve(listPage([[9, now], [8, now - 1], [7, old]], { after: 'p_9' })))
+  assert.deepEqual(numbers(view), [9, 8, 7, 6, 5])
+  await lands('resolve', listPage([[4, old - 9]], { after: 'p_2' }))
+  assert.deepEqual(numbers(view), [9, 8, 7, 6, 5, 4])
+  view.list('open').more()
+  assert.deepEqual(afters(), [null, null, 'p_1', 'p_2'])
+})
+
+test('a list changed by more than a page since starts over from what it is now, a page being read past the old one left out, or its failure: what lies between is read next', async t => {
+  stopClock(t)
+  const now = Date.now(), old = now - 5 * 60_000
+  for (const landing of [['resolve', listPage([[4, old - 9]], { after: 'p_2' })], ['reject', LIMITED]]) {
+    const { view, lands } = await readTogether(t, [[5, old]], Promise.resolve(listPage([[9, now], [8, now - 1]], { after: 'p_9' })), listPage([[7, now - 2], [5, old]], { after: 'p_10' }))
+    await lands(...landing)
+    assert.deepEqual(numbers(view), [9, 8])
+    assert.doesNotMatch(templateText(view.render()), /role="alert"/u)
+    await readOn(view.list('open'))
+    assert.deepEqual(numbers(view), [9, 8, 7, 5])
+    assert.deepEqual(afters(), [null, null, 'p_1', 'p_9'])
+  }
+})
+
+test('a list still kept from a while ago is asked for again at once, then a second after, twice as long each, six times, then said as of when it was', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() })
   const old = Date.now() - 2 * 24 * 3_600_000
   answer = () => Promise.resolve({ items: [issue(1)], counts: { open: 1, closed: 0 }, more: false, stale: old, readAt: old })
@@ -424,7 +476,8 @@ test('a list still kept from a while ago is asked for again a second after, twic
     if (requests.length > before) asked.push(second)
     t.mock.timers.tick(1000)
   }
-  assert.deepEqual(asked, [0, 1, 3, 7, 15, 31, 63])
+  assert.deepEqual(asked, [0, 1, 2, 4, 8, 16, 32, 64])
+  assert.deepEqual(requests.map(([, , { again = false }]) => again), asked.map(second => second > 0))
   assert.match(templateText(view.render()), /role="status">As of [^<]*\d[^<]*</u)
 })
 

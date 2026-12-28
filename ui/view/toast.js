@@ -12,13 +12,21 @@ function ensureToast() {
   return toast
 }
 
-export function showToast(message, { kind = 'info', duration = 5200 } = {}) {
+// `action` (`{ label, run }`) is a button after the message.
+export function showToast(message, { kind = 'info', duration = 5200, action = null } = {}) {
   const node = ensureToast()
   const current = ++generation
   clearTimeout(hideTimer)
   hideTimer = null
   node.className = kind
   node.textContent = message
+  if (action) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = action.label
+    button.addEventListener('click', action.run)
+    node.append(button)
+  }
   requestAnimationFrame(() => { if (generation === current) node.classList.add('visible') })
   // A zero duration stays visible until its operation finishes. The returned
   // dismiss function cannot hide a newer notification that replaced this one.

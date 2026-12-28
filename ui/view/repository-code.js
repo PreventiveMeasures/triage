@@ -16,7 +16,7 @@ import { managedHistory } from './managed-history.js'
 import { showOpenedView, showView } from './open-view.js'
 import { render } from './render.js'
 import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
-import { prefetchActivityView } from './activity-load.js'
+import { loadActivityWhenIdle, prefetchActivityView } from './activity-load.js'
 import { sourceFolderIcon } from './source-file-icon.js'
 import { shallowestNamed } from './bundle-source-tree.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
@@ -247,6 +247,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   const { repoId, commit = null, path = '' } = route
   const tab = REPOSITORY_CODE_TABS.has(route.bundleTab) ? route.bundleTab : 'code'
   showActivitySubtab(tab, route.subtab)
+  loadActivityWhenIdle()
   const routeAt = at => ({ view: 'repository-code', repoId, commit: at, path, bundleTab: tab, ...activitySubtabField(tab), ...(tab === 'risk' ? riskViewFields(route) : {}) })
   sessionData()
   const shown = state.currentView === 'bundles' && state.bundles?.[0]?.repository && state.bundleDetails?.integrity === state.bundles[0].integrity ? state.bundles[0] : null
@@ -266,7 +267,7 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   // An Activity view's first read is asked for before the commit it opens at
   // is read (not Risk's, which reads its own).
   if (fileless) {
-    if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab)
+    if (ACTIVITY_TABS.has(tab)) prefetchActivityView(repoId, tab, path)
     claimCodeLoad(repoId, routeRef(route), path)
   }
   const revision = route.revision === undefined ? commit ? revisionNamed(repoId, commit) : route.ref ? null : { kind: 'branch', name: null } : route.revision
@@ -277,7 +278,8 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
   if (fileless) {
     let at = commit
     if (!at) {
-      showOpening(opening)
+      // A whole repository's view shows while the commit its route names is read.
+      showOpening({ ...opening, historyOnly: REVISIONLESS_TABS.has(tab) })
       managedHistory?.showing(route)
       renderSidebar()
       try {

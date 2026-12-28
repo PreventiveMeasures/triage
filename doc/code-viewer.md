@@ -21,7 +21,9 @@ The header picks the repository (among those the reader may browse), the revisio
 It also links the commit's tree on GitHub, and each file links to itself on GitHub at that commit.
 Switching revision keeps the directory and the tab.
 The tabs work while a directory's files are still loading: Activity's views show at once, since they read no files, and the files keep loading behind them, so going back to Code, Search, Compare or the Treemap picks up the same download instead of starting again.
-Issues, Pull requests, Agents and Pulse cover the whole repository, so they show no revision or directory.
+Issues, Pull requests, Agents and Pulse cover the whole repository, so they show no revision or directory, and don't wait for the commit that the route will name.
+Activity's code loads as soon as the page is idle once a repository is opened, so its views open even where the app was updated since.
+A part of the app not loaded before an update that replaced it says that the app was updated and offers **Reload**.
 
 ## Who can see what
 
@@ -142,8 +144,15 @@ A view's pick other than its default is part of the route too, as in `pulse/year
 None of these views reads the directory's files, so they work where the directory is too large to open.
 
 The server keeps what each view opens with for 30 days, and shares it with everyone whose grants reach the whole repository.
-A view opened within two minutes of the last read shows what was read, asking GitHub nothing.
-Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again (after a second, then twice as long each time, for about a minute) and shows what changed in place, keeping any older pages already loaded.
+A view first opened within two minutes of the last read shows what was read, asking GitHub nothing.
+Later, it opens at once on what was kept while the server reads GitHub again behind it, and the tab asks again and shows what changed in place, keeping any older pages already loaded.
+The server answers that ask once it has read GitHub, or after five seconds with what it has; where that is still old, the tab asks again after a second, then twice as long each time, seven times in all.
+A reader who comes back to a view, or to the browser tab showing it, sees what it showed, read again the same way where that was over half a minute ago (a minute for pull requests).
+Once the first page of issues or pull requests is read again, so is the second where it is loaded, so one closed since leaves the open ones.
+Where the first was read over five seconds before the second, as for another reader, one that neither holds stays till they are next read, as it may have been updated in between.
+A reader whose requests GitHub limits is shown what was kept until GitHub allows them again.
+A view left stops asking.
+A list's later pages and an item's popup are read from GitHub again before they show where they were kept over two minutes ago, and show as kept where GitHub fails.
 Where what it shows is over an hour old, the bar says **Updating…** (in Agents, on its ring), or **As of** its time where GitHub could not be read again.
 
 ## Commits
@@ -154,13 +163,18 @@ Clicking a line opens that commit.
 - **All branches** (the default) lists every branch, like `--all`.
 - **Unmerged** lists the commits the default branch does not reach, like `git log --all --not <default>`.
 - **Older commits** loads more, and loads on its own as the scroll nears the end.
+  Lines are drawn two hundred at a time as the scroll nears them, so the browser's find reaches only those drawn; the End key and printing draw all that are loaded.
 - A pull request squashed into a listed commit is drawn as the merge it was, with its own commits on a lane.
-  The commits are sent without waiting more than a second and a half for GitHub to look these up; the lookup goes on behind, and the tab asks again every 3 seconds to draw those found.
+  The commits are sent without waiting for GitHub to look these up; the lookup goes on behind, five hundred commits at a time, and the tab, while it shows, asks for these alone, every 3 seconds at most and up to ten times, to draw those found.
+  **Unmerged** waits for the first of these asks, then lists its commits without counting them until all are looked up.
 - A directory below the root lists only the commits that touch it, without a graph.
 - Repositories with more than 5,000 branches leave the rest out, and the tab says so.
+- Where the server keeps no branches yet, the default branch's newest commits show first, the bar says **Reading the other branches…**, and the rest are drawn in once read.
+  Where they can't be read, those shown stay and the bar says why.
 
 Each page of history is read from GitHub once and kept, five branches or starting points to a query.
 A query GitHub stops at its ten-second limit is retried in halves, down to one page, then that page shorter (50, 20, 5 and 1 commits, since their lines are what GitHub takes long on), and each page is kept as its query answers, so a read that fails still leaves less for the next.
+What **All branches** opens with is kept in one piece too, once all its squashed pull requests are looked up, until a branch moves or more of its history is read.
 
 A commit shows its author, then its co-authors from its `Co-authored-by:` trailers, then any agents its message marks (see [Agents](#agents)).
 The server reads each commit message for these and keeps only who it names (their names, addresses and accounts) and the marks agents left in it, never the message.
@@ -174,6 +188,8 @@ Answers name them, never their addresses.
 Closed is at `issues/closed` or `pulls/closed`.
 A **Filter** matches every typed word against number, title, author, labels and branch.
 Items load fifty at a time, and more load as the scroll nears the end.
+Where GitHub takes too long over fifty pull requests, they load twenty or five at a time, and fifty are tried again a day later.
+Where more than fifty changed since the list shown was read, it starts over from its first page, as those between were never read.
 
 A tile shows the title, number, author, age, labels and comment count, and for a pull request its branches, lines changed, review state and checks.
 An open pull request's tile also shows its reviews:
@@ -240,7 +256,7 @@ Privacy and spoofing rules:
 - The server serves avatars only for the known agents' own GitHub Apps and accounts, which the browser keeps a day.
 
 Pull requests, commits, branches and issues are read apart, and sessions show as each arrives.
-The last year loads by itself, with nothing to press: the first time a repository's agents are opened its pull requests are read a hundred at a time, and the ring in the bar fills as they are.
+The last year loads by itself, with nothing to press: the first time a repository's agents are opened its pull requests are read a hundred first, then up to five hundred at a time, and the ring in the bar fills as they are.
 They are the ones [Pulse](#pulse) reads, kept for both.
 Older work loads as the scroll nears the end, and stops after ten pages in a row that add no session; **Read older** then goes on.
 If one of the four cannot be read, the rest still show, and **Retry** asks for that one alone.
@@ -260,6 +276,7 @@ Month is the default, and the others are at `pulse/week`, `pulse/quarter` and `p
 Merge commits are left out.
 While the year's commits are still being read, the tab shows its progress and keeps asking until they are, more slowly while nothing new arrives; there is nothing to press.
 The server reads on by itself, and a read cut short picks up where it stopped: what each read found is kept, so a branch that has moved on reads only its new commits.
+A page of pull requests or issues GitHub stops at its ten-second limit is retried in halves, and one of the year's that still fails leaves those read before it kept.
 A year of more than 10,000 commits is counted from GitHub's weekly statistics instead, so a week or a month then shows no lines and a day's contributors are its week's.
 GitHub counts no lines at all for a repository of 10,000 commits or more.
 While GitHub is still computing them, the tab says so and asks again until they are ready.

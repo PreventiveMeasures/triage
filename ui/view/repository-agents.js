@@ -3,13 +3,14 @@
 // the repository's pull requests, commits, branches and issues, each read apart
 // and shown as it comes, the last year's of itself.
 import { LitElement, html, nothing, svg } from 'lit'
+import { repeat } from 'lit/directives/repeat.js'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
 import { timeAgo } from './repository-history.js'
 import { BRANCH_ICON, COMMIT_ICON, PULL_ICON, agentIcon, agentName, changedLines, knowAgents, sessionLink } from './repository-tiles.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
-import { RETRY_MS, askedAgain, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
+import { RETRY_MS, askedAgain, askedWith, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
@@ -27,7 +28,7 @@ const QUIET_PAGES = 10
 const TILES = 60
 
 const agentReads = sessionKept(new Map())
-const { Shown, repaint } = shownElements(LitElement)
+const { Shown, repaint, showing } = shownElements(LitElement)
 watchActivitySubtabs(tab => { if (tab === 'agents') repaint() })
 
 const appAgent = id => typeof id === 'string' && APP_AGENT.test(id) && !['claude', 'codex', 'all'].includes(id)
@@ -125,11 +126,11 @@ const MERGES = {
 
 // Asks for a part of `repoId`'s, what it tells shown as it lands. One failing
 // keeps what is shown, and says why where that is not all there was to show.
-function ask(repoId, entry, name, cursor = null, older = false) {
-  const part = entry.parts[name]
+function ask(repoId, entry, name, asked, older = false) {
+  const cursor = asked.after ?? null, part = entry.parts[name]
   Object.assign(part, { asked: true, error: null })
   const held = () => agentReads().get(repoId) === entry
-  fetchRepositoryAgents(repoId, name, cursor === null ? {} : { after: cursor }).then(told => {
+  fetchRepositoryAgents(repoId, name, asked).then(told => {
     if (!held()) return null
     const answer = checked(name, told)
     if (answer.agents.length > 0) {
@@ -139,13 +140,17 @@ function ask(repoId, entry, name, cursor = null, older = false) {
     const before = entry.sessions.length
     MERGES[name](entry, part, answer, cursor, older)
     part.status = 'ready'
+    if (cursor === null) part.landed = Date.now()
     if (yearLeft(part) && !part.updating) part.error = `Not all of the last year’s ${PARTS[name]} could be read.`
     reconstructed(entry)
     if (older) Object.assign(part, { paged: true, quiet: entry.sessions.length > before ? 0 : part.quiet + 1 })
     return null
   }).catch(err => {
-    part.until = Math.max(part.until, Date.now() + (older ? 0 : RETRY_MS))
-    if (err?.name !== 'AbortError' && (yearLeft(part) || older)) part.error = err?.message || `The agents’ ${PARTS[name]} could not be read.`
+    // Let go of as the tab was left, it is asked for as it is drawn next.
+    if (asked.again && err?.name === 'AbortError') return
+    if (asked.again) askedAgain(part, part.stale, part, repaint)
+    else part.until = Math.max(part.until, Date.now() + (older ? 0 : RETRY_MS))
+    if (err?.name !== 'AbortError' && (yearLeft(part) || older) && !(asked.again && part.updating)) part.error = err?.message || `The agents’ ${PARTS[name]} could not be read.`
   }).finally(() => {
     part.asked = false
     if (held()) repaint()
@@ -161,7 +166,12 @@ function agentsRead(repoId) {
       parts: Object.fromEntries(Object.keys(PARTS).map(name => [name, newPart()])) })
   }
   const entry = kept.get(repoId)
-  for (const [name, part] of Object.entries(entry.parts)) if (!part.asked && Date.now() >= part.until) ask(repoId, entry, name, part.next)
+  showing.shows(repoId)
+  for (const [name, part] of Object.entries(entry.parts)) {
+    if (part.asked) continue
+    const asked = part.next === null ? askedWith(part, showing) : { after: part.next }
+    if (Date.now() >= part.until) ask(repoId, entry, name, asked)
+  }
   return entry
 }
 
@@ -175,7 +185,7 @@ function readOlder(repoId, entry, clicked = false) {
     const part = entry.parts[name]
     if (!olderLeft(part) || part.asked || (!clicked && (part.error || part.quiet >= QUIET_PAGES))) continue
     if (clicked) part.quiet = 0
-    ask(repoId, entry, name, part.after, true)
+    ask(repoId, entry, name, { after: part.after }, true)
     asked = true
   }
   if (asked) repaint()
@@ -241,10 +251,6 @@ class RepositoryAgents extends Shown {
     super()
     this._filter = ''
     this._tiles = TILES
-  }
-
-  willUpdate(changed) {
-    if (changed.has('repository') && changed.get('repository')?.repoId !== this.repository?.repoId) this._tiles = TILES
   }
 
   updated() {
@@ -340,7 +346,7 @@ class RepositoryAgents extends Shown {
   renderSessions(entry, shown, picked, reading) {
     const what = picked === 'all' ? 'agents\' sessions' : `${agentName(picked)} sessions`
     return html`<div class="issues-scroll">
-      ${shown.length > 0 ? html`<ol class="issues-grid" aria-label="Sessions">${shown.slice(0, this._tiles).map(session => this.renderSession(session))}</ol>`
+      ${shown.length > 0 ? html`<ol class="issues-grid" aria-label="Sessions">${repeat(shown.slice(0, this._tiles), session => session.id, session => this.renderSession(session))}</ol>`
         : reading ? nothing
         : html`<p class="history-note">${entry.sessions.length > 0 && this._filter.trim() ? `None of the ${what} read match.` : `No ${what} among those read.`}</p>`}
       ${this.renderEnd(entry, shown.length > this._tiles, reading)}

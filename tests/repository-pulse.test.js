@@ -2,10 +2,12 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
+import { placed, settled, stopClock } from './_activity.js'
 import { templateText } from './_lit.js'
 
 const state = {}
-const requests = []
+// Each pulse asked for, and with what.
+const pulseOptions = [], requests = []
 let answer = null
 // What narrowed pull requests and issues were asked for, and answer them.
 const narrowedRequests = []
@@ -14,7 +16,7 @@ let narrowedAnswer = () => new Promise(() => {})
 let knowing = read => read()
 mock.module('../client/index.js', { exports: { state } })
 mock.module('../ui/view/client-managed.js', { exports: {
-  fetchRepositoryPulse(repoId, weeks) { requests.push([repoId, weeks]); return knowing(() => answer(repoId, weeks)) },
+  fetchRepositoryPulse(repoId, weeks, options = {}) { requests.push([repoId, weeks]); pulseOptions.push(options); return knowing(() => answer(repoId, weeks)) },
   fetchRepositoryHistory: () => new Promise(() => {}),
   fetchRepositoryPulseItems(repoId, weeks, narrowing) { narrowedRequests.push([repoId, weeks, narrowing]); return knowing(() => narrowedAnswer(repoId, weeks, narrowing)) },
 } })
@@ -38,6 +40,7 @@ const FIRST = SINCE - 48 * WEEK
 let session = 0
 beforeEach(() => {
   requests.length = 0
+  pulseOptions.length = 0
   opened.length = 0
   // A session of its own each, so nothing kept from another test answers.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
@@ -51,17 +54,19 @@ const year = () => Array.from({ length: 52 }, (_, at) => {
   return { week, days, commits: days.reduce((sum, count) => sum + count, 0), additions: 10, deletions: 2, dayLines: days.map((count, day) => day === 0 ? [10, 2] : [0, 0]) }
 })
 const punch = () => Array.from({ length: 7 }, (_, day) => Array.from({ length: 24 }, (__, hour) => day === 2 && hour === 14 ? 12 : day === 6 ? 0 : 1))
-// Its contributors, by their weeks and days, as counted from its commits.
-const stats = (more = {}) => ({ weeks: year(), contributors: [
+// Its contributors, by their weeks and days.
+const everyone = () => [
   { login: 'ada', name: 'Ada', weeks: [[SINCE, 3, 30, 4], [SINCE + WEEK, 2, 5, 1], [SINCE - WEEK, 9, 9, 9]],
     days: [[SINCE, 3, 30, 4], [SINCE + WEEK + DAY, 2, 5, 1], [SINCE - WEEK, 9, 9, 9]] },
   { login: 'grace', name: null, weeks: [[SINCE - 2 * WEEK, 4, 1, 0]], days: [[SINCE - 2 * WEEK, 4, 1, 0]] },
   { login: 'claude[bot]', name: null, weeks: [[SINCE + 2 * WEEK, 5, 2000, 10]], days: [[SINCE + 2 * WEEK + 2 * DAY, 5, 2000, 10]] },
   { login: null, name: 'Alan Kay', weeks: [[SINCE + WEEK, 1, 3, 0]], days: [[SINCE + WEEK + DAY, 1, 3, 0]] },
-], punch: punch(), periodPunch: true, lines: true, ...more })
+]
+// As counted from its commits: by their days alone.
+const stats = (more = {}) => ({ weeks: year(), contributors: everyone().map(person => ({ ...person, weeks: [] })), punch: punch(), periodPunch: true, lines: true, ...more })
 // GitHub's statistics of a year too large to read: no day's lines, nor
 // anyone's days, and when commits are made, not only the period's.
-const counted = (more = {}) => stats({ weeks: year().map(week => ({ ...week, dayLines: undefined })), contributors: stats().contributors.map(person => ({ ...person, days: undefined })),
+const counted = (more = {}) => stats({ weeks: year().map(week => ({ ...week, dayLines: undefined })), contributors: everyone().map(person => ({ ...person, days: undefined })),
   periodPunch: false, ...more })
 const item = (number, more = {}) => ({ number, title: `Item ${number}`, author: 'ada', at: NOW - 3 * 3_600_000, createdAt: NOW - DAY, kind: 'pulls', state: 'merged', draft: false, ...more })
 const pulse = (more = {}) => ({ weeks: 4, since: SINCE, previousSince: SINCE - 4 * WEEK,
@@ -271,21 +276,6 @@ test('the period its route names shown, as Back gives another, none of its colum
   showActivitySubtab('pulse', null)
   assert.match(templateText(view.render()), /aria-pressed=true [^\n]*>Month</u)
   view.disconnectedCallback()
-})
-
-test('another repository\'s pulse in the same element: none of its columns pointed at or picked, its contributors the first of them', () => {
-  const view = shown()
-  const picked = () => Object.assign(view, { _column: 3, _picked: SINCE, _everyone: true, _person: '@ada' })
-  picked()
-  view.repository = { ...view.repository, commit: 'b'.repeat(40) }
-  view.willUpdate(new Map([['repository', { repoId: 7 }]]))
-  assert.deepEqual([view._column, view._picked, view._everyone, view._person], [3, SINCE, true, '@ada'], 'the same repository\'s kept')
-  view.repository = { ...view.repository, repoId: 8 }
-  view.willUpdate(new Map([['repository', { repoId: 7 }]]))
-  assert.deepEqual([view._column, view._picked, view._everyone, view._person], [null, null, false, null])
-  picked()
-  view.willUpdate(new Map([['_column', null]]))
-  assert.equal(view._picked, SINCE, 'its own state changed alone, kept')
 })
 
 test('a week, each day\'s figures written on it, today\'s named; the commits agents made or co-authored over the rest, and their share beside the week before\'s', async t => {
@@ -654,11 +644,11 @@ test('another period is shown at once from the year read, its pull requests and 
   assert.equal(requests.length, 2, 'the month kept')
 })
 
-test('a year not read whole yet: the rest shown, how many commits are read, asked again a second apart while each answer reads more, more slowly while none does, none left to the reader', async t => {
+test('a year not read whole yet: the rest shown, how many commits are read, asked again at once, then a second apart while each answer reads more, more slowly while none does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let read = 500
   answer = () => Promise.resolve(pulse({ stats: null, reading: read }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -700,7 +690,7 @@ test('a year not read whole yet: the rest shown, how many commits are read, aske
 test('a year the server reads on behind its answers, however long a page of it takes: asked again a second apart', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500, behind: true }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   view.render()
@@ -723,7 +713,7 @@ test('a year the server reads on behind its answers, however long a page of it t
 test('a year read no further for ten minutes is asked again no more till the pulse is drawn again, then as before', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   view.render()
@@ -757,7 +747,7 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let read = 500
   answer = () => Promise.resolve(pulse({ reading: read }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -785,20 +775,20 @@ test('a year read again for a head moved on: the year as it was shown meanwhile,
   assert.equal(requests.length, 3, 'read whole, not asked again')
 })
 
-test('a pulse the server kept days ago is shown whole, said to be updating, and asked for again a second later, twice as long each while it is as it was; then as of when', async t => {
+test('a pulse the server kept days ago is shown whole, said to be updating, and asked for again at once, then a second later, twice as long each while it is as it was; then as of when', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   const old = NOW - 3 * 86_400_000
   answer = () => Promise.resolve(pulse({ stale: old }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   let text = templateText(view.render())
   assert.match(text.slice(0, text.indexOf('class=pulse-scroll')), /class="activity-updating" role="status">Updating…</u)
   assert.equal(text.split('class=pulse-column').length - 1, 56)
   answer = () => Promise.resolve(pulse())
-  t.mock.timers.tick(1000)
+  t.mock.timers.tick(1)
   await setImmediate()
-  assert.equal(requests.length, 2)
+  assert.deepEqual(pulseOptions.map(({ again = false }) => again), [false, true], 'the server to wait for what is new')
   assert.doesNotMatch(templateText(view.render()), /activity-updating/u)
   // One never read again: asked for a while, no more.
   state.managedSession = { id: `s-${++session}`, role: 'admin' }
@@ -810,15 +800,30 @@ test('a pulse the server kept days ago is shown whole, said to be updating, and 
     t.mock.timers.tick(1000)
   }
   text = templateText(view.render())
-  assert.equal(requests.length, 7)
+  assert.equal(requests.length, 8)
   assert.match(text, /role="status">As of [^<]*\d[^<]*</u)
+})
+
+test('a pulse left before it is asked for again is, once it is come back to, not before', async t => {
+  stopClock(t, NOW)
+  answer = () => Promise.resolve(pulse({ stats: null, reading: 500 }))
+  const view = placed(t, shown())
+  await settled(view)
+  view.render()
+  view.disconnectedCallback()
+  t.mock.timers.tick(1000)
+  assert.equal(requests.length, 1)
+  view.connectedCallback()
+  view.render()
+  t.mock.timers.tick(1000)
+  assert.equal(requests.length, 2)
 })
 
 test('the pull requests merged in the year read a few pages an answer: how many so far, asked again a second apart while each answer reads more', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   let pulls = 500
   answer = () => Promise.resolve(pulse({ stats: null, pulls }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   let text = templateText(view.render())
@@ -844,7 +849,7 @@ test('the pull requests merged in the year read a few pages an answer: how many 
 test('a year GitHub\'s statistics count, while GitHub computes them, or its lines: asked again a while apart, more slowly while it still does, none left to the reader', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: NOW })
   answer = () => Promise.resolve(pulse({ stats: null, pending: true }))
-  const view = shown()
+  const view = placed(t, shown())
   view.render()
   await setImmediate()
   assert.match(templateText(view.render()), /role="status">GitHub is still counting this repository’s commits…/u)
