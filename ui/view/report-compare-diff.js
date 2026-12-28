@@ -3,7 +3,7 @@
 // written in the report; missing ids are counted and excluded explicitly.
 import { effectiveSeverity, readReport, reportEntries, revalidateKindOf } from '@preventive/report'
 import { parseLinkedFindings } from '../../client/linked-findings.js'
-import { disjointSets } from '../../common/disjoint-sets.ts'
+import { disjointSets } from '../../common/disjoint-sets.js'
 import { keep } from './kept-entries.js'
 
 export function parseComparisonReport(content) {

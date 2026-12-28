@@ -6,12 +6,14 @@ import assert from 'node:assert/strict'
 import { validateHeaderValue } from 'node:http'
 import { Readable } from 'node:stream'
 import { createVerify, generateKeyPairSync, randomUUID } from 'node:crypto'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setImmediate } from 'node:timers/promises'
 import { brotliDecompressSync } from 'node:zlib'
 
 import { prepareWorkspaceImport, runWorkspaceImport } from '../client/managed/workspace-import.js'
 import { hashToken, randomToken, safeEqual } from '../server-managed/crypto.ts'
+import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { endSession, readSession } from '../server-managed/session.ts'
 import { OAuthError, buildLoginRedirect, ensureUserAccessToken, handleCallback, refreshUserToken } from '../server-managed/github-oauth.ts'
 import { appJwt, collectRepos, githubAppConfigured, installUrl, listInstalledRepos, listUserRepos, mergeRepos, repoAccessToken } from '../server-managed/github-app.ts'
@@ -30,6 +32,7 @@ import { avatarStore } from './_managed-mutation-safety.js'
 import { serverConfig as config, repo, userTokens } from './_managed-repository.js'
 import { ask, cookieOf, openDb, routesOf, signIn } from './_managed-server.js'
 import { readTeamResponse } from './_team-response.js'
+import { tempDir } from './_temp-dir.js'
 
 // One key pair for every test: some verify real signatures, none needs a key of its own.
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs1', format: 'pem' } })

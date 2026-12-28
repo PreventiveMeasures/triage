@@ -19,7 +19,7 @@ const displayKind = (item) => item.kind === 'bundle' ? 'bundle' : isLinksFile(it
 // Subclasses give `copy` ({ verb, heading, one(label), many(count, kinds),
 // note }) and `transfer(item)`, which resolves a failure's reason or undefined,
 // and may follow up on what moved in `transferred(moved)`. Resolves the
-// `{ kind, identifier }` of each once all have moved, or null on close.
+// `{ kind, identifier }` of each that moved, though others failed.
 export class TransferDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
 
@@ -32,7 +32,6 @@ export class TransferDialog extends AppDialog {
     this._done = false
     // What it resolves, filled as the items move: what did counts though others failed.
     this._moved = []
-    this._failed = []
   }
 
   get copy() { return this.constructor.copy }

@@ -307,7 +307,6 @@ test('a scan again at a commit reads nothing beside a yarn.lock, nor it, but whe
   assert.deepEqual(await scanned(unavailable), [all, ['@scope/thing', 'left-pad']], 'its read gone, read again by the key kept')
   assert.deepEqual(await scanned(manifest), [all, ['@scope/thing', 'left-pad (dev)']], 'not kept so where GitHub failed')
   // Nor held by that key from what the scan told, as told first from what is kept.
-  const { keptRepositories } = await import('../server-managed/repository-risk-kept.ts')
   const kept = keptRepositories(Object.assign(lineStore(), { remove: () => Promise.resolve() }), { id: 'alice', role: 'admin' })
   caches.lockfiles = riskCaches().lockfiles
   const shown = async beside => {

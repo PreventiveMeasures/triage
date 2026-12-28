@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import { createHash } from 'node:crypto'
 import { Readable } from 'node:stream'
 import { test } from 'node:test'
@@ -177,6 +178,8 @@ async function fixture(t, { role = 'admin', storage = false, key = null } = {}) 
   return Object.assign(requestOf(handler), {
     db, raw: stores?.raw,
     elsewhere: () => requestOf(handlerOf(Object.create(db))),
+    // A directory asked for by a reader gone before it is answered.
+    left: path => requestOf(async (req, res) => { await once(res.destroy(), 'close'); return handler(req, res) })(path),
     settle: async () => { while (pending.length > 0) await Promise.all(pending.splice(0)) },
     // Byte storage's paths, of either generation.
     kept: async () => (await Promise.all(['cache/', 'cache-encrypted-v1/'].map(async prefix => (await stores.raw.list(prefix, null, 100)).objects.map(object => object.key)))).flat(),
@@ -410,15 +413,15 @@ test('a kept directory takes a place among the active loads as one read from Git
 })
 
 test('a reader gone before a kept directory is read takes no place among the active loads', async t => {
-  const request = await fixture(t, { role: 'admin', storage: true })
+  const request = await fixture(t, { storage: true })
   github(t)
-  const paths = ['src/allowed', 'src/allowed/lib', 'src/linked', 'src/other', 'src']
-  for (const path of paths) assert.equal((await request({ repoId: '1', ref: '', path })).status, 200, path)
+  const directories = ['src/allowed', 'src/allowed/lib', 'src/linked', 'src/other', 'src']
+  for (const path of directories) assert.equal((await request(path, '')).status, 200, path)
   await request.settle()
-  assert.equal((await request.kept()).length, paths.length)
+  assert.equal((await request.kept()).length, directories.length)
   // As many as there are places, each of another directory.
-  for (const path of paths.slice(0, 4)) await request({ repoId: '1', ref: commit, path }, { gone: true })
-  assert.equal((await request({ repoId: '1', ref: commit, path: 'src' })).status, 200)
+  for (const path of directories.slice(0, 4)) await request.left(path)
+  assert.equal((await request('src')).status, 200)
 })
 
 test('only the default branch\'s head is kept: a read of another branch, a tag, or a commit not known as its head keeps nothing', async t => {

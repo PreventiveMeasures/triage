@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { endSession } from '../server-managed/session.ts'
 import { openDbFile } from './_managed-db-file.js'
 import { config, harness, memoryStore, removal, seedBundle, seedReport, setup } from './_managed-mutation-safety.js'
-import { cookieOf, openDb } from './_managed-server.js'
+import { cookieOf, openDb, signIn } from './_managed-server.js'
 
 async function fixture(t, db = openDb(t)) {
   const session = await setup(db)
@@ -85,10 +85,7 @@ for (const change of ['stored', 'stored where its uploader cannot read it', 'del
     const integrity = `sha512-${createHash('sha512').update(source).digest('base64')}`
     const uploadSource = async () => JSON.parse((await f.send('/api/admin/bundles', { session: f.session, body: source, headers: { 'x-repo-id': '1' } })).body).id
     let session = f.session, stored = change === 'deleted' ? await uploadSource() : null
-    if (change.includes('cannot')) {
-      session = await createSession(config, f.db, { githubUserId: 2, login: 'manager', name: null, avatarUrl: null }, Date.now())
-      await f.db.setUserRole(session.userId, 'manage')
-    }
+    if (change.includes('cannot')) session = await signIn(f.db, 'manager', { role: 'manage', githubUserId: 2, config })
     t.mock.method(f.reports, 'put', async (id, bytes) => {
       await put(id, bytes)
       if (change === 'deleted') await f.send(`/api/admin/bundles/${stored}`, { session: f.session, method: 'DELETE' })

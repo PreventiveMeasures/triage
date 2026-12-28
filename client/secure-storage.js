@@ -165,7 +165,6 @@ export async function hydrate() {
 export async function hydrateKey(key) {
   if (!SECURE_KEYS.includes(key)) throw new Error(`secure-storage: unknown secure key "${key}"`)
   const values = await hydrateKeys([key], false)
-  if (!values.has(key) && !pendingValues.has(key)) cache.delete(key)
   return values.get(key) ?? null
 }
 

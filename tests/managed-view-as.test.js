@@ -104,20 +104,20 @@ test('admins see exactly what another user can access, recorded in the activity 
 for (const access of ['private', 'public']) {
   test(`what a user was last told of a ${access} repository, read with their own GitHub access, is neither shown in a view nor changed by its reads`, async t => {
     const h = await fixture(t), { viewed, second } = h.sessions, now = Date.now()
-    await h.db.selectRepo({ repoId: 2, fullName: 'org/kept', private: access === 'private', installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: null }, now)
+    await h.db.selectRepo({ ...repo, repoId: 2, fullName: 'org/kept', private: access === 'private' }, now)
     await h.db.setTeamRepo('team', 2, null)
     await h.db.setRepoDependencyReview(2, { enabled: true, required: 1, since: 'd'.repeat(40) })
     // Each as their own reads kept it.
     const dependencies = teamDependencyStore(h.db), told = toldRepositoryStore(h.db)
-    const repo = { repoId: 2, fullName: 'org/kept' }, risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' })
+    const other = { repoId: 2, fullName: 'org/kept' }, risk = keptRepositories(riskKeptStore(h.db), { id: second.userId, role: 'admin' })
     const toldKeys = ['', '\0weeks', '\0stasis'].map(kind => [viewed.userId, 2, kind].join('\0'))
     const dependencyKey = JSON.stringify([1, viewed.userId, 'triage', 2, (await h.db.getRepoDependencyReviews([2])).get(2), false, false])
     await told.write(toldKeys[0], { commit: { sha: 'a'.repeat(40), subject: 'Kept', authorName: 'A', authorLogin: null, authorId: null, committedAt: 1 } }, now)
     await told.write(toldKeys[1], { weeks: { since: 1, counts: Array.from({ length: 52 }, () => 1) } }, now)
     await told.write(toldKeys[2], { configs: ['stasis.config.json'] }, now)
     await dependencies.write(dependencyKey, { branch: { review: {} }, pulls: { items: [{ number: 5, title: 'Kept' }], more: false }, dependencies: [] }, now)
-    await risk.write(repo, { name: 'org/kept', lines: [{ type: 'repo', id: 2, commit: 'c', lockfiles: [] }], refs: [] }, now)
-    const kept = async () => [await told.readMany(toldKeys), await dependencies.read(dependencyKey), await risk.read([repo])]
+    await risk.write(other, { name: 'org/kept', lines: [{ type: 'repo', id: 2, commit: 'c', lockfiles: [] }], refs: [] }, now)
+    const kept = async () => [await told.readMany(toldKeys), await dependencies.read(dependencyKey), await risk.read([other])]
     const before = await kept()
     assert.deepEqual([before[0].size, before[1]?.at, before[2].size], [3, now, 1])
     t.mock.method(globalThis, 'fetch', input => Promise.resolve(access === 'public' && new URL(typeof input === 'string' ? input : input.url).pathname === '/repos/org/kept'

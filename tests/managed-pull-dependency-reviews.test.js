@@ -837,10 +837,7 @@ test('a reader losing access while what their review reads of GitHub is asked fo
   t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
   for (const [name, read] of Object.entries(reads)) {
     coldInstance()
-    const db = openSqliteManagedDb(':memory:')
-    t.after(() => db.close())
-    const users = await people(db)
-    const send = api(db, users, read.more)
+    const { db, users, send } = await fixture(t, read.more)
     const none = { pageInfo: { hasNextPage: false }, nodes: [] }
     github(t, { ...PULL, graphql: () => ({ repository: { defaultBranchRef: { name: 'main', target: { oid: head } }, pullRequest: { state: 'OPEN', comments: none, reviews: none } } }) })
     await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: null })

@@ -139,21 +139,19 @@ test('all installation pages are listed with bounded parallel installation work'
 })
 
 test('a suspended installation is passed over, its token not asked for; one refused for any other reason still fails the list', async (t) => {
-  const { fetch, calls } = fixture(t)
   const other = { id: 8, suspended_at: '2026-01-01T00:00:00Z' }
-  const github = (url, options) => {
-    const path = new URL(url).pathname
-    if (path === '/app/installations') return Promise.resolve(Response.json([{ id: 7, suspended_at: null }, other]))
-    if (path === '/app/installations/8/access_tokens') {
-      calls.push({ path })
-      return Promise.resolve(Response.json({ message: 'This installation has been suspended' }, { status: 403 }))
-    }
-    return fetch(url, options)
-  }
-  const listed = async () => names(await new RepositoryDiscovery(config, github).list('installed', 'a', null, true))
+  let asked = 0
+  const { directory, advance } = fixture(t, path => {
+    if (path === '/app/installations') return Response.json([{ id: 7, suspended_at: null }, other])
+    if (path !== '/app/installations/8/access_tokens') return null
+    asked++
+    return Response.json({ message: 'This installation has been suspended' }, { status: 403 })
+  })
+  const listed = async () => names(await directory.list('installed', 'a', null, true))
   assert.deepEqual(await listed(), ['Org/Other', 'Org/Public', 'Org/Team'])
-  assert.ok(!calls.some(({ path }) => path === '/app/installations/8/access_tokens'))
+  assert.equal(asked, 0)
   other.suspended_at = null
+  advance()
   await assert.rejects(listed(), /github-status-403/u)
 })
 

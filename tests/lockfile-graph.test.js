@@ -260,6 +260,9 @@ describe('<lockfile-graph>', () => {
     globalThis.document = { body: { classList: { toggle: name => classes.add(name), remove: name => classes.delete(name) } } }
     t.after(() => { delete globalThis.document })
     const el = new (customElements.get('lockfile-graph'))()
+    el.renderRoot = {}
+    el.enableUpdating = () => {}
+    el.connectedCallback()
     assert.equal(click(el, '#g2-fullscreen'), true)
     assert.deepEqual([...classes], ['report-fullscreen'])
     el.disconnectedCallback()

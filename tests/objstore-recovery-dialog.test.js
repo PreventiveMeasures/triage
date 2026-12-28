@@ -14,6 +14,7 @@ class TestDialog {
   static styles = []
   _finish(result) { this.resolve(result) }
   requestUpdate() {}
+  frame(_title, body) { return body }
 }
 mock.module('../client/index.js', { namedExports: { addBundleToWorkspace: () => Promise.resolve(), state: {} } })
 mock.module('../ui/view/client-sync.js', { namedExports: {
@@ -22,9 +23,10 @@ mock.module('../ui/view/client-sync.js', { namedExports: {
 } })
 mock.module('../ui/view/ingest.js', { namedExports: { switchToWorkspace() {} } })
 mock.module('../ui/view/file-display.js', { namedExports: { isLinksFile: () => false } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog: (tag, props) => new Promise(resolve => {
-  opened.push(Object.assign(new (customElements.get(tag))(), props, { resolve }))
-}) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => {
+  customElements.define(tag, type)
+  return props => new Promise(resolve => { opened.push(Object.assign(new type(), props, { resolve })) })
+} } })
 const { openObjstoreRecoveryDialog } = await import('../ui/view/dialogs/objstore-recovery-dialog.js')
 
 test('a report or bundle downloaded from the re-check is no longer offered, one that failed still is', async () => {

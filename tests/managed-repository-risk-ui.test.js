@@ -813,12 +813,12 @@ test('an advisory whose alerts are dismissed wherever it is used is hidden, and 
 test('a lockfile of an open and a dismissed alert of one advisory, each of its own range, is told by the open one, never crossed out', () => {
   const page = new (customElements.get('managed-admin-repo-risk'))()
   Object.assign(page, { _state: 'done', _tab: 'advisories', _kind: 'all' })
-  const ofRange = (number, version, more = {}) => lodashAlert('org/a', number, 'package-lock.json', [version], more)
+  const ofRange = (number, version, more = {}) => lodashAlert('org/a', number, { versions: [version], ...more })
   for (const alerts of [[ofRange(2, '4.17.20'), ofRange(1, '3.10.1', { dismissed: tolerable })], [ofRange(1, '3.10.1', { dismissed: tolerable }), ofRange(2, '4.17.20')]]) {
     page._reset()
     for (const line of [
       { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] },
-      ...lockfileOf(1, 'package-lock.json', [locked('lodash', '4.17.20'), locked('lodash', '3.10.1')]),
+      ...lockfileOf(1, [locked('lodash', '4.17.20'), locked('lodash', '3.10.1')]),
       { type: 'dependabot', repo: 1, alerts },
     ]) page._apply(line)
     const [row] = page._advisoryRows()
@@ -834,7 +834,7 @@ test('a search that finds no advisory or action says so, scanning or not, never 
   Object.assign(page, { _tab: 'advisories', _actionFilter: 'all', _query: 'lodahs' })
   for (const line of [
     { type: 'repos', repos: [{ id: 1, fullName: 'org/a' }] },
-    ...lockfileOf(1, 'package-lock.json', [locked('lodash', '4.17.20')]), advised('package-lock.json', [lodashAdvisory]),
+    ...lockfileOf(1, [locked('lodash', '4.17.20')]), advisoriesLine(LOCK, [lodashAdvisory]),
     { type: 'workflows', repo: 1, paths: ['.github/workflows/ci.yml'] },
     { type: 'workflow', repo: 1, path: '.github/workflows/ci.yml', kind: 'workflow', uses: [{ key: 'actions/checkout@v4', line: 3 }], findings: [] },
   ]) page._apply(line)

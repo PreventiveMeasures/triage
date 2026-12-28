@@ -5,7 +5,7 @@ import '../ui/client-managed.js'
 import { ManagedAppState } from '../ui/managed/state.js'
 import { templates } from './_lit.js'
 
-class TestDialog { static styles = []; _finish() { this._settled = true } }
+class TestDialog { static styles = []; _finish() { this._settled = true } frame(_title, body) { return body } }
 mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog: () => {} } })
 await import('../ui/view/dialogs/managed-share-dialog.js')
 const Dialog = customElements.get('managed-share-dialog')
