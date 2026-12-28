@@ -71,8 +71,14 @@ const settled = () => setImmediate()
 // machine can take any number of turns.
 async function settledUntil(done) {
   const deadline = Date.now() + 10_000
-  while (!done() && Date.now() < deadline) await settled()
+  while (!done()) {
+    assert.ok(Date.now() < deadline, `not in ten seconds: ${done}`)
+    await settled()
+  }
 }
+// What a comparison's views are told by, which it holds weakly: held till the
+// next test, as a page holds the views it shows.
+const views = []
 
 beforeEach(() => {
   state.bundleSourcePretty = false
@@ -80,6 +86,7 @@ beforeEach(() => {
   answers.length = 0
   npmRequests.length = 0
   changeRequests.length = 0
+  views.length = 0
   renders = []
 })
 
@@ -88,11 +95,17 @@ beforeEach(() => {
 function comparisonOf(baseFiles, otherFiles) {
   const base = { ...bundleOf(baseFiles), managedId: 'bundle-1' }, other = { ...bundleOf(otherFiles), managedId: 'bundle-2' }
   const painted = renders
-  const copy = (side, path, content = (side === 'base' ? baseFiles : otherFiles)[path]) => comparedCopy(base, other, side, path, content, () => painted.push(`${side} ${path}`))
+  const copy = (side, path, content = (side === 'base' ? baseFiles : otherFiles)[path]) => {
+    const view = () => painted.push(`${side} ${path}`)
+    views.push(view)
+    return comparedCopy(base, other, side, path, content, view)
+  }
   return { base, other, copy }
 }
 
-test('a comparison\'s changed files come in one request, both sides\', whether or not the toggle is on, each checked against its side\'s file, one it brought none of asked for alone', async () => {
+test('a comparison\'s changed files come in one request, both sides\', whether or not the toggle is on, each checked against its side\'s file, one it brought none of asked for alone', async t => {
+  // Copies come close together are told of 30 ms after the first of them.
+  t.mock.timers.enable({ apis: ['setTimeout'] })
   const { copy } = comparisonOf({ 'a.js': readable, 'b.min.js': minified, 'c.js': 'c' }, { 'a.js': `${readable}a`, 'b.min.js': `${minified}b`, 'c.js': 'cc' })
   assert.equal(state.bundleSourcePretty, false)
   assert.deepEqual(['base a.js', 'other a.js', 'base b.min.js', 'other b.min.js'].map(asked => copy(...asked.split(' ')).status), ['loading', 'loading', 'loading', 'loading'])
@@ -109,10 +122,13 @@ test('a comparison\'s changed files come in one request, both sides\', whether o
   assert.deepEqual(copy('base', 'b.min.js'), { status: 'error', message: "This file couldn't be read as code.", retry: false })
   assert.equal(copy('other', 'b.min.js').status, 'loading', 'one still coming waits')
   assert.equal(prettySettled(), settledBefore + 4)
-  await settledUntil(() => renders.length > 0)
+  t.mock.timers.tick(30)
   assert.deepEqual(renders, ['other b.min.js'], 'the view that asked repaints once, for copies that come close together')
   asked.end()
-  await settledUntil(() => renders.length > 1)
+  await settledUntil(() => prettySettled() > settledBefore + 4)
+  t.mock.timers.tick(30)
+  assert.equal(renders.length, 2, 'and once it ended')
+  t.mock.timers.reset()
   answers.push('var b = 2;\n', 'c;\n')
   assert.deepEqual(copy('other', 'b.min.js'), { status: 'loading' }, 'one it brought none of, asked for alone once it ended')
   assert.deepEqual(copy('base', 'c.js'), { status: 'loading' }, 'one under a side named as neither too')
@@ -166,9 +182,9 @@ test('a comparison\'s request that fails fails each file, and is asked again who
   assert.deepEqual(copy('base', 'a.js'), { status: 'error', message: 'The server is busy.', retry: true })
   assert.equal(requests.length, 1, 'not asked again at once')
   assert.deepEqual(timers.map(({ ms }) => ms), [5_000])
-  timers.shift().fn()
   await settledUntil(() => renders.length > 0)
-  assert.deepEqual(renders, ['base a.js'], 'the view that last asked painted again once due')
+  timers.shift().fn()
+  assert.deepEqual(renders, ['base a.js', 'base a.js'], 'the view that last asked painted once it failed, and again once due')
   assert.equal(copy('base', 'a.js').status, 'loading', 'and asked again')
   assert.equal(requests.length, 2)
   changeRequests[1].fail(Object.assign(new Error('The server is busy.'), { status: 503 }))
