@@ -25,14 +25,14 @@ mock.module('../ui/view/client-managed.js', { exports: {
 const near = new Map()
 mock.module('../ui/view/lazy-render.js', { exports: { watchNearViewport(target, cb) { near.set(target, cb) }, unwatchNearViewport(target) { near.delete(target) } } })
 const { npmDelta, reviewBase, seedNpmDeltas } = await import('../ui/view/npm-delta.js')
-// Not connected: its watching asked of it alone, its updates none.
+// Connected by hand, in no document; its updates none.
 const Delta = class extends customElements.get('npm-delta') { requestUpdate() {} }
 // A frame past, those asked within it asked for.
 const frame = () => new Promise(resolve => { setTimeout(resolve, 5) })
 
 test('a row\'s lines are read once it nears the viewport, those asked within a frame together, each once; told added and removed at their fewest, binary where binary files changed, and as published where more', async () => {
   const delta = Object.assign(new Delta(), { name: 'ms', version: '2.1.3', base: '2.1.2' })
-  delta._watch()
+  delta.connectedCallback()
   assert.equal(templateText(delta.render()), '', 'nothing till it nears the viewport')
   near.get(delta)(true)
   assert.match(templateText(delta.render()), /class="npm-delta is-loading"/u)
@@ -60,16 +60,16 @@ test('a row\'s lines are read once it nears the viewport, those asked within a f
   request.resolve()
   await setImmediate()
   const whole = Object.assign(new Delta(), { name: 'a', version: '1.0.0', base: '(empty)' })
-  whole._watch()
+  whole.connectedCallback()
   near.get(whole)(true)
   assert.doesNotMatch(templateText(whole.render()), /npm-delta-published|To review/u, 'none as published where no more')
   assert.doesNotMatch(templateText(whole.render()), /binary/u, 'nor binary where none changed')
   assert.match(templateText(whole.render()), /the whole package/u)
   const failed = Object.assign(new Delta(), { name: 'b', version: '1.0.0', base: '(empty)' })
-  failed._watch()
+  failed.connectedCallback()
   near.get(failed)(true)
   assert.match(templateText(failed.render()), /class="npm-delta is-error" data-tooltip=Counting its lines took too long\. \.tooltipContent=<div class="compare-tip">\s*<div class="compare-tip-head">Lines not counted<\/div><div>Counting its lines took too long\.<\/div><\/div>>\?</u)
-  failed._unwatch()
+  failed.disconnectedCallback()
   assert.equal(near.has(failed), false)
 
   assert.deepEqual([reviewBase({ name: 'ms', version: '2.1.3', was: ['2.1.3', '2.1.2'] }), reviewBase({ name: 'ms', version: '1.0.0' })], [{ name: 'ms', version: '2.1.2' }, null],
@@ -140,7 +140,7 @@ test('a delta read draws again its own rows alone, those near the viewport, each
   const drawn = []
   const Counted = class extends customElements.get('npm-delta') { requestUpdate() { drawn.push(this.name) } }
   const [one, other, far] = [['one', '1.0.0'], ['other', '1.0.0'], ['one', '1.0.0']].map(([name, version]) => Object.assign(new Counted(), { name, version, base: '(empty)' }))
-  for (const element of [one, other, far]) element._watch()
+  for (const element of [one, other, far]) element.connectedCallback()
   near.get(one)(true)
   near.get(other)(true)
   assert.equal(near.has(one), false, 'no longer watched once near')
@@ -155,7 +155,7 @@ test('a delta read draws again its own rows alone, those near the viewport, each
   request.tell({ name: 'other', version: '1.0.0', otherVersion: '(empty)', additions: 2, deletions: 0 })
   request.resolve()
   await setImmediate()
-  for (const element of [one, other, far]) element._unwatch()
+  for (const element of [one, other, far]) element.disconnectedCallback()
 })
 
 test('a patched version\'s lines are asked with where its patch is, held apart from its own by its patch\'s hash', async () => {
@@ -177,7 +177,7 @@ test('a version\'s lines against another package\'s version, as the host may nam
   pending.length = 0
   const patch = { hash: 'c'.repeat(64), repoId: 7, commit: 'b'.repeat(40), path: 'patches/@fork__ms.patch' }
   const forked = Object.assign(new Delta(), { name: '@fork/ms', version: '3.0.0', base: '2.1.3', baseName: 'ms' })
-  forked._watch()
+  forked.connectedCallback()
   near.get(forked)(true)
   forked.render()
   npmDelta('@fork/ms', '3.0.0', '2.1.3')
@@ -193,7 +193,7 @@ test('a version\'s lines against another package\'s version, as the host may nam
   assert.match(text, /data-tooltip=Lines it adds and removes, against ms@2\.1\.3 /u)
   assert.match(text, /<span class="compare-tip-label">Against<\/span><span>ms@2\.1\.3<\/span>/u)
   pending[0].resolve()
-  forked._unwatch()
+  forked.disconnectedCallback()
 })
 
 test('a row with a tooltip of its own tells its lines there, its element none of its own: counting, then each count as read, drawn again as it is read; why where not counted', async () => {
@@ -203,7 +203,7 @@ test('a row with a tooltip of its own tells its lines there, its element none of
   const Tip = class extends customElements.get('npm-delta-tip') { requestUpdate() { drawn.push(this.of?.name) } }
   const tip = Object.assign(new Tip(), { of: { name: 'row', version: '2.0.0', base: '1.0.0', patch: null } })
   const row = Object.assign(new Delta(), { name: 'row', version: '2.0.0', base: '1.0.0', tipless: true })
-  row._watch()
+  row.connectedCallback()
   near.get(row)(true)
   assert.match(templateText(tip.render()), /<div class="compare-tip-head">Lines changed<\/div>\s*<div class="compare-tip-rows"><span class="compare-tip-label">Against<\/span><span>1\.0\.0<\/span>[^]*<div class="compare-tip-note">Counting…<\/div>/u,
     'counting, asked as its row asks')
@@ -237,7 +237,7 @@ test('a row with a tooltip of its own tells its lines there, its element none of
 
   const failed = Object.assign(new Tip(), { of: { name: 'row-bad', version: '1.0.0' } })
   const failedRow = Object.assign(new Delta(), { name: 'row-bad', version: '1.0.0', tipless: true })
-  failedRow._watch()
+  failedRow.connectedCallback()
   near.get(failedRow)(true)
   failedRow.render()
   await frame()
@@ -245,6 +245,6 @@ test('a row with a tooltip of its own tells its lines there, its element none of
   assert.equal(templateText(failed.render()), '<div class="compare-tip-head">Lines not counted</div><div>Counting its lines took too long.</div>')
   assert.equal(templateText(failedRow.render()), '<span class="npm-delta is-error" data-tooltip= .tooltipContent=>?</span>', 'its row telling why')
   pending.at(-1).resolve()
-  row._unwatch()
-  failedRow._unwatch()
+  row.disconnectedCallback()
+  failedRow.disconnectedCallback()
 })

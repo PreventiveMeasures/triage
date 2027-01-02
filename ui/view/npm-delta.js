@@ -141,17 +141,10 @@ function deltaSection(entry, against) {
 class DeltaElement extends LitElement {
   constructor() {
     super()
-    whileConnected(this, () => {
-      this._watch()
-      return () => { this._unwatch() }
-    })
+    whileConnected(this, () => subscribe(key => { if (this.of && key === deltaKey(deltaOf(this.of))) this.requestUpdate() }))
   }
 
   createRenderRoot() { return this }
-
-  _watch() { this._unsubscribe = subscribe(key => { if (this.of && key === deltaKey(deltaOf(this.of))) this.requestUpdate() }) }
-
-  _unwatch() { this._unsubscribe() }
 }
 
 // `<npm-delta-tip>`: a delta's lines in a row's own tooltip, drawn on the spot
@@ -184,24 +177,22 @@ class NpmDeltaElement extends DeltaElement {
 
   _near = false
 
-  // Its own properties name it, once near the viewport.
-  get of() { return this._near ? this : null }
-
-  _watch() {
-    super._watch()
-    if (this._near) return
-    watchNearViewport(this, near => {
-      if (!near || this._near) return
-      this._near = true
-      unwatchNearViewport(this)
-      this.requestUpdate()
+  constructor() {
+    super()
+    whileConnected(this, () => {
+      if (this._near) return null
+      watchNearViewport(this, near => {
+        if (!near || this._near) return
+        this._near = true
+        unwatchNearViewport(this)
+        this.requestUpdate()
+      })
+      return () => { unwatchNearViewport(this) }
     })
   }
 
-  _unwatch() {
-    super._unwatch()
-    unwatchNearViewport(this)
-  }
+  // Its own properties name it, once near the viewport.
+  get of() { return this._near ? this : null }
 
   render() {
     if (!this._near || !this.name || !this.version) return nothing

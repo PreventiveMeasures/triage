@@ -425,13 +425,17 @@ test('a team\'s read stopped once no tab shows it, its tab left or showing anoth
   state.managedSession = { id: 'left', role: 'triage' }
   state.teamDependenciesTab = 'pulls'
   asked.teams.length = 0
-  const view = shown([repo(7, 'org/a'), repo(8, 'org/b')])
-  const connected = value => Object.defineProperty(view, 'isConnected', { value, configurable: true })
+  // Connected by hand, its updates none: rendered as each step asks.
+  const view = Object.assign(new class extends Dependencies { requestUpdate() {} }(), { repositories: [repo(7, 'org/a'), repo(8, 'org/b')], team: 'team-1' })
+  const connected = value => {
+    Object.defineProperty(view, 'isConnected', { value, configurable: true })
+    if (value) view.connectedCallback()
+    else view.disconnectedCallback()
+  }
   connected(true)
   view.render()
   await setImmediate()
   connected(false)
-  view.disconnectedCallback()
   await settle()
   assert.ok(reads.at(-1).aborted, 'its tab left, stopped')
   connected(true)
@@ -450,7 +454,6 @@ test('a team\'s read stopped once no tab shows it, its tab left or showing anoth
   assert.deepEqual(asked.teams, [['team-1', null], ['team-2', null]])
   assert.match(text, />a#1</u)
   connected(false)
-  view.disconnectedCallback()
 })
 
 test('a version pull requests add patched alike links to its review as patched by the first told its patch\'s file, read at its commit', async () => {

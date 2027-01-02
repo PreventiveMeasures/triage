@@ -26,7 +26,7 @@ import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
 import { keep } from './kept-entries.js'
-import { subscribers } from './while-connected.js'
+import { subscribers, whileConnected } from './while-connected.js'
 
 const KEEP_MS = 2 * 60_000
 // How many times a read the server's time cut short goes on with the repositories it left.
@@ -458,6 +458,21 @@ class TeamDependencies extends StateElement {
     this.team = null
     // The lists opened past those shown, by their keys.
     this._open = new Set()
+    const notify = () => this.requestUpdate()
+    whileConnected(this, () => subscribe(notify))
+    whileConnected(this, () => subscribePullDependencies(notify))
+    whileConnected(this, () => {
+      showing.set(this, this.team)
+      this._reviewsSince = null
+      const timer = setInterval(() => { this._askReviews() }, REVIEWS_EVERY_MS)
+      this._askReviews()
+      return () => {
+        showing.delete(this)
+        stopUnshown()
+        this._masonry?.disconnect()
+        clearInterval(timer)
+      }
+    })
   }
 
   // Sub-tab `tab` shown at its address, a history entry of its own where picked (`push`).
@@ -487,25 +502,6 @@ class TeamDependencies extends StateElement {
   }
 
   toggle(key) { this._open = toggled(this._open, key) }
-
-  connectedCallback() {
-    super.connectedCallback()
-    const notify = () => this.requestUpdate()
-    this._unsubscribes = [subscribe(notify), subscribePullDependencies(notify)]
-    showing.set(this, this.team)
-    this._reviewsSince = null
-    this._reviewsTimer = setInterval(() => { this._askReviews() }, REVIEWS_EVERY_MS)
-    this._askReviews()
-  }
-
-  disconnectedCallback() {
-    super.disconnectedCallback()
-    for (const unsubscribe of this._unsubscribes ?? []) unsubscribe()
-    showing.delete(this)
-    stopUnshown()
-    this._masonry?.disconnect()
-    clearInterval(this._reviewsTimer)
-  }
 
   // Asks, while the page is seen, which listed versions had reviews published or
   // revoked since it last asked, and makes their pull requests stale. Versions
