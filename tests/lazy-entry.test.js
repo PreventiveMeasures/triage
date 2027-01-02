@@ -18,7 +18,7 @@ registerHooks({ resolve(specifier, context, nextResolve) {
 const toasts = []
 mock.module('../ui/view/toast.js', { exports: { showToast(message, options) { toasts.push([message, options]) } } })
 mock.module('../ui/view/render.js', { exports: { render() {} } })
-const { isAppUpdated, lazyEntry, nameLazyFiles } = await import('../ui/view/lazy-entry.js')
+const { isAppUpdated, lazyEntry, nameLazyFiles, proxied } = await import('../ui/view/lazy-entry.js')
 const { lazyTemplate } = await import('../ui/view/lazy-template.js')
 
 // What the server answers of a file asked about alone, and the pages reloaded.
@@ -85,4 +85,10 @@ test('a view of an updated app offers Reload in its place, where one not reached
   }
   assert.equal(reloads, 1)
   assert.deepEqual(toasts, [], 'said in its place alone')
+})
+
+test('each name read from `proxied` calls with that name and its arguments, and answers what the call does', () => {
+  const { first, second } = proxied((name, args) => [name, args])
+  assert.deepEqual(first(1, 2), ['first', [1, 2]])
+  assert.deepEqual(second(), ['second', []])
 })

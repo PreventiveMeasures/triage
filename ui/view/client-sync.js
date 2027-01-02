@@ -5,7 +5,7 @@
 import { getSecureItem, readCachedServerInfo, state } from '#client/index.js'
 import { applyDefaultSyncHost } from '#client/sync-host.js'
 import { loadPresenceCache } from '../../client/sync/presence-cache.js'
-import { isAppUpdated, lazyEntry } from './lazy-entry.js'
+import { isAppUpdated, lazyEntry, proxied } from './lazy-entry.js'
 
 const entry = lazyEntry('./client-sync.js')
 
@@ -125,29 +125,21 @@ async function callIfWanted(method, args) {
   return mod[method](...args)
 }
 
-export function downloadFileFromRemote(...args) { return callIfWanted('downloadFileFromRemote', args) }
-export function fetchBundleFromRemote(...args) { return callIfWanted('fetchBundleFromRemote', args) }
-export function putFile(...args) { return callIfWanted('putFile', args) }
-// Resolves to the release function (undefined while sync isn't wanted).
-export function holdLocalChangeChecks(...args) { return callIfWanted('holdLocalChangeChecks', args) }
-export function putBundleToRemote(...args) { return callIfWanted('putBundleToRemote', args) }
-export function deleteFromRemote(...args) { return callIfWanted('deleteFromRemote', args) }
-export function deleteBundleFromRemote(...args) { return callIfWanted('deleteBundleFromRemote', args) }
-export function openWorkspace(...args) { return callIfWanted('openWorkspace', args) }
+// `holdLocalChangeChecks` resolves to the release function (undefined while sync isn't wanted).
+export const {
+  downloadFileFromRemote, fetchBundleFromRemote, putFile, holdLocalChangeChecks, putBundleToRemote, deleteFromRemote, deleteBundleFromRemote,
+  openWorkspace, recheckRemoteStorage, resolveReportDifference,
+} = proxied(callIfWanted)
 // Teardown must still run after a switch to managed; it never loads sync, and has
 // nothing to do where it didn't load.
 export async function closeWorkspace(...args) {
   const mod = realModule ?? await loadPromise?.catch(() => null)
   return mod?.closeWorkspace(...args)
 }
-export function recheckRemoteStorage(...args) { return callIfWanted('recheckRemoteStorage', args) }
-export function resolveReportDifference(...args) { return callIfWanted('resolveReportDifference', args) }
 
 // Calls queue without loading: silent no-ops if sync never loads, replayed in order if it does.
-function deferCall(method, args) {
-  if (realModule) return realModule.triageSync[method](...args)
-  deferApply((m) => { m.triageSync[method](...args) })
-}
+function deferCall(method, args) { deferApply((m) => { m.triageSync[method](...args) }) }
+const { openSession, closeSession, refreshSession, dismissError, setForcedOff, setProtocolLocked, setServerUrl, notify } = proxied(deferCall)
 
 export const triageSync = {
   get status() { return realModule ? realModule.triageSync.status : 'off' },
@@ -197,15 +189,8 @@ export const triageSync = {
     return userWantsSync()
   },
 
-  openSession(id) { deferCall('openSession', [id]) },
-  closeSession(id) { deferCall('closeSession', [id]) },
-  refreshSession(id) { deferCall('refreshSession', [id]) },
-  dismissError(id) { deferCall('dismissError', [id]) },
-  setForcedOff(v) { deferCall('setForcedOff', [v]) },
-  setProtocolLocked(v) { deferCall('setProtocolLocked', [v]) },
-  setServerUrl(url) { deferCall('setServerUrl', [url]) },
+  openSession, closeSession, refreshSession, dismissError, setForcedOff, setProtocolLocked, setServerUrl, notify,
   getServerUrl() { return realModule ? realModule.triageSync.getServerUrl() : null },
-  notify() { deferCall('notify', []) },
 
   onStatusChange: triageSubscription('onStatusChange'),
   onServerInfo: triageSubscription('onServerInfo'),

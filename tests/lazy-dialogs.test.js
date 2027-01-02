@@ -17,9 +17,9 @@ test('every dialog’s opener but those up front is in ui/dialogs.js, with a sta
   for (const file of files) for (const [, name] of (await read(`ui/view/dialogs/${file}`)).matchAll(OPENER)) openers.push(`${name} ${file}`)
   const exported = [...(await read('ui/dialogs.js')).matchAll(/^export \{ (\w+) \} from '\.\/view\/dialogs\/([\w-]+\.js)'$/gmu)]
   assert.deepEqual(exported.map(([, name, file]) => `${name} ${file}`).toSorted(), openers.filter(opener => !UP_FRONT.has(opener.split(' ')[1])).toSorted())
-  const standIns = [...(await read('ui/view/lazy-dialogs.js')).matchAll(/^export const (\w+) = opener\('(\w+)'\)$/gmu)]
-  for (const [, name, opened] of standIns) assert.equal(opened, name)
-  assert.deepEqual(standIns.map(([, name]) => name).toSorted(), exported.map(([, name]) => name).toSorted())
+  // Each opens what it is named after (`proxied`, view/lazy-entry.js).
+  const [, standIns] = (await read('ui/view/lazy-dialogs.js')).match(/^export const \{([^}]+)\} = proxied\(/mu)
+  assert.deepEqual(standIns.split(',').map(name => name.trim()).filter(Boolean).toSorted(), exported.map(([, name]) => name).toSorted())
 })
 
 test('outside view/dialogs/, dialogs are imported only through lazy-dialogs.js, but those up front', async () => {

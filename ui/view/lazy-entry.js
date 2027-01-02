@@ -46,6 +46,10 @@ export function lazyEntry(path, { quiet = false } = {}) {
   return entry
 }
 
+// Each name read from it is a function handing `via` that name and its arguments, so
+// `export const { … } = proxied(…)` stands in for a module's own functions of those names.
+export const proxied = via => new Proxy({}, { get: (_, name) => (...args) => via(name, args) })
+
 const reload = () => location.reload()
 export function tellAppUpdated() {
   showToast('The app was updated.', { kind: 'warning', duration: 10_000, action: { label: 'Reload', run: reload } })

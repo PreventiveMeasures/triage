@@ -2,7 +2,7 @@
 // imported via a variable path so esbuild keeps it out of the main view bundle; the
 // browser resolves the path against the page URL.
 import { state } from '#client/index.js'
-import { lazyEntry } from './lazy-entry.js'
+import { lazyEntry, proxied } from './lazy-entry.js'
 import { managedHistory } from './managed-history.js'
 import { canViewFindingHistory } from './finding-history.js'
 import { applyManagedIssues } from './managed-issues.js'
@@ -35,8 +35,6 @@ export function loadManagedBundle() { return chunk.load() }
 async function call(name, args) { return (await loadManagedBundle())[name](...args) }
 // For an answer naming GitHub users, known as it arrives.
 function callKnowing(name, args) { return knowingGithubUsers(() => call(name, args)) }
-// Every name read from it is a function calling the module's own of that name.
-const proxied = via => new Proxy({}, { get: (_, name) => (...args) => via(name, args) })
 
 export const {
   probeSession, probeTeams, logout, stopViewing, fetchProfile, chooseProfileAccounts, unlinkGithubAccount,

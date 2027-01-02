@@ -1,48 +1,16 @@
 // Openers for the dialogs bundle (ui/dialogs.js), loaded on first use. A click
 // can just retry a dialog that failed to load; those the app opens mid-flow
 // (proxy auth, triage conflict, passkey unlock, sync password) are imported directly.
-import { lazyEntry } from './lazy-entry.js'
+import { lazyEntry, proxied } from './lazy-entry.js'
 
 const dialogs = lazyEntry('./dialogs.js')
-const opener = name => async (...args) => (await dialogs.load())[name](...args)
-
-export const openAdvisoryDetailsDialog = opener('openAdvisoryDetailsDialog')
-export const openCommentDialog = opener('openCommentDialog')
-export const openDeleteBundleDialog = opener('openDeleteBundleDialog')
-export const openDeleteReportDialog = opener('openDeleteReportDialog')
-export const openDetachBundleDialog = opener('openDetachBundleDialog')
-export const openDetachReportDialog = opener('openDetachReportDialog')
-export const openDiscardReviewDialog = opener('openDiscardReviewDialog')
-export const openDownloadBundleDialog = opener('openDownloadBundleDialog')
-export const openExportConfirmDialog = opener('openExportConfirmDialog')
-export const openExportViewDialog = opener('openExportViewDialog')
-export const openFindingHistoryDialog = opener('openFindingHistoryDialog')
-export const openFindingSourceDialog = opener('openFindingSourceDialog')
-export const openFixLinkDialog = opener('openFixLinkDialog')
-export const openImportConflictDialog = opener('openImportConflictDialog')
-export const openLeaveWorkspaceDialog = opener('openLeaveWorkspaceDialog')
-export const openLocalContentImportDialog = opener('openLocalContentImportDialog')
-export const openLocalTriageImportDialog = opener('openLocalTriageImportDialog')
-export const openManagedCommentsDialog = opener('openManagedCommentsDialog')
-export const openManagedIssueDialog = opener('openManagedIssueDialog')
-export const openManagedShareDialog = opener('openManagedShareDialog')
-export const openNewWorkspaceDialog = opener('openNewWorkspaceDialog')
-export const openNpmCompareAdvisoriesDialog = opener('openNpmCompareAdvisoriesDialog')
-export const openObjstoreRecoveryDialog = opener('openObjstoreRecoveryDialog')
-export const openOriginMigrationDialog = opener('openOriginMigrationDialog')
-export const openPasskeySetupDialog = opener('openPasskeySetupDialog')
-export const openPersistenceDegradedDialog = opener('openPersistenceDegradedDialog')
-export const openReportCompareDialog = opener('openReportCompareDialog')
-export const openRepositoryItemDialog = opener('openRepositoryItemDialog')
-export const openRevalidationConflictsDialog = opener('openRevalidationConflictsDialog')
-export const openStoragePersistDialog = opener('openStoragePersistDialog')
-export const openSyncDownloadDialog = opener('openSyncDownloadDialog')
-export const openSyncSuggestDialog = opener('openSyncSuggestDialog')
-export const openSyncUploadDialog = opener('openSyncUploadDialog')
-export const openTriageComparisonDialog = opener('openTriageComparisonDialog')
-export const openTriageExportDialog = opener('openTriageExportDialog')
-export const openWhyDialog = opener('openWhyDialog')
-export const openWorkspaceExportDialog = opener('openWorkspaceExportDialog')
-export const openWorkspaceShareLinkDialog = opener('openWorkspaceShareLinkDialog')
-export const openWorkspaceUnlockBundleDialog = opener('openWorkspaceUnlockBundleDialog')
-export const openWorkspaceUnlockLinkDialog = opener('openWorkspaceUnlockLinkDialog')
+export const {
+  openAdvisoryDetailsDialog, openCommentDialog, openDeleteBundleDialog, openDeleteReportDialog, openDetachBundleDialog, openDetachReportDialog,
+  openDiscardReviewDialog, openDownloadBundleDialog, openExportConfirmDialog, openExportViewDialog, openFindingHistoryDialog,
+  openFindingSourceDialog, openFixLinkDialog, openImportConflictDialog, openLeaveWorkspaceDialog, openLocalContentImportDialog,
+  openLocalTriageImportDialog, openManagedCommentsDialog, openManagedIssueDialog, openManagedShareDialog, openNewWorkspaceDialog,
+  openNpmCompareAdvisoriesDialog, openObjstoreRecoveryDialog, openOriginMigrationDialog, openPasskeySetupDialog, openPersistenceDegradedDialog,
+  openReportCompareDialog, openRepositoryItemDialog, openRevalidationConflictsDialog, openStoragePersistDialog, openSyncDownloadDialog,
+  openSyncSuggestDialog, openSyncUploadDialog, openTriageComparisonDialog, openTriageExportDialog, openWhyDialog, openWorkspaceExportDialog,
+  openWorkspaceShareLinkDialog, openWorkspaceUnlockBundleDialog, openWorkspaceUnlockLinkDialog,
+} = proxied(async (name, args) => (await dialogs.load())[name](...args))
