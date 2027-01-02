@@ -9,7 +9,7 @@ Client & relay server for triaging automated reports.
 npx -p @preventive/triage triage-server --mode e2e   # or managed, managed-e2e, e2e-managed
 ```
 
-`triage-server --help` lists the environment each mode reads.
+`triage-server --help` lists the modes and what each needs set.
 
 ## License
 

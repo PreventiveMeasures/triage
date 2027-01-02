@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setImmediate as nextTurn } from 'node:timers/promises'
-import { parseGithubIssueUrl, parseGithubPrUrl } from '../common/github-pr.ts'
+import { parseGithubIssueUrl, parseGithubPrUrl } from '../common/github-pr.js'
 import { lookupFixes } from '../server-managed/github-pulls.ts'
 import { endSession, readSession } from '../server-managed/session.ts'
 import { serverConfig as config } from './_managed-repository.js'

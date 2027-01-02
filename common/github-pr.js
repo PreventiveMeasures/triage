@@ -1,19 +1,11 @@
 const MAX_PULL_REQUEST_URL = 2048
 
-export interface PullRequestRef { repo: string; number: number }
-export type GithubFixRef = PullRequestRef & { kind: 'pull' | 'issue' }
-export type GithubFixStatus = 'open' | 'draft' | 'closed' | 'merged'
-export type GithubIssueClosedReason = 'completed' | 'not_planned' | 'duplicate' | 'unknown'
-export type GithubFixResult = { url: string } & (
-  { title: string; description: string | null; status: GithubFixStatus; stateReason: GithubIssueClosedReason | null } | { error: 'unavailable' }
-)
-
 // Unknown closure reasons must never imply that an issue was completed.
-export function githubIssueClosedReason(value: unknown): GithubIssueClosedReason {
+export function githubIssueClosedReason(value) {
   return value === 'completed' || value === 'not_planned' || value === 'duplicate' ? value : 'unknown'
 }
 
-export function isGithubRepoName(value: string): boolean {
+export function isGithubRepoName(value) {
   const [owner, repo, extra] = value.split('/')
   return extra === undefined && owner !== undefined && repo !== undefined
     && owner.length <= 39 && /^[a-zA-Z\d](?:-?[a-zA-Z\d])*$/u.test(owner)
@@ -22,9 +14,9 @@ export function isGithubRepoName(value: string): boolean {
 
 // Only identify the repository and PR number. This never supplies an API URL:
 // the server must match a team repository and use its stored full name.
-function parseGithubNumberedUrl(value: unknown, path: RegExp): PullRequestRef | null {
+function parseGithubNumberedUrl(value, path) {
   if (typeof value !== 'string' || value.length > MAX_PULL_REQUEST_URL) return null
-  let url: URL
+  let url
   try { url = new URL(value) } catch { return null }
   if (url.href !== value || url.origin !== 'https://github.com' || url.username || url.password) return null
   const match = path.exec(url.pathname)
@@ -35,15 +27,15 @@ function parseGithubNumberedUrl(value: unknown, path: RegExp): PullRequestRef | 
   return { repo, number }
 }
 
-export function parseGithubPrUrl(value: unknown): PullRequestRef | null {
+export function parseGithubPrUrl(value) {
   return parseGithubNumberedUrl(value, /^\/([^/]+)\/([^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/u)
 }
 
-export function parseGithubIssueUrl(value: unknown): PullRequestRef | null {
+export function parseGithubIssueUrl(value) {
   return parseGithubNumberedUrl(value, /^\/([^/]+)\/([^/]+)\/issues\/(\d+)\/?$/u)
 }
 
-export function parseGithubFixUrl(value: unknown): GithubFixRef | null {
+export function parseGithubFixUrl(value) {
   const pr = parseGithubPrUrl(value)
   if (pr) return { ...pr, kind: 'pull' }
   const issue = parseGithubIssueUrl(value)
@@ -51,6 +43,6 @@ export function parseGithubFixUrl(value: unknown): GithubFixRef | null {
 }
 
 // Browser-only deduplication key; never used to construct a server API call.
-export function githubFixKey(ref: GithubFixRef): string {
+export function githubFixKey(ref) {
   return `${ref.repo.toLowerCase()}#${ref.kind}:${ref.number}`
 }

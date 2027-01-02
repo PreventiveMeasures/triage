@@ -8,7 +8,7 @@ import { GITHUB_API, encodedPath, githubJson, onTokenRejected, repoApi } from '.
 import { isSha, refCommits } from './github-values.ts'
 import { perOwner } from './queue.ts'
 import { MAX_PACKAGE_BYTES, readConfigEntryPoints, readPackageEntryPoints } from './package-entry-points.ts'
-import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG } from './stasis-config.ts'
+import { MAX_STASIS_CONFIG_BYTES, STASIS_CONFIG } from './stasis-config.js'
 import { treeListing } from './repository-changes.ts'
 import { readSolidityEntryPoints } from './solidity-entry-points.ts'
 import { parseGithubCommit } from './bundle-commits.ts'

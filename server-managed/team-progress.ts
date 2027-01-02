@@ -2,7 +2,7 @@
 // as the findings view merges and rolls them up, and linked issues and pull requests
 // by their status as last read (GitHub is never asked). Shared ones count once in the total.
 import { createHash } from 'node:crypto'
-import { disjointSets } from '../common/disjoint-sets.ts'
+import { disjointSets } from '../common/disjoint-sets.js'
 import type { FindingRow } from '../common/managed/team-app.js'
 import type { BlobStore } from './blob-store.ts'
 import type { ManagedDb, UserTeam } from './db.ts'

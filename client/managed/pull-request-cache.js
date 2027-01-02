@@ -1,4 +1,4 @@
-import { githubFixKey, githubIssueClosedReason, parseGithubFixUrl } from '../../common/github-pr.ts'
+import { githubFixKey, githubIssueClosedReason, parseGithubFixUrl } from '../../common/github-pr.js'
 
 function workspaceScope(context) {
   const team = context?.teams?.find(candidate => candidate.id === context.teamId)

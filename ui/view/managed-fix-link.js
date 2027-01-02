@@ -1,7 +1,7 @@
 import { css, html, nothing, svg } from 'lit'
 import { HoverPreviewElement } from './hover-preview.js'
 import { isHttpUrl } from '@preventive/report'
-import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.ts'
+import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.js'
 import { managedFixes, subscribeFixes } from './managed-pull-requests.js'
 import { GITHUB_ICON, lineIcon } from './lit-icons.js'
 import { whileConnected } from './while-connected.js'

@@ -1,4 +1,4 @@
-import { disjointSets } from './disjoint-sets.ts'
+import { disjointSets } from './disjoint-sets.js'
 import { revalidateKindOf } from '@preventive/report'
 import { mergeReportDuplicateFields } from './finding-duplicates.js'
 import { splitRevalidationInputs } from './revalidation-input-groups.js'

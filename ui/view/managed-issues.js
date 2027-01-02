@@ -1,5 +1,5 @@
 import { isManagedUiMode, state } from '#client/index.js'
-import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.ts'
+import { parseGithubIssueUrl, parseGithubPrUrl } from '../../common/github-pr.js'
 
 export function managedIssueFor(finding) {
   return isManagedUiMode() && state.currentManagedTeam && state.managedSession && !state.managedSession.publicShare

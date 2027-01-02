@@ -1,6 +1,6 @@
 // A workspace's repositories by the names its issues and pull requests are
 // linked by (github-pulls.ts, github-issue-links.ts, managed-issues.ts).
-import { isGithubRepoName } from '../common/github-pr.ts'
+import { isGithubRepoName } from '../common/github-pr.js'
 import type { ManagedDb, TeamReportAccessSnapshot } from './db.ts'
 import type { RepositoryAlias } from './repository-aliases.ts'
 
