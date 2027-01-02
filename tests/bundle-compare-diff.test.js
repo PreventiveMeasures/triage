@@ -175,6 +175,17 @@ describe('computeBundleDiff', () => {
     })
   })
 
+  it('keeps a package on both sides where all they share of it is an empty file', () => {
+    const full = m({ 'foo/browser.js': '', 'foo/index.js': 'xyz', 'own/a.js': 'a' })
+    const bare = m({ 'foo/browser.js': '', 'own/a.js': 'a' })
+    for (const [base, other, row] of [[full, bare, { pkg: 'foo', baseBytes: 3, otherBytes: 0, delta: -3 }], [bare, full, { pkg: 'foo', baseBytes: 0, otherBytes: 3, delta: 3 }]]) {
+      const { packages } = computeBundleDiff(base, other, firstSeg)
+      assert.deepEqual([packages.onlyBase, packages.onlyOther, packages.changed], [[], [], [row]])
+      assert.deepEqual(packages.unchanged, [{ pkg: 'own', bytes: 1 }])
+    }
+    assert.deepEqual(computeBundleDiff(bare, bare, firstSeg).packages.unchanged, [{ pkg: 'foo', bytes: 0 }, { pkg: 'own', bytes: 1 }])
+  })
+
   it('flags a package changed even when its byte total is unchanged', () => {
     // Same package, same total bytes, but the file content differs —
     // a content shuffle a byte-total-only check would miss.

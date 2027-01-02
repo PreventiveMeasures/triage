@@ -168,6 +168,15 @@ it('counts lines of code without blank lines, and rebuilds version 4 metadata th
   assert.deepEqual(cached.fileHashes, await computeBundleFileHashes(full))
 })
 
+it('names a language after an extension that is also a property of every object', async () => {
+  for (const ext of ['constructor', '__proto__']) {
+    const full = { integrity: 'sha512-ext', kind: 'sourcemap', size: 40, json: { sources: ['a.js', `x.${ext}`], sourcesContent: ['one', 'two'] } }
+    const data = JSON.parse(JSON.stringify(await createBundleMetadata(full)))
+    assert.deepEqual(data.codeStats.languages.map(({ key, label }) => [key, label]).toSorted(), [[`extension:${ext}`, `.${ext}`], ['javascript', 'JavaScript']])
+    assert.deepEqual(parseBundleMetadata(data, full.integrity).codeStats, data.codeStats)
+  }
+})
+
 it('retains an explicit repository root and rebuilds version 3 metadata without dependency repositories', async () => {
   const full = details()
   full.bundle.repo = { github: 'org/app', directory: '' }

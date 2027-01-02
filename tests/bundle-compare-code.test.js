@@ -1336,6 +1336,25 @@ test('a line asked for from without, as a new host Compare\'s chip opens, is ope
   assert.equal(again._sought, null)
 })
 
+test('a match after letters that lower to two is sought at its own place, as published and pretty-printed', async t => {
+  t.after(() => { state.bundleSourcePretty = false })
+  const element = view('dist/tr.min.js', [{ 'dist/tr.min.js': `var s="İİİ",a=x(1);${'q(Y);'.repeat(250)}\n` },
+    { 'dist/tr.min.js': `var s="İİİİ",a=x(1),b=x(1);${'q(X);'.repeat(250)}\n` }])
+  element.base.managedId = 'b51'
+  element.other.managedId = 'b52'
+  element.seek = { path: 'dist/tr.min.js', line: 0, query: 'b=X(1)' }
+  element.willUpdate(new Map([['seek']]))
+  assert.equal(element._sought.at, 20)
+  pretty.set('b51:dist/tr.min.js', 'var s = "İİİ",\n  a = x(1);\nq(Y);\n')
+  pretty.set('b52:dist/tr.min.js', 'var s = "İİİİ",\n  a = x(1),\n  b = x(1);\nq(X);\n')
+  state.bundleSourcePretty = 'indented'
+  await paintUntil(element, markup => !/is-loading/u.test(markup))
+  const entry = element._entries.get('dist/tr.min.js')
+  const { pretty: copies, model } = element._fileState('dist/tr.min.js', entry)
+  element._sought = { path: 'dist/tr.min.js', side: 'b', line: 0, at: 22, query: 'x(1)' }
+  assert.deepEqual(element._soughtLine('dist/tr.min.js', entry, copies, model), { side: 'b', line: 2 })
+})
+
 // A comparison's files as one of its scopes lists them (bundleCompareFiles):
 // `base` and `other` the files the scope's reason names on each side.
 const scopeFiles = (base, other) => computeBundleDiff(new Map(Object.entries(base)), new Map(Object.entries(other)), () => '__own__').files
@@ -2841,6 +2860,27 @@ test('a file\'s line model is found again where its texts, or the blocks or mark
   assert.equal(element._whitespaceHidden('k', '  a\n', '    a\n').hides, true, 'found again for other texts')
 })
 
+test('a file shows from its top once it is newly shown, another comparison\'s of the same path too, and stays as scrolled otherwise', () => {
+  const element = view('src/api.js'), pane = { scrollTop: 0 }
+  // updated() scrolls this pane, which only a browser would draw.
+  element.querySelector = selector => selector === '.bundle-compare-diff' ? pane : null
+  element.querySelectorAll = () => []
+  const scrolled = () => { pane.scrollTop = 900; element.render(); element.updated(); return pane.scrollTop }
+  assert.equal(scrolled(), 0)
+  assert.equal(scrolled(), 900, 'drawn again')
+  element.files = { ...element.files }
+  element.willUpdate(new Map([['files']]))
+  assert.equal(scrolled(), 900, 'its comparison listed again')
+  const next = view('src/api.js')
+  for (const name of ['base', 'other', 'files']) element[name] = next[name]
+  element.willUpdate(new Map([['base'], ['other'], ['files']]))
+  assert.equal(scrolled(), 0, 'the next comparison\'s')
+  assert.equal(scrolled(), 900)
+  element.path = 'src/server.js'
+  element.willUpdate(new Map([['path']]))
+  assert.equal(scrolled(), 0, 'another file')
+})
+
 test('a side is colored as the text it shows: one printed again under the same name is colored anew, never drawn as the one before', async t => {
   highlighting.markup = code => code.split('\n').map(line => `<b>${line}</b>`).join('\n')
   t.after(() => { highlighting.markup = null })
@@ -2852,6 +2892,22 @@ test('a side is colored as the text it shows: one printed again under the same n
   assert.deepEqual(await colored('var a = 1;\nf(a);\n'), ['<b>var a = 1;</b>', '<b>f(a);</b>', '<b></b>'])
   assert.equal(element._highlighted(element.other, 'dist/colored.js', 'var b = 2;\ng(b);\n', 'pretty'), null, 'not the lines of the copy before')
   assert.deepEqual(await colored('var b = 2;\ng(b);\n'), ['<b>var b = 2;</b>', '<b>g(b);</b>', '<b></b>'], 'its own, once colored')
+})
+
+test('every view waiting for a side to be colored is painted again once it is, the one that asked first gone or not', async t => {
+  highlighting.markup = code => code
+  t.after(() => { highlighting.markup = null })
+  const element = view(), painted = []
+  const viewers = ['gone', 'shown', 'beside'].map(name => {
+    const asking = new CompareCode()
+    Object.defineProperty(asking, 'isConnected', { value: name !== 'gone' })
+    asking.requestUpdate = () => { painted.push(name) }
+    return asking
+  })
+  const ask = asking => asking._highlighted(element.other, 'dist/waited.js', 'var a = 1;\n')
+  assert.deepEqual([...viewers, viewers[1]].map(ask), [null, null, null, null])
+  for (let i = 0; i < 100 && ask(element) === null; i++) await new Promise(resolve => { setTimeout(resolve, 1) })
+  assert.deepEqual(painted, ['shown', 'beside'], 'each once')
 })
 
 test('a view gone is not painted again as a rename diff it asked for comes, so asks for none again', async t => {
@@ -3093,6 +3149,36 @@ test('shared whole-diff scrolling updates selection without a scroll feedback lo
   assert.deepEqual(selected, ['b.js'])
 })
 
+test('directories collapsed are closed again once the filter that opened them all is cleared, a file picked or not', async () => {
+  const { BundleCompareAll } = await import('../ui/view/bundle-compare-all.js')
+  // Each directory drawn: its path, whether it is open, and its toggle handler.
+  const directories = value => templates(value).filter(({ strings }) => strings.some(part => part.includes('@toggle=')))
+    .map(({ values: [open, toggle, ...summary] }) => [/data-tooltip=([^\s>]+)>/u.exec(renderText(summary))[1], open.values[0], toggle])
+  for (const [Viewer, path] of [[CompareCode, null], [CompareCode, 'src/features/search.js'], [BundleCompareAll, 'src/features/search.js']]) {
+    const source = view(path, [{ 'lib/a.js': '1\n', 'other/b.js': '1\n' }, { 'lib/a.js': '2\n', 'other/b.js': '2\n' }]), viewer = new Viewer()
+    for (const key of ['base', 'other', 'files', 'path']) viewer[key] = source[key]
+    viewer.willUpdate(new Map([['files'], ['path']]))
+    // A browser fires `toggle` for every `<details>` that opens or closes, those the filter opens too.
+    const drawn = new Map()
+    const draw = () => {
+      const shown = directories(viewer.render())
+      viewer._goTo = null; viewer._shownPath = viewer._current
+      const toggled = shown.filter(([dir, open]) => (drawn.get(dir) ?? false) !== open)
+      for (const [dir, open] of toggled) drawn.set(dir, open)
+      for (const [dir, , toggle] of toggled) toggle({ currentTarget: { open: drawn.get(dir) } })
+      return Object.fromEntries(shown.map(([dir, open]) => [dir, open]))
+    }
+    draw()
+    viewer._collapseAll(viewer._railState().tree)
+    const collapsed = draw()
+    assert.deepEqual([...new Set(Object.values(collapsed))], [false], Viewer.name)
+    viewer._query = 'b.js'
+    assert.deepEqual(draw(), { other: true })
+    viewer._query = ''
+    assert.deepEqual(draw(), collapsed, `${Viewer.name} at ${path}`)
+  }
+})
+
 test('collapsing the review tree clears search and stays collapsed until a new file is selected', async () => {
   const { BundleCompareAll } = await import('../ui/view/bundle-compare-all.js')
   const source = view('src/api.js'), viewer = new BundleCompareAll()
@@ -3295,6 +3381,59 @@ test('a declaration file folded by its printed lines that run is colored as its 
   assert.match(colored, /Only types here · line 3/u)
   assert.match(colored, /<span class="diff-num">4<\/span><span class="diff-sign"> <\/span><span class=diff-code><b>export default w;<\/b>/u)
   assert.doesNotMatch(colored, /<b> {2}a: [AB]<\/b>/u, 'no line of the file as published')
+})
+
+test('a search is made again as type-only changes are hidden, signed where that has a file drawn as published', async t => {
+  t.after(() => { prefs.ignoreTypes = false; state.bundleSourcePretty = false })
+  const element = view('types/s.d.ts', [{ 'types/s.d.ts': 'declare const s: A\nexport default s\n' }, { 'types/s.d.ts': 'declare const s: B\nexport default s;\n' }])
+  element.base.managedId = 'b109'
+  element.other.managedId = 'b110'
+  // With no lines that run kept for these copies, the file is drawn as published once its types are hidden.
+  pretty.set('b109:types/s.d.ts', 'declare const s: A;\nexport default s;\n')
+  pretty.set('b110:types/s.d.ts', 'declare const s:\n  B;\nexport default s;\n')
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/s.d.ts'), 'ready')
+  state.bundleSourcePretty = 'indented'
+  element._mode = 'code'
+  element._query = 'export default'
+  const found = () => {
+    renderText(element.render())
+    const { files, unsigned } = element._searchResults(element._railState().order)
+    return [files.flatMap(file => file.hits.map(hit => `${hit.sign ?? '?'}${hit.side}${hit.line}`)), [...unsigned.values()]]
+  }
+  assert.deepEqual(found(), [['?b1'], ['printed']], 'drawn pretty-printed')
+  prefs.ignoreTypes = true
+  assert.deepEqual(found(), [['−a1', '+b1'], []], 'as its diff now shows them')
+  prefs.ignoreTypes = false
+  assert.deepEqual(found(), [['?b1'], ['printed']])
+})
+
+test('a search lists no file whose changes, in types alone, are hidden, as published or as printed', async t => {
+  t.after(() => { prefs.ignoreTypes = false; state.bundleSourcePretty = false })
+  const element = view('types/q.d.ts', [
+    { 'types/p.d.ts': 'export interface P { a: string }\n', 'types/q.d.ts': 'declare const q: { a: string }\nexport default q\n', 'types/run.d.ts': 'export interface R {}\n', 'old/gone.d.ts': 'export interface G {}\n' },
+    { 'types/p.d.ts': 'export interface P { a: number }\n', 'types/q.d.ts': 'declare const q: { a: number }\nexport default q;\n', 'types/run.d.ts': 'export interface R {}\nconsole.log(1);\n' }])
+  element.base.managedId = 'b111'
+  element.other.managedId = 'b112'
+  // The code that runs in it is printed the same on both sides.
+  printedCopies([['b111:types/q.d.ts', 'declare const q: { a: string };\nexport default q;\n', [[1, 2]]],
+    ['b112:types/q.d.ts', 'declare const q: { a: number };\nexport default q;\n', [[1, 2]]]])
+  prefs.ignoreTypes = true
+  element._mode = 'code'
+  element._query = 'e'
+  const found = () => {
+    renderText(element.render())
+    return element._searchResults(element._railState().order).files.map(file => file.path).filter(path => path.endsWith('.d.ts')).toSorted()
+  }
+  assert.deepEqual(found(), ['old/gone.d.ts', 'types/p.d.ts', 'types/q.d.ts', 'types/run.d.ts'], 'till the server proves them')
+  await paintUntil(element, markup => /accessible-label=Hide type-only changes/u.test(markup))
+  assert.equal(await untilPrinted(element, 'types/q.d.ts'), 'ready')
+  assert.deepEqual(found(), ['types/q.d.ts', 'types/run.d.ts'], 'what runs changed in these as published')
+  state.bundleSourcePretty = 'indented'
+  assert.match(renderText(element.render()), /Only types changed in this file\./u)
+  assert.deepEqual(found(), ['types/run.d.ts'])
+  prefs.ignoreTypes = false
+  assert.deepEqual(found(), ['old/gone.d.ts', 'types/p.d.ts', 'types/q.d.ts', 'types/run.d.ts'])
 })
 
 test('a version reviewed with no base has its declaration files proven against none, as against an empty file each', async t => {

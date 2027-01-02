@@ -25,6 +25,7 @@ const CODE = [
   '<div class="a" onclick="b()">&amp; &lt; &copy; &#x3c;<!-- c --><![CDATA[d]]></div><script>e()</script><style>f{}</style>',
   '<?php echo "<b>$x</b>"; $a = <<<EOT\nhi {$y}\nEOT; ?>',
   '# Title\n\n**b** `c` [l](https://github.com/org/repo)\n\n```html\n<img src=x onerror=alert(1)>\n```\n\n| a | b |\n|---|---|\n| <i>x</i> | y |',
+  '# Title\n\n``` \n<b>\n```\n\n```123\n<b>\n```\n\n```{=1}\n<b>\n```\n\n```\u65E5\u672C\u8A9E\n<b>\n```\n',
   'fn main() { let s = "<a href=\'x\'>"; println!("{}", s); } // \u0000 \u202E \u200B',
   'def f(x):\n    return f"<{x}>"  # \u2028 ok',
   'a { background: url("javascript:x"); content: "<b>"; } @media (x) { b { c: d } }',

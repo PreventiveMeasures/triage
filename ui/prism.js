@@ -32,6 +32,11 @@ import 'prismjs/components/prism-php-extras.js'
 // No highlightAll: Prism reads this on DOMContentLoaded, after this module runs.
 Prism.manual = true
 
+// Unlike Prism's own, keeps no-break spaces, which view/control-chars.js marks.
+const encode = tokens => tokens instanceof Prism.Token ? new Prism.Token(tokens.type, encode(tokens.content), tokens.alias)
+  : Array.isArray(tokens) ? tokens.map(encode) : tokens.replaceAll('&', '&amp;').replaceAll('<', '&lt;')
+Prism.util.encode = encode
+
 // After every grammar above, so each copy of the JavaScript rule is there to
 // rewire (view/prism-template-literals.js says why).
 scanTemplateLiterals(Prism)
