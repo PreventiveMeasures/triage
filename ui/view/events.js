@@ -1470,37 +1470,37 @@ document.addEventListener('download-requested', async () => {
   withExportFilters(fields, () => downloadReportsAsMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo }))
 })
 
-report.addEventListener('analyzer-change', (e) => {
-  state.filterAnalyzer = e.detail.analyzer
-  state.filterModel = e.detail.model
-  state.filterValidationModel = e.detail.validationModel
-  render()
-})
-for (const [type, key] of [['repo-change', 'filterRepo'], ['revalidate-change', 'filterRevalidate'], ['partial-change', 'filterPartial']]) {
+// A control's event: `change` writes its detail to `state`, which is then drawn.
+function onChange(type, change) {
   report.addEventListener(type, (e) => {
-    state[key] = e.detail.value
+    change(e.detail)
     render()
   })
 }
-for (const [type, key] of [['bundle-search-regex-toggle', 'bundleSearchRegex'], ['bundle-search-case-toggle', 'bundleSearchCase'], ['search-negate-toggle', 'filterIncludeNegate']]) {
-  report.addEventListener(type, () => {
-    state[key] = !state[key]
-    render()
-  })
-}
+
+onChange('analyzer-change', ({ analyzer, model, validationModel }) => {
+  state.filterAnalyzer = analyzer
+  state.filterModel = model
+  state.filterValidationModel = validationModel
+})
+onChange('repo-change', ({ value }) => { state.filterRepo = value })
+onChange('revalidate-change', ({ value }) => { state.filterRevalidate = value })
+onChange('partial-change', ({ value }) => { state.filterPartial = value })
+onChange('bundle-search-regex-toggle', () => { state.bundleSearchRegex = !state.bundleSearchRegex })
+onChange('bundle-search-case-toggle', () => { state.bundleSearchCase = !state.bundleSearchCase })
+onChange('search-negate-toggle', () => { state.filterIncludeNegate = !state.filterIncludeNegate })
 // The App toggle changes which rows exist, so the confidence block is
 // re-derived as a load would set it. configureRevalidation first: the shown
 // groups read `revalidate` through format.js's gate.
-report.addEventListener('revalidation-change', (e) => {
-  state.showRevalidation = e.detail.on
-  const hasDependencyIssues = !e.detail.on && state.reports.some((r) =>
+onChange('revalidation-change', ({ on }) => {
+  state.showRevalidation = on
+  const hasDependencyIssues = !on && state.reports.some((r) =>
     (r.groups ?? []).some((g) => g.some((f) => !f.isApp && (f.isUpstream || isModule(f.file)))))
   if (hasDependencyIssues) {
     showToast('App mode off is not recommended; it can conflate triage for issues in dependencies.', { kind: 'warning' })
-  } else if (e.detail.on) hideToast()
+  } else if (on) hideToast()
   configureRevalidation(state.showRevalidation, state.upstreamOnly)
   applyOpeningFilters(getShownGroups(), { resetSort: false })
-  render()
 })
 report.addEventListener('revalidation-conflicts-open', () => {
   void (async () => {
@@ -1509,12 +1509,9 @@ report.addEventListener('revalidation-conflicts-open', () => {
   })().catch((err) => console.warn('revalidation: open conflicting finding failed:', err))
 })
 // Changes what groups show, not which findings exist, so the confidence block stays.
-report.addEventListener('revalidation-detail-change', (e) => {
-  state.revalidationDetailed = e.detail.on === true
-  render()
-})
-report.addEventListener('upstream-only-change', (e) => {
-  state.upstreamOnly = e.detail.on === true
+onChange('revalidation-detail-change', ({ on }) => { state.revalidationDetailed = on })
+onChange('upstream-only-change', ({ on }) => {
+  state.upstreamOnly = on
   configureRevalidation(state.showRevalidation, state.upstreamOnly)
   if (!state.upstreamOnly) {
     const groups = getShownGroups()
@@ -1523,7 +1520,6 @@ report.addEventListener('upstream-only-change', (e) => {
       state.filterPartial = ''
     }
   }
-  render()
 })
 // Back on Files the tree rebuilds at its remembered scroll-top, perhaps far
 // from the open file.
@@ -1572,20 +1568,13 @@ report.addEventListener('bundle-compare-change', (e) => {
   persistLastBundle(base, 'compare')
 })
 const SORT_KEYS = { findings: 'sortBy', packages: 'packagesSortBy', repositories: 'repositoriesSortBy' }
-report.addEventListener('sort-change', (e) => {
-  const { kind, value } = e.detail
-  if (!Object.hasOwn(SORT_KEYS, kind)) return
-  state[SORT_KEYS[kind]] = value
-  render()
-})
+onChange('sort-change', ({ kind, value }) => { state[SORT_KEYS[kind]] = value })
 
 // The confidence slider commits on release; `<conf-filter>` follows the drag
 // itself, so the page doesn't re-render per tick.
-report.addEventListener('range-change', (e) => {
-  if (e.target.id !== 'conf-range') return
-  state.filterConfMin = e.detail.low
-  state.filterConfMax = e.detail.high
-  render()
+onChange('range-change', ({ low, high }) => {
+  state.filterConfMin = low
+  state.filterConfMax = high
 })
 
 // From inside `<graph-layout>`'s shadow root: composedPath()[0] is the real input.
@@ -1633,12 +1622,10 @@ function chipToggle(e, value, graphSet, filterSet) {
 report.addEventListener('severity-toggle', (e) => { chipToggle(e, e.detail.severity, graph2.selectedSeverities, state.filterSeverities) })
 report.addEventListener('color-toggle', (e) => { chipToggle(e, e.detail.color, graph2.selectedColors, state.filterColors) })
 // Single-select; the active chip again clears it.
-report.addEventListener('source-toggle', (e) => {
-  const v = e.detail.source
-  const wasActive = state.filterSources.has(v)
+onChange('source-toggle', ({ source }) => {
+  const wasActive = state.filterSources.has(source)
   state.filterSources.clear()
-  if (!wasActive) state.filterSources.add(v)
-  render()
+  if (!wasActive) state.filterSources.add(source)
 })
 // Each cycles '' → 'with' → 'without'. Duplicates is a single report's filter.
 report.addEventListener('annotation-filter-toggle', (e) => {
@@ -1648,32 +1635,24 @@ report.addEventListener('annotation-filter-toggle', (e) => {
   state[field] = v === '' ? 'with' : v === 'with' ? 'without' : ''
   render()
 })
-report.addEventListener('slide-triage-toggle', (e) => {
-  const { kind, value } = e.detail
-  if (!Object.hasOwn(ENTITY, kind)) return
+onChange('slide-triage-toggle', ({ kind, value }) => {
   const key = ENTITY[kind].triage
   state[key] = state[key] === value ? null : value
-  render()
 })
-report.addEventListener('view-mode-change', (e) => {
-  if (e.detail.kind === 'files') {
-    state.filesViewMode = e.detail.mode
-    render()
+onChange('view-mode-change', ({ kind, mode }) => {
+  if (kind === 'files') {
+    state.filesViewMode = mode
     return
   }
-  state.viewMode = e.detail.mode
+  state.viewMode = mode
   // A stale focus gid would re-anchor the queue on what was read last.
-  if (state.viewMode !== 'kanban') state.kanbanPopoverGid = null
-  if (state.viewMode !== 'focus') state.focusGid = null
-  render()
+  if (mode !== 'kanban') state.kanbanPopoverGid = null
+  if (mode !== 'focus') state.focusGid = null
 })
 
-report.addEventListener('severity-mode-change', (e) => {
-  const mode = e.detail?.mode
-  if (mode !== 'corrected' && mode !== 'original') return
+onChange('severity-mode-change', ({ mode }) => {
   state.severityMode = mode
   try { localStorage.setItem(SEVERITY_MODE_KEY, mode) } catch {}
-  render()
 })
 
 // Every keystroke saves the URL, so it survives a reload uncommitted; cancel
