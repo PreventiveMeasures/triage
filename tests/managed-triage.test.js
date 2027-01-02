@@ -72,6 +72,18 @@ async function open(id, findingIds) {
   load(id, findingIds)
   await hydrateManagedReportTriage(id)
 }
+// Opens reports A and B together, each with the findings `idsOf` gives it.
+async function openBoth(idsOf) {
+  state.managedReports = [{ id: 'A' }, { id: 'B' }]
+  state.reports = ['A', 'B'].map(id => ({ _managedReportId: id, groups: idsOf(id).map(f => [{ id: f }]) }))
+  await hydrateManagedReportTriage('A')
+  await hydrateManagedReportTriage('B')
+}
+function holdPushes() {
+  const answer = Promise.withResolvers()
+  pushStatus = () => answer.promise
+  return answer
+}
 async function edit(id, patch) {
   patchEntry(state.triage, id, patch)
   await saveTriage()
@@ -353,6 +365,98 @@ test('a transient failure is retried with the next flush; a landed batch is not 
   await edit('w', { color: undefined })
   await drain()
   assert.deepEqual(pushes().at(-1), push('B', { w: null }), 'clearing pushes a clear; y already landed')
+})
+
+test('an edit undone before it is sent, or while it is, ends on the server as it is shown', async () => {
+  serverEntries = { B: { y: { color: 'blue' } } }
+  await open('B', ['n', 'y'])
+  await edit('n', { triage: 'fixed' })
+  await edit('n', { triage: undefined })
+  await edit('y', { color: 'red' })
+  await edit('y', { color: 'blue' })
+  await drain()
+  const stored = () => Object.assign({}, ...pushes().map(({ entries }) => entries))
+  assert.deepEqual(stored(), { n: null, y: { color: 'blue' } })
+
+  const answer = holdPushes()
+  await edit('n', { triage: 'fixed' })
+  await drain()
+  assert.deepEqual(pushes().at(-1).entries, { n: { triage: 'fixed' } })
+  await edit('n', { triage: undefined })
+  answer.resolve(200)
+  await drain()
+  assert.deepEqual(stored(), { n: null, y: { color: 'blue' } })
+  const sent = pushes().length
+  await saveTriage()
+  await drain()
+  assert.equal(pushes().length, sent, 'settled, it is not sent again')
+})
+
+test('a failed edit is not sent again over a newer one made in another report carrying the finding', async () => {
+  await openBoth(() => ['x'])
+  const answer = holdPushes()
+  await edit('x', { color: 'red' })
+  await drain()
+  state.reports = [state.reports[1]]
+  await edit('x', { color: 'green' })
+  answer.resolve(503)
+  await settle()
+  pushStatus = 200
+  await drain()
+  assert.deepEqual(pushes(), [push('A', { x: { color: 'red' } }), push('B', { x: { color: 'green' } })])
+})
+
+test('an edit made again in another report is sent once, whichever of the two was edited first', async () => {
+  await openBoth(id => ['x', `of-${id}`])
+  await edit('of-B', { color: 'red' })
+  await edit('x', { color: 'red' })
+  state.reports = [state.reports[1]]
+  await edit('x', { color: 'green' })
+  await drain()
+  assert.deepEqual(pushes(), [push('B', { 'of-B': { color: 'red' }, x: { color: 'green' } })])
+})
+
+test('an edit whose push failed transiently stays shown when its report is opened again, and lands', async () => {
+  serverEntries = { B: { y: { color: 'blue' }, w: { color: 'blue' } } }
+  await open('B', ['y', 'w'])
+  await edit('y', { color: 'red' })
+  pushStatus = 503
+  serverEntries.B.w = { color: 'green' }
+  await open('B', ['y', 'w'])
+  assert.equal(state.triage.get('y').color, 'red')
+  assert.equal(state.triage.get('w').color, 'green')
+  annotationResult = { B: { entries: { y: { color: 'blue' } }, issues: {} } }
+  await readPreviewAnnotations('one', 'B', ['y'], () => true)
+  assert.equal(state.triage.get('y').color, 'red')
+  pushStatus = 200
+  await edit('w', { color: 'yellow' })
+  await drain()
+  assert.deepEqual(pushes().at(-1), push('B', { y: { color: 'red' }, w: { color: 'yellow' } }))
+  await saveTriage()
+  await drain()
+  assert.equal(pushes().length, 2, 'the server\'s old value is not sent back over it')
+})
+
+test('edits still being sent when the account changes are not sent as the next one', async () => {
+  state.managedSession = { id: 'alice', role: 'triage', csrfToken: 'alice' }
+  await openBoth(id => [`of-${id}`])
+  const answer = holdPushes()
+  await edit('of-A', { color: 'red' })
+  await edit('of-B', { color: 'red' })
+  await drain()
+  state.managedSession = { id: 'bob', role: 'triage', csrfToken: 'bob' }
+  resetManagedTriage()
+  pushStatus = 200
+  answer.resolve(403)
+  await settle()
+  state.managedReports = []
+  await open('C', ['c'])
+  await edit('c', { color: 'blue' })
+  await drain()
+  assert.deepEqual(pushes(), [
+    { ...push('A', { 'of-A': { color: 'red' } }), csrfToken: 'alice' },
+    { ...push('C', { c: { color: 'blue' } }), csrfToken: 'bob' },
+  ])
 })
 
 test('a batch the server refuses as sent does not wedge later pushes; an over-cap entry stays local', async () => {

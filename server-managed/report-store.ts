@@ -51,9 +51,11 @@ export function createReportStore(legacy: BlobStore, compressed: BlobStore,
       return { size: bytes.length, stream: Readable.from([bytes]) }
     }
     if (stored.status === 'rejected') throw stored.reason
-    if (!stored.value) return null
+    // Neither copy is found if another reader converted it between these two reads: look again.
+    const found = stored.value ?? await compressed.open(id)
+    if (!found) return null
     remember(id)
-    return decoded(stored.value)
+    return decoded(found)
   }
   return {
     async put(id, bytes) {
