@@ -1,8 +1,9 @@
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { appMarkup } from '../view/markup.js'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { BUNDLE_ICON_SVG, CODE_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { fetchScanModels } from '../view/scan-models.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import '../view/repository-selector.js'
@@ -25,48 +26,40 @@ const SCAN_MODE_ICONS = {
   report: appMarkup(REPORT_ICON_SVG),
 }
 
-export class ScanPage extends LitElement {
+export class ScanPage extends SeededElement {
   static properties = {
-    hideHeading: { type: Boolean, attribute: 'hide-heading' },
-    sourceLoading: { type: Boolean, attribute: false },
-    selection: { attribute: false },
-    scopeLabel: { type: String, attribute: 'scope-label' },
+    hideHeading: { type: Boolean, attribute: 'hide-heading', initial: false },
+    sourceLoading: { type: Boolean, attribute: false, initial: false },
+    selection: { attribute: false, initial: null },
+    scopeLabel: { type: String, attribute: 'scope-label', initial: 'Repository' },
     createBundleHref: { attribute: false },
-    source: { attribute: false }, loadBundle: { attribute: false }, loadModels: { attribute: false }, loadReportSources: { attribute: false }, canRun: { attribute: false },
+    source: { attribute: false, initial: null }, loadBundle: { attribute: false, initial: null }, loadReportSources: { attribute: false },
+    loadModels: { attribute: false, initial: () => fetchScanModels }, canRun: { attribute: false, initial: true },
     // No Schedules tab without it.
-    schedules: { attribute: false },
-    _loadingBundle: { state: true }, _error: { state: true },
-    _tab: { state: true },
-    _mode: { state: true },
-    _bundles: { state: true },
-    _reportMode: { state: true }, _reportInput: { state: true }, _reportRestore: { state: true },
-    _scans: { state: true },
-    _selectedRepoId: { state: true },
-    _selectedBundleId: { state: true },
-    _reason: { state: true },
-    _excluded: { state: true },
-    _excludedModules: { state: true },
-    _prompts: { state: true },
-    _options: { state: true }, _regimes: { state: true }, _regimesReady: { state: true },
-    _appModel: { state: true }, _appModelAutomatic: { state: true },
-    _notice: { state: true },
+    schedules: { attribute: false, initial: null },
+    _loadingBundle: initially(false), _error: initially(null),
+    _tab: initially('new'),
+    _mode: initially('code'),
+    _bundles: initially(() => []),
+    _reportMode: initially('link'), _reportInput: initially(null), _reportRestore: initially(null),
+    _scans: initially(() => []),
+    _selectedRepoId: initially(null),
+    _selectedBundleId: initially(null),
+    _reason: initially(''),
+    _excluded: initially(() => new Set()),
+    _excludedModules: initially(() => new Set()),
+    _prompts: initially(() => [{ id: 1, text: '' }]),
+    _options: initially(() => ({ analyzer: 'generic', model: null, effort: null, cached: false, isolate: false })),
+    _regimes: initially(() => []), _regimesReady: initially(false),
+    _appModel: initially(null), _appModelAutomatic: initially(true),
+    _notice: initially(null),
   }
 
   static styles = [SWITCH_STYLES, SCAN_PAGE_STYLES, ROW_ACTION_STYLES]
 
-  constructor() {
-    super()
-    Object.assign(this, { loadModels: fetchScanModels, canRun: true, hideHeading: false, source: null, selection: null, scopeLabel: 'Repository', schedules: null,
-      sourceLoading: false, loadBundle: null, _tab: 'new', _mode: 'code', _loadingBundle: false, _error: null, _bundles: [],
-      _reportMode: 'link', _reportInput: null, _reportRestore: null, _scans: [], _selectedRepoId: null,
-      _selectedBundleId: null, _reason: '', _prompts: [{ id: 1, text: '' }],
-      _options: { analyzer: 'generic', model: null, effort: null, cached: false, isolate: false },
-      _regimes: [], _appModel: null, _appModelAutomatic: true, _regimesReady: false, _notice: null })
-    this._clearExclusions()
-    this._pendingSelection = null
-    this._nextPromptId = 1
-    this._timers = new Set()
-  }
+  _pendingSelection = null
+  _nextPromptId = 1
+  _timers = new Set()
 
   _clearExclusions() {
     this._excluded = new Set()

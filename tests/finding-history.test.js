@@ -5,6 +5,7 @@ import { state } from '../client/state.ts'
 import { canViewFindingHistory } from '../ui/view/finding-history.js'
 import { findingHistoryChanges } from '../ui/view/finding-history-changes.js'
 import { managedAppState } from '../ui/managed/state.js'
+import { seeded } from './_lit.js'
 
 class TestDialog {
   static styles = []
@@ -13,7 +14,7 @@ class TestDialog {
   _onClose = () => this._finish(null)
   disconnectedCallback() {}
 }
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog: () => {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), openAppDialog: () => {} } })
 await import('../ui/view/dialogs/finding-history-dialog.js')
 const Dialog = customElements.get('finding-history-dialog')
 const finding = { id: 'finding', _managedReportId: 'report', file: 'src/main.js' }

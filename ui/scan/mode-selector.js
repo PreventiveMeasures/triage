@@ -1,5 +1,6 @@
-import { LitElement, html, nothing, unsafeCSS } from 'lit'
+import { html, nothing, unsafeCSS } from 'lit'
 import { emit } from '../view/emit.js'
+import { SeededElement } from '../view/initially.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
 import { AGENTIC_ICON_SVG, CODE_ICON_SVG, DEPENDENCIES_ICON_SVG, REPORT_ICON_SVG } from '../view/icons.js'
@@ -24,17 +25,9 @@ const REPORT_MODES = [
 
 // The host owns scan settings and may limit `modes` (schedules offer no Reports).
 // Native radio groups provide keyboard navigation.
-export class ScanModeSelector extends LitElement {
-  static properties = { mode: {}, analyzer: {}, reportMode: {}, modes: { attribute: false } }
+export class ScanModeSelector extends SeededElement {
+  static properties = { mode: { initial: 'code' }, analyzer: { initial: 'generic' }, reportMode: { initial: 'link' }, modes: { attribute: false, initial: null } }
   static styles = unsafeCSS(styles)
-
-  constructor() {
-    super()
-    this.mode = 'code'
-    this.analyzer = 'generic'
-    this.reportMode = 'link'
-    this.modes = null
-  }
 
   render() {
     const code = this.mode === 'code'

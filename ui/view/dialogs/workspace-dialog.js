@@ -3,6 +3,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
 import { AttemptDialog, onEnter, secretInput } from './shared.js'
+import { initially } from '../initially.js'
 import shareCSS from './dialog-share.css'
 
 export const field = (label, control) => html`<label class="wsl-field">
@@ -29,13 +30,7 @@ export const alertLine = (message) => message ? html`<p class="wsl-error" role="
 export class PasswordDialog extends AttemptDialog {
   static styles = [...AttemptDialog.styles, unsafeCSS(shareCSS)]
 
-  static properties = { _password: { state: true }, _confirm: { state: true } }
-
-  constructor() {
-    super()
-    this._password = ''
-    this._confirm = ''
-  }
+  static properties = { _password: initially(''), _confirm: initially('') }
 
   _onPasswordInput = (e) => { this._password = e.target.value; this._error = '' }
   _onConfirmInput = (e) => { this._confirm = e.target.value; this._error = '' }

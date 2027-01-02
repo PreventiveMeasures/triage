@@ -8,7 +8,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { seeded, templateText } from './_lit.js'
 
 // Every tag carries `data-probe`, and every link points at evil.example, so
 // either one turning up as markup is the probe getting through.
@@ -102,7 +102,7 @@ class TestDialog {
 mock.module('../ui/view/code-highlight.js', { namedExports: { highlightedCode: (code, tag) => (langForTag(tag) && code ? prism.highlight(code, langForTag(tag)) : null) } })
 mock.module('../ui/view/render.js', { namedExports: { render() {} } })
 mock.module('../ui/view/dom.js', { namedExports: { report: null } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 // The rest of each module stays real for the modules that import them.
 const clientManaged = await import('../ui/view/client-managed.js')
 const pullRequests = await import('../ui/view/managed-pull-requests.js')

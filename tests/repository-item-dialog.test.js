@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { seeded, templateText } from './_lit.js'
 
 class TestDialog {
   static styles = []
@@ -11,7 +11,7 @@ class TestDialog {
 }
 const asked = []
 let answer = null
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 const dependencyAsked = []
 const dependencyOptions = []
 let dependencies = () => new Promise(() => {})

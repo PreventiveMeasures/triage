@@ -1,5 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { requestGithubIssue } from '../../../client/managed/issues.js'
+import { initially } from '../initially.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { createIssueDraft, editIssueDraft, toggleIssueDraftSection } from '../issue-draft.js'
 import { toggled } from '../toggled.js'
@@ -32,14 +33,11 @@ function settleWithin(promise, ms) {
 class ManagedIssueDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(styles), unsafeCSS(quoteCSS)]
   static properties = { teamId: { attribute: false }, context: { attribute: false }, session: { attribute: false },
-    formUrl: { attribute: false }, title: { state: true }, body: { state: true }, prepared: { state: true },
-    busy: { state: true }, creating: { state: true }, message: { state: true }, uncertain: { state: true }, createdUrl: { state: true },
-    createdIssue: { state: true }, detailsUnavailable: { state: true }, sections: { state: true }, uncheckedLabels: { state: true } }
-  constructor() {
-    super(); this.title = ''; this.body = ''; this.prepared = null; this.busy = false
-    this.creating = false; this.message = ''; this.uncertain = false; this.createdUrl = ''; this.createdIssue = null; this.detailsUnavailable = false
-    this.sections = []; this.footer = null; this.draftEdited = false; this.uncheckedLabels = new Set()
-  }
+    formUrl: { attribute: false }, title: initially(''), body: initially(''), prepared: initially(null),
+    busy: initially(false), creating: initially(false), message: initially(''), uncertain: initially(false), createdUrl: initially(''),
+    createdIssue: initially(null), detailsUnavailable: initially(false), sections: initially(() => []), uncheckedLabels: initially(() => new Set()) }
+  footer = null
+  draftEdited = false
   beforeOpen() {
     if (this.finding) Object.assign(this, createIssueDraft(this.finding, { ...this.draftOptions, allSections: true }))
     void this.check(true)

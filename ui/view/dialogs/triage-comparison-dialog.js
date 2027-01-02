@@ -21,11 +21,6 @@ class TriageComparisonDialog extends ConfirmationDialog {
   static styles = [...ConfirmationDialog.styles, unsafeCSS(comparisonCSS)]
   static properties = { comparison: { attribute: false } }
 
-  constructor() {
-    super()
-    this.comparison = { matched: 0, localFindings: 0, findings: [], skipped: [] }
-  }
-
   render() {
     const { matched, localFindings, findings, skipped } = this.comparison
     const counts = { 'managed-only': 0, 'local-only': 0, mismatch: 0 }

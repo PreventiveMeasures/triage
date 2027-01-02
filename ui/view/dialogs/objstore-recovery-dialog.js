@@ -6,6 +6,7 @@ import { recheckRemoteStorage, resolveReportDifference } from '../client-sync.js
 import { actions, button, cornerClose } from './actions.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { openSyncDownloadDialog } from './sync-download-dialog.js'
+import { initially } from '../initially.js'
 import detailActionCSS from '../../styles/detail-action.css'
 import listCSS from './dialog-list.css'
 import recoveryCSS from './dialog-recovery.css'
@@ -31,24 +32,14 @@ class ObjstoreRecoveryDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(detailActionCSS), unsafeCSS(listCSS), unsafeCSS(recoveryCSS)]
 
   static properties = {
-    _rows: { state: true },
-    _running: { state: true },
-    _ran: { state: true },
-    _error: { state: true },
-    _resolving: { state: true },
-    _bulk: { state: true },
-  }
-
-  constructor() {
-    super()
-    this._rows = []
-    this._running = false
-    this._ran = false
-    this._error = null
+    _rows: initially(() => []),
+    _running: initially(false),
+    _ran: initially(false),
+    _error: initially(null),
     // resourceTags of `differs` rows whose choice is in flight.
-    this._resolving = new Set()
+    _resolving: initially(() => new Set()),
     // "Use cloud for all" is working through the `differs` rows.
-    this._bulk = false
+    _bulk: initially(false),
   }
 
   focusInitial() {

@@ -2,6 +2,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { managedFetch } from '../../../client/managed/request.js'
 import { managedAppState } from '../../managed/state.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
+import { initially } from '../initially.js'
 import { findingHistoryChanges } from '../finding-history-changes.js'
 import { managedCommentAvatar } from '../managed-comment.js'
 import avatarCSS from '../managed-comment.css'
@@ -12,12 +13,7 @@ import styles from './finding-history-dialog.css'
 class FindingHistoryDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(viewerCSS), unsafeCSS(detailCSS), unsafeCSS(avatarCSS), unsafeCSS(styles)]
   static properties = { finding: { attribute: false }, teamId: { attribute: false },
-    _events: { state: true }, _loading: { state: true }, _error: { state: true } }
-
-  constructor() {
-    super()
-    this._events = []; this._loading = true; this._error = false
-  }
+    _events: initially(() => []), _loading: initially(true), _error: initially(false) }
 
   beforeOpen() { void this._load() }
 

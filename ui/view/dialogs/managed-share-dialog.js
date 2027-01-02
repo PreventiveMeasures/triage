@@ -3,16 +3,14 @@ import { actions, button } from './actions.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import { changeWorkspaceShare, listWorkspaceShares } from '../../../client/managed/session.js'
 import { managedAppState } from '../../managed/state.js'
+import { initially } from '../initially.js'
 import shareStyles from './managed-share-dialog.css'
 
 class ManagedShareDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(shareStyles)]
-  static properties = { team: { attribute: false }, session: { attribute: false }, initialId: { attribute: false }, selectedId: { state: true },
-    links: { state: true }, dependencies: { state: true }, security: { state: true }, busy: { state: true }, message: { state: true } }
-  constructor() {
-    super(); this.team = null; this.initialId = ''; this.selectedId = ''; this.links = []
-    this.dependencies = false; this.security = false; this.busy = true; this.message = ''; this.urls = new Map()
-  }
+  static properties = { team: { attribute: false }, session: { attribute: false }, initialId: { attribute: false }, selectedId: initially(''),
+    links: initially(() => []), dependencies: initially(false), security: initially(false), busy: initially(true), message: initially('') }
+  urls = new Map()
   beforeOpen() { void this.load(this.initialId) }
   select(id) {
     const link = this.links.find(item => item.id === id)

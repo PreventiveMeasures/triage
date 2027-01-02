@@ -36,21 +36,12 @@ class ExportConfirmDialog extends AppDialog {
     // Whether Print would emit only the focused finding (focus view-mode),
     // taken once at open: the counts are the same for both exports.
     focusedOnly: { type: Boolean },
-    oneSamplePerGroup: { type: Boolean },
+    oneSamplePerGroup: { type: Boolean, initial: false },
   }
 
-  constructor() {
-    super()
-    this.mode = 'download'
-    this.filters = []
-    this.fields = null
-    // A filter was dropped. Until then no override goes back, rather than a
-    // clone of what's already in force.
-    this._relaxed = false
-    this.bucketLabel = null
-    this.focusedOnly = false
-    this.oneSamplePerGroup = false
-  }
+  // A filter was dropped. Until then no override goes back, rather than a
+  // clone of what's already in force.
+  _relaxed = false
 
   get _focusedOnly() { return this.mode === 'print' && this.focusedOnly }
 

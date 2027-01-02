@@ -3,15 +3,11 @@
 import { html, nothing } from 'lit'
 import { defineDialog } from './app-dialog.js'
 import { TriageFateDialog, optionHint, radioOption } from './confirmation-dialog.js'
+import { initially } from '../initially.js'
 
 class LeaveWorkspaceDialog extends TriageFateDialog {
-  static properties = { _mode: { state: true } }
-
-  constructor() {
-    super()
-    // Non-destructive, as the triage default is, so a wrong click shreds nothing.
-    this._mode = 'detach'
-  }
+  // Non-destructive, as the triage default is, so a wrong click shreds nothing.
+  static properties = { _mode: initially('detach') }
 
   // A choice never shown falls back to its no-op: 'detach' without reports,
   // 'keep' unless deleting strands triage.

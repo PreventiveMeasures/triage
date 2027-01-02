@@ -4,17 +4,15 @@
 import { html, nothing } from 'lit'
 import { openAppDialog } from './app-dialog.js'
 import { onEnter } from './shared.js'
+import { initially } from '../initially.js'
 import { ConfirmationDialog, optionHint, radioOption } from './confirmation-dialog.js'
 
 class ImportConflictDialog extends ConfirmationDialog {
-  static properties = { _choice: { state: true }, _newName: { state: true } }
-
-  constructor() {
-    super()
+  static properties = {
     // The likeliest intent of a re-drop; Cancel still has focus.
-    this._choice = 'replace'
+    _choice: initially('replace'),
     // Seeded by the open helper, so the suggestion is in the first paint.
-    this._newName = ''
+    _newName: { state: true },
   }
 
   get _trimmed() { return this._newName.trim() }

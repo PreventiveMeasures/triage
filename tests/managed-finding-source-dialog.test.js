@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises'
 import { managedAppState } from '../ui/managed/state.js'
 import { clearReportSources, fetchReportSources, readReportSources } from '../ui/managed/report-sources.js'
 import { langForPath } from '../common/code-language.js'
+import { seeded } from './_lit.js'
 
 // Exercise the real dialog controller and shared loader without a browser.
 // Browser verification covers native modal stacking, focus, and code scrolling.
@@ -16,7 +17,7 @@ class TestDialog {
   _onClose = () => this._finish(null)
   disconnectedCallback() {}
 }
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 mock.module('../ui/view/client-managed.js', { namedExports: { fetchReportSources, readReportSources } })
 mock.module('../ui/view/format.js', { namedExports: { lineRange: () => ({ start: 80, end: 85 }) } })
 let highlighting

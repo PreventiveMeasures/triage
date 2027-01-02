@@ -1,7 +1,8 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { limiter } from '../view/server-asks.js'
 import { emit } from '../view/emit.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { whileConnected } from '../view/while-connected.js'
 import { SCAN_PAGE_STYLES } from './page-styles.js'
 
@@ -12,10 +13,12 @@ const byPath = (a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0
 
 // A chosen lockfile missing from the listing (moved, deleted, or cut off by
 // GitHub) stays chosen until cleared, so a schedule never loses one silently.
-export class ScheduleLockfiles extends LitElement {
+export class ScheduleLockfiles extends SeededElement {
   static properties = {
-    repositories: { attribute: false }, load: { attribute: false }, value: { attribute: false }, loadingRepositories: { type: Boolean, attribute: 'loading-repositories' },
-    _found: { state: true }, _query: { state: true },
+    repositories: { attribute: false, initial: () => [] }, load: { attribute: false, initial: null }, value: { attribute: false, initial: () => [] },
+    loadingRepositories: { type: Boolean, attribute: 'loading-repositories', initial: false },
+    // repoId → { status: 'loading' | 'ready' | 'error', lockfiles, cut, error }
+    _found: initially(() => new Map()), _query: initially(''),
   }
 
   static styles = [SCAN_PAGE_STYLES, css`
@@ -42,14 +45,6 @@ export class ScheduleLockfiles extends LitElement {
 
   constructor() {
     super()
-    this.repositories = []
-    this.load = null
-    this.value = []
-    this.loadingRepositories = false
-    // repoId → { status: 'loading' | 'ready' | 'error', lockfiles, cut, error }
-    this._found = new Map()
-    this._query = ''
-    this._controller = null
     whileConnected(this, () => {
       if (this.hasUpdated) this._listMissing()
       return () => {

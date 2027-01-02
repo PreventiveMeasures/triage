@@ -1,4 +1,4 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { MAX_SCHEDULE_NAME, SCHEDULE_SCAN_MODES } from '../../common/managed/scan-schedule.ts'
@@ -12,6 +12,7 @@ import { ADD_ROW_ICON, REMOVE_ROW_ICON, ROW_ACTION_STYLES } from './row-actions.
 import { SWITCH_STYLES } from './switch-styles.js'
 import { WEEKDAYS, cadenceLabel, canAddPrompt, canAddScan, lastRunSummary, localTime, nextRun, promptDraft, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, utcHour } from './schedule-format.js'
 import { plainPlural } from '../view/count.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { whileConnected } from '../view/while-connected.js'
 
 const HOURS = Array.from({ length: 24 }, (_, hour) => hour)
@@ -20,12 +21,12 @@ const CHEVRON = html`<svg class="chevron" viewBox="0 0 16 16" fill="none" stroke
 
 // `host` is the page host's `schedules` (ui/scan/README.md). Only the owner
 // edits a schedule (`mine`); an admin may still pause or delete another's.
-export class ScanSchedules extends LitElement {
+export class ScanSchedules extends SeededElement {
   static properties = {
-    host: { attribute: false }, repositories: { attribute: false }, loadModels: { attribute: false },
-    loadingRepositories: { type: Boolean, attribute: 'loading-repositories' },
-    _schedules: { state: true }, _error: { state: true }, _draft: { state: true }, _expanded: { state: true },
-    _saving: { state: true }, _saveError: { state: true }, _busy: { state: true }, _notice: { state: true },
+    host: { attribute: false, initial: null }, repositories: { attribute: false, initial: () => [] }, loadModels: { attribute: false, initial: null },
+    loadingRepositories: { type: Boolean, attribute: 'loading-repositories', initial: false },
+    _schedules: initially(null), _error: initially(null), _draft: initially(null), _expanded: initially(null),
+    _saving: initially(false), _saveError: initially(null), _busy: initially(null), _notice: initially(null),
   }
 
   static styles = [SWITCH_STYLES, SCAN_PAGE_STYLES, ROW_ACTION_STYLES, css`
@@ -64,9 +65,6 @@ export class ScanSchedules extends LitElement {
 
   constructor() {
     super()
-    Object.assign(this, { host: null, repositories: [], loadModels: null, loadingRepositories: false, _schedules: null, _error: null, _draft: null,
-      _expanded: null, _saving: false, _saveError: null, _busy: null, _notice: null })
-    this._lockfiles = (repoId, signal) => this.host.lockfiles(repoId, signal)
     whileConnected(this, () => {
       if (this.hasUpdated && this._schedules == null) void this._load()
       return () => this._controller?.abort()

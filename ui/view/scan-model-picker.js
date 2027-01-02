@@ -1,9 +1,10 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { styleMap } from './style-map.js'
 import { defaultEffort, effortName, fetchScanModels, modelDeveloper, modelName } from './scan-models.js'
 import { modelColumns, modelRows, modelSections } from './scan-model-layout.js'
 import { providerIcon } from './provider-icons.js'
 import { emit } from './emit.js'
+import { SeededElement, initially } from './initially.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { whileConnected } from './while-connected.js'
 
@@ -31,12 +32,12 @@ export async function loadLatest(host, load, apply, settled) {
   }
 }
 
-class ScanModelPicker extends LitElement {
+class ScanModelPicker extends SeededElement {
   static properties = {
-    loadModels: { attribute: false }, pending: { type: Boolean },
-    value: { attribute: false }, effort: { attribute: false },
-    hasExtra: { type: Boolean, attribute: 'has-extra' },
-    _models: { state: true }, _error: { state: true }, _menuColumns: { state: true },
+    loadModels: { attribute: false, initial: () => fetchScanModels }, pending: { type: Boolean, initial: false },
+    value: { attribute: false, initial: null }, effort: { attribute: false, initial: null },
+    hasExtra: { type: Boolean, attribute: 'has-extra', initial: false },
+    _models: initially(() => []), _error: initially(null), _menuColumns: initially(1),
   }
 
   static styles = css`
@@ -141,14 +142,6 @@ class ScanModelPicker extends LitElement {
 
   constructor() {
     super()
-    this.loadModels = fetchScanModels
-    this.pending = false
-    this.value = null
-    this.effort = null
-    this.hasExtra = false
-    this._models = []
-    this._error = null
-    this._menuColumns = 1
     this._positionRequest = 0
     whileConnected(this, signal => {
       const place = () => this._positionMenu()

@@ -1,33 +1,24 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { emit } from '../view/emit.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import { effortName, modelName } from '../view/scan-models.js'
 import { REGIME_MODES, duplicateRegimes, normalizeModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
 
-export class RegimeEditor extends LitElement {
+export class RegimeEditor extends SeededElement {
   static properties = {
-    value: { attribute: false }, loadModels: { attribute: false }, appModel: { attribute: false }, appModelAutomatic: { attribute: false },
-    _rows: { state: true }, _loading: { state: true }, _error: { state: true },
-    _resolvedAppModel: { state: true }, _appModelOpen: { state: true },
-  }
-  constructor() {
-    super()
-    this.value = []
+    value: { attribute: false, initial: () => [] }, loadModels: { attribute: false },
     // Follow the shared regime settings until the app picker is edited.
-    this.appModel = null
-    this.appModelAutomatic = true
-    this._resolvedAppModel = null
-    this._appModelOpen = false
-    this._appModelsAgree = true
-    this._rows = []
-    this._catalogue = { models: [] }
-    this._nextId = 0
-    this._loading = true
-    this._error = null
+    appModel: { attribute: false, initial: null }, appModelAutomatic: { attribute: false, initial: true },
+    _rows: initially(() => []), _loading: initially(true), _error: initially(null),
+    _resolvedAppModel: initially(null), _appModelOpen: initially(false),
   }
+  _appModelsAgree = true
+  _catalogue = { models: [] }
+  _nextId = 0
   disconnectedCallback() { super.disconnectedCallback(); this._controller?.abort() }
   updated(changed) {
     if (changed.has('loadModels')) { void this._load(); return }

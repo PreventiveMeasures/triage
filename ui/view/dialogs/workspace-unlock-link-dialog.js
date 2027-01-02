@@ -6,28 +6,20 @@ import { decodeShareLink, listWorkspaces, sanitizeWorkspaceName, workspaceById }
 import { actions, button } from './actions.js'
 import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
+import { initially } from '../initially.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
 class WorkspaceUnlockLinkDialog extends PasswordDialog {
   static properties = {
     encoded: { type: String },
-    _stage: { state: true },
-    _name: { state: true },
-    _decoded: { state: true },
-    _existingById: { state: true },
+    _stage: initially('password'),
+    _name: initially(''),
+    _decoded: initially(null),
+    _existingById: initially(null),
   }
 
   // The decrypted private key, and the ciphertext the open helper set.
   static secrets = { _decoded: null, _password: '', encoded: '' }
-
-  constructor() {
-    super()
-    this.encoded = ''
-    this._stage = 'password'
-    this._name = ''
-    this._decoded = null
-    this._existingById = null
-  }
 
   updated(changed) {
     if (!changed.has('_stage')) return

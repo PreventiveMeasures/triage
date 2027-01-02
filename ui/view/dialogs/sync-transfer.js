@@ -3,6 +3,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { isLinksFile } from '../file-display.js'
 import { actions, button } from './actions.js'
+import { initially } from '../initially.js'
 import { AppDialog } from './app-dialog.js'
 import listCSS from './dialog-list.css'
 
@@ -23,14 +24,7 @@ const displayKind = (item) => item.kind === 'bundle' ? 'bundle' : isLinksFile(it
 export class TransferDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
 
-  static properties = { _running: { state: true }, _errors: { state: true }, _done: { state: true } }
-
-  constructor() {
-    super()
-    this._running = false
-    this._errors = []
-    this._done = false
-  }
+  static properties = { _running: initially(false), _errors: initially(() => []), _done: initially(false) }
 
   get copy() { return this.constructor.copy }
 

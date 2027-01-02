@@ -1,6 +1,7 @@
-import { LitElement, html, nothing, svg, unsafeCSS } from 'lit'
+import { html, nothing, svg, unsafeCSS } from 'lit'
 import { emit } from '../view/emit.js'
 import { NODEJS_MARK_PATH } from '../view/icons.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { REMOVE_ICON } from '../view/lit-icons.js'
 import commonStyles from './styles/common.css'
 import styles from './styles/bundle-conditions.css'
@@ -24,23 +25,12 @@ export function defaultBundleConditions() {
   return { preset: 'node', conditions: ['node'], platforms: [] }
 }
 
-export class BundleConditions extends LitElement {
+export class BundleConditions extends SeededElement {
   static styles = [unsafeCSS(commonStyles), unsafeCSS(styles)]
   static properties = {
-    showConditions: { attribute: false },
-    _preset: { state: true }, _manual: { state: true }, _platforms: { state: true },
-    _draft: { state: true }, _error: { state: true }, _manualOpen: { state: true },
-  }
-
-  constructor() {
-    super()
-    this.showConditions = true
-    this._preset = 'node'
-    this._manual = []
-    this._platforms = ['ios', 'android']
-    this._draft = ''
-    this._error = ''
-    this._manualOpen = false
+    showConditions: { attribute: false, initial: true },
+    _preset: initially('node'), _manual: initially(() => []), _platforms: initially(() => ['ios', 'android']),
+    _draft: initially(''), _error: initially(''), _manualOpen: initially(false),
   }
 
   get value() {

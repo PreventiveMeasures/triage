@@ -1,6 +1,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
 import { AppDialog } from './app-dialog.js'
+import { initially } from '../initially.js'
 import listCSS from './dialog-list.css'
 
 // Prompts before something is deleted, detached or let out. Cancel takes focus,
@@ -66,12 +67,7 @@ export const optionHint = (text) => html`<span class="lwd-option-hint">${text}</
 // to reach (`triageImpact`, client/triage-gc.js): keep, the default (reapplied
 // should a matching report be imported), or wipe.
 export class TriageFateDialog extends ConfirmationDialog {
-  static properties = { _triage: { state: true } }
-
-  constructor() {
-    super()
-    this._triage = 'keep'
-  }
+  static properties = { _triage: initially('keep') }
 
   // What was chosen, 'keep' where nothing was asked.
   get triageFate() { return this.triageImpact?.orphanedCount > 0 ? this._triage : 'keep' }

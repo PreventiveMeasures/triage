@@ -5,23 +5,18 @@ import { html } from 'lit'
 import { buildShareUrl, encodeShareLink } from '#client/index.js'
 import { actions, button } from './actions.js'
 import { Copied } from '../copied.js'
+import { initially } from '../initially.js'
 import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
 import { PasswordDialog, alertLine, field, workspaceNameInput } from './workspace-dialog.js'
 
 class WorkspaceShareLinkDialog extends PasswordDialog {
-  static properties = { _name: { state: true }, _url: { state: true } }
+  static properties = { _name: initially(''), _url: initially('') }
 
   _copied = new Copied(this, 1500)
 
   // The link embeds the private key.
   static secrets = { _password: '', _confirm: '', _url: '', privateKeyBase64: '' }
-
-  constructor() {
-    super()
-    this._name = ''
-    this._url = ''
-  }
 
   beforeOpen() { this._name = this.initialName }
 

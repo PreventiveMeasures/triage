@@ -5,6 +5,7 @@ import { appMarkup } from '../markup.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { fetchReportSources, readReportSources } from '../client-managed.js'
 import { lineRange } from '../format.js'
+import { initially } from '../initially.js'
 import { highlight, langForPath } from '../prism-highlight.js'
 import { revealCitedLines } from '../reveal-cited.js'
 import sourceCSS from './dialog-finding-source.css'
@@ -14,13 +15,7 @@ class FindingSourceDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(sourceCSS), unsafeCSS(codeTokensCSS)]
   static properties = {
     reportId: { attribute: false }, file: { attribute: false }, line: { attribute: false },
-    _path: { state: true }, _content: { state: true }, _highlighted: { state: true }, _loading: { state: true },
-  }
-
-  constructor() {
-    super()
-    this.reportId = ''; this.file = ''; this.line = ''
-    this._path = ''; this._content = null; this._highlighted = null; this._loading = true
+    _path: initially(''), _content: initially(null), _highlighted: initially(null), _loading: initially(true),
   }
 
   beforeOpen() { void this._load() }

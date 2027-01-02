@@ -4,6 +4,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { LINKS_KIND, getKind, isManagedUiMode, listFiles, readFile, state } from '#client/index.js'
 import { findingTitle } from '@preventive/report'
 import { computeReportDiff, parseComparisonReport, reportValues } from '../report-compare-diff.js'
+import { initially } from '../initially.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import reportCompareCSS from './dialog-report-compare.css'
 
@@ -16,21 +17,11 @@ class ReportCompareDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(reportCompareCSS)]
   static initialFocus = ['select']
   static properties = {
-    _names: { state: true }, _sides: { state: true }, _catalogError: { state: true },
-    _catalogLoading: { state: true }, _diff: { state: true }, _query: { state: true }, _limits: { state: true },
+    _names: initially(() => []), _sides: initially(() => [emptySide(), emptySide()]), _catalogError: initially(''),
+    _catalogLoading: initially(true), _diff: initially(null), _query: initially(''), _limits: initially(() => ({})),
   }
 
-  constructor() {
-    super()
-    this._names = []
-    this._sides = [emptySide(), emptySide()]
-    this._tokens = [0, 0]
-    this._catalogError = ''
-    this._catalogLoading = true
-    this._diff = null
-    this._query = ''
-    this._limits = {}
-  }
+  _tokens = [0, 0]
 
   beforeOpen() { void this._loadCatalog() }
 

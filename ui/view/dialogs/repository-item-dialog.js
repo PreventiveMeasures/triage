@@ -8,6 +8,7 @@ import { styleMap } from '../style-map.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { fetchRepositoryItem } from '../client-managed.js'
 import { flowText } from '../format.js'
+import { initially } from '../initially.js'
 import { renderHighlighted } from '../render-finding.js'
 import { CHECKS, COMMENT_ICON, PACKAGE_ICON, REVIEWS, STATE_ICONS, agentIcon, agentName, branchOnGithub, changedLines, issueState, sessionOnGithub, sessionRan } from '../repository-tiles.js'
 import { UNSUPPORTED_WHY, isPending, pullDependencies, readsDependencies, reviewFailures, reviewOf, subscribePullDependencies, unreviewedVersions } from '../pull-dependencies.js'
@@ -43,14 +44,8 @@ const itemKey = (repoId, number) => `${clientState.managedSession?.id}\0${client
 
 class RepositoryItemDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(proseCSS), unsafeCSS(quoteCSS), unsafeCSS(codeTokensCSS), unsafeCSS(appUserCSS), unsafeCSS(viewerCSS), unsafeCSS(marksCSS), unsafeCSS(styles)]
-  static properties = { repository: { attribute: false }, target: { attribute: false }, _trail: { state: true }, _items: { state: true } }
-
-  constructor() {
-    super()
-    this._trail = []
-    this._items = new Map()
-    this._controller = new AbortController()
-  }
+  static properties = { repository: { attribute: false }, target: { attribute: false }, _trail: initially(() => []), _items: initially(() => new Map()) }
+  _controller = new AbortController()
 
   // Redrawn as the shown pull request's dependencies are read, and as what is
   // known of the repository's items changes. The helper's target is opened here,

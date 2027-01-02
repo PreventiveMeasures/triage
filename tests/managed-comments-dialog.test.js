@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
-import { templates } from './_lit.js'
+import { seeded, templates } from './_lit.js'
 
 const state = { serverMode: 'managed', localMode: false, managedSession: { id: 'alice', role: 'triage' },
   managedReports: [{ id: 'report' }], reports: [], managedComments: new Map() }
@@ -19,7 +19,7 @@ class TestDialog {
   _finish() { this._settled = true; this.isConnected = false; this.disconnectedCallback() }
 }
 mock.module('../client/index.js', { namedExports: { state, isManagedUiMode: () => !state.localMode } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog() {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), openAppDialog() {} } })
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchReportComments: () => Promise.resolve(serverComments),
   deleteReportComment: (...args) => deleteComment(...args),

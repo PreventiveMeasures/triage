@@ -1,14 +1,15 @@
 // Base class for the app's modal dialogs. Not a slot wrapper: the bodies style
 // deep elements, which `::slotted` can't reach. `showModal()` stacks over an open
 // modal; one opened `exclusive` refuses with `modal-conflict` instead.
-import { LitElement, html, nothing, unsafeCSS } from 'lit'
+import { html, nothing, unsafeCSS } from 'lit'
 import { makeStackedModalError } from '../dom.js'
+import { SeededElement } from '../initially.js'
 import { hasOpenModal } from '../open-modal.js'
 import { installShadowTooltipListener } from '../tooltip.js'
 import severityCSS from '../../styles/severity.css'
 import dialogBaseCSS from './dialog-base.css'
 
-export class AppDialog extends LitElement {
+export class AppDialog extends SeededElement {
   // Subclasses extend it: `static styles = [...AppDialog.styles, unsafeCSS(css)]`.
   static styles = [unsafeCSS(severityCSS), unsafeCSS(dialogBaseCSS)]
 

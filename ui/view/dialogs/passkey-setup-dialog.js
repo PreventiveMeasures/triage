@@ -7,6 +7,7 @@ import { actions, button } from './actions.js'
 import { defineDialog } from './app-dialog.js'
 import { AttemptDialog } from './shared.js'
 import { field } from './workspace-dialog.js'
+import { initially } from '../initially.js'
 import shareCSS from './dialog-share.css'
 
 const ENABLED_ELSEWHERE = 'Encryption was just enabled in another tab.'
@@ -15,28 +16,18 @@ class PasskeySetupDialog extends AttemptDialog {
   static styles = [...AttemptDialog.styles, unsafeCSS(shareCSS)]
 
   static properties = {
-    _userName: { state: true },
-    _phase: { state: true },
-    _success: { state: true },
-    _orphan: { state: true },
-    _orphanAck: { state: true },
-    _canCancel: { state: true },
-  }
-
-  constructor() {
-    super()
-    this._userName = ''
-    this._phase = ''
-    this._success = false
+    _userName: initially(''),
+    _phase: initially(''),
+    _success: initially(false),
     // A user id left from a vault whose metadata is gone (devtools wipe,
     // profile reset, partial setup): whatever it encrypted is unreadable for
     // good, which is said before anything is enabled.
-    this._orphan = false
+    _orphan: initially(false),
     // The wipe that clears it deletes ALL local data, so it waits for this.
-    this._orphanAck = false
+    _orphanAck: initially(false),
     // Cancel works while registering (its AbortController unwinds it), not
     // while migrating or wiping, which take no abort and would be stranded.
-    this._canCancel = true
+    _canCancel: initially(true),
   }
 
   // On success the Enable button is gone; give its focus to Close.

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
+import { seeded } from './_lit.js'
 
 class TestDialog {
   static styles = []
@@ -14,7 +15,7 @@ mock.module('../client/index.js', { namedExports: {
   readFile: name => { reads.push(name); return files.get(name) ?? Promise.reject(new Error('File not found')) },
 } })
 mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: {
-  AppDialog: TestDialog, openAppDialog: name => { opened.push(name); return Promise.resolve() },
+  AppDialog: seeded(TestDialog), openAppDialog: name => { opened.push(name); return Promise.resolve() },
 } })
 const { openReportCompareDialog } = await import('../ui/view/dialogs/report-compare-dialog.js')
 const Dialog = customElements.get('report-compare-dialog')

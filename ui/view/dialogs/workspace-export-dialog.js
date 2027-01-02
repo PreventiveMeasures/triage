@@ -5,6 +5,7 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { buildRawReportsExportGzip, buildWorkspaceExportBundle } from '#client/index.js'
 import { downloadBlob } from '../dom.js'
 import { dialogTabs, tabPanel } from '../header-tabs.js'
+import { initially } from '../initially.js'
 import { actions, button } from './actions.js'
 import { defineDialog, rejectStacked } from './app-dialog.js'
 import { onEnter } from './shared.js'
@@ -26,17 +27,10 @@ const optOut = (checked, change, label) => html`<label class="wsl-optout">
 class WorkspaceExportDialog extends PasswordDialog {
   static styles = [...PasswordDialog.styles, unsafeCSS(tabsCSS)]
 
-  static properties = { _tab: { state: true }, _noPassword: { state: true }, _includeBundleBytes: { state: true } }
+  static properties = { _tab: initially('workspace'), _noPassword: initially(false), _includeBundleBytes: initially(false) }
 
   // The typed password, and the workspace (its private key) the open helper set.
   static secrets = { _password: '', _confirm: '', workspace: null }
-
-  constructor() {
-    super()
-    this._tab = 'workspace'
-    this._noPassword = false
-    this._includeBundleBytes = false
-  }
 
   // Unmounting the password fields drops what was typed in them.
   _forgetPassword() {

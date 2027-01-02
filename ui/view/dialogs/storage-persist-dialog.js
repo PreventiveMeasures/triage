@@ -5,18 +5,14 @@ import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import { requestPersistentStorage } from '#client/index.js'
+import { initially } from '../initially.js'
 import { persistGrantFlavor } from '../storage-status.js'
 import storagePersistCSS from './dialog-storage-persist.css'
 
 class StoragePersistDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(storagePersistCSS)]
 
-  static properties = { _retryDenied: { state: true } }
-
-  constructor() {
-    super()
-    this._retryDenied = false
-  }
+  static properties = { _retryDenied: initially(false) }
 
   // Asks again under this dialog's user gesture: 'granted' lets the opener
   // drop the banner, a denial says so rather than seeming to do nothing.

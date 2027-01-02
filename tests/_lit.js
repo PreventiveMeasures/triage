@@ -3,7 +3,13 @@ import { guard } from 'lit/directives/guard.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { Seeded } from '../ui/view/initially.js'
 import { styleMap } from '../ui/view/style-map.js'
+
+// `Base`, a plain class standing in for a Lit element, its properties seeded as an element's are.
+export const seeded = Base => class extends Seeded(Base) {
+  static get elementProperties() { return Object.entries(this.properties) }
+}
 
 // `styleMap`'s and `guard`'s directives, to know their results by.
 const STYLE_MAP = styleMap({})['_$litDirective$']

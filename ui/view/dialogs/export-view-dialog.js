@@ -40,11 +40,6 @@ class ExportViewDialog extends AppDialog {
   _kb = '0.0'
   _chunks = []
 
-  constructor() {
-    super()
-    this.markdown = ''
-  }
-
   // Nothing to type into or commit: focus the way out.
   static initialFocus = ['button[data-role="cancel"]']
 

@@ -6,13 +6,13 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { seeded, templateText } from './_lit.js'
 
 class TestDialog { static styles = []; _finish() {} }
 mock.module('../ui/view/code-highlight.js', { namedExports: { highlightedCode: () => null } })
 mock.module('../ui/view/render.js', { namedExports: { render() {} } })
 mock.module('../ui/view/dom.js', { namedExports: { report: null } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 const { renderHighlighted } = await import('../ui/view/render-finding.js')
 const { flowText } = await import('../ui/view/format.js')
 await import('../ui/view/dialogs/managed-issue-dialog.js')

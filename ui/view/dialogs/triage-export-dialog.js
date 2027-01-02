@@ -9,6 +9,7 @@ import {
 } from '#client/index.js'
 import { downloadBlob } from '../dom.js'
 import { triageReadOnly } from '../group.js'
+import { initially } from '../initially.js'
 import { render as renderApp } from '../render.js'
 import { AppDialog, defineDialog } from './app-dialog.js'
 import triageExportCSS from './dialog-triage-export.css'
@@ -17,21 +18,12 @@ class TriageExportDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(triageExportCSS)]
 
   static properties = {
-    parsed: { state: true },
-    parseError: { state: true },
-    mode: { state: true },
-    busy: { state: true },
-    status: { state: true },
-  }
-
-  constructor() {
-    super()
-    this.parsed = null
-    this.parseError = null
+    parsed: initially(null),
+    parseError: initially(null),
     // The least destructive mode; overwriting takes a stronger pick.
-    this.mode = 'prefer-current'
-    this.busy = false
-    this.status = null
+    mode: initially('prefer-current'),
+    busy: initially(false),
+    status: initially(null),
   }
 
   // Download, not the import's file input the base would pick.

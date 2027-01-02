@@ -6,6 +6,7 @@ import { canDeleteManagedComment, canWriteManagedComments, deleteManagedComment,
 import { renderCommentText } from '../render-finding.js'
 import { managedCommentAvatar, managedCommentTemplate } from '../managed-comment.js'
 import { DELETE_ICON_SVG, EDIT_ICON_SVG } from '../icons.js'
+import { initially } from '../initially.js'
 import { AppDialog, openAppDialog } from './app-dialog.js'
 import findingCSS from './dialog-finding.css'
 import commentCSS from './dialog-comment.css'
@@ -19,23 +20,11 @@ class ManagedCommentsDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(findingCSS), unsafeCSS(commentCSS), unsafeCSS(managedCommentCSS), unsafeCSS(threadCSS)]
   static properties = {
     finding: { attribute: false }, changed: { attribute: false },
-    _comments: { state: true }, _value: { state: true }, _editing: { state: true },
-    _busy: { state: true }, _writing: { state: true }, _error: { state: true }, _deleting: { state: true },
-  }
-
-  constructor() {
-    super()
-    this.finding = null
-    this.changed = null
-    this._comments = []
-    this._value = ''
-    this._editing = null
-    this._busy = false
+    _comments: initially(() => []), _value: initially(''), _editing: initially(null),
+    _busy: initially(false), _error: initially(''), _deleting: initially(null),
     // A save or delete under way, which is busy too. Only these disable the
     // textarea: disabled for a read, it would lose the focus and what is typed.
-    this._writing = false
-    this._error = ''
-    this._deleting = null
+    _writing: initially(false),
   }
 
   connectedCallback() {

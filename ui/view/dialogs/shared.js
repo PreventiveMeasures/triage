@@ -3,6 +3,7 @@
 import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { displayedSeverity } from '../format.js'
+import { initially } from '../initially.js'
 import { AppDialog } from './app-dialog.js'
 
 // Severity chip (`.conflict-sev`, dialog-severity.css), of an already resolved
@@ -55,15 +56,10 @@ export const secretInput = ({ name, value, input, keydown, maxlength = 1024, pla
 
 // A dialog around one text field, its text in `_value`.
 export class FieldDialog extends AppDialog {
-  static properties = { _value: { state: true } }
+  static properties = { _value: initially('') }
 
   // What it opens on, set by the open helper.
   initial = ''
-
-  constructor() {
-    super()
-    this._value = ''
-  }
 
   beforeOpen() { this._value = this.initial }
   _onInput = (e) => { this._value = e.target.value }
@@ -71,13 +67,7 @@ export class FieldDialog extends AppDialog {
 
 // A dialog whose button starts slow work: `_busy` meanwhile, its failure in `_error`.
 export class AttemptDialog extends AppDialog {
-  static properties = { _busy: { state: true }, _error: { state: true } }
-
-  constructor() {
-    super()
-    this._busy = false
-    this._error = ''
-  }
+  static properties = { _busy: initially(false), _error: initially('') }
 
   // A throw shows its message and keeps the dialog open; once the dialog is
   // closed the outcome is dropped, so nothing outlives it.

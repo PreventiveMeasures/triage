@@ -1,6 +1,7 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { defineDialog } from './app-dialog.js'
 import { ConfirmationDialog } from './confirmation-dialog.js'
+import { initially } from '../initially.js'
 import { toggled } from '../toggled.js'
 import contentImportCSS from './dialog-content-import.css'
 
@@ -8,13 +9,7 @@ const selectable = (item) => !item.present && !item.error
 
 class LocalContentImportDialog extends ConfirmationDialog {
   static styles = [...ConfirmationDialog.styles, unsafeCSS(contentImportCSS)]
-  static properties = { selected: { state: true } }
-
-  constructor() {
-    super()
-    this.plan = { kind: 'report', items: [], groups: [] }
-    this.selected = new Set()
-  }
+  static properties = { selected: initially(() => new Set()) }
 
   // Cloud-synced files start selected.
   beforeOpen() {

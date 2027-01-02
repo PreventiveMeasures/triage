@@ -5,11 +5,11 @@ import './_polyfills.js'
 import { state } from '../client/state.ts'
 import { issueLabelChoices, newIssueLabels } from '../common/github-issue-labels.js'
 import { newUploadKey, openSessionUpload, uploadPublicKey } from '../server-managed/uploads.ts'
-import { templates } from './_lit.js'
+import { seeded, templates } from './_lit.js'
 const { githubIssueUrl } = await import('../ui/view/format.js')
 
 class TestDialog { static styles = []; _finish() { this._settled = true } }
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, defineDialog: (tag, type) => customElements.define(tag, type) } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 await import('../ui/view/dialogs/managed-issue-dialog.js')
 const Dialog = customElements.get('managed-issue-dialog')
 const { createIssueDraft } = await import('../ui/view/issue-draft.js')

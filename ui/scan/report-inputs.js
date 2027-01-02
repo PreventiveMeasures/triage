@@ -1,5 +1,6 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { emit } from '../view/emit.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { appMarkup } from '../view/markup.js'
 import { REPORT_FILE_ICONS } from '../view/report-logos.js'
 import { modelName } from '../view/scan-models.js'
@@ -13,20 +14,11 @@ import '../view/workspace-selector.js'
 
 const emptySelection = kind => ({ kind, sourceIds: [null], ids: new Set() })
 
-export class ReportInputs extends LitElement {
+export class ReportInputs extends SeededElement {
   static properties = {
-    mode: { type: String }, loadSources: { attribute: false }, restore: { attribute: false },
-    _sources: { state: true }, _loading: { state: true }, _error: { state: true },
-    _merge: { state: true }, _link: { state: true },
-  }
-  constructor() {
-    super()
-    this.mode = 'link'
-    this._sources = null
-    this._loading = false
-    this._error = null
-    this._merge = emptySelection('bundle')
-    this._link = emptySelection('repository')
+    mode: { type: String, initial: 'link' }, loadSources: { attribute: false }, restore: { attribute: false },
+    _sources: initially(null), _loading: initially(false), _error: initially(null),
+    _merge: initially(() => emptySelection('bundle')), _link: initially(() => emptySelection('repository')),
   }
   firstUpdated() { installShadowTooltipListener(this.renderRoot) }
   disconnectedCallback() { super.disconnectedCallback(); this._controller?.abort() }

@@ -1,6 +1,7 @@
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { emit } from './emit.js'
+import { SeededElement, initially } from './initially.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { installShadowTooltipListener } from './tooltip.js'
 import { whileConnected } from './while-connected.js'
@@ -31,11 +32,11 @@ export function matchingChoices(options, query, { text = option => option.label,
 // Shared presentation and keyboard behavior for repository, user, and bundle pickers.
 // Subclasses name what they list (`static nouns`, one and many) and provide choices
 // beyond a plain search; consumers own data and selection.
-export class SearchableSelector extends LitElement {
+export class SearchableSelector extends SeededElement {
   static properties = {
-    options: { attribute: false }, value: { attribute: false },
-    label: { type: String }, placeholder: { type: String }, disabled: { type: Boolean },
-    _query: { state: true }, _facet: { state: true }, _open: { state: true },
+    options: { attribute: false, initial: () => [] }, value: { attribute: false, initial: null },
+    label: { type: String }, placeholder: { type: String }, disabled: { type: Boolean, initial: false },
+    _query: initially(''), _facet: initially(null), _open: initially(false),
   }
 
   static styles = css`
@@ -116,14 +117,7 @@ export class SearchableSelector extends LitElement {
 
   constructor() {
     super()
-    this.options = []
-    this.value = null
     this.label = this.placeholder = `Choose ${this.constructor.nouns[0]}`
-    this.disabled = false
-    this._query = ''
-    this._facet = null
-    this._open = false
-    this._menuHeight = null
     whileConnected(this, signal => {
       installShadowTooltipListener(this.renderRoot)
       const options = { capture: true, signal }

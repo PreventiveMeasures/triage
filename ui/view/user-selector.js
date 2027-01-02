@@ -6,12 +6,11 @@ import { userChoices, userOptions } from './user-options.js'
 
 class UserSelector extends SearchableSelector {
   static nouns = ['user', 'users']
-  static properties = { users: { attribute: false }, resetLabel: { type: String, attribute: 'reset-label' } }
+  static properties = { users: { attribute: false, initial: () => [] }, resetLabel: { type: String, attribute: 'reset-label', initial: '' } }
   static styles = [SearchableSelector.styles, css`
     .avatar { position: relative; overflow: hidden; }
     .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   `]
-  constructor() { super(); this.users = []; this.resetLabel = '' }
   willUpdate(changed) {
     if (changed.has('users') || changed.has('resetLabel')) {
       this.options = [
