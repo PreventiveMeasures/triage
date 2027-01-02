@@ -4,7 +4,7 @@
 import { readFile } from './storage.js'
 import { analyzeReport } from '@preventive/report'
 import { LINKS_KIND, countLinkedIds, parseLinkedFindings } from './linked-findings.js'
-import { getItem as getSecureItem, setItem as setSecureItem } from './secure-storage.js'
+import { getItem as getSecureItem, mutate as mutateSecureItem, onAfterHydrate } from './secure-storage.js'
 
 const COUNTS_KEY = 'deepview.fileCounts'
 
@@ -15,20 +15,49 @@ const COUNTS_VERSION = 4
 // v3 → v4 changed which files are recognised, not what an entry means.
 const COMPATIBLE_VERSIONS = new Set([3, COUNTS_VERSION])
 
-// Filenames are sensitive metadata, hence secure storage (hydrated at boot).
-let cache = null
-function load() {
-  if (cache) return cache
+function parse(raw) {
   let data
-  try { data = JSON.parse(getSecureItem(COUNTS_KEY) || '{}') } catch { data = {} }
+  try { data = JSON.parse(raw || '{}') } catch { data = {} }
   if (COMPATIBLE_VERSIONS.has(data?.__v)) data.__v = COUNTS_VERSION
   else data = { __v: COUNTS_VERSION }
-  cache = data
+  return data
+}
+
+// Filenames are sensitive metadata, hence secure storage (hydrated at boot).
+let cache = null
+onAfterHydrate(() => { cache = null })
+// This tab's changes that aren't stored yet; an `undefined` entry is a removed count.
+const unsaved = new Map()
+function applyUnsaved(data) {
+  for (const [name, { entry }] of unsaved) {
+    if (entry === undefined) delete data[name]
+    else data[name] = entry
+  }
+  return data
+}
+function load() {
+  cache ??= applyUnsaved(parse(getSecureItem(COUNTS_KEY)))
   return cache
 }
-function persist() {
-  setSecureItem(COUNTS_KEY, JSON.stringify(cache))
-    .catch((err) => console.warn('counts persist:', err))
+// Stores only this tab's changes, over what sibling tabs wrote meanwhile.
+let persistQueued = false
+async function persist(name, entry) {
+  unsaved.set(name, { entry })
+  applyUnsaved(load())
+  if (persistQueued) return
+  persistQueued = true
+  try {
+    let saving
+    await mutateSecureItem(COUNTS_KEY, (raw) => {
+      persistQueued = false
+      saving = [...unsaved]
+      return JSON.stringify(applyUnsaved(parse(raw)))
+    })
+    for (const [saved, change] of saving) if (unsaved.get(saved) === change) unsaved.delete(saved)
+  } catch (err) {
+    persistQueued = false
+    console.warn('counts persist:', err)
+  }
 }
 
 // Legacy entries are bare counts, with the source unknown.
@@ -52,15 +81,11 @@ export function getKind(name) {
 
 // An `undefined` source (a native dump) is stored as null: analyzed, no producer.
 export function setCount(name, count, source) {
-  const c = load()
-  c[name] = { count, source: source ?? null }
-  persist()
+  persist(name, { count, source: source ?? null })
 }
 
 export function removeCount(name) {
-  const c = load()
-  delete c[name]
-  persist()
+  persist(name, undefined)
 }
 
 // A links file is not a report: it is counted in linked findings (as the
@@ -101,19 +126,17 @@ export function ensureCounts(names, onUpdate) {
     // `finally`; otherwise it would stay set to a finished run.
     await Promise.resolve()
     try {
-      const c = load()
       // Drained rather than iterated: re-entrant calls add names mid-walk.
       while (activePending.size > 0) {
         const n = activePending.values().next().value
         activePending.delete(n)
-        if (c[n] !== undefined) continue
+        if (entryOf(n) !== undefined) continue
         try {
           const content = await readFile(n, { keep: false })
           // A concurrent setCount (an ingest) may have landed during the read.
-          if (c[n] !== undefined) continue
+          if (entryOf(n) !== undefined) continue
           const { count, source } = analyzeContent(content)
-          c[n] = source ? { count, source } : { count }
-          persist()
+          persist(n, source ? { count, source } : { count })
           fireCallbacksFor(n, count)
         } catch {
           // Leave missing — the sidebar omits the badge for unknown counts.

@@ -61,6 +61,7 @@ async function decompressDeflate(bytes) {
 // tab's latest save (`saveGen`).
 const TRIAGE_LOCK = 'deepview.triage.save'
 let saveGen = 0
+let savedEntries = {}
 
 export function migrateLoadedIgnores() {
   return !isManagedUiMode() && migrateIgnoredReports(state.triage, state.reports)
@@ -84,7 +85,7 @@ export function saveTriage() {
     return Promise.resolve()
   }
   const gen = ++saveGen
-  const entries = buildPersistedTriageEntries()
+  const entries = savedEntries = buildPersistedTriageEntries()
   const isEmpty = Object.keys(entries).length === 0
   const json = isEmpty ? null : JSON.stringify(entries)
   // Unencrypted so a locked vault can still recover it on the next load.
@@ -250,13 +251,57 @@ async function loadTriage() {
   }
 }
 
-export async function reloadTriageFromStorage() {
+function savedEditsSince(before) {
+  const edits = []
+  for (const id of new Set([...before.keys(), ...Object.keys(savedEntries)])) {
+    if (SESSION_ID_RE.test(id)) continue
+    const old = before.get(id) ?? {}
+    const now = savedEntries[id] ?? {}
+    const patch = {}
+    for (const field of new Set([...Object.keys(old), ...Object.keys(now)])) {
+      if (JSON.stringify(old[field]) !== JSON.stringify(now[field])) patch[field] = now[field]
+    }
+    // A bucket and its ignores can exclude each other, so they are patched together.
+    if ('triage' in patch || 'ignoredReports' in patch) {
+      Object.assign(patch, { triage: now.triage, ignoredReports: now.ignoredReports, scopedIgnoredReports: now.scopedIgnoredReports })
+    }
+    if (Object.keys(patch).length > 0) edits.push([id, patch, old])
+  }
+  return edits
+}
+
+// An ignore the sibling added or removed stands unless this tab changed that one too.
+function applySavedEdit(id, patch, old) {
+  const loaded = state.triage.get(id)
+  if ('ignoredReports' in patch && allowsReportIgnores(loaded) && allowsReportIgnores(patch)) {
+    const merged = (field) => {
+      const had = old[field] ?? [], has = patch[field] ?? []
+      return [...new Set([...(loaded?.[field] ?? []).filter((r) => has.includes(r) || !had.includes(r)), ...has.filter((r) => !had.includes(r))])]
+    }
+    patch = { ...patch, ignoredReports: merged('ignoredReports'), scopedIgnoredReports: merged('scopedIgnoredReports') }
+  }
+  patchEntry(state.triage, id, patch)
+}
+
+// One reload at a time, or another's changes would count as this tab's edits.
+let reloading = Promise.resolve()
+export function reloadTriageFromStorage() {
+  reloading = reloading.then(reloadTriage)
+  return reloading
+}
+
+async function reloadTriage() {
   if (isManagedUiMode()) return
   try {
+    const before = new Map(state.triage)
+    const gen = saveGen
     const entries = await readTriageBlob()
     if (isManagedUiMode()) return
+    // A save made during the read lacks the sibling's changes, so its edits go on top of them.
+    const edits = gen === saveGen ? [] : savedEditsSince(before)
     applyTriageEntries(entries, { replace: true })
-    if (await migrateLocalStoredIgnores()) await saveTriage()
+    for (const edit of edits) applySavedEdit(...edit)
+    if (await migrateLocalStoredIgnores() || edits.length > 0) await saveTriage()
     triageReloadNotifier()
   } catch (err) {
     console.warn('Failed to reload triage:', err)

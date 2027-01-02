@@ -65,8 +65,11 @@ export type LoadAllSessionsResult =
   | { kind: 'unknown-version' }
 
 export function loadAllSessionsResult(): LoadAllSessionsResult {
+  return parseSessions(syncHost().getSecureItem(SESSION_STATE_KEY))
+}
+
+function parseSessions(raw: string | null): LoadAllSessionsResult {
   try {
-    const raw = syncHost().getSecureItem(SESSION_STATE_KEY)
     if (!raw) return { kind: 'empty' }
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object') return { kind: 'empty' }
@@ -129,7 +132,8 @@ type SessionsMutator = (all: PersistedSessionsMap) => Promise<unknown> | unknown
 // are seen); a `false` return skips the write.
 export async function mutateAllSessions(mutator: SessionsMutator): Promise<void> {
   await navigator.locks.request(SESSION_STATE_LOCK, async () => {
-    const r = loadAllSessionsResult()
+    // The cache can lag behind a sibling tab's write, whose `storage` event comes later.
+    const r = parseSessions(await syncHost().hydrateSecureItem(SESSION_STATE_KEY))
     if (r.kind === 'unknown-version') {
       setPersistenceDegraded(true)
       return
@@ -148,6 +152,8 @@ export function prunePersistedSessions(currentUrl: string | null = null): void {
     const ids = Object.keys(all)
     if (ids.length === 0) return false
     const live = new Set(syncHost().listWorkspaces().map((w) => w.id))
+    // An empty list can mean the vault is still decrypting, not that all were deleted.
+    if (live.size === 0) return false
     let changed = false
     for (const id of ids) {
       const stale = !live.has(id)
