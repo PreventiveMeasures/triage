@@ -132,7 +132,7 @@ function workspacesWith(name) {
 }
 
 // In lockstep: presence rides sync's `workspace-subscribe`, so a presence
-// session must never outlive its sync one.
+// session must never outlive its sync one, except to finish a delete.
 function closeSessionsExcept(keepIds) {
   for (const info of triageSync.openSessions) {
     if (info && !keepIds.has(info.workspaceId)) {
