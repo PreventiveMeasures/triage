@@ -12,13 +12,13 @@ class DeleteReportDialog extends TriageFateDialog {
     return this.prompt({
       title: `Delete ${this.kindLabel}`, action: 'Delete',
       body: html`Delete <strong>"${this.name}"</strong>?`,
-      notes: html`${this.inRemote ? remoteNote('report') : nothing}
+      notes: html`${this.inRemote ? remoteNote('report', { kept: this.remoteKept }) : nothing}
         ${this.triageChoice('drd-triage', `this ${this.kindLabel}`, 'this report')}`,
     })
   }
 }
 
 // Resolves `{ confirmed, triage }`, `triage` 'keep' or 'wipe'. `inRemote`: the
-// workspace's objstore holds a copy; `kindLabel` names what isn't a report (a
-// links file, which carries no findings).
+// workspace's objstore holds a copy, which goes too unless `remoteKept`;
+// `kindLabel` names what isn't a report (a links file, which carries no findings).
 export const openDeleteReportDialog = defineDialog('delete-report-dialog', DeleteReportDialog)

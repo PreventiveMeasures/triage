@@ -118,7 +118,14 @@ class ObjstoreRecoveryDialog extends AppDialog {
 
   _onDownload = async () => {
     const items = this._downloadableItems()
-    if (items.length > 0) await openSyncDownloadDialog({ workspaceId: this.workspaceId, items })
+    if (items.length === 0) return
+    const downloaded = await openSyncDownloadDialog({ workspaceId: this.workspaceId, items })
+    // New lists, as the ones given are the caller's.
+    for (const { kind, identifier } of downloaded) {
+      const held = kind === 'bundle' ? 'localBundles' : 'localFileNames'
+      this[held] = [...this[held], identifier]
+    }
+    this.requestUpdate()
   }
 
   // What happened, then the reason when there is one (the tooltip keeps the newline).

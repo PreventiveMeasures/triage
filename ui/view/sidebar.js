@@ -4,7 +4,7 @@ import { LitElement, html, render as litRender, nothing, svg, unsafeCSS } from '
 import { repeat } from 'lit/directives/repeat.js'
 import { appMarkup } from './markup.js'
 import { LINKS_KIND, addBundleToWorkspace, addReportToWorkspace, analyzeTriageImpact, clientModeLabel, computeLinkHint, configureClientMode, createWorkspace, ensureCounts, getCount, getKind, getPackagesIndex, getRepositoriesIndex, getWorkspaceAppMetadata, getWorkspaceAppModeHint, hasStandaloneProbeHint, hydrateSecureStorage, isCombinedServerMode, isManagedModeLink, isManagedUiMode, listBundles, listFiles, listWorkspaces, mergeSyncServerInfo, migrateLegacyFilenames, onWorkspaceAppMetadataChanged, probeServerInfo, readCachedServerInfo, reloadTriageFromStorage, rememberStandaloneProbe, removeBundleFromWorkspace, removeReportFromWorkspace, renameWorkspace, setLocalMode, state, syncObservedAfterHydrate, toggleClientMode, waitForServerInfo, workspaceById, writeCachedServerInfo } from '#client/index.js'
-import { deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
+import { canDeleteFromRemote, deleteBundleFromRemote, deleteFromRemote as deleteRemote, isBundleInRemoteOrCached, isInRemoteOrCached, loadSync, setSyncForceDisabled, triageSync } from './client-sync.js'
 import { clearPreviewRole, fetchManagedBundleCatalog, getPreviewRole, loadManagedBundle, logout as managedLogout, probeSession as managedProbeSession, probeTeams as managedProbeTeams, resetManagedAppState, setManagedAppSession, setManagedReportCatalog, stopViewing } from './client-managed.js'
 import { resetManagedFixes } from './managed-pull-requests.js'
 import { showToast } from './toast.js'
@@ -45,7 +45,7 @@ import { getLoadedWorkspaceAppMetadata } from './workspace-app-load.js'
 import { updateManagedLanding } from './landing-managed.js'
 import { refreshScanNavigation } from './scan-navigation.js'
 import { startIndexWalks } from './index-walks.js'
-import { beginViewNavigation, closeView, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
+import { BUNDLE_TABS, beginViewNavigation, closeView, currentViewGeneration, deleteCurrent, deleteCurrentBundle, goHome, leaveWorkspace, persistLastBundle, switchToFile, switchToManagedDeduplication, switchToManagedTeam, switchToWorkspace, switchToWorkspaceContent } from './ingest.js'
 import { reportWorkspaceFor } from './finding-link.js'
 import { maybePromptFirstUse } from './first-import-prompt.js'
 import { openDeleteBundleDialog, openDeleteReportDialog, openDetachBundleDialog, openDetachReportDialog, openLeaveWorkspaceDialog, openNewWorkspaceDialog, openPersistenceDegradedDialog, openWorkspaceExportDialog, openWorkspaceShareLinkDialog } from './lazy-dialogs.js'
@@ -240,8 +240,11 @@ function teamIsCurrent(team) {
 }
 
 function teamReportIsCurrent(team, r) {
-  return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && ['findings', 'links'].includes(state.currentView)
+  return state.currentManagedTeam === team.id && state.currentManagedReport === r.id && REPORT_VIEWS.has(state.currentView)
 }
+
+// npm version and repository pages are bundle views too, with tabs of their own.
+const keptBundleTab = () => state.currentView === 'bundles' && BUNDLE_TABS.has(state.bundleDetailsTab) ? state.bundleDetailsTab : 'overview'
 
 function teamBundleIsCurrent(team, bundle) {
   return state.currentManagedTeam === team.id && shownManagedBundleId(state) === bundle.id
@@ -523,6 +526,8 @@ async function leaveWorkspaceRow(el) {
 // survive a view switch), else the open report, once confirmed, and only while
 // the selection confirmed is still the one shown.
 async function deleteCurrentArtifact() {
+  // Read once: what the prompt says happens, even if sync changes while it is open.
+  const remoteKept = !canDeleteFromRemote()
   if (state.currentView === 'bundles' && state.selectedBundle) {
     const integrity = state.selectedBundle
     const friendly = bundleName(integrity)
@@ -530,6 +535,7 @@ async function deleteCurrentArtifact() {
     const { confirmed } = await openDeleteBundleDialog({
       name: friendly,
       inRemote: remoteWorkspaceIds.length > 0,
+      remoteKept,
     })
     if (!confirmed) return
     if (state.selectedBundle !== integrity) {
@@ -537,7 +543,7 @@ async function deleteCurrentArtifact() {
       return
     }
     try {
-      await deleteCurrentBundle({ deleteFromRemoteWorkspaceIds: remoteWorkspaceIds })
+      await deleteCurrentBundle({ deleteFromRemoteWorkspaceIds: remoteKept ? [] : remoteWorkspaceIds })
     } catch (err) { alert(`Failed to delete bundle: ${err.message}`) }
     return
   }
@@ -548,13 +554,13 @@ async function deleteCurrentArtifact() {
   const remoteWorkspaceIds = remoteHolders('reports', name, isInRemoteOrCached)
   // A links file isn't a report: the prompt mustn't claim findings will be lost.
   const kindLabel = isLinksFile(name) ? 'links file' : 'report'
-  const { confirmed, triage } = await openDeleteReportDialog({ name, kindLabel, triageImpact, inRemote: remoteWorkspaceIds.length > 0 })
+  const { confirmed, triage } = await openDeleteReportDialog({ name, kindLabel, triageImpact, inRemote: remoteWorkspaceIds.length > 0, remoteKept })
   if (!confirmed) return
   if (state.currentFile !== name) {
     alert(`Active file changed during confirmation; aborting delete of "${name}".`)
     return
   }
-  try { await deleteCurrent({ triage, deleteFromRemoteWorkspaceIds: remoteWorkspaceIds }) }
+  try { await deleteCurrent({ triage, deleteFromRemoteWorkspaceIds: remoteKept ? [] : remoteWorkspaceIds }) }
   catch (err) { alert(`Failed to delete ${kindLabel}: ${err.message}`) }
 }
 
@@ -587,7 +593,7 @@ const SIDEBAR_CLICKS = [
   ['[data-managed-bundle]', (el) => {
     void managedHistory.navigate(managedRouteForIds({ view: 'bundles', teamId: el.dataset.managedTeam,
       bundleId: el.dataset.managedBundle,
-      bundleTab: state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview' }, state.managedTeams))
+      bundleTab: keptBundleTab() }, state.managedTeams))
   }],
   // A missing row is inert: it would select a bundle openBundle can't find.
   ['.file-item[data-bundle-integrity]:not(.bundle-missing)', (el) => {
@@ -870,7 +876,8 @@ function episodeDialog(subscribe, active, open, retryAfter, onShown = () => {}) 
     const result = await open()
     inFlight = false
     if (result.shown) {
-      shown = true
+      // If this episode ended while the dialog was open, the next one gets its own.
+      shown = active()
       onShown(result)
       return
     }
@@ -1013,9 +1020,10 @@ const MOVES = {
 async function moveDragged(id, sourceWsId, targetId, { name, inRemote, confirmDetach, deleteRemoteCopy, add, remove }) {
   if (sourceWsId && sourceWsId !== targetId && inRemote(sourceWsId, id)) {
     const sourceWs = workspaceById(sourceWsId)
-    const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '' })
+    const remoteKept = !canDeleteFromRemote()
+    const { confirmed } = await confirmDetach({ name, workspaceName: sourceWs?.name ?? '', remoteKept })
     if (!confirmed) return false
-    try { await deleteRemoteCopy(sourceWsId, id) }
+    try { if (!remoteKept) await deleteRemoteCopy(sourceWsId, id) }
     catch (err) { console.warn(`Failed to remove '${name}' from source workspace ${sourceWsId} remote:`, err) }
   }
   if (targetId) await add(id, targetId)
@@ -1484,8 +1492,7 @@ document.addEventListener('managed-bundle-open', event => {
     const teams = state.managedTeams
     const team = teams.find(candidate => candidate.id === state.currentManagedTeam && candidate.bundles?.some(bundle => bundle.id === entry.managedId))
       ?? teams.find(candidate => candidate.bundles?.some(bundle => bundle.id === entry.managedId))
-    void managedHistory.navigate(managedBundleRoute(teams, entry, team?.id,
-      state.currentView === 'bundles' ? state.bundleDetailsTab : 'overview'))
+    void managedHistory.navigate(managedBundleRoute(teams, entry, team?.id, keptBundleTab()))
   }
 })
 
