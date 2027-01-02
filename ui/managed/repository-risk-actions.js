@@ -169,7 +169,7 @@ export class ActionsState {
     // named is no row.
     const named = [...refs.keys()]
     for (let at = 0; at < named.length; at++) {
-      for (const key of this.actions.get(named[at])?.uses ?? []) {
+      for (const key of new Set(this.actions.get(named[at])?.uses)) {
         if (!refs.has(key)) named.push(key)
         ref(key).usedIn.push({ via: named[at] })
       }

@@ -2,6 +2,7 @@
 // npm lockfiles, packages, advisories (Dependabot's alerts blended in), Stasis
 // builds and GitHub Actions of connected repositories (repository-risk.ts).
 import { html, nothing, unsafeCSS } from 'lit'
+import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../view/style-map.js'
 import { appMarkup } from '../view/markup.js'
@@ -845,7 +846,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       for (const [id, fullName] of this._archived) if (listed.get(id) !== fullName) this._archived.delete(id)
       const gone = [...this._repos.values()].filter(repo => listed.get(repo.id) !== repo.fullName)
       for (const repo of gone) { this._repos.delete(repo.id); this._actions.forget(repo.id) }
-      this._forget(gone.flatMap(usedInOf), gone.some(repo => repo.dependabot?.alerts))
+      this._forget(gone.flatMap(usedInOf), gone.some(repo => repo.dependabot?.alerts || configsAdvised(repo)))
       for (const { id, fullName } of line.repos) {
         if (!this._repos.has(id) && !this._archived.has(id)) {
           this._repos.set(id, { id, fullName, commit: null, lockfiles: null, error: null, detail: null, dependabot: null, stasis: null, kept: null })
@@ -1027,7 +1028,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       if (isOther(row)) continue
       for (const id of [row.id, row.ghsa, ...row.aliases ?? []]) if (isGhsa(id) && !byGhsa.has(keyOf(id, row.name))) byGhsa.set(keyOf(id, row.name), row)
     }
-    // The open ones first, as only they list an advisory of their own.
+    // The open ones first, as only they list an advisory of their own. GitHub has an
+    // alert per affected range, so a dismissed one must not replace an open one.
     const alerts = [...this._repos.values()].flatMap(repo => (repo.dependabot?.alerts ?? []).map(alert => ({ repo, alert })))
     for (const { repo, alert } of [...alerts.filter(each => !each.alert.dismissed), ...alerts.filter(each => each.alert.dismissed)]) {
       const usedIn = `${repo.fullName}/${alert.manifest}`
@@ -1041,7 +1043,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       }
       if (row.dependabot && alert.range) row.ranges.add(alert.range)
       row.alerts ??= new Map()
-      row.alerts.set(usedIn, alert)
+      if (!alert.dismissed || !row.alerts.has(usedIn)) row.alerts.set(usedIn, alert)
       row.usedIn.add(usedIn)
       if (alert.versions.length > 0) addVersions(row, usedIn, alert.versions)
       row.malware ||= alert.malware
@@ -1482,8 +1484,8 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
         aria-pressed=${team.id === this._target} ?disabled=${running} @click=${() => this._pick('team', team.id)}>${team.name}</button>`)}</div>`
     }
     return html`<select aria-label="Which team" ?disabled=${running} @change=${event => this._pick('team', event.target.value)}>
-      <option value="" ?selected=${!this._target}>${loading || 'Choose a team…'}</option>
-      ${teams.map(team => html`<option value=${team.id} ?selected=${team.id === this._target}>${team.name}</option>`)}
+      <option value="" .selected=${live(!this._target)}>${loading || 'Choose a team…'}</option>
+      ${teams.map(team => html`<option value=${team.id} .selected=${live(team.id === this._target)}>${team.name}</option>`)}
     </select>`
   }
 
@@ -1771,7 +1773,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
       ${failed.length > 0 ? html`<p class="msg error">${failedSaid} for <span data-tooltip=${failedText(failedSaid, failed)} .tooltipContent=${failedTip(failedSaid, failed)}>${
         failed.length === 1 ? `${failed[0].repo}/${failed[0].path}` : configsFailed === 0 ? `${formatCount.format(failed.length)} lockfiles`
         : configsFailed === failed.length ? `${formatCount.format(failed.length)} Stasis configs` : `${formatCount.format(failed.length)} lockfiles and Stasis configs`}</span>.</p>` : nothing}
-      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : this._state === 'running' ? 'None yet.' : none,
+      ${this._table(rows, listed.length > 0 ? `Each is ${hidden.filter(Boolean).join(' or ')}.` : kinds[kind].length > 0 ? 'Nothing found.' : this._state === 'running' ? 'None yet.' : none,
         html`<th>Package</th><th>Versions</th><th>Severity</th><th>Advisory</th><th>Title</th><th>Used in</th>`,
         row => `${row.kind ?? 'npm'}\0${advisoryKey(row)}`, row => this._advisoryRow(row, links, owner, this._rowProofs(row, kind), kind, reach,
           { muted: crossed.has(row), open: !this._showCrossed, dos: dosRows.get(row) ?? null }))}
@@ -1784,7 +1786,7 @@ class ManagedAdminRepositoryRisk extends ManagedPage {
     const filters = Object.fromEntries(Object.entries(ACTION_FILTERS).map(([filter, [, shown]]) => [filter, kindRows.filter(shown).length]))
     const rows = this._actions.rows(this._actionKind, this._query).filter(ACTION_FILTERS[this._actionFilter][1])
     const owner = ownerOf(this._repos.values())
-    const empty = this._state === 'running' && this._actionFilter === 'all' ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
+    const empty = this._state === 'running' && this._actionFilter === 'all' && kindRows.length === 0 ? 'None yet.' : this._actions.listed.size === 0 ? 'No workflows were read.'
       : this._actionFilter === 'flagged' && !this._query.trim() ? noneFlagged(this._state) : 'Nothing found.'
     return html`<section class="risk-section" aria-label="Actions">
       ${this._resultsHead(html`${this._kindToggle('Which', ACTION_KINDS, counts, this._actionKind, kind => this._pickView({ _actionKind: kind }))}
