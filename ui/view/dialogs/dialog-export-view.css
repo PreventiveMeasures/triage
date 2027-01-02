@@ -44,9 +44,6 @@ header h3 { margin: 0; }
   font-size: .78rem; line-height: 1.55;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
-
-  &::-webkit-scrollbar { width: 6px; height: 6px; }
-  &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 }
 
 /* Number and line as two grid columns, since a wrapped line's number spans

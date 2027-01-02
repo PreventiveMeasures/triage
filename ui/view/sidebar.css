@@ -333,8 +333,6 @@ sidebar-view-button[hidden] { display: none !important; }
   padding: 0 .35rem .25rem 0;
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
-  &::-webkit-scrollbar { width: 5px; }
-  &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 }
 
 /* Section header (REPORTS, CLAUDE SECURITY, …); the first sits closer to the
@@ -557,10 +555,8 @@ sidebar-view-button[hidden] { display: none !important; }
   }
   /* The full 16px bar, in the gutter the list keeps. */
   & #file-list { padding-right: 0; scrollbar-width: auto; scrollbar-color: auto; }
-  & ::-webkit-scrollbar,
-  & #file-list::-webkit-scrollbar { width: 16px; height: 16px; background: var(--w95-dither); }
-  & ::-webkit-scrollbar-thumb,
-  & #file-list::-webkit-scrollbar-thumb { background: var(--w95-face); border-radius: 0; box-shadow: var(--w95-raised); }
+  & ::-webkit-scrollbar { width: 16px; height: 16px; background: var(--w95-dither); }
+  & ::-webkit-scrollbar-thumb { background: var(--w95-face); border-radius: 0; box-shadow: var(--w95-raised); }
 }
 /* Its arrow buttons, written flat: Chrome drops these nested. */
 :host-context(body.theme-w95) ::-webkit-scrollbar-button:single-button {

@@ -128,14 +128,7 @@
   .focus-pane, .focus-code-body, .focus-sidebar-body) {
   scrollbar-width: thin;
   scrollbar-color: var(--border) transparent;
-
-  &::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 }
-:is(.findings-table-details-body, .kanban-column-body, .kanban-detail-body, .kanban-detail-side-body,
-  .focus-sidebar-body)::-webkit-scrollbar { width: 5px; }
-.kanban-board::-webkit-scrollbar { height: 6px; }
-.focus-pane::-webkit-scrollbar { width: 6px; }
-.focus-code-body::-webkit-scrollbar { width: 6px; height: 6px; }
 
 /* ── Kanban view ────────────────────────────────────────────────────
    A column per triage bucket. The board fills the height (the
