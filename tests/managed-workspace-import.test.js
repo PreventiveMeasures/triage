@@ -189,6 +189,23 @@ test('a conflicting report upload remains retryable and does not grant access or
   assert.ok(plan.reports[0].uploaded.id)
 })
 
+test('a conflicting bundle upload is not kept as uploaded, so a retry uploads it again', async () => {
+  const bytes = new TextEncoder().encode('source bundle')
+  const integrity = `sha512-${new Uint8Array(await crypto.subtle.digest('SHA-512', bytes)).toBase64()}`
+  const plan = await prepareWorkspaceImport({ ...exported(), bundles: [integrity], bundleBlobs: [{ name: 'source.map', integrity, data: bytes.toBase64() }] }, repos)
+  const answers = [{ conflict: true }, { id: 'bundle' }], mock = serverMock(), send = mock.api.send
+  let uploads = 0
+  mock.api.send = (path, body, headers) => path === '/api/admin/bundles' && body ? answers[uploads++] : send(path, body, headers)
+  const options = { api: mock.api, session, defaultRepo: 7, includeTriage: false }
+  await assert.rejects(runWorkspaceImport(plan, options), /Could not reuse the stored bundle source\.map/u)
+  assert.equal(plan.bundles[0].uploaded, null)
+  assert.ok(!mock.calls.some(call => call.path === '/api/admin/teams/set-repo'))
+  await runWorkspaceImport(plan, options)
+  assert.equal(uploads, 2)
+  assert.equal(plan.bundles[0].uploaded.id, 'bundle')
+  assert.equal(mock.calls.filter(call => call.path === '/api/admin/teams').length, 1, 'the team made at first is kept')
+})
+
 test('workspace import previews aliases and refreshes them before assigning the imported team', async () => {
   const content = JSON.stringify({ repo: { github: 'org/old', directory: 'a/src' }, findings: [{ id: 'f', file: 'a.js' }] })
   const data = { ...exported(), reports: [{ name: 'old.json', content }] }
