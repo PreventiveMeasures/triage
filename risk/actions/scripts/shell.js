@@ -43,6 +43,7 @@ function argvOf(words) {
     const wrapper = words[at]?.replace(/^.*\//u, '')
     if (!WRAPPERS.has(wrapper)) return { argv: words.slice(at), env }
     at++
+    if (wrapper === 'command' && /^-p?[vV]/u.test(words[at] ?? '')) return { argv: [], env }
     while (at < words.length && words[at].startsWith('-')) at += WRAPPER_VALUES.get(wrapper)?.test(words[at]) ? 2 : 1
     if (wrapper === 'timeout' && /^\d/u.test(words[at] ?? '')) at++
   }
@@ -55,7 +56,11 @@ function wordsOf(text) {
   let quote = null, word = null
   for (let at = 0; at <= text.length; at++) {
     const char = text[at]
-    if (quote) {
+    if (char === '$' && text[at + 1] === '(' && quote !== "'") {
+      const close = Math.min(closing(text, at + 1), text.length - 1)
+      word = (word ?? '') + text.slice(at, close + 1)
+      at = close
+    } else if (quote) {
       if (char === quote) quote = null
       else if (char === undefined) break
       else word += quote === '"' && char === '\\' && /["\\$`]/u.test(text[at + 1] ?? '') ? text[++at] : char
