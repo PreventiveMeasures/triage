@@ -9,7 +9,8 @@ export function findingDetailGroup(groups, selection, previousFocusIndex = 0) {
   const gid = viewMode === 'focus' ? focusGid : viewMode === 'table' ? tableSelectedGid : viewMode === 'kanban' ? kanbanPopoverGid : null
   const selected = gid ? groups.find(group => groupKey(group) === gid) : null
   if (selected) return selected
-  return viewMode === 'focus' ? groups[Math.min(previousFocusIndex, groups.length - 1)] ?? null : null
+  if (viewMode !== 'focus') return null
+  return groups[gid ? Math.min(previousFocusIndex, groups.length - 1) : 0] ?? null
 }
 
 // The open finding's route, else the page's. Only Kanban's carries filters:

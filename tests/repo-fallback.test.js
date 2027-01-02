@@ -20,6 +20,7 @@ import { beforeEach, describe, it } from 'node:test'
 import './_polyfills.js'
 
 const { state } = await import('../client/state.ts')
+const { ensureBundleFindingsIndexed, saveFile } = await import('../client/index.js')
 const { findingRepo, findingRepoFallback, findingRepoTarget } = await import('../ui/view/group.js')
 const { configureRevalidation, findingUrl } = await import('../ui/view/format.js')
 const { applyFilters, applyScopeFilters, repoOfFinding, repositoryFilterValues, resetFilters } = await import('../ui/view/filters.js')
@@ -135,6 +136,27 @@ describe('findingRepo', () => {
 
   it('returns null — not an empty string — when nothing is known', () => {
     assert.equal(findingRepo(finding({ _repoFallback: '' })), null)
+  })
+
+  // Every stored report is indexed, not just the open one.
+  it('takes no repo from another report that names the same path or package', async () => {
+    const named = (name) => ({ npm: { name } })
+    await saveFile('other.json', JSON.stringify({ findings: [
+      { id: 'o1', file: 'src/a.js', package: named('project-a'), repo: { github: 'acme/a' } },
+      { id: 'o2', file: 'src/b.js', package: named('project-b') },
+      { id: 'o3', file: 'node_modules/lodash/index.js', repo: { github: 'lodash/lodash' } },
+      { id: 'o4', file: 'node_modules/lodash/index.js', repo: { github: 'https://github.com/lodash/lodash' } },
+      { id: 'o5', file: 'node_modules/ms/index.js', repo: { github: 'vercel/ms' } },
+    ] }))
+    await ensureBundleFindingsIndexed()
+    const repoOf = (extra) => findingRepo(finding({ _repoFallback: 'acme/b', ...extra }))
+    assert.equal(repoOf(), 'acme/b')
+    assert.equal(repoOf({ repo: { github: 'acme/c' } }), 'acme/c')
+    assert.equal(repoOf({ file: 'src/b.js', package: named('project-b') }), 'acme/b')
+    assert.equal(repoOf({ file: 'node_modules/lodash/index.js', repo: { github: 'lodash/lodash' } }), 'lodash/lodash')
+    // A dependency naming none still takes the one its package is known by.
+    assert.equal(repoOf({ file: 'node_modules/ms/index.js' }), 'vercel/ms')
+    assert.equal(repoOf({ file: 'node_modules/lodash/index.js' }), null)
   })
 })
 

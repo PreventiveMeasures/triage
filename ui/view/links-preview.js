@@ -3,6 +3,7 @@
 import { computeLinkHint, ensureTriageLoaded, isManagedUiMode, loadRepoUrlFor, readFile, reportRowsForFindingIds, state, workspacesHoldingReport } from '#client/index.js'
 import { securityStampOptions } from './security-stamp.js'
 import { reportCommit } from '../../common/repo-commit.js'
+import { dependencyDirectory } from '../../client/dependency-paths.js'
 import { managedReportRows } from '../../client/managed/workspace.js'
 import { stampReportFinding } from '../../client/stamp-report-finding.js'
 import { store } from '@rray/frontend/state-management'
@@ -69,7 +70,8 @@ export async function openLinksPreview(id, reportName, rowIndex, managedReportId
     const { data } = parsed
     const github = reportRepoGithub(data)
     const repo = { github: github ?? loadRepoUrlFor(reportName), directory: repoDirectory(data?.repo), commit: reportCommit(data, github) }
-    const group = row.filter((f) => f?.id).map((finding) => stampReportFinding(finding, data, reportName, repo))
+    const directory = dependencyDirectory([{ groups: [parsed.findings], tree: data.tree, treeDependencies: data.treeDependencies }])
+    const group = row.filter((f) => f?.id).map((finding) => Object.assign(stampReportFinding(finding, data, reportName, repo), { _depsDirectory: directory }))
     // Prime the same hints as report navigation for the card's Copy link.
     await Promise.all([
       ensureTriageLoaded(),

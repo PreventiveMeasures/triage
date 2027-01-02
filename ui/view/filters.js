@@ -441,25 +441,28 @@ function confidenceSorter(dir) {
   }
 }
 
+// Some importers write '?' for the line, and NaN would leave the sort inconsistent.
+const lineOrder = (pa, pb) => (parseInt(pa.line, 10) || 0) - (parseInt(pb.line, 10) || 0)
+
 // Comparators over each group's primary tab.
 const confDescCmp = confidenceSorter('desc')
 const SORTERS = {
   severity: (pa, pb) =>
     (SEVERITY_ORDER[displayedSeverity(pb, state.severityMode)] || 0) - (SEVERITY_ORDER[displayedSeverity(pa, state.severityMode)] || 0)
     || confDescCmp(pa, pb)
-    || parseInt(pa.line, 10) - parseInt(pb.line, 10),
+    || lineOrder(pa, pb),
   'confidence-desc': confDescCmp,
   'confidence-asc':  confidenceSorter('asc'),
+  file: (pa, pb) => pa.file.localeCompare(pb.file) || lineOrder(pa, pb),
 }
 const PRIORITY_SORTS = { 'priority-desc': 'desc', 'priority-asc': 'asc' }
 
 // The sort key is resolved once per group, not per comparison: primaryTab
 // re-sorts a multi-tab group's tabs on every call.
 const sortedBy = (groups, key, cmp) => groups.map((g) => ({ p: key(g), g })).toSorted(cmp).map((x) => x.g)
-export const sortByPrimary = (groups, cmp) => sortedBy(groups, primaryTab, (a, b) => cmp(a.p, b.p))
+const sortByPrimary = (groups, cmp) => sortedBy(groups, primaryTab, (a, b) => cmp(a.p, b.p))
 
-// An unrecognised `state.sortBy` ('file' is grouped elsewhere) keeps
-// insertion order.
+// An unrecognised `state.sortBy` keeps insertion order.
 export function applySorting(groups) {
   const dir = Object.hasOwn(PRIORITY_SORTS, state.sortBy) ? PRIORITY_SORTS[state.sortBy] : null
   if (dir) {
