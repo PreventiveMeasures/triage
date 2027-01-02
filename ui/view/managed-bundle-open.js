@@ -2,10 +2,9 @@ import { isManagedUiMode, state } from '#client/index.js'
 import { compareModeOf } from '../../common/managed/routes.js'
 import { fetchBundleMetadata } from './client-managed.js'
 import { parseBundleMetadata } from '../../common/bundle-metadata.js'
-import { selectBundle, takeHandedOffBundle } from './bundle-load.js'
+import { takeHandedOffBundle } from './bundle-load.js'
 import { bundleComparisonCandidates } from './bundle-comparison-candidates.js'
-import { cleanupGraph2 } from './graph/state.js'
-import { showOpenedView } from './open-view.js'
+import { showOpenedEntry } from './open-view.js'
 import { render } from './render.js'
 import { showToast } from './toast.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
@@ -21,17 +20,10 @@ export async function openManagedBundle({ bundleId: id, teamId, bundleTab: tab, 
   // details on screen until the metadata replaces them.
   const kept = state.bundleDetails?.managedId === id && state.bundleDetails.integrity === entry.integrity && !state.bundleDetails.error ? state.bundleDetails : null
   try {
-    state.bundles = entries
-    cleanupGraph2()
-    selectBundle(entry.integrity, tab)
-    if (tab === 'code' && file != null) {
-      state.bundleCodeFileRequest = { bundle: entry.integrity, file, ...(line == null ? {} : { line }), ...(endLine == null ? {} : { endLine }) }
-    }
     const compared = tab === 'compare' && compareId != null
       ? bundleComparisonCandidates(entries, entry.integrity).find(bundle => bundle.managedId === compareId) : null
-    if (compared) state.bundleCompare = { bundle: entry.integrity, target: compared.integrity, mode: compareModeOf(compareMode) }
-    state.bundleDetails = handed ?? kept
-    showOpenedView(renderSidebar, teamId)
+    const compare = compared && { bundle: entry.integrity, target: compared.integrity, mode: compareModeOf(compareMode) }
+    showOpenedEntry(entry, { entries, tab, route: { file, line, endLine }, compare, details: handed ?? kept, teamId, renderSidebar })
   } catch (err) {
     if (isCurrent() && err.name !== 'AbortError') showToast(`Couldn't open bundle: ${err.message}`, { kind: 'error' })
     return false

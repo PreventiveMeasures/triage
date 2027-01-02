@@ -7,15 +7,13 @@ import { isManagedUiMode, state } from '#client/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
 import { NPM_TABS, compareModeField, compareModeOf } from '../../common/managed/routes.js'
 import { fetchNpmPackage, fetchNpmTags, fetchNpmVersions, prefetchNpmPackage } from './client-managed.js'
-import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
-import { cleanupGraph2 } from './graph/state.js'
 import { COMMIT_ICON_SVG, NPM_ICON_SVG, TAG_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { setPrettySource } from './pretty-source.js'
 import { managedHistory } from './managed-history.js'
-import { showOpenedView, showView } from './open-view.js'
+import { showOpenedEntry, showView } from './open-view.js'
 import { render } from './render.js'
 import { bundleOriginLinks, githubTagHref } from './bundle-origin-links.js'
 import { fileIconFormat, sourceFileIcon } from './source-file-icon.js'
@@ -302,7 +300,6 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
     saveRecentSearches([input, ...npmRecentSearches().filter(other => other !== input)])
     searching = null
   }
-  cleanupGraph2()
   // What the version's Compare compared with stays while another of its tabs is open.
   const compared = state.bundleCompare?.bundle === entry.integrity ? state.bundleCompare : null
   if (tab === 'review') {
@@ -314,19 +311,11 @@ export async function openNpmRoute(route, isCurrent, renderSidebar) {
     prefs.ignoreTypes = route.hideTypes === true
     setPrettySource(route.pretty ?? false)
   }
-  state.bundles = [entry]
-  selectBundle(entry.integrity, tab)
-  if (tab === 'code' && route.file != null) {
-    state.bundleCodeFileRequest = { bundle: entry.integrity, file: route.file,
-      ...(route.line == null ? {} : { line: route.line }), ...(route.endLine == null ? {} : { endLine: route.endLine }) }
-  }
-  if (tab === 'compare' && route.compareSpec != null) {
-    state.bundleCompare = { bundle: entry.integrity, target: route.compareSpec, mode: compareModeOf(route.compareMode) }
-  } else if (compared) state.bundleCompare = compared
-  state.bundleDetails = details
+  const compare = tab === 'compare' && route.compareSpec != null
+    ? { bundle: entry.integrity, target: route.compareSpec, mode: compareModeOf(route.compareMode) } : compared
   state.npmLookup = { input: entry.name, error: null }
   state.npmOpening = null
-  showOpenedView(renderSidebar)
+  showOpenedEntry(entry, { tab, route, compare, details, renderSidebar })
   return npmPackageRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 

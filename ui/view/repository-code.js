@@ -7,13 +7,11 @@ import { isManagedUiMode, state } from '#client/index.js'
 import { REPOSITORY_CODE_TABS, REPOSITORY_FILELESS_TABS, compareModeField, compareModeOf } from '../../common/managed/routes.js'
 import { riskViewFields } from '../../common/managed/risk-routes.js'
 import { fetchBrowsableRepositories, fetchRepositoryCode, fetchRepositoryContents, fetchRepositoryRefs } from './client-managed.js'
-import { selectBundle } from './bundle-load.js'
 import { fileRowDetails } from '../../common/bundle-sources.js'
-import { cleanupGraph2 } from './graph/state.js'
 import { COMMIT_ICON_SVG } from './icons.js'
 import { managedTabLocation } from './managed-bundle-navigation.js'
 import { managedHistory } from './managed-history.js'
-import { showOpenedView, showView } from './open-view.js'
+import { showOpenedEntry, showView } from './open-view.js'
 import { render } from './render.js'
 import { ACTIVITY_TABS, activitySubtabField, showActivitySubtab } from './repository-activity.js'
 import { loadActivityWhenIdle, prefetchActivityView } from './activity-load.js'
@@ -348,24 +346,13 @@ export async function openRepositoryCodeRoute(route, isCurrent, renderSidebar) {
     entry = repositoryCodeEntry(data, revision)
     details = repositoryCodeDetails(entry, data)
   }
-  cleanupGraph2()
   // What Compare compared with stays while another tab is open, for Back to
   // return to; Compare itself takes its route's, none on a bare one.
   const compared = state.bundleCompare?.bundle === entry.integrity ? state.bundleCompare : null
   const target = route.compareCommit ?? route.compareTarget ?? null
-  state.bundles = [entry]
-  selectBundle(entry.integrity, tab)
-  if (tab === 'compare' && target) state.bundleCompare = { bundle: entry.integrity, target, mode: compareModeOf(route.compareMode) }
-  else if (compared && tab !== 'compare') state.bundleCompare = compared
-  if (tab === 'code' && route.file != null) {
-    state.bundleCodeFileRequest = { bundle: entry.integrity, file: route.file,
-      ...(route.line == null ? {} : { line: route.line }), ...(route.endLine == null ? {} : { endLine: route.endLine }) }
-  } else if (tab === 'code' && typeof route.filePath === 'string') {
-    state.bundleCodeFileRequest = { bundle: entry.integrity, path: route.filePath }
-  }
-  state.bundleDetails = details
+  const compare = tab === 'compare' ? target && { bundle: entry.integrity, target, mode: compareModeOf(route.compareMode) } : compared
   state.repositoryCodeOpening = null
-  showOpenedView(renderSidebar)
+  showOpenedEntry(entry, { tab, route, compare, details, renderSidebar })
   return repositoryCodeRoute(entry, state.bundleDetailsTab, managedTabLocation(state))
 }
 
