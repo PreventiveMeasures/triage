@@ -285,7 +285,7 @@ test('reports known to have only a compressed copy are read without asking for a
   await store.delete('uploaded')
   asked.length = 0
   assert.equal(await store.get('uploaded'), null)
-  assert.deepEqual(asked, ['uploaded', 'uploaded.br'])
+  assert.deepEqual(asked, ['uploaded', 'uploaded.br', 'uploaded.br'], 'one gone has its compressed copy asked for again, as a conversion may have written it meanwhile')
 })
 
 test('a report not known yet asks for both its copies at once, the original answering where it is still there', async () => {
@@ -303,6 +303,22 @@ test('a report not known yet asks for both its copies at once, the original answ
   assert.deepEqual(await store.get('both'), reportBody, 'an original left by a conversion that failed is read, and converted again')
   assert.deepEqual(converted, ['both'])
   assert.equal(await store.get('none'), null)
+})
+
+test('a report another reader converts while its copies are asked for is read, its compressed copy missed before it was written and its original once deleted', async () => {
+  const asked = [], body = '{"findings":[]}'
+  let compressed = null
+  const store = createReportStore({ async open() {
+    // By now its compressed copy was asked for and missed: it is written, and the original deleted.
+    await setImmediate()
+    compressed = brotliCompressSync(body)
+    return null
+  } }, { open(id) {
+    asked.push(id)
+    return Promise.resolve(compressed && { size: compressed.length, stream: Readable.from([compressed]) })
+  } }, () => assert.fail('converted elsewhere'))
+  assert.equal((await store.get('converted'))?.toString(), body)
+  assert.deepEqual(asked, ['converted', 'converted'])
 })
 
 test('the 25 MiB default accepts an 11 MiB report and preserves downloads and deduplication after encrypted compression', async t => {

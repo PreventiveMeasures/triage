@@ -57,6 +57,9 @@ const scopeFor = (id, teamId = state.currentManagedTeam) => JSON.stringify([team
 // Edits captured at edit time, per report, so no view switch or later hydrate
 // changes what is sent; a batch failing transiently comes back here.
 const pending = new Map()
+// Finding ID → the wire key last captured, until the server settles it. Checked
+// before `baseline`, or undoing an edit still in flight would look like no change.
+const captured = new Map()
 let pushTimer = null
 // A later batch must not overtake an earlier one (whole-entry replace: the
 // last to land wins).
@@ -110,15 +113,35 @@ function queueFor(key, report, teamId) {
   return pending.get(key)
 }
 
+// In one queue only, as an older value left in another could be sent after it.
+function capture(q, id, wire) {
+  for (const other of pending.values()) if (other !== q) other.changes.delete(id)
+  q.changes.set(id, wire)
+  captured.set(id, wireKey(wire))
+}
+
 // A newer capture for the same id (made while the batch was in flight) wins
 // over what didn't land.
 function requeue(p, ids) {
   const q = queueFor(p.key, p.report, p.teamId)
-  for (const id of ids) if (!q.changes.has(id)) q.changes.set(id, p.changes.get(id))
+  for (const id of ids) {
+    const wire = p.changes.get(id)
+    const key = wireKey(wire)
+    if ((captured.get(id) ?? key) === key) capture(q, id, wire)
+  }
 }
 
-async function flush(p, changedFixTeams, viewRefused) {
-  if (!canPushTriage()) return
+function release(id, wire) {
+  if (captured.get(id) === wireKey(wire)) captured.delete(id)
+}
+
+// Stops once another account is signed in, as the edits aren't that account's.
+async function flush(p, changedFixTeams, viewRefused, userId) {
+  if (state.managedSession?.id !== userId) return
+  if (!canPushTriage()) {
+    for (const [id, wire] of p.changes) release(id, wire)
+    return
+  }
   const ids = [...p.changes.keys()]
   let i = 0
   while (i < ids.length) {
@@ -138,6 +161,7 @@ async function flush(p, changedFixTeams, viewRefused) {
       i++
     }
     const status = await pushReportTriage(p.report.id, batch, state.managedSession?.csrfToken, p.teamId)
+    if (state.managedSession?.id !== userId) return
     const landed = status >= 200 && status < 300
     if (!landed && !refusedAsSent(status)) {
       // Transient: stop here, this batch and the rest go again next time.
@@ -155,6 +179,7 @@ async function flush(p, changedFixTeams, viewRefused) {
       const fix = landed ? entry?.fix ?? '' : previousFix
       if (fix !== previousFix) changedFixTeams.add(p.teamId)
       baseline.set(id, { key: wireKey(entry), fix })
+      release(id, entry)
     }
   }
 }
@@ -169,8 +194,9 @@ function flushPending() {
   pending.clear()
   if (batches.length === 0) return
   const changedFixTeams = new Set(), viewRefused = new Set()
+  const userId = state.managedSession?.id
   for (const p of batches) {
-    flushChain = flushChain.then(() => flush(p, changedFixTeams, viewRefused)).catch((err) => { console.warn('managed: triage push failed', err) })
+    flushChain = flushChain.then(() => flush(p, changedFixTeams, viewRefused, userId)).catch((err) => { console.warn('managed: triage push failed', err) })
   }
   // One Fix refresh per affected workspace once every batch settles. An admin
   // viewing as another user saved nothing: show the server's entries again.
@@ -187,7 +213,7 @@ function scheduleTriagePush() {
   for (const id of loadedFindingIds()) {
     const wire = wireEntryOf(state.triage.get(id))
     const key = wireKey(wire)
-    if ((baseline.get(id)?.key ?? '') === key) continue
+    if ((captured.get(id) ?? baseline.get(id)?.key ?? '') === key) continue
     if (!fitsWire(id, wire)) {
       // It would be refused as sent: keep it local, and let the baseline absorb
       // it so it isn't retried until it changes again.
@@ -198,7 +224,7 @@ function scheduleTriagePush() {
     const report = reportForFinding(id)
     if (report == null || !hydratedReports.has(scopeFor(report.id))) continue
     const teamId = state.currentManagedTeam
-    queueFor(scopeFor(report.id, teamId), report, teamId).changes.set(id, wire)
+    capture(queueFor(scopeFor(report.id, teamId), report, teamId), id, wire)
   }
   if (pending.size === 0) return
   if (pushTimer != null) clearTimeout(pushTimer)
@@ -223,13 +249,15 @@ export function resetManagedTriage() {
   globalThis.document?.dispatchEvent(new Event('managed-comments-reset'))
   cancelPush()
   pending.clear()
+  captured.clear()
   hydratedReports.clear()
   baseline.clear()
 }
 
 // Client-local ignores are kept unless the server's entry carries a triage
-// bucket (the triage⊻ignore mutex). Whether it changed.
+// bucket (the triage⊻ignore mutex). An unsettled edit wins. Whether it changed.
 function adopt(id, wire) {
+  if (captured.has(id)) return false
   baseline.set(id, { key: wireKey(wire), fix: wire?.fix ?? '' })
   const local = state.triage.get(id)
   const ignoredReports = (wire?.triage == null || wire.triage === 'ignored') ? local?.ignoredReports : undefined
