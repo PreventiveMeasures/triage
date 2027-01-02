@@ -1,5 +1,6 @@
 // Owners control `checked` and handle the native composed click event.
 import { LitElement, html, unsafeCSS } from 'lit'
+import { live } from 'lit/directives/live.js'
 import switchCSS from './mode-switch.css'
 
 class ModeSwitch extends LitElement {
@@ -24,6 +25,8 @@ class ModeSwitch extends LitElement {
     // A label click also synthesizes an input click. Only the input click
     // reaches the owner, so clicking either the box or its text toggles once.
     if (this.disabled || event.target.tagName !== 'INPUT') event.stopPropagation()
+    // The box has ticked itself: redraw it from `checked`, which may not change.
+    else this.requestUpdate()
   }
 
   render() {
@@ -31,7 +34,7 @@ class ModeSwitch extends LitElement {
       aria-label=${this.accessibleLabel || this.label} ?disabled=${this.disabled}
     ><span>${this.label}</span><span class="track" part="track" aria-hidden="true"></span></button>
     <label class="checkbox-mode" @click=${this._checkboxClick}>
-      <input type="checkbox" part="checkbox" .checked=${this.checked} ?disabled=${this.disabled}
+      <input type="checkbox" part="checkbox" .checked=${live(this.checked)} ?disabled=${this.disabled}
         aria-label=${this.accessibleLabel || this.label}>
       <span>${this.label}</span>
     </label>`

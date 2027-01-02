@@ -3,8 +3,9 @@ import { mock, test } from 'node:test'
 import './_polyfills.js'
 import '../ui/client-managed.js'
 import { ManagedAppState } from '../ui/managed/state.js'
+import { templates } from './_lit.js'
 
-class TestDialog { static styles = []; _finish() { this._settled = true } }
+class TestDialog { static styles = []; _finish() { this._settled = true } frame(_title, body) { return body } }
 mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: TestDialog, openAppDialog: () => {} } })
 await import('../ui/view/dialogs/managed-share-dialog.js')
 const Dialog = customElements.get('managed-share-dialog')
@@ -50,6 +51,30 @@ test('share dialog creates with both permissions off, lists creators, and edits 
   assert.equal(writes[2][1], 'DELETE')
   assert.equal(dialog.selectedId, '')
   assert.equal(dialog.links.length, 0)
+})
+
+test('the link picker shows the link the buttons act on, whatever was picked before', async t => {
+  let links = [{ id: 'old', createdBy: 'alice', createdAt: 100, permissions: {} }]
+  t.mock.method(globalThis, 'fetch', (path, { method, body }) => {
+    if (!method) return Response.json({ shares: structuredClone(links) })
+    if (method === 'POST') links.unshift({ id: 'new', createdBy: 'manager', createdAt: 200, permissions: JSON.parse(body) })
+    if (method === 'DELETE') links = links.filter(link => !path.endsWith(link.id))
+    return Response.json({ id: 'new' })
+  })
+  const dialog = Object.assign(new Dialog(), { team: { id: 'team', name: 'Team' }, session })
+  // By the property, as a browser ignores the attribute once an option was picked.
+  const selected = () => templates(dialog.render()).flatMap(({ strings, values }) => values.filter((_, at) => strings[at].endsWith('.selected=')))
+  await dialog.load()
+  assert.deepEqual(selected(), [true, false])
+  dialog.select('old')
+  assert.deepEqual(selected(), [false, true])
+  dialog.select('')
+  await dialog.change()
+  assert.equal(dialog.selectedId, 'new')
+  assert.deepEqual(selected(), [false, true, false])
+  await dialog.change(true)
+  assert.equal(dialog.selectedId, '')
+  assert.deepEqual(selected(), [true, false])
 })
 
 test('Manage Links groups by team ID and retains each link creator', async t => {
