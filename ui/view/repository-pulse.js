@@ -1,7 +1,7 @@
 // The code viewer's Pulse tab: how the repository moves over the period the
 // reader picks, whole weeks to today as GitHub counts them (Sunday first, UTC).
 // Every answer holds the whole year, so another period shows at once from it.
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { fetchRepositoryPulse, fetchRepositoryPulseItems } from './client-managed.js'
 import { timeAgo } from './repository-history.js'
@@ -10,6 +10,7 @@ import { PULSE_PERIODS as PERIODS, activityPicker, pickActivitySubtab, pulseWeek
 import { appUser, commitAgent, commitAuthor, commitAuthorName, githubUser } from './github-users.js'
 import { KEEP_MS, RETRY_MS, STALE_MS, STALE_TRIES, keptRead, modeButtons, readingBody, sessionKept, shownElements, staleOf, staleText } from './activity-reads.js'
 import { grouped, plural } from './count.js'
+import { initially } from './initially.js'
 
 // How long apart a year still being read, or counted by GitHub, is asked
 // again, once it has been at once; each answer reading no more doubles the
@@ -38,7 +39,7 @@ const narrowedReads = new Map()
 const lastShown = new Map()
 const lastYear = new Map()
 const sessionReads = sessionKept(new Map(), narrowedReads, lastShown, lastYear)
-const { Shown, shown: shownPulses, repaint, showing } = shownElements(LitElement)
+const { Shown, shown: shownPulses, repaint, showing } = shownElements()
 // The pull requests and issues the reader last picked; the period shown is
 // its route's sub-tab's (repository-activity.js pulseWeeks).
 const shownLists = { pulls: 'merged', issues: 'closed' }
@@ -423,19 +424,9 @@ class RepositoryPulse extends Shown {
     // The column pointed at or read with the keyboard (`typed`), the one
     // picked for its contributors (by when it starts), and the contributor
     // whose commits alone the plots show (by contributorKey).
-    _column: { state: true }, _typed: { state: true }, _picked: { state: true }, _everyone: { state: true }, _person: { state: true },
+    _column: initially(null), _typed: initially(false), _picked: initially(null), _everyone: initially(false), _person: initially(null),
     // All the commits pushed directly listed, or the first of them.
-    _allDirect: { state: true },
-  }
-
-  constructor() {
-    super()
-    this._column = null
-    this._typed = false
-    this._picked = null
-    this._everyone = false
-    this._person = null
-    this._allDirect = false
+    _allDirect: initially(false),
   }
 
   pick(weeks) {

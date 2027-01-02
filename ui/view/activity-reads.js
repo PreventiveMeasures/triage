@@ -3,6 +3,7 @@
 import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { heldRead } from './held-read.js'
+import { SeededElement } from './initially.js'
 import { openRepositoryItemDialog } from './lazy-dialogs.js'
 import { unwatchNearViewport, watchNearViewport } from './lazy-render.js'
 
@@ -188,7 +189,7 @@ export const plainClick = event => event.button === 0 && !event.metaKey && !even
 // they are drawn (`shows(key)`): as it opened, or its page was looked at again,
 // all then drawn again. One added to `shown` by hand goes by `leaves`. `repo`
 // is the repository's full name, once known.
-export function shownElements(Base) {
+export function shownElements(Base = SeededElement) {
   const shown = new Set()
   const repaint = () => { for (const element of shown) element.requestUpdate() }
   let leaving = new AbortController()
@@ -207,15 +208,9 @@ export function shownElements(Base) {
     Object.assign(showing, { signal: leaving.signal, key: null })
   }
   class Shown extends Base {
-    static properties = { repository: { attribute: false }, repo: { attribute: false } }
+    static properties = { repository: { attribute: false, initial: null }, repo: { attribute: false, initial: null } }
 
     createRenderRoot() { return this }
-
-    constructor() {
-      super()
-      this.repository = null
-      this.repo = null
-    }
 
     connectedCallback() {
       super.connectedCallback()

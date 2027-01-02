@@ -1,7 +1,7 @@
 // The code viewer's Commits: a repository's commits as `git log --oneline
 // --decorate --graph [--all]` lists them, every branch's or those not merged
 // (the revision's alone where every branch needs the reader's GitHub sign-in).
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { repeat } from 'lit/directives/repeat.js'
@@ -43,7 +43,7 @@ const ALL_STARTS = 25
 let preferred = 'all'
 const allRefused = new Set()
 const sessionHistories = sessionKept(new Map(), allRefused)
-const { Shown, shown: shownHistories, leaves, repaint, showing } = shownElements(LitElement)
+const { Shown, shown: shownHistories, leaves, repaint, showing } = shownElements()
 
 // A history's first page as read, `sought` the commits shown it was read
 // again, afresh, for (refreshHistory). `partial`: the default branch's commits
@@ -422,11 +422,10 @@ export function rereadHistory(key) {
 const readNote = text => html`<span class="activity-updating" role="status">${text}</span>`
 
 class RepositoryHistory extends Shown {
-  static properties = { refs: { attribute: false } }
+  static properties = { refs: { attribute: false, initial: null } }
 
   constructor() {
     super()
-    this.refs = null
     this._drawn = null
     this._mode = null
     this._lines = LINES

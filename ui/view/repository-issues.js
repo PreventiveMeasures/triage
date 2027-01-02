@@ -16,6 +16,7 @@ import { reviewLine } from './pull-reviews.js'
 import { groupAt, groupOf, knowItems, knownItem, knownItems, readAtOf } from './repository-items.js'
 import { filtered, modeButtons, moreButton, pagedRead, readingBody, sessionKept, shownElements, staleNote, staleOf, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
+import { Seeded, initially } from './initially.js'
 
 const MAX_LABELS = 8
 // The new package versions a tile's tooltip names, those past them counted.
@@ -28,7 +29,7 @@ const RENEW_MS = { issues: 30_000, pulls: 60_000 }
 const TOGETHER_MS = 5000
 
 const sessionLists = sessionKept(new Map())
-const { Shown, shown: shownLists, repaint, showing } = shownElements(StateElement)
+const { Shown, shown: shownLists, repaint, showing } = shownElements(Seeded(StateElement))
 watchActivitySubtabs(tab => { if (tab === 'issues' || tab === 'pulls') repaint() })
 // Each list drawn again as its repository's pull requests have their
 // dependencies read, or all may have changed.
@@ -183,13 +184,7 @@ function dependencyLine(entry) {
 
 // Its issues, or its pull requests (`kind` 'pulls').
 class RepositoryIssues extends Shown {
-  static properties = { kind: {}, _filter: { state: true } }
-
-  constructor() {
-    super()
-    this.kind = 'issues'
-    this._filter = ''
-  }
+  static properties = { kind: { initial: 'issues' }, _filter: initially('') }
 
   // More read as their button nears, but not while a filter picks among
   // those read, which could read them all.

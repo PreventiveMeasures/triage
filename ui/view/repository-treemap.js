@@ -1,7 +1,7 @@
 // The Treemap of a directory too large to open: its files' sizes as its
 // commit's tree lists them, drawn as an opened directory's are with none of
 // their text read. The last KEPT_TREES read are kept for the session.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { fetchRepositoryTree } from './client-managed.js'
 import { readingBody, sessionKept, shownElements } from './activity-reads.js'
 import { grouped } from './count.js'
@@ -11,7 +11,7 @@ import './bundle-treemap.js'
 
 const KEPT_TREES = 4
 const sessionTrees = sessionKept(new Map())
-const { Shown, repaint } = shownElements(LitElement)
+const { Shown, repaint } = shownElements()
 
 // 'loading', then 'ready' with the `details` the Treemap draws and whether
 // the listing was `cut`, or 'error'.

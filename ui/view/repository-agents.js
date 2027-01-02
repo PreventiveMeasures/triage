@@ -2,7 +2,7 @@
 // the server knows by their GitHub Apps, reconstructed (agent-tasks.ts) from
 // the repository's pull requests, commits, branches and issues, each read apart
 // and shown as it comes, the last year's of itself.
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { repeat } from 'lit/directives/repeat.js'
 import { agentSessions } from '../../common/managed/agent-tasks.ts'
 import { fetchRepositoryAgents } from './client-managed.js'
@@ -12,6 +12,7 @@ import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtab
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
 import { RETRY_MS, askedAgain, askedWith, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
+import { initially } from './initially.js'
 import { keep } from './kept-entries.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
@@ -29,7 +30,7 @@ const QUIET_PAGES = 10
 const TILES = 60
 
 const agentReads = sessionKept(new Map())
-const { Shown, repaint, showing } = shownElements(LitElement)
+const { Shown, repaint, showing } = shownElements()
 watchActivitySubtabs(tab => { if (tab === 'agents') repaint() })
 
 const appAgent = id => typeof id === 'string' && APP_AGENT.test(id) && !['claude', 'codex', 'all'].includes(id)
@@ -242,13 +243,7 @@ export function agentStats(sessions, agent) {
 // entry's) is in, by its full name (`repo`, repository-code.js
 // repositoryFullName, once known).
 class RepositoryAgents extends Shown {
-  static properties = { _filter: { state: true }, _tiles: { state: true } }
-
-  constructor() {
-    super()
-    this._filter = ''
-    this._tiles = TILES
-  }
+  static properties = { _filter: initially(''), _tiles: initially(TILES) }
 
   updated() {
     this.watchEnd(this.querySelector('.agents-end'), () => this.nearEnd())

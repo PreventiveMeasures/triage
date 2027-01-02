@@ -1,7 +1,7 @@
 // The code viewer's Replay: the latest commits of the revision shown played
 // as Gource plays a history (replay-model.js), on a canvas. What each commit
 // changes is read ahead of where it plays, as a video buffers.
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
 import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
@@ -50,7 +50,7 @@ const cutCommits = new Set()
 const treesRead = new Map()
 const images = new Map()
 const sessionReplays = sessionKept(replays, changesRead, cutCommits, treesRead)
-const { Shown, shown: shownReplays, repaint } = shownElements(LitElement)
+const { Shown, shown: shownReplays, repaint } = shownElements()
 // How many commits, as its route's sub-tab names them (repository-activity.js),
 // the last 300 where it names none; and how fast, as the reader last picked.
 const shownCount = () => Number(activitySubtab('replay') ?? 300)
