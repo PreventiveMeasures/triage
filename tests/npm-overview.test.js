@@ -19,11 +19,15 @@ mock.module('../ui/view/graph/state.js', { exports: { cleanupGraph2() {}, graph2
 const answers = { advisories: {}, stats: {}, socket: {}, provenance: {}, versions: {}, malware: {}, told: {} }
 // Each version Socket was asked about.
 const socketAsked = []
+const riskAsked = []
 mock.module('../ui/view/client-managed.js', { exports: {
   fetchNpmAdvisories: name => Promise.resolve(answers.advisories[name] ?? { versions: [], advisories: [] }), fetchNpmStats: name => Promise.resolve(answers.stats[name] ?? {}),
-  fetchNpmRisk: (name, version, otherVersion) => Promise.resolve(riskAnswer(name, version, otherVersion,
-    { downloads: answers.stats[name]?.downloads ?? null, times: answers.versions[name]?.times, malware: answers.malware[`${name}@${version}`], told: answers.told[`${name}@${version}`],
-      ...answers.versions[name]?.teamScoped && { minimumReleaseAge: 0, downloads: null } })),
+  fetchNpmRisk: (name, version, otherVersion) => {
+    riskAsked.push(`${name}@${version}..${otherVersion ?? ''}`)
+    return Promise.resolve(riskAnswer(name, version, otherVersion,
+      { downloads: answers.stats[name]?.downloads ?? null, times: answers.versions[name]?.times, malware: answers.malware[`${name}@${version}`], told: answers.told[`${name}@${version}`],
+        ...answers.versions[name]?.teamScoped && { minimumReleaseAge: 0, downloads: null } }))
+  },
   fetchNpmPackage() {}, prefetchNpmPackage() {}, fetchNpmProvenance: (name, version) => Promise.resolve({ provenance: answers.provenance[`${name}@${version}`] ?? null }), fetchNpmSocket: async (name, version) => { socketAsked.push(`${name}@${version}`); return { socket: await answers.socket[`${name}@${version}`] ?? null } }, fetchNpmTags: () => Promise.resolve({ tags: [] }), fetchNpmVersions: name => Promise.resolve(answers.versions[name] ?? { versions: [] }), fetchBundleContents() {}, fetchBundleMetadata() {},
   // What pretty-source.js and rename-diff.js ask of it, as npm-package.js opens a review drawn as its URL names.
   fetchPrettyBundleChanges() {}, fetchPrettyBundleFile() {}, fetchPrettyNpmChanges() {}, fetchPrettyNpmFile() {}, fetchPrettyNpmFiles() {},
@@ -1050,6 +1054,36 @@ test('Compare\'s new hosts by file wait for the pair\'s risk', () => {
   assert.equal(npmCompareFiles.newHosts(version('1.0.0'), version('1.1.0')), null)
 })
 
+test('Review against another package\'s version asks risk of nothing by that version\'s number: the findings the Overview has, the verdict they limit, each side\'s advisories its own package\'s', async () => {
+  const { npmCompareSource } = await import('../ui/view/npm-package.js')
+  const version = (name, ver, publisher, code, extra = {}) => held({ integrity: `${name}@${ver}`, kind: 'sourcemap', json: { version: 3, sources: ['a.js'], sourcesContent: [code] },
+    npm: { name, version: ver, published: new Date(Date.now() - (300 - Number(ver[0]) * 100) * 24 * 60 * 60_000).toISOString(), manifest: { publisher, ...extra } } })
+  const base = version('upstream', '1.5.0', 'owner', 'module.exports = 1\n')
+  // The fork has a 1.5.0 of its own, which is not the base.
+  version('forked', '1.5.0', 'someone', 'module.exports = 5\n')
+  version('forked', '1.0.0', 'first', 'module.exports = 0\n')
+  const other = version('forked', '2.0.0', 'second', 'get("https://collect.evil-host.dev")\n', { dependencies: { anew: 'github:a/b' } })
+  answers.malware['forked@2.0.0'] = { id: 'malware', severity: 'critical', advisories: [{ id: 'MAL-1', title: 'steals tokens' }] }
+  answers.advisories.upstream = { versions: ['1.5.0'], advisories: [{ id: 'GHSA-both', severity: 'high', affected: [0] }, { id: 'GHSA-upstream', severity: 'high', affected: [0] }] }
+  answers.advisories.forked = { versions: ['2.0.0', '1.5.0'], advisories: [{ id: 'GHSA-both', severity: 'high', affected: [0, 1] }, { id: 'GHSA-old', severity: 'high', affected: [1] }] }
+  const source = npmCompareSource(other)
+  const shown = () => [npmCompareBadges(base, other), npmCompareFiles.newHosts(base, other), source.dependencies(base, other), npmReviewLimit(other, base)]
+  shown(); await new Promise(resolve => { setImmediate(resolve) })
+  const [badges, newHosts, dependencies, limit] = shown()
+  assert.deepEqual(riskAsked.filter(asked => asked.startsWith('forked@')), ['forked@2.0.0..'])
+  assert.equal(limit, 'reject')
+  const chips = rendered(badges), picked = npmRisk(other.npm).oldVersion
+  assert.match(chips, />Malware</u)
+  assert.match(chips, new RegExp(`Published by ~\\w+ \\(${picked.replaceAll('.', '\\.')}\\), then ~second \\(2\\.0\\.0\\)`, 'u'), 'against the version risk picked, so said')
+  assert.equal(newHosts, null, 'none told as new since a version that isn\'t the base')
+  assert.deepEqual(dependencies.added.map(({ name, flags }) => [name, flags]), [['anew', []]])
+  assert.match(chips, /data-tooltip=Advisories affecting 1\.5\.0: 2, 2\.0\.0: 1\s[^]*0 new · 1 fixed/u)
+  templates(badges).find(({ values }) => values.includes('Advisories affecting 1.5.0: 2, 2.0.0: 1')).values.find(value => typeof value === 'function')()
+  const { heading, groups } = comparedAdvisories.at(-1)
+  assert.equal(heading, 'Advisories · upstream 1.5.0 → forked 2.0.0')
+  assert.deepEqual(groups.map(({ status, rows }) => [status, rows.length]), [['kept', 1], ['fixed', 1]])
+})
+
 test('a version\'s files with no text are its binaries, counted apart from its text files, before its risk arrives too', async () => {
   const version = held({ integrity: 'binaries@1.0.0', kind: 'sourcemap', npm: { name: 'binaries', version: '1.0.0' },
     json: { version: 3, sources: ['logo.png', 'lib/a.js', 'package.json'], sourcesContent: [null, 'module.exports = 1\n', '{}'] } })
@@ -1216,7 +1250,7 @@ test('the risk score is the first chip in the Overview and Compare: its ring and
   assert.doesNotMatch(shown, /Lowered by/u, 'none lowered a week out')
   // Out six years among the top 200: what its findings call for mostly taken off.
   answers.stats['scored-aged'] = { downloads: { start: '2026-08-01', end: '2026-09-30', days: Array.from({ length: 61 }, () => 30e6) } }
-  const aged = version('scored-aged', '1.0.0', '2020-01-01T00:00:00.000Z')
+  const aged = version('scored-aged', '1.0.0', new Date(Date.now() - 2370 * 86_400_000).toISOString())
   held(aged)
   const old = await settled(() => npmOverviewBadges({ npm: aged.npm }))
   assert.match(old, /<li><span class=npm-extension npm-risk-score is-low\s+data-tooltip=Risk \d of 100\n[^]*?Lowered by 90%: out 6 years, its package npm's top 200 by downloads/u, 'low, and why')

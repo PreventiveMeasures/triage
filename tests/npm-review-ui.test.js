@@ -634,6 +634,28 @@ test('Review resumes the latest saved base while explicit links and new reviews 
   assert.equal(empty._context.basePackage, null, 'a saved full-package review overrides Compare’s base too')
 })
 
+test('Review resumes the latest review against its base as a patch changes it, however often drawn while that loads', async () => {
+  const basePatch = 'e'.repeat(64), page = component(), saved = { ...review, basePatchHash: basePatch }
+  page.details = { ...entry, kind: 'sourcemap', json: { sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.request = { bundle: entry.integrity, resume: true }
+  page._key = null
+  latestAnswer = saved
+  answer = { reviews: [saved], teams: TEAMS }
+  loadedPatches.length = 0; replaced.length = 0
+  Object.assign(state, { bundleDetailsTab: 'review', selectedBundle: entry.integrity })
+  for (let turn = 0; turn < 30; turn++) {
+    page.render()
+    await Promise.resolve()
+  }
+  latestAnswer = null
+  Object.assign(state, { bundleDetailsTab: undefined, selectedBundle: undefined, npmReview: undefined })
+  assert.deepEqual(loadedPatches, [['@scope/lib', '1.0.0', { hash: basePatch }]])
+  assert.equal(page._context.basePatchHash, basePatch)
+  assert.equal(page._activeReview?.id, 'review', 'its draft')
+  assert.equal(page.request.basePatch, basePatch)
+  assert.equal(replaced.at(-1).basePatch, basePatch, 'its URL naming it')
+})
+
 test('a review against its base as a patch kept changes it, named by its hash alone (`basePatch`): its base read so, its reviews apart, its base listed twice; one not kept failing under its selectors, which pick another', async () => {
   const basePatch = 'e'.repeat(64), patch = { hash: 'a'.repeat(64), repoId: 7, commit: 'b'.repeat(40), path: 'patches/lib.patch' }
   const route = { view: 'npm', packageName: '@scope/lib', packageSpec: '2.0.0', bundleTab: 'review', reviewPackage: '@scope/lib', reviewSpec: '1.0.0', basePatch }
@@ -687,6 +709,28 @@ test('a review against its base as a patch kept changes it, named by its hash al
   failing._basePatch = null
   assert.doesNotMatch(text(renderReview(failing)), /label=Review base/u, 'any other failure the page\'s alone, as it was')
   Object.assign(state, { bundleDetailsTab: undefined, selectedBundle: undefined, npmReview: undefined })
+})
+
+test('a review left while its reviews load, for one whose base\'s patch isn\'t kept, leaves the selectors to pick another', async () => {
+  const location = { bundle: entry.integrity, reviewPackage: '@scope/lib', reviewSpec: '1.0.0' }, page = component(), reading = Promise.withResolvers()
+  page.details = { ...entry, kind: 'sourcemap', json: { sources: ['index.js'], sourcesContent: ['new\n'] } }
+  page.request = location
+  page._key = null
+  answer = reading.promise
+  page.render()
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  assert.equal(page._loading, true)
+  patchFailure = 'The patch isn’t kept here.'
+  page.request = { ...location, basePatch: 'e'.repeat(64) }
+  page.render()
+  reading.reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+  for (let turn = 0; turn < 20; turn++) await Promise.resolve()
+  patchFailure = null
+  assert.equal(page._baseError, 'The patch isn’t kept here.')
+  assert.match(text(renderReview(page)), /label=Review base [^>]*\?disabled=false/u)
+  navigations.length = 0
+  await page._navigate('(empty)')
+  assert.equal(navigations.length, 1)
 })
 
 test('a version as a pnpm patch changes it is reviewed as patched: its files the patched ones, its context the patch\'s hash, each change asked with where the patch is, its route keeping the patch but for another version', async () => {
@@ -854,6 +898,28 @@ test('a continuation with only a changed final comment is created at publication
   creating.resolve({ review: continued })
   await publishing
   assert.deepEqual(requests[1][1], { action: 'publish', reviewId: 'continued', revision: 1, teamIds: ['one'], finalStatus: 'reject', finalComment: 'Updated summary' })
+})
+
+test('a continuation saved but not published stays in the panel as typed, and is published again from there', async () => {
+  const page = component(), source = { ...review, publishedAt: 200, status: 'reject', comment: 'Original summary' }
+  page._reviews = [source]; page._files = ['index.js']; page._path = 'index.js'
+  await page._change({ action: 'continue', reviewId: source.id, revision: source.revision })
+  page._selectedTeams = new Set(['one'])
+  await page._beginPublish()
+  page._finalComment = 'A new note'
+  const continued = { ...review, id: 'continued', comment: source.comment }, creating = Promise.withResolvers()
+  answer = creating.promise
+  const publishing = page._publish()
+  answer = new Error('Connection lost')
+  creating.resolve({ review: continued })
+  await publishing
+  assert.deepEqual([page._panel, page._error, page._finalComment, page._canPublish], ['publish', 'Connection lost', 'A new note', true])
+  requests.length = 0
+  answer = { review: { ...continued, publishedAt: 300, status: 'reject', comment: 'A new note' } }
+  await page._publish()
+  assert.deepEqual(requests.map(request => request[1]), [{ action: 'publish', reviewId: 'continued', revision: 1, teamIds: ['one'], finalStatus: 'reject', finalComment: 'A new note' }],
+    'the draft saved, no other made')
+  assert.equal(page._panel, null)
 })
 
 test('edits queued while creating a continuation use the new review and file IDs', async () => {

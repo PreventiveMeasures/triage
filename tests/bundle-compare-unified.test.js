@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { applyChangeSet, parseDiff } from '@preventive/diff'
 import { unifiedDiff, unifiedSections } from '../ui/view/bundle-compare-unified.js'
 import { comparisonFileList } from '../ui/view/bundle-compare-files.js'
+import { reviewLayout } from '../ui/view/review-layout.js'
 import { prepareComparison } from '../common/bundle-comparison.js'
 
 // A version's files, as npm-package.js reads them (bundle-sources.js
@@ -55,6 +56,22 @@ test('a file moved where an alias is added anew is that path changed, as diff -r
   const sections = unifiedSections(rows)
   assert.deepEqual(sections.map(({ from, to }) => [from, to]), [['curve.mjs', 'curve.mjs'], [null, 'curve.native.mjs'], [null, 'part.mjs'], ['split.mjs', 'split.mjs']])
   assert.deepEqual(applied(unifiedDiff(sections), before), Object.fromEntries(Object.entries(after).toSorted(([a], [b]) => a.localeCompare(b))))
+})
+
+test('a version whose files moved under a directory removes and adds each, those left alike too, and changes a path an alias stays at', () => {
+  const before = { 'package.json': '{"main":"index.js"}\n', 'index.js': 'module.exports = 1\n', 'util.js': 'exports.a = 1\n', 'extra.js': 'exports.b = 1\n', 'same.js': 'alike\n', 'renamed.js': 'named so\n' }
+  const after = { 'package.json': '{"main":"dist/index.js"}\n', 'dist/index.js': before['index.js'], 'dist/util.js': before['util.js'], 'dist/extra.js': 'exports.b = 2\n',
+    'dist/same.js': 'alike\n', 'dist/anew.js': 'named so\n', 'index.js': "module.exports = require('./dist')\n", 'extra.js': "module.exports = require('./dist/extra')\n", 'same.js': 'alike\n' }
+  for (const [from, to] of [[before, after], [after, before]]) {
+    const [base, other] = [version('sha512-a', from), version('sha512-b', to)], diff = prepareComparison(base, other)
+    assert.notEqual(diff.files.root, null, 'the root moved')
+    const { files, sections } = reviewLayout(base, other, diff)
+    assert.equal(files.some(({ path }) => path.endsWith('util.js')), false, 'no row for a file alike')
+    const paths = sections.flatMap(section => [...new Set([section.from, section.to])]).filter(path => path !== null)
+    assert.deepEqual(paths, [...new Set(paths)], 'each path once, as git apply takes them')
+    assert.equal(paths.includes('same.js'), false)
+    assert.deepEqual(applied(unifiedDiff(sections), from), to)
+  }
 })
 
 test('a file whose contents read the same writes nothing, and an empty one added or removed its headers alone', () => {
