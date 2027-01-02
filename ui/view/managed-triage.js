@@ -6,6 +6,7 @@ import { clearManagedWorkspace } from '../../client/managed/workspace.js'
 import { roleAtLeast } from '../../common/managed/roles.ts'
 import { MAX_FINDING_ID, MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_COLOR, MAX_TRIAGE_ENTRIES, MAX_TRIAGE_TEXT } from '../../common/managed/triage.ts'
 import { fetchReportTriage, fetchTeamAnnotations, pushReportTriage } from './client-managed.js'
+import { keep } from './kept-entries.js'
 import { invalidateManagedFixes, refreshManagedIssueMetadata } from './managed-pull-requests.js'
 import { applyManagedIssues } from './managed-issues.js'
 import { render } from './render.js'
@@ -105,10 +106,7 @@ function refusedAsSent(status) {
   return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 408 && status !== 429
 }
 
-function queueFor(key, report, teamId) {
-  if (!pending.has(key)) pending.set(key, { report, key, teamId, changes: new Map() })
-  return pending.get(key)
-}
+const queueFor = (key, report, teamId) => keep(pending, key, () => ({ report, key, teamId, changes: new Map() }))
 
 // A newer capture for the same id (made while the batch was in flight) wins
 // over what didn't land.

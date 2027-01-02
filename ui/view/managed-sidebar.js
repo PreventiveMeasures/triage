@@ -1,5 +1,6 @@
 import { displayName } from '../../common/report-display-name.js'
 import { formatBytes } from '../scan/metrics.js'
+import { keep } from './kept-entries.js'
 import { shownManagedBundleId } from './managed-bundle-navigation.js'
 import { canScanTeamRisk } from '../../common/managed/roles.ts'
 
@@ -100,10 +101,7 @@ export class SectionExpansion {
     this.focus = focus
     for (const id of ids) this.sectionsOf(id).add(section)
   }
-  sectionsOf(id) {
-    if (!this.expanded.has(id)) this.expanded.set(id, new Set())
-    return this.expanded.get(id)
-  }
+  sectionsOf(id) { return keep(this.expanded, id, () => new Set()) }
   toggle(id, section) {
     const expanded = this.sectionsOf(id)
     if (!expanded.delete(section)) expanded.add(section)

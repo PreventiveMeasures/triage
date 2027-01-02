@@ -1,3 +1,5 @@
+import { subscribers } from './while-connected.js'
+
 // Tabs share the session cookie, so a sign-in or view-as in one silently
 // changes the others' session. Each tab broadcasts a digest of the session it
 // finds; one told of another re-probes its own. Public shares have no cookie.
@@ -7,8 +9,7 @@ let told = null
 let heard = null
 let heardCount = 0
 let announcing = 0
-const watchers = new Set()
-const notifyWatchers = () => { for (const watcher of watchers) watcher() }
+const { tell: notifyWatchers, subscribe } = subscribers()
 
 function opened() {
   if (!channel && typeof BroadcastChannel === 'function') {
@@ -71,6 +72,5 @@ export async function toldOtherThan(session) {
 // Opens the channel now, so watching before the first probe misses nothing.
 export function watchManagedSessions(onOther) {
   opened()
-  watchers.add(onOther)
-  return () => { watchers.delete(onOther) }
+  return subscribe(onOther)
 }

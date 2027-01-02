@@ -1,3 +1,5 @@
+import { keep } from '../view/kept-entries.js'
+
 // The ids whose entry differs between two catalogs, in order, either missing
 // counting as a change.
 const changedIds = (previous, next) => [...new Set([...previous?.keys() ?? [], ...next.keys()])].filter(id => previous?.get(id) !== next.get(id))
@@ -113,11 +115,7 @@ export class ManagedAppState {
     const generation = this.generation
     while (true) {
       signal?.throwIfAborted()
-      let entry = this.resources.get(key)
-      if (!entry) {
-        entry = {}
-        this.resources.set(key, entry)
-      }
+      const entry = keep(this.resources, key, () => ({}))
       if (entry.data !== undefined) apply(entry.data)
       if (!entry.pending) {
         const controller = entry.controller = new AbortController()

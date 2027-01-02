@@ -2,6 +2,7 @@
 // complete membership, not only the ids in this link: [A,B,X] and [A,B,Y]
 // must not become one row just because the link happens to name A and B.
 import { usesReportIgnore } from '../../client/ignored-triage.js'
+import { keep } from './kept-entries.js'
 
 export function groupLinkedReportRows(ids, reportRows) {
   const linked = new Set(ids), located = new Set(), variants = new Map()
@@ -24,11 +25,7 @@ export function groupLinkedReportRows(ids, reportRows) {
       members.map((f) => [f.id, usesReportIgnore(f), f.title ?? '', f.source ?? null, f.revalidate ?? ''])
         .toSorted(([a, aScope], [b, bScope]) => a.localeCompare(b) || Number(aScope) - Number(bScope)),
     ])
-    let variant = variants.get(key)
-    if (!variant) {
-      variant = { key, members, reports: [], first: Math.min(...matches.map((f) => order.get(f.id))) }
-      variants.set(key, variant)
-    }
+    const variant = keep(variants, key, () => ({ key, members, reports: [], first: Math.min(...matches.map((f) => order.get(f.id))) }))
     if (!variant.reports.some((r) => r.name === row.report && r.managedReportId === row.managedReportId)) {
       variant.reports.push({ name: row.report, ...(row.managedReportId ? { managedReportId: row.managedReportId } : {}), findingId: matches[0].id, rowIndex: row.index })
     }

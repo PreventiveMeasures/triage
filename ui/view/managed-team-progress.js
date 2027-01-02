@@ -1,4 +1,5 @@
 import { fetchTeamProgress } from './client-managed.js'
+import { keep } from './kept-entries.js'
 
 // The landing's team counts, last read for this account. Re-read when the
 // catalog (`teams`) changes and each time the landing is shown again, as
@@ -31,15 +32,12 @@ export function landingTeamProgress({ managed, session, teams, shown }, changed)
 
 // The counts the catalog came with (probeTeams), for the first paint; null if none.
 const kept = new WeakMap()
-function keptTeamProgress(teams) {
-  if (!kept.has(teams)) {
-    const counted = teams.filter(team => team.progress)
-    kept.set(teams, counted.length > 0 || teams.progress
-      ? { teams: new Map(counted.map(team => [team.id, team.progress])), total: teams.progress ?? null }
-      : null)
-  }
-  return kept.get(teams)
-}
+const keptTeamProgress = teams => keep(kept, teams, () => {
+  const counted = teams.filter(team => team.progress)
+  return counted.length > 0 || teams.progress
+    ? { teams: new Map(counted.map(team => [team.id, team.progress])), total: teams.progress ?? null }
+    : null
+})
 
 async function read(changed) {
   controller?.abort()

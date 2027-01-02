@@ -2,21 +2,14 @@ import { isManagedUiMode, state } from '#client/index.js'
 import { roleAtLeast } from '../../common/managed/roles.ts'
 import { canDeleteComment, compareManagedComments } from '../../common/managed/comments.ts'
 import { deleteReportComment, fetchReportComments, saveReportComment } from './client-managed.js'
+import { subscribers } from './while-connected.js'
 
-const listeners = new Map()
-export function subscribeManagedComments(findingId, notify) {
-  if (!listeners.has(findingId)) listeners.set(findingId, new Set())
-  const subscribers = listeners.get(findingId)
-  subscribers.add(notify)
-  return () => {
-    subscribers.delete(notify)
-    if (subscribers.size === 0) listeners.delete(findingId)
-  }
-}
+const { tell: changed, subscribe } = subscribers()
+export const subscribeManagedComments = (findingId, notify) => subscribe(id => { if (id === findingId) notify() })
 
 function setManagedComments(findingId, comments) {
   state.managedComments.set(findingId, comments)
-  for (const notify of listeners.get(findingId) ?? []) notify()
+  changed(findingId)
 }
 
 export function managedCommentsFor(finding) {
