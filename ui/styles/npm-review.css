@@ -143,7 +143,7 @@ npm-review .npm-review-progress-block button { min-height: 0; padding: 0; line-h
 .npm-review-verdict-choice input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: default; }
 :is(.npm-review-verdict-choice, .npm-review-verdict-icon, .npm-review-finalize) {
   &:is(.accept, .accept-with-nits) { --verdict-color: var(--green); }
-  &.request-changes { --verdict-color: var(--medium); }
+  &.request-changes { --verdict-color: var(--yellow); }
   &.reject { --verdict-color: var(--critical); }
 }
 .npm-review-verdict-choice:has(:checked) { background: var(--surface-active); color: var(--text); }

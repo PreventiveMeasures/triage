@@ -70,11 +70,23 @@ code,
   overscroll-behavior: none;
   scrollbar-gutter: stable;
 }
+/* Content scrolls under the tabs, so they repaint the body's background
+   (styles/theme.css), fixed to the viewport so that no seam shows. */
 .manage-header {
   position: sticky;
   top: 0;
   z-index: 2;
+  background:
+    radial-gradient(ellipse 90% 60% at 0% 0%, var(--gradient-stop-a), transparent 60%),
+    radial-gradient(ellipse 70% 50% at 100% 0%, var(--gradient-stop-b), transparent 60%),
+    radial-gradient(ellipse 80% 60% at 50% 110%, var(--gradient-stop-c), transparent 60%),
+    var(--bg);
+  background-attachment: fixed;
+  /* Not a margin of the tabs, as this background would then cover the
+     .page-intro > .btn that overhangs into it. */
+  margin-bottom: 1.5rem;
 }
+:host-context(body.theme-w95) .manage-header { background: var(--surface); }
 /* One bounded pane owns each complete collection, including group titles.
    Headers, upload controls, filters, and history pagination stay in place. */
 .wrap:has(> .manage-list) {
@@ -475,7 +487,6 @@ input[type=checkbox] {
   overflow-x: auto;
   scrollbar-width: thin;
   border-bottom: 1px solid var(--border);
-  margin-bottom: 1.5rem;
   padding: 0 .1rem;
 }
 /* Keep managed content scrollable in a collapsed PWA window. The document's
@@ -499,6 +510,24 @@ input[type=checkbox] {
     float: right;
     width: var(--wco-right-toolbar, 0px);
     height: var(--wco-titlebar-height);
+  }
+  /* Repeats the body::after halo (styles/theme.css), which this header hides. */
+  .manage-header::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: radial-gradient(
+      ellipse calc(var(--wco-right-toolbar) * 2.3) calc(var(--wco-titlebar-height) * 2.7)
+        at calc(100vw - var(--wco-right-toolbar) / 2) calc(var(--wco-titlebar-height) / 2),
+      var(--theme-bar) 30%,
+      rgb(from var(--theme-bar) r g b / .72) 46%,
+      rgb(from var(--theme-bar) r g b / .38) 62%,
+      rgb(from var(--theme-bar) r g b / .15) 78%,
+      rgb(from var(--theme-bar) r g b / .04) 90%,
+      transparent
+    );
+    background-attachment: fixed;
   }
   .manage-nav {
     width: max-content;

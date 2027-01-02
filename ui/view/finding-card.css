@@ -810,19 +810,19 @@ span.evidence-ref:not([role]) { color: var(--muted); }
 
     & .code-block-lang { color: #555; border-bottom-color: #bbb; }
     & pre { white-space: pre-wrap; overflow: visible; }
-    /* Syntax colors flattened to ink, comments lighter. `!important`
-       because the token rules name the kind (`.token.keyword`). */
-    & .token { color: #333 !important; }
-    & .token.comment,
-    & .token.prolog,
-    & .token.cdata { color: #666 !important; }
   }
+  /* Syntax colors flattened to ink, comments lighter. `!important`
+     because the token rules name the kind (`.token.keyword`). */
+  .token { color: #333 !important; }
+  .token:is(.comment, .prolog, .cdata) { color: #666 !important; }
 }
 
 /* W95 (styles/w95.css): the focus view's triage states are a row of
    Windows 95 buttons, the card's state held down; its section heads and
    captions drop the all-caps (finding-marks.css says so for the rest). */
 :host-context(body.theme-w95) {
+  /* Here it is a row, not a menu, so it drops finding-marks.css's frame. */
+  &:host([context='focus']) .triage-menu[popover] { border: 0; }
   &:host([context='focus']) .triage-menu-item {
     min-height: 23px; padding: 0 8px;
     border: 0; border-radius: 0;

@@ -88,3 +88,10 @@ dialog > .error { padding: 0 1.3rem .6rem; }
   .change-row { flex-wrap: wrap; }
   .change-value { max-width: 100%; }
 }
+
+/* W95 (dialog-base.css) makes Close a title bar button too small for the word. */
+:host-context(body.theme-w95) header button[aria-label^='Close'] {
+  font-size: 0;
+
+  &::before { content: '×' / ''; font-size: 13px; }
+}

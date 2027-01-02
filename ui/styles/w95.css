@@ -320,6 +320,11 @@
     & .revalidation-toggle { border-right: 0; }
     & .toolbar conf-filter { border: 0; padding: 0 4px; }
     & .toolbar conf-filter .conf-range-label { color: #000; font-size: 11px; font-weight: 400; }
+    /* Tall enough for the drop-down button drawn in it; padding clears the bevel. */
+    & .toolbar conf-filter revalidate-filter {
+      &:not(.replaces) .sort-select { height: 21px; }
+      &.replaces .sort-select { padding-left: 4px; }
+    }
 
     & input[type='checkbox'] {
       appearance: none;
@@ -376,7 +381,8 @@
     & :is(.kanban-card, .focus-side-card) {
       border-bottom: 0;
 
-      &:hover { background: none; }
+      /* `:where` keeps this weaker than the shown card's background (below). */
+      &:hover:where(:not([class*='mark-'])) { background: none; }
     }
     & :is(.kanban-card.active, .focus-side-card.active, .history-row.is-shown) {
       background: var(--w95-title); color: #fff; box-shadow: none;

@@ -2,9 +2,15 @@
   padding: 0;
   container-type: normal;
 }
+/* Positioned, so its last heading's hidden text can't widen the page. */
 .alias-table {
+  position: relative;
   overflow-x: auto;
   padding-bottom: .5rem;
+}
+/* common.css lets inputs shrink to nothing. */
+.alias-table input {
+  min-width: 7rem;
 }
 table {
   width: 100%;
