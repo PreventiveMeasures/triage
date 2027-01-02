@@ -30,6 +30,8 @@ The selected option describes its contents to the left.
 The run option says “Bundler and Node.js CLI” alongside metro, or “Node.js CLI” without it.
 Custom scopes keep the dropdown.
 Source filter starts collapsed and keeps the included file and package counts, size, and LoC visible in its summary.
+An excluded package leaves out all its files, whose own checkboxes are then disabled.
+Restarting a stopped scan restores its scope and Source filter.
 Byte sizes use binary units (KiB, MiB, GiB).
 Bundle pickers share the searchable selector and use the landing page's sourcemap and Stasis icons.
 
@@ -67,7 +69,8 @@ The managed Advisories tab's Validate button opens the same setup in Dependency 
 
 With nothing requested or chosen, the first bundle in `source.bundles` is selected, with its repository or workspace.
 That doesn't depend on whether `source` arrives before or after the element upgrades: nothing is selected until it does.
-A refreshed `source` keeps the selected bundle, or its repository when that bundle is gone.
+A refreshed `source` keeps the selected bundle with its scope and Source filter, or its repository when that bundle is gone.
+Scans started on the page stay in Scan history.
 A requested mode is applied once, so a mode picked while `source` loads is kept.
 Reports modes use no bundle, so `loadBundle` isn't called, and no bundle error is shown, until another mode is picked.
 
@@ -91,7 +94,8 @@ A new scan takes the previous scan's model.
 `scan-schedule-lockfiles` lists every repository's `stasis.lock.json` files, 4 repositories at a time.
 It groups them by repository, with a filter and a checkbox for all of a repository's lockfiles.
 A repository with none is counted, not shown.
-Save stays disabled until the schedule is complete; the footer says what is missing.
+A lockfile without a `stasis.config.json` beside it is marked, as every run skips it.
+Save stays disabled until the schedule is complete and within the server's limits; the footer says what is missing or over.
 `schedule-format.js` converts between the editor's drafts and the server's `ScheduleInput` (common/managed/scan-schedule.ts).
 
 ## Reports and Advanced Code scans

@@ -10,7 +10,7 @@ import { codeScanFiles, sourceMetrics, sourceStats } from '../ui/scan/metrics.js
 import { appFindingCount, linkableReport, localReportSources, managedReportSources } from '../ui/scan/report-source.js'
 import { ReportInputs } from '../ui/scan/report-inputs.js'
 import { ScanPage } from '../ui/scan/page.js'
-import { templateText as renderText } from './_lit.js'
+import { templateText as renderText, templates } from './_lit.js'
 import { cloneScanFixtures } from './_scan-fixtures.js'
 import { bundleOptions } from '../ui/view/bundle-selector.js'
 import { createBundleMetadata, parseBundleMetadata } from '../common/bundle-metadata.js'
@@ -57,6 +57,73 @@ describe('Scan scopes', () => {
     assert.equal(page._files.length, 3)
   })
 
+
+  // Starts a scan of a scope with a source filter. Returns it with the files it covers.
+  const runFiltered = page => {
+    page._changeReason('app')
+    page._toggleModule('@acme/auth')
+    page._toggleFile({ path: 'src/config/env.ts' }, false)
+    const { included } = page._scanFiles()
+    page._runScan()
+    return { scan: page._scans[0], included }
+  }
+
+  test('a refreshed source keeps the selected bundle\'s scope, source filter and the scans started', async t => {
+    const page = new ScanPage()
+    t.after(() => page.disconnectedCallback())
+    const bundles = cloneScanFixtures()
+    page.loadBundle = bundle => Promise.resolve({ ...bundle, ...bundles.find(({ id }) => id === bundle.id) })
+    const show = async () => {
+      page.source = { repositories: [], bundles: bundles.map(bundle => ({ ...bundle, files: null, reasons: [] })), scans: [{ id: 'told' }] }
+      page.willUpdate(new Map([['source', null]]))
+      await page._loadSelectedBundle()
+    }
+    await show()
+    assert.equal(page._reason, 'all')
+    const { scan, included } = runFiltered(page)
+    await show()
+    assert.equal(page._reason, 'app')
+    assert.deepEqual(page._scanFiles().included, included)
+    assert.deepEqual(page._scans.map(({ id }) => id), [scan.id, 'told'])
+    bundles[0].reasons = bundles[0].reasons.filter(reason => reason.id !== 'app')
+    await show()
+    assert.equal(page._reason, 'all')
+    page._selectBundleById('bundle-checkout')
+    assert.equal(page._excludedModules.size, 0, 'chosen again, it starts over')
+  })
+
+  test('restarting a stopped scan restores its scope and source filter', async t => {
+    const page = new ScanPage()
+    t.after(() => page.disconnectedCallback())
+    page.source = { bundles: cloneScanFixtures(), scans: [] }
+    page.willUpdate(new Map([['source', null]]))
+    const { scan, included } = runFiltered(page)
+    page._stopScan(scan)
+    page._selectBundleById('bundle-checkout')
+    assert.notEqual(page._scanFiles().included.length, included.length)
+    page._restartScan(scan)
+    await page._loadSelectedBundle()
+    assert.equal(page._reason, 'app')
+    assert.deepEqual(page._scanFiles().included, included)
+    page._toggleFile({ path: 'src/config/env.ts' }, true)
+    assert.deepEqual(scan.excluded, ['src/config/env.ts'], 'the stopped scan keeps its own')
+  })
+
+  test('a file of an excluded package cannot be ticked, as it stays out with it', () => {
+    const page = new ScanPage()
+    page.source = { bundles: [{ id: 'bundle', repoId: 'repo', filename: 'app.stasis', files: [
+      { path: 'dep/index.js', module: 'dep', bytes: 20 }, { path: 'app.js', module: '__own__', bytes: 10 },
+    ], reasons: [{ id: 'all', filePaths: null }] }] }
+    page.willUpdate(new Map([['source', null]]))
+    const files = () => templates(page._newScan()).filter(({ strings }) => strings[0].startsWith('<label class=') && strings.some(part => part.includes('file-path')))
+      .map(({ strings, values }) => ['.checked=', '?disabled='].map(name => values[strings.findIndex(part => part.endsWith(name))]))
+    assert.deepEqual(files(), [[true, false], [true, false]])
+    page._toggleModule('dep')
+    assert.deepEqual(files(), [[false, true], [true, false]])
+    page._toggleModule('dep')
+    page._toggleFile({ path: 'dep/index.js', module: 'dep' }, false)
+    assert.deepEqual(files(), [[false, false], [true, false]], 'one left out by itself can be ticked again')
+  })
 
   test('dependency alerts show the reason selector without a source filter and preserve it on restart', () => {
     const page = new ScanPage()

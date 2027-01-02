@@ -66,6 +66,8 @@ export class ScanPage extends LitElement {
     this._pendingSelection = null
     this._nextPromptId = 1
     this._timers = new Set()
+    // Scans started here, which `source` doesn't list.
+    this._started = new Set()
   }
 
   _clearExclusions() {
@@ -77,7 +79,7 @@ export class ScanPage extends LitElement {
     if (changed.has('selection')) this._open(this.selection)
     if (changed.has('source')) {
       this._bundles = this.source?.bundles ?? []
-      this._scans = this.source?.scans ?? []
+      this._scans = [...this._scans.filter(scan => this._started.has(scan)), ...this.source?.scans ?? []]
     }
     // Without a source there is nothing to choose from: the default waits for
     // it, the same whether it arrives before this element upgrades or after.
@@ -108,6 +110,8 @@ export class ScanPage extends LitElement {
       : this._bundles.find(item => item.id === this._selectedBundleId && item.repoId === this._selectedRepoId)
         ?? (this.scopeLabel === 'Workspace' ? null : this._bundles.find(item => item.id === this._selectedBundleId))
         ?? (repo ? this._bundles.find(item => item.repoId === repo.id) : this._bundles[0])
+    // When `source` refreshes, the same bundle keeps its scope and source filter.
+    if (!requested && bundle && bundle.id === this._selectedBundleId && bundle.repoId === this._selectedRepoId) return
     this._show(bundle?.repoId ?? requested?.repoId ?? repo?.id ?? this._repositories[0]?.id ?? null, bundle)
     if (!requested) return
     if (bundle) this._pendingSelection = null
@@ -130,7 +134,7 @@ export class ScanPage extends LitElement {
     this._loadingBundle = true
     await loadLatest(this, signal => this.loadBundle(bundle, signal), loaded => {
       this._bundles = this._bundles.map(item => item.id === bundle.id ? { ...loaded, repoId: item.repoId, repo: item.repo } : item)
-      this._reason = loaded.reasons?.[0]?.id ?? ''
+      if (!loaded.reasons?.some(reason => reason.id === this._reason)) this._reason = loaded.reasons?.[0]?.id ?? ''
     }, () => { this._loadingBundle = false })
   }
 
@@ -219,7 +223,7 @@ export class ScanPage extends LitElement {
       ${mode === 'report' ? html`<scan-report-inputs .mode=${this._reportMode} .loadSources=${this.loadReportSources} .restore=${this._reportRestore} @report-inputs-change=${e => { this._reportInput = e.detail }}></scan-report-inputs>` : this._sourcePanel(bundle, files)}
       ${mode === 'code' ? html`<details class="panel scope-panel">
         <summary class="scope-head"><svg class="scope-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg><h2>Source filter</h2><p><span>${included.length} of ${files.length} files · ${includedPackages} of ${modules.length} packages</span> <span>${formatBytes(includedMetrics.bytes)} · ${includedMetrics.lines == null ? '—' : includedMetrics.lines.toLocaleString()} LoC</span></p></summary>
-        <div class="scope-grid"><section class="scope-pane package-pane" aria-label="Packages in bundle"><div class="pane-head"><strong>Packages</strong><span>${modules.length} total · sorted by size</span></div><div class="package-list">${modules.map((module) => { const { bytes, count, included: includedCount } = moduleStats.get(module); const isIncluded = !excludedModules.has(module); return html`<label class=${`package-row ${isIncluded ? '' : 'excluded'}`}><input type="checkbox" .checked=${isIncluded} @change=${(_event) => this._toggleModule(module)}><span class="package-name" data-tooltip-truncated data-tooltip=${this._packageLabel(module)}>${this._packageLabel(module)}</span><span class="package-size">${formatBytes(bytes)} · ${includedCount}/${count}</span></label>` })}</div></section><section class="scope-pane file-panel" aria-label="Largest files in bundle"><div class="pane-head"><strong>Largest files</strong><span>showing ${previewFiles.length} of ${files.length}</span></div>${files.length === 0 ? html`<p class="empty">No files in this selection.</p>` : html`<div class="file-list">${previewFiles.map((file) => { const isIncluded = !excluded.has(file.path) && !excludedModules.has(file.module); return html`<label class=${`file ${isIncluded ? '' : 'excluded'}`}><input type="checkbox" .checked=${isIncluded} @change=${(e) => this._toggleFile(file, e.target.checked)}><span class="file-copy"><span class="file-path" data-tooltip-truncated data-tooltip=${file.path}>${file.path}</span><span class="file-meta">${file.size} · ${this._packageLabel(file.module)}</span></span></label>` })}</div>`}</section></div>
+        <div class="scope-grid"><section class="scope-pane package-pane" aria-label="Packages in bundle"><div class="pane-head"><strong>Packages</strong><span>${modules.length} total · sorted by size</span></div><div class="package-list">${modules.map((module) => { const { bytes, count, included: includedCount } = moduleStats.get(module); const isIncluded = !excludedModules.has(module); return html`<label class=${`package-row ${isIncluded ? '' : 'excluded'}`}><input type="checkbox" .checked=${isIncluded} @change=${(_event) => this._toggleModule(module)}><span class="package-name" data-tooltip-truncated data-tooltip=${this._packageLabel(module)}>${this._packageLabel(module)}</span><span class="package-size">${formatBytes(bytes)} · ${includedCount}/${count}</span></label>` })}</div></section><section class="scope-pane file-panel" aria-label="Largest files in bundle"><div class="pane-head"><strong>Largest files</strong><span>showing ${previewFiles.length} of ${files.length}</span></div>${files.length === 0 ? html`<p class="empty">No files in this selection.</p>` : html`<div class="file-list">${previewFiles.map((file) => { const isIncluded = !excluded.has(file.path) && !excludedModules.has(file.module); return html`<label class=${`file ${isIncluded ? '' : 'excluded'}`}><input type="checkbox" .checked=${isIncluded} ?disabled=${excludedModules.has(file.module)} @change=${(e) => this._toggleFile(file, e.target.checked)}><span class="file-copy"><span class="file-path" data-tooltip-truncated data-tooltip=${file.path}>${file.path}</span><span class="file-meta">${file.size} · ${this._packageLabel(file.module)}</span></span></label>` })}</div>`}</section></div>
       </details>` : nothing}
       ${mode === 'agentic' ? this._agenticPanel() : nothing}
       <slot name="access"></slot>
@@ -360,7 +364,11 @@ export class ScanPage extends LitElement {
     if (mode !== 'report' && (!bundle || files.length === 0)) return
     const scan = { id: `scan-${Date.now()}`, mode, bundleId: mode === 'report' ? (this._reportMode === 'merge' ? reportInput.source.id : null) : bundle?.id ?? null, bundleName: mode === 'report' ? reportInput.source.label : bundle.filename, reason: mode === 'report' ? this._reportMode === 'merge' ? 'Merge scan results' : 'Link saved reports' : this._reasonData?.label ?? 'All files', status: 'running', createdAt: 'Just now', duration: '', files: mode === 'report' ? reports.length : files.length, reportSaved: false, cached: this._options.cached, isolate: mode === 'code' && this._options.isolate, model: this._options.model, effort: this._options.effort }
     if (mode !== 'report') { scan.repoId = this._selectedRepoId; scan.scopeId = this._reason }
-    if (mode === 'code') scan.analyzer = this._options.analyzer
+    if (mode === 'code') {
+      scan.analyzer = this._options.analyzer
+      scan.excluded = [...this._excluded]
+      scan.excludedModules = [...this._excludedModules]
+    }
     if (advanced) {
       scan.regimes = this._regimes.map(regime => ({ ...regime }))
       scan.appModel = this._appModel ? { ...this._appModel } : null
@@ -376,6 +384,7 @@ export class ScanPage extends LitElement {
       scan.reportSource = { ...reportInput.source }
       scan.inputIds = reports.map(report => report.id)
     }
+    this._started.add(scan)
     this._scans = [scan, ...this._scans]
     this._tab = 'history'
     this._notice = 'Scan started. The server will update its status as work progresses.'
@@ -423,6 +432,8 @@ export class ScanPage extends LitElement {
       this._regimesReady = false
     }
     this._reason = scan.scopeId ?? bundle.reasons.find((reason) => reason.label === scan.reason)?.id ?? bundle.reasons[0]?.id ?? ''
+    this._excluded = new Set(scan.excluded)
+    this._excludedModules = new Set(scan.excludedModules)
     this._tab = 'new'
     this._notice = 'New scan settings restored from the stopped run.'
   }

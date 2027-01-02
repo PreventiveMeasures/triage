@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 import { parseScheduleInput } from '../common/managed/scan-schedule.ts'
 import { cadenceLabel, lastRunSummary, localTime, nextRun, resultLabel, scanDraft, scanLabel, scanProblem, scheduleDraft, scheduleErrorMessage, scheduleInput, scheduleScan }
   from '../ui/scan/schedule-format.js'
@@ -58,6 +58,17 @@ describe('Schedule drafts', () => {
     assert.deepEqual(scheduleInput({ ...modelled, cadence: { every: 'day', weekday: 4, hour: 6 } }).input.cadence, { every: 'day', hour: 6 }, 'Daily drops its weekday')
   })
 
+  test('a prompt or regimes over what the server takes are told by their limit, before saving', () => {
+    const drafted = scan => scheduleInput(scheduleDraft(listed({ scans: [scan] })))
+    const efforts = ['low', 'high', 'max']
+    const regimes = ['security', 'generic', 'correctness'].flatMap(mode => efforts.flatMap(effort => [true, false].map(isolate => ({ mode, model: opus.model, effort, isolate }))))
+    const advanced = count => drafted({ ...SCANS[1], regimes: regimes.slice(0, count) })
+    const agentic = length => drafted({ ...SCANS[3], prompts: ['Auth', ` ${'x'.repeat(length)} `] })
+    for (const { input } of [advanced(16), agentic(4000)]) assert.equal(parseScheduleInput(input, MODELS).ok, true)
+    assert.deepEqual(advanced(17), { input: null, missing: 'Finish scan 1: use at most 16 regimes.' })
+    assert.deepEqual(agentic(4001), { input: null, missing: `Finish scan 1: shorten prompt 2 to ${(4000).toLocaleString()} characters.` })
+  })
+
   test('labels: cadence, scans, next run, errors', () => {
     assert.equal(cadenceLabel({ every: 'day', hour: 6 }), 'Daily at 06:00 UTC')
     assert.equal(cadenceLabel({ every: 'week', weekday: 0, hour: 23 }), 'Weekly on Sunday at 23:00 UTC')
@@ -109,7 +120,8 @@ describe('Schedule lockfiles', () => {
     assert.doesNotMatch(text, /org\/r4/u, 'a repository without one is counted, not shown')
     assert.match(text, /4 repositories have no stasis\.lock\.json/u)
     assert.match(text, /Couldn’t list org\/r3: HTTP 502/u)
-    assert.match(text, /Suggested entries/u)
+    assert.equal(text.match(/>No stasis\.config\.json</gu)?.length, 1)
+    assert.match(text, /lists entries to build: each run skips it/u, 'as the runner does')
   })
 
   test('chooses lockfiles one at a time or a repository’s all, keeping one no longer listed', () => {
@@ -128,6 +140,19 @@ describe('Schedule lockfiles', () => {
     picker._query = 'a/'
     picker.value = []
     assert.doesNotMatch(templateText(picker.render()), /"stasis\.lock\.json"|>stasis\.lock\.json</u, 'filtered')
+  })
+
+  test('a lockfile chosen stays ticked, its repository too, as one no longer listed before it is cleared, and gone', () => {
+    const picker = new ScheduleLockfiles()
+    picker.repositories = [{ id: 1, label: 'org/one' }, { id: 2, label: 'org/two' }]
+    const target = (repoId, path) => ({ repoId, path, fullName: `org/${repoId}` })
+    const boxes = () => templates(picker.render()).map(template => liveAt(template, '.checked')).filter(checked => checked !== undefined)
+    picker.value = [target(1, 'gone/stasis.lock.json'), target(1, 'old/stasis.lock.json'), target(2, 'stasis.lock.json')]
+    assert.deepEqual(boxes(), [true, true, true, true, true])
+    picker._toggle(picker.repositories[0], ['gone/stasis.lock.json'], false)
+    assert.deepEqual(boxes(), [true, true, true, true], 'put back in the box just cleared')
+    picker._toggle(picker.repositories[0], ['old/stasis.lock.json'], false)
+    assert.deepEqual(boxes(), [true, true])
   })
 })
 

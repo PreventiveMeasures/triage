@@ -19,6 +19,12 @@ export const keyedValue = value => value?.['_$litDirective$'] === KEYED ? value.
 export const isGuard = value => value?.['_$litDirective$'] === GUARD
 export const guarded = value => value.values[1]()
 
+// What a template binds `live` at `name`, such as `.checked`; undefined where it doesn't.
+export function liveAt(template, name) {
+  const value = template.values[template.strings.findIndex(part => part.endsWith(`${name}=`))]
+  return value?.['_$litDirective$'] === LIVE ? value.values[0] : undefined
+}
+
 // The items `repeat` draws, each through its template: a directive's result
 // of an iterable and a template (after a key, where given); null for any
 // other, a `guard`'s too.
