@@ -69,6 +69,8 @@ type Session = {
   // Keep this knowledge when recovery resets the revision cursor.
   hasBase: boolean
   savesSinceKeyframe: number
+  // The server last left, with the ids its base had filled by then.
+  left: { url: string, ids: Set<string> } | null
   localState: TriageStateMap
   pending: PendingSave | null
   pendingSave: boolean
@@ -1220,8 +1222,11 @@ export const triageSync = {
       session.baseState = restored?.baseState ?? Object.create(null)
       session.hasBase = restored?.hasBase === true || session.baseRevision !== null || Object.keys(session.baseState).length > 0
       session.savesSinceKeyframe = restored?.savesSinceKeyframe ?? 0
-      // Gap-fill first, as in openSession: this base may be new to the session.
-      hydrateStateFromBaseState(session.baseState, session.ids)
+      // Gap-fill first, as in openSession: this base may be new to the session. On return
+      // to a server, what an id it had filled lacks was cleared since.
+      const { left } = session
+      hydrateStateFromBaseState(session.baseState, left?.url === next ? [...session.ids].filter((id) => !left.ids.has(id)) : session.ids)
+      if (prev) session.left = { url: prev, ids: session.ids }
       session.localState = effectiveLocalState(session.baseState, session.ids)
       clearSessionErrorForRetry(session)
     }
@@ -1316,6 +1321,7 @@ export const triageSync = {
       appliedRevisions: new Set(),
       baseState: restoredBaseState,
       hasBase: restored?.hasBase === true || restored?.baseRevision != null || Object.keys(restoredBaseState).length > 0,
+      left: null,
       savesSinceKeyframe: restored?.savesSinceKeyframe ?? 0,
       localState: effectiveLocalState(restoredBaseState, ids),
       pending: null,

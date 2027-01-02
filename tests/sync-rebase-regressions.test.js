@@ -719,6 +719,19 @@ it('setting the server after a session opened fills in peer triage of a report t
   assert.deepEqual(sent(f, 'workspace-save'), [], 'the absence is not sent as a deletion')
 })
 
+it('what is cleared while the server is unset stays cleared once it is set again, and is sent', async () => {
+  const f = await fixture()
+  const url = triageSync.getServerUrl()
+  await receiveRoot(f, { A: { triage: 'fixed', comment: 'synced note' } })
+  await navigator.locks.request('deepview.sync.sessions', () => {})
+  assert.equal(state.triage.get('A').comment, 'synced note')
+  triageSync.setServerUrl('')
+  patchEntry(state.triage, 'A', { comment: undefined })
+  triageSync.setServerUrl(url)
+  assert.deepEqual({ ...state.triage.get('A') }, { triage: 'fixed' })
+  await waitFor(() => sent(f, 'workspace-save').length === 1, 'the clearing sent')
+})
+
 it('a save refused by a `gated` reply that arrives after `authenticated` is sent again, without a prompt', async () => {
   setBusyRetryDelay(20)
   cleanups.push(() => setBusyRetryDelay(2_000))
