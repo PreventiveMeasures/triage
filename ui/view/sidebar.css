@@ -3,6 +3,8 @@
    collapsed, a thin strip that can always reopen. */
 /* theme.css's reset, which the shadow tree doesn't get. */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+/* Over the `display` an id or a tag sets. */
+[hidden] { display: none !important; }
 
 /* The collapse class is on the host: it must read `:host(.collapsed)`, as a
    nested `&.collapsed` compiles to `:host.collapsed`, which never matches. */
@@ -211,7 +213,6 @@
 
     &:hover { background: none; color: var(--text); }
     &:active { box-shadow: inset 1px 1px #000, inset -1px -1px #fff; opacity: 1; }
-    &[hidden] { display: none; }
   }
   /* Sync's state and the account lead; an empty field takes the width
      left, the Manage button last. */
@@ -245,7 +246,6 @@
     outline-offset: -2px;
   }
 }
-#encryption-toggle[hidden] { display: none !important; }
 
 /* The search row is the bordered surface: glyph, transparent input and the
    trailing view buttons share its chrome, and its border lights with the
@@ -289,7 +289,6 @@
 /* Packages / Repositories buttons inside the search row's right edge, each
    `<sidebar-view-button>` host flattened into the row. */
 sidebar-view-button { display: contents; }
-sidebar-view-button[hidden] { display: none !important; }
 
 .sidebar-view-btn {
   position: relative; flex-shrink: 0;
@@ -664,7 +663,6 @@ button:focus-visible {
 /* "Delete current", its trash glyph before the label; the host flattens
    so its button is the actions row's flex item. */
 sidebar-delete-current { display: contents; }
-sidebar-delete-current[hidden] { display: none !important; }
 sidebar-delete-current button {
   display: inline-flex; align-items: center; gap: .35rem;
 
@@ -744,7 +742,6 @@ sidebar-delete-current button {
 }
 
 /* Managed account control: the avatar opens the account menu below. */
-#auth-status[hidden], #manage-status[hidden] { display: none !important; }
 #auth-status { display: inline-flex; align-items: center; }
 #auth-status[data-authed='1'] {
   gap: .4rem;
@@ -765,12 +762,6 @@ sidebar-delete-current button {
   color: var(--muted); font-size: .72rem;
   user-select: none;
 }
-/* The ids' `display` beats the UA's `[hidden]`, so `hidden` is matched
-   with them. */
-#sync-status[hidden],
-#storage-status[hidden],
-#view-as-status[hidden],
-#public-status[hidden] { display: none; }
 .auth-login {
   min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   color: var(--text); font: inherit; font-size: .72rem; font-weight: 400;
