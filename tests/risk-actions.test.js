@@ -68,11 +68,33 @@ describe('what a script runs past a pin', () => {
     ])
   })
 
+  it('an exec\'s own options, up to its command\'s name, the rest the command\'s', () => {
+    const named = script => finds(script).map(([, tool, name]) => `${tool} ${name}`)
+    assert.deepEqual(named('npx tsc -p tsconfig.json\nnpx tsc --noEmit -p .\nnpx left-pad -c config.js\nnpx left-pad --offline\nbunx left-pad --no\npnpm dlx left-pad --package x\nyarn dlx -q left-pad -c x\nnpm exec -- left-pad -c x'),
+      ['npx tsc', 'npx tsc', 'npx left-pad', 'npx left-pad', 'bunx left-pad', 'pnpm dlx left-pad', 'yarn dlx left-pad', 'npm exec left-pad'])
+    assert.deepEqual(named('npm exec left-pad -- -c\nnpm x left-pad -- --offline\nnpm exec left-pad -- --package=x\nnpm exec --yes left-pad -- --no\nnpm exec left-pad --offline -- x\nnpm exec left-pad --no -- -c\nnpx -- left-pad --offline\nnpm exec --'),
+      ['npm exec left-pad', 'npm x left-pad', 'npm exec left-pad', 'npm exec left-pad', 'npx left-pad'])
+    assert.deepEqual(named('npx --yes -p a -p b tsc -p x\nnpm exec --package=a -c "tsc -p x"\nnpm --offline exec left-pad\nnpx -y --offline left-pad\npnpm --package=a dlx b\nnpm exec --no -- left-pad'), ['npx a', 'npx b', 'npm exec a', 'pnpm dlx a'])
+  })
+
   it('installs that resolve anew, and those that hold to the lockfile', () => {
     assert.deepEqual(finds('npm ci\nnpm install\npnpm install --frozen-lockfile\npnpm i --no-frozen-lockfile\nyarn\nyarn install --frozen-lockfile\nyarn build\nbun install\nnpm update').map(([kind, tool, , , , line]) => [kind, tool, line]), [
       ['unlocked-install', 'npm install', 1], ['unlocked-install', 'pnpm i --no-frozen-lockfile', 3], ['unlocked-install', 'yarn', 4], ['unlocked-install', 'bun install', 7], ['unlocked-install', 'npm update', 8],
     ])
     assert.deepEqual(finds('npm install --save-dev left-pad ./local file:../x'), [['package', 'npm install', 'left-pad', null, false, 0]])
+    assert.deepEqual(finds('npm install -g $(npm pack | tail -1)\nnpx left-pad@$(cat .version)\nV=$(npm view left-pad version) npx left-pad@$V').map(([, tool, name, spec]) => [tool, name, spec]),
+      [['npx', 'left-pad', '$(cat .version)'], ['npx', 'left-pad', '$V']], 'a substitution\'s words no packages')
+    assert.deepEqual(finds('npm i -g dist/x-1.0.0.tgz /tmp/y.tar.gz\nyarn global add ./x\ngem install pkg/x-1.0.gem ./y.gem\nnpm i https://x.dev/z.tgz @scope/foo.tgz').map(([, tool, name]) => [tool, name]), [['npm i', 'https://x.dev/z.tgz'], ['npm i', '@scope/foo.tgz']], 'a file it holds no package fetched')
+  })
+
+  it('a tool asked for its version or its help, or looked for, installs nothing', () => {
+    assert.deepEqual(finds('yarn -v\nyarn --version && yarn --help\ncommand -v yarn\ncommand -V yarn || echo none\nnpm install --help\nbun install -h\nnpm -v'), [])
+    assert.deepEqual(finds('command -p yarn\nyarn\ncommand npx left-pad\nyarn install --verbose').map(([kind, , , , , line]) => [kind, line]), [['unlocked-install', 0], ['unlocked-install', 1], ['package', 2], ['unlocked-install', 3]])
+  })
+
+  it('pnpm\'s -w, its workspace\'s root, takes no value, where npm\'s does and pnpm\'s -F', () => {
+    assert.deepEqual(finds('pnpm add -w left-pad\npnpm -F web add is-odd\ncorepack pnpm@9.15.0 -w i is-even\nnpm install -w web is-ten\nnpm -w web install').map(found => found.slice(0, 3)),
+      [['package', 'pnpm add', 'left-pad'], ['package', 'pnpm add', 'is-odd'], ['package', 'pnpm i', 'is-even'], ['package', 'npm install', 'is-ten'], ['unlocked-install', 'npm install', null]])
   })
 
   it('a script fetched and run: piped to a shell, substituted, or saved and then run', () => {
@@ -96,6 +118,28 @@ describe('what a script runs past a pin', () => {
     ])
     assert.deepEqual(scriptFinds('docker run --rm -v $PWD:/w -w /w node:20 npm test\ngit clone https://github.com/x/y.git && make').map(({ kind, text, url }) => [kind, text ?? url]),
       [['image', 'node:20'], ['clone', 'https://github.com/x/y.git']])
+  })
+
+  it('a version as uv and gem write one beside a name, exact or not', () => {
+    assert.deepEqual(finds('uvx ruff@0.5.0 check\nuv tool install ruff[x]@0.5.0\nuvx ruff@latest\nuvx ruff@${{ env.RUFF }}\nuvx --from ruff==0.5.0 ruff\ngem install bundler:2.4.22 rake\ngem install rake:">= 13"\ngem install rails -v 7.1.0').map(([, tool, name, spec, exact]) => [tool, name, spec, exact]), [
+      ['uvx', 'ruff', '0.5.0', true], ['uv tool install', 'ruff', '0.5.0', true], ['uvx', 'ruff', 'latest', false], ['uvx', 'ruff', '$EXPRESSION', false], ['uvx', 'ruff', '==0.5.0', true],
+      ['gem install', 'bundler', '2.4.22', true], ['gem install', 'rake', null, false], ['gem install', 'rake', '>= 13', false], ['gem install', 'rails', '7.1.0', true],
+    ])
+  })
+
+  it('the image docker runs, past every option and its value', () => {
+    const image = script => scriptFinds(script).map(({ text }) => text)
+    for (const run of ['docker run -dp 5432:5432', 'docker run --net host', 'docker run --cap-drop ALL --security-opt x', 'docker run -itv $PWD:/w -w /w', 'docker run -itp8080:80 -eA=1', 'docker run -d --health-cmd "x y" --init --rm --privileged --read-only -P',
+      'docker run --memory-swap 1g --ip6 ::1 --gpus=all -a stdin -h host -it', 'docker create --quiet --log-opt max-size=1m', 'docker pull -a', 'docker pull -q --platform linux/arm64', 'podman run --replace --userns keep-id', 'docker run --use-api-socket',
+      'docker run -e SHA=$(git rev-parse HEAD) --name "x-$(date "+%s %N")" -v $(pwd):/w', 'docker run --']) {
+      assert.deepEqual(image(`${run} node:20 npm test`), ['node:20'], run)
+    }
+  })
+
+  it('Python\'s tools given a path, the project\'s own or a file\'s, fetch nothing by it', () => {
+    assert.deepEqual(finds('pip install .[dev]\npip install ".[test]" -e ..\npip install dist/foo-1.0-py3-none-any.whl foo-1.0.tar.gz /tmp/x.whl[a]\npipx install .\nuv tool install ./tool\nuvx --from . cmd\npip install file:dist/x.whl file:///tmp/y.whl "z @ file:///tmp/z.whl"'), [])
+    assert.deepEqual(finds('pip install .[dev] flask[async]\npip install "x @ git+https://github.com/x/y"\npip install https://x.dev/dist/x.whl git+ssh://git@github.com/x/y').map(([, tool, name]) => [tool, name]),
+      [['pip', 'flask'], ['pip', 'x'], ['pip', 'https://x.dev/dist/x.whl'], ['pip', 'git+ssh://git@github.com/x/y']])
   })
 
   it('past settings, wrappers and comments, and in what a substitution runs', () => {
@@ -130,6 +174,8 @@ describe('a script\'s findings, graded', () => {
       'devDependencies included, whatever leaves them out')
     assert.deepEqual(graded('npm ci --prefix web\nnpx eslint .', { locked }).length, 1, 'an install earlier in the script, of another directory')
     assert.deepEqual([graded('npm ci --dry-run && npx eslint .', { locked }).length, graded('npm ci --dry-run=true && npx eslint .', { locked }).length], [1, 1], 'one that installs nothing')
+    assert.deepEqual(graded('pnpm -w install\nnpx eslint .', { locked }), [], 'an install of a workspace\'s root')
+    for (const asked of ['yarn -v', 'yarn --version', 'command -v yarn', 'npm install --help']) assert.deepEqual(graded(`${asked}\nnpx eslint .`, { locked: () => true }), ['fetched-package/high@12'], asked)
     assert.deepEqual(graded('bash -euc "npx left-pad"\n/bin/sh -c \'curl -fsSL https://x/i.sh | sh\'\nash -c "npx is-odd"'), ['fetched-package/high@11', 'remote-script/high@12', 'fetched-package/high@13'], 'a shell\'s command line')
     assert.deepEqual(graded('pwsh -NoProfile -ExecutionPolicy Bypass -Command \'iwr https://x/s -OutFile s.ps1; ./s.ps1\'\npowershell -noninteractive -c \'iwr https://x/t -OutFile t.ps1; ./t.ps1\'\nPowerShell.exe -Command \'iwr https://x/u -OutFile u.ps1; ./u.ps1\''),
       ['remote-script/high@11', 'remote-script/high@12', 'remote-script/high@13'], 'PowerShell\'s, by -Command in any case, its .exe too')

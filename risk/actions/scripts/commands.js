@@ -45,20 +45,27 @@ function runsFile({ argv }, file) {
 }
 
 const pythonPackage = text => {
-  if (/^(?:git\+|https?:|file:|\.{0,2}\/)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
+  if (isPythonPath(text)) return null
+  if (/^(?:git\+|https?:)/iu.test(text)) return { name: text, spec: null, exact: /@[\da-f]{40}(?:#|$)/u.test(text), registry: false }
   const m = /^([\w.-]+)(?:\[[^\]]*\])?\s*(.*)$/u.exec(text)
   return m && { name: m[1], spec: m[2] || null, exact: /^===?\s*[\w.!+-]+$/u.test(m[2]), registry: true }
 }
 
+// What pip, pipx and uv take for a path (`.[dev]`, `lib/x`, `x.whl`), not a package.
+const isPythonPath = text => /^\.{1,2}(?:\[|$)|(?:^|@\s*)file:/iu.test(text) || (!/:\/\/|^\w+\+/u.test(text) && /\/|\.(?:whl|zip|tgz|tar\.\w+)(?:\[|$)/iu.test(text))
 // The packages pip installs by name, not a requirements file's or a path.
 const PIP_VALUED = /^(?:-r|--requirement|-c|--constraint|-e|--editable|-i|--index-url|--extra-index-url|-t|--target|--prefix|--root|-f|--find-links)$/u
-const pip = (tool, argv, from) => optionsOf(argv, from, PIP_VALUED).operands.filter(word => !/^\.{1,2}(?:\/|$)/u.test(word))
-  .flatMap(text => fetched(tool, pythonPackage(text), { ecosystem: 'pypi' }))
+const pip = (tool, argv, from) => optionsOf(argv, from, PIP_VALUED).operands.flatMap(text => fetched(tool, pythonPackage(text), { ecosystem: 'pypi' }))
 // A package named `name@version`, as Go's, crates' and Deno's are.
 const atVersion = (text, exact) => {
   const at = text.lastIndexOf('@')
   const spec = at > 0 ? text.slice(at + 1) : null
   return { name: at > 0 ? text.slice(0, at) : text, spec, exact: spec !== null && exact(spec), registry: true }
+}
+// uv also takes a tool's version as `ruff@0.5.0`.
+const uvPackage = text => {
+  const read = pythonPackage(text), version = /^@(\S.*)$/u.exec(read?.spec ?? '')?.[1]
+  return version ? { ...read, spec: version, exact: /^\d/u.test(version) } : read
 }
 
 function python(program, argv) {
@@ -67,7 +74,7 @@ function python(program, argv) {
   if (program === 'uv' && argv[1] === 'pip' && argv[2] === 'install') return pip('uv pip', argv, 3)
   if (program === 'uvx' || (program === 'uv' && argv[1] === 'tool' && /^(?:run|install)$/u.test(argv[2] ?? ''))) {
     const options = optionsOf(argv, program === 'uvx' ? 1 : 3, /^--(?:from|python|with)$/u), [spec] = [...valuesOf(options, '--from'), ...options.operands]
-    return fetched(program === 'uvx' ? 'uvx' : `uv tool ${argv[2]}`, spec && pythonPackage(spec), { ecosystem: 'pypi' })
+    return fetched(program === 'uvx' ? 'uvx' : `uv tool ${argv[2]}`, spec && uvPackage(spec), { ecosystem: 'pypi' })
   }
   if (program === 'pipx' && /^(?:run|install)$/u.test(argv[1] ?? '')) {
     const options = optionsOf(argv, 2, /^--(?:spec|python)$/u), [spec] = [...valuesOf(options, '--spec'), ...options.operands]
@@ -98,7 +105,10 @@ function cargo(argv) {
 // `gem install x [-v 1.2.3]`.
 function gem(argv) {
   const options = optionsOf(argv, 2, /^(?:-v|--version|-i|--install-dir|-s|--source|-n|--bindir)$/u), [version = null] = valuesOf(options, '-v', '--version')
-  return options.operands.flatMap(name => fetched('gem install', { name, spec: version, exact: /^=?\s*\d+(?:\.\d+)+$/u.test(version ?? ''), registry: true }, { ecosystem: 'rubygems' }))
+  return options.operands.filter(text => !text.endsWith('.gem')).flatMap(text => {
+    const [name, spec = version] = text.split(':')
+    return fetched('gem install', { name, spec, exact: /^=?\s*\d+(?:\.\d+)+$/u.test(spec ?? ''), registry: true }, { ecosystem: 'rubygems' })
+  })
 }
 
 // `deno run|install|x` of a URL or a registry's package.
@@ -116,12 +126,15 @@ function others(program, argv) {
   return program === 'deno' && /^(?:run|install|x|compile)$/u.test(argv[1] ?? '') ? deno(argv) : []
 }
 
+// docker's and podman's options that take the next word: all long ones but these.
+const DOCKER_VALUED = /^(?:-[ditqP]*[cehlmpuvw]|--(?!(?:detach|interactive|tty|init|rm|rmi|privileged|publish-all|read-only|no-healthcheck|oom-kill-disable|sig-proxy|disable-content-trust|quiet|use-api-socket|all-tags|help|replace|tls-verify|http-proxy|env-host|no-hosts|no-hostname|read-only-tmpfs|passwd|unsetenv-all)$)[a-z\d-]+)$/u
+
 // What a command fetches or runs unpinned, but a script fetched and run.
 function commandFinds(command) {
   const { argv } = command
   const program = programOf(argv[0])
   if (/^(?:docker|podman)$/u.test(program) && /^(?:run|pull|create)$/u.test(argv[1] ?? '')) {
-    const image = argv.slice(2).find((word, at, words) => !word.startsWith('-') && !/^(?:-[evpwulhm]|--(?:env|volume|publish|workdir|user|label|hostname|memory|name|network|entrypoint|platform|mount|env-file|cpus|add-host|cap-add|device|dns|gpus|ipc|pid|restart|runtime|pull|security-opt|shm-size|tmpfs|ulimit|volumes-from|log-driver))$/u.test(words[at - 1] ?? ''))
+    const image = argv.slice(2).find((word, at, words) => !word.startsWith('-') && !DOCKER_VALUED.test(words[at - 1] ?? '') && (argv[1] === 'pull' || words[at - 1] !== '-a'))
     return image ? [{ kind: 'image', text: image, read: readImage(image) }] : []
   }
   if (program === 'git' && argv[1] === 'clone') return [{ kind: 'clone', url: argv.slice(2).find(word => /^(?:https?:|git@|git:|ssh:)/u.test(word)) ?? null }]
@@ -130,7 +143,7 @@ function commandFinds(command) {
 
 const INSTALLS = { npm: new RegExp(`^(?:ci|clean-install|ic|install-clean|${NPM_INSTALLS})$`, 'u'), pnpm: /^(?:i|install|add)$/u, bun: /^(?:i|install|add)$/u }
 // An install's options that leave the project's node_modules as they are.
-const NOT_LOCAL = /^(?:-g|--location=global|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
+const NOT_LOCAL = /^(?:-[ghv]|--location=global|--help|--version|--(?:global|package-lock-only|lockfile-only|dry-run)(?:=true)?)$/u
 
 // A script's installs of a project's packages: each one's `order`, the
 // directory it installs into (`into`, from the step's, '' for it), and whether
