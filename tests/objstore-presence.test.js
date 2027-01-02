@@ -12,6 +12,7 @@ import { after, before, describe, it } from 'node:test'
 
 import { deriveObjstoreKeys } from '../client/sync/objstore.ts'
 import { computeContentHash } from '../client/sync/objstore-crypto.ts'
+import { loadPresenceCache } from '../client/sync/presence-cache.js'
 import { SESSION_RESTART_REASON } from '../client/sync/socket-transport.ts'
 import { createObjstoreSession } from './_objstore-session.js'
 import { gunzipBytes, gzipBytes } from '../common/gzip.js'
@@ -160,6 +161,45 @@ describe('client/sync/objstore-presence', () => {
     return createObjstoreSession({ serverUrl, httpOrigin, keys })
   }
 
+  // Turns sync back on, then deletes `ws` and `files`, as the test ends.
+  function cleanUpAfter(t, ws, ...files) {
+    t.after(async () => {
+      triageSync.setProtocolLocked(false)
+      triageSync.setEnabled(true)
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      for (const fileName of files) await deleteFile(fileName).catch(() => {})
+    })
+  }
+
+  async function openPeerFor(t, ws) {
+    const peer = await openPeerSession(ws)
+    t.after(() => peer.close())
+    return peer
+  }
+
+  async function putReport(peer, fileName, text, prev = null) {
+    const put = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(text)), prev })
+    assert.equal(put.ok, true)
+    return put.meta
+  }
+
+  // Opens a workspace with the relay out of reach until opening it failed,
+  // cutting short the 10 s the client waits for a connection.
+  async function openWithoutRelay(t, name) {
+    const ws = await createWorkspaceWithReports(name, [])
+    cleanUpAfter(t, ws)
+    triageSync.setProtocolLocked(true)
+    const { setTimeout } = globalThis
+    const shortened = t.mock.method(globalThis, 'setTimeout', (cb, ms, ...args) => setTimeout(cb, ms === 10_000 ? 50 : ms, ...args))
+    openWorkspace(ws.id)
+    const failed = __test__.getEntry(ws.id)
+    await failed.ready
+    shortened.mock.restore()
+    assert.match(String(failed.err), /connect timeout/u)
+    return { ws, failed }
+  }
+
   it('isInRemote returns false for any workspace that has not been opened', () => {
     assert.equal(isInRemote('nonexistent-ws-id', 'some-file.json'), false)
   })
@@ -272,6 +312,147 @@ describe('client/sync/objstore-presence', () => {
       await deleteWorkspace(ws.id)
     }
   })
+
+  it('openWorkspace tries again after it failed to open', async (t) => {
+    const { ws, failed } = await openWithoutRelay(t, 'presence-reopened-by-hand')
+    openWorkspace(ws.id)
+    const entry = __test__.getEntry(ws.id)
+    assert.notEqual(entry, failed)
+    assert.equal(failed.disposed, true)
+    triageSync.setProtocolLocked(false)
+    assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
+    assert.equal(__test__.getEntry(ws.id), entry, 'one still opening is left alone')
+    openWorkspace(ws.id)
+    assert.equal(__test__.getEntry(ws.id), entry, 'so is an open one')
+  })
+
+  it('a report joining a workspace while sync is switched off opens no presence session', async (t) => {
+    const ws = await createWorkspace('presence-sync-off')
+    cleanUpAfter(t, ws)
+    triageSync.setEnabled(false)
+    await setReportWorkspace('added-while-off.json', ws.id)
+    assert.equal(__test__.getEntry(ws.id), undefined)
+    assert.equal(triageSync.connected, false)
+  })
+
+  const DELETED_BUNDLE = 'sha512-deleted-from-closed'
+  for (const [what, claim, put, remove] of [
+    ['report', (id) => setReportWorkspace('gone.json', id), (peer) => peer.put({ fileName: 'gone.json', content: Buffer.from('payload'), prev: null }),
+      (id) => deleteFromRemote(id, 'gone.json')],
+    ['bundle', (id) => setBundleWorkspace(DELETED_BUNDLE, id), (peer) => peer.putBundle({ integrity: DELETED_BUNDLE, name: 'b.js', content: Buffer.from('payload'), prev: null }),
+      (id) => deleteBundleFromRemote(id, DELETED_BUNDLE)],
+  ]) {
+    it(`a ${what} deleted while sync is switched off leaves the remote at once, and sync stays off`, async (t) => {
+      const ws = await createWorkspace(`presence-off-${what}`)
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
+      assert.equal((await put(peer)).ok, true)
+      triageSync.setEnabled(false)
+      const started = performance.now()
+      const deleting = remove(ws.id)
+      // Opening it, as the rest of the app does, still does nothing.
+      openWorkspace(ws.id)
+      assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
+      assert.ok(performance.now() - started < 5_000, 'no wait for an inventory that never comes')
+      assert.equal(__test__.getEntry(ws.id), undefined)
+      assert.deepEqual([triageSync.isEnabled(), triageSync.status, triageSync.connected], [false, 'off', false])
+      const verify = await openPeerFor(t, ws)
+      assert.deepEqual(await verify.list(), [])
+    })
+
+    it(`a ${what} deleted from a workspace that isn't open leaves its cache, which keeps the rest`, async (t) => {
+      const ws = await createWorkspace(`presence-cached-${what}`)
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
+      const cached = () => {
+        const { names = {}, bundles = {} } = loadPresenceCache(ws.id) ?? {}
+        return [...Object.values(names), ...Object.values(bundles)]
+      }
+      await putReport(peer, 'kept.json', 'payload')
+      await setReportWorkspace('kept.json', ws.id)
+      await claim(ws.id)
+      for (const [enabled, closed] of [[true, false], [true, true], [false, false]]) {
+        assert.equal((await put(peer)).ok, true)
+        openWorkspace(ws.id)
+        await awaitPresence(() => cached().length === 2, 'both cached')
+        closeWorkspace(ws.id)
+        triageSync.setEnabled(enabled)
+        const deleting = remove(ws.id)
+        if (closed) {
+          await __test__.getEntry(ws.id).connected.promise
+          closeWorkspace(ws.id)
+        }
+        assert.equal((await deleting).ok, true)
+        assert.deepEqual(cached(), ['kept.json'])
+      }
+    })
+
+    it(`a workspace opened while a ${what} is deleted from it stays open`, async (t) => {
+      const ws = await createWorkspace(`presence-kept-open-${what}`)
+      cleanUpAfter(t, ws)
+      const deletions = [remove(ws.id), remove(ws.id)]
+      const entry = __test__.getEntry(ws.id)
+      openWorkspace(ws.id)
+      await Promise.all(deletions)
+      assert.equal(__test__.getEntry(ws.id), entry)
+      assert.equal(entry.disposed, false)
+      closeWorkspace(ws.id)
+      // With nobody else wanting it, it is open for as long as the last one takes.
+      const [first, last] = [remove(ws.id), remove(ws.id)]
+      await first
+      await last
+      assert.equal(__test__.getEntry(ws.id), undefined)
+    })
+  }
+
+  it('sync switched on while a delete made with it off still runs comes online', async (t) => {
+    const ws = await createWorkspaceWithReports('presence-on-during-delete', ['theirs.json'])
+    cleanUpAfter(t, ws)
+    const peer = await openPeerFor(t, ws)
+    triageSync.setEnabled(false)
+    const deleting = deleteFromRemote(ws.id, 'gone.json')
+    await __test__.getEntry(ws.id).connected.promise
+    triageSync.setEnabled(true)
+    openWorkspace(ws.id)
+    assert.equal((await deleting).ok, true)
+    await awaitSyncOnline()
+    await putReport(peer, 'theirs.json', 'payload')
+    await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'broadcast received')
+  })
+
+  for (const [what, enabled, close] of [
+    ['its workspace is closed', true, closeWorkspace],
+    ['its workspace, opened for it with sync off, is closed', false, closeWorkspace],
+    // As ui/view/client-sync.js switches it off.
+    ['sync is switched off', true, (id) => { closeWorkspace(id); triageSync.setEnabled(false) }],
+  ]) {
+    it(`a delete still running when ${what} goes through, and a workspace opened meanwhile lists what is left`, async (t) => {
+      const ws = await createWorkspaceWithReports('presence-closed-during-delete', ['kept.json', 'gone.json'])
+      cleanUpAfter(t, ws)
+      const peer = await openPeerFor(t, ws)
+      await putReport(peer, 'kept.json', 'payload')
+      for (const reopen of [false, true]) {
+        await putReport(peer, 'gone.json', 'payload')
+        triageSync.setEnabled(enabled)
+        const deleting = deleteFromRemote(ws.id, 'gone.json')
+        close(ws.id)
+        assert.equal(__test__.getEntry(ws.id), undefined)
+        if (reopen) {
+          triageSync.setEnabled(true)
+          openWorkspace(ws.id)
+        }
+        assert.deepEqual(await deleting, { ok: true, deletedVersion: 1 })
+        if (reopen) {
+          await awaitPresence(() => isInRemote(ws.id, 'kept.json'), 'inventory')
+          assert.equal(remoteCount(ws.id), 1)
+        } else if (!triageSync.isEnabled()) {
+          // Nothing holds the socket once the delete is done.
+          await new Promise((resolve) => { setImmediate(resolve) })
+          assert.equal(triageSync.connected, false)
+        }
+      }
+    })
+  }
 
   it('putFile rejects when the workspace is not open', async () => {
     await assert.rejects(
