@@ -406,15 +406,23 @@
       position: absolute; z-index: 2; top: 5px; right: 5px;
       gap: 0; margin: 0;
     }
-    & .kanban-detail-actions button {
-      display: grid; place-items: center;
-      width: 16px; height: 14px; padding: 0;
+    /* The windows' small buttons. Under the pointer only the background's color is
+       set, so a caption button keeps its glyph. */
+    & .kanban-detail-actions button,
+    & :is(.bundle-source-close, .bundle-source-open-code, .bundle-code-copy-path, .bundle-code-github-link,
+      .bundle-code-importers-toggle, .bundle-source-pretty-toggle, .bundle-source-lockfile-toggle, .bundle-source-wrap-toggle,
+      .focus-nav-btn) {
       border: 0;
       background: var(--w95-face); color: #000;
       box-shadow: var(--w95-raised);
 
       &:hover { background-color: var(--w95-face); color: #000; }
-      &:active { box-shadow: var(--w95-pressed); }
+      &:active:not(:disabled) { box-shadow: var(--w95-pressed); }
+    }
+    & .kanban-detail-actions button {
+      display: grid; place-items: center;
+      width: 16px; height: 14px; padding: 0;
+
       & svg { width: 10px; height: 10px; }
     }
     & .kanban-detail-actions :is(.kanban-detail-expand, .kanban-detail-close) {
@@ -441,35 +449,21 @@
     & .bundle-source-close {
       position: absolute; z-index: 1; top: 5px; right: 5px;
       width: 16px; height: 14px;
-      border: 0;
       background: var(--w95-glyph-close), var(--w95-face);
-      box-shadow: var(--w95-raised);
       font-size: 0;
-
-      &:hover { border-color: transparent; }
-      &:active { box-shadow: var(--w95-pressed); }
     }
     & .bundle-source-body { box-shadow: var(--w95-sunken); }
     & :is(.bundle-code-copy-path, .bundle-code-github-link, .bundle-code-importers-toggle, .bundle-source-pretty-toggle,
       .bundle-source-lockfile-toggle, .bundle-source-wrap-toggle) {
       width: 23px; height: 22px;
-      background: var(--w95-face); color: #000;
-      box-shadow: var(--w95-raised);
 
-      &:hover { background: var(--w95-face); color: #000; }
       &:active, &[aria-pressed='true'] { background: var(--w95-dither); box-shadow: var(--w95-pressed); color: #000; }
     }
     /* Its count beside its icon. */
     & .bundle-code-importers-toggle { width: auto; min-width: 23px; }
     & .bundle-source-open-code {
       height: 22px;
-      border: 0; border-radius: 0;
-      background: var(--w95-face); color: #000;
-      box-shadow: var(--w95-raised);
       font-size: 11px;
-
-      &:hover { background: var(--w95-face); color: #000; }
-      &:active { box-shadow: var(--w95-pressed); }
     }
 
     /* The finding's column is the window's side panel: the window widens under its
@@ -526,16 +520,11 @@
     }
     & .focus-nav-btn {
       width: 22px; height: 21px;
-      border: 0;
-      background: var(--w95-face);
-      box-shadow: var(--w95-raised);
 
       & svg { display: none; }
       /* 15px tall, so the glyph lands on whole pixels in the 21px button. */
       &::before { content: ''; width: 16px; height: 15px; background: var(--w95-arrow-left); }
       &[data-focus-nav='next']::before, &[data-kanban-nav='next']::before { background: var(--w95-arrow-right); }
-      &:hover:not(:disabled) { border-color: transparent; }
-      &:active:not(:disabled) { box-shadow: var(--w95-pressed); }
       &:active:not(:disabled)::before { translate: 1px 1px; }
       &:disabled { opacity: 1; }
       &:disabled::before { filter: invert(50%) drop-shadow(1px 1px #fff); }
