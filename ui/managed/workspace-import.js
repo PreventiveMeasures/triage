@@ -1,5 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { FileDrop, ManagedPage, initially } from './page.js'
+import { FileDrop, ManagedPage } from './page.js'
+import { initially } from '../view/initially.js'
 import { pickFiles } from './file-uploads.js'
 import { whileConnected } from '../view/while-connected.js'
 import commonStyles from './styles/common.css'

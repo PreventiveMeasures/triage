@@ -1,5 +1,6 @@
 import { html, unsafeCSS } from 'lit'
-import { FileDrop, ManagedPage, emptyState, errorMessage, initially } from './page.js'
+import { FileDrop, ManagedPage, emptyState, errorMessage } from './page.js'
+import { initially } from '../view/initially.js'
 import { openAdminPage } from './navigation.js'
 import { jsonEndpoint } from './admin-api.js'
 import { uploadFiles } from './file-uploads.js'

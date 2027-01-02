@@ -1,29 +1,20 @@
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { managedAppState } from './state.js'
 import { adminIcon, adminNavigation } from './navigation.js'
 import { pickFiles } from './file-uploads.js'
 import { emit } from '../view/emit.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { installPageTooltips } from '../view/tooltip.js'
-
-// A page's reactive state, starting as `initial`, or as what it returns.
-export const initially = initial => ({ state: true, initial })
 
 // The host passes its session across the lazy-bundle boundary rather than each
 // page probing for it. A page names what it loads as `static collection = [key,
 // label, fetch]`, each result shown by `_show`; one that loads otherwise overrides `_load`.
-export class ManagedPage extends LitElement {
+export class ManagedPage extends SeededElement {
   static properties = { session: { attribute: false, initial: null }, allowShare: { attribute: false, initial: false },
     _loading: initially(false), _data: initially(null), _error: initially(null) }
 
-  // Each property, a subclass's too, starts as its `initial`, where it names one.
-  constructor() {
-    super()
-    this.appState = managedAppState
-    this._loadRequest = null
-    for (const [name, { initial }] of this.constructor.elementProperties) {
-      if (initial !== undefined) this[name] = typeof initial === 'function' ? initial() : initial
-    }
-  }
+  appState = managedAppState
+  _loadRequest = null
 
   get _role() { return this.session?.role ?? null }
   get _csrf() { return this.session?.csrfToken ?? null }

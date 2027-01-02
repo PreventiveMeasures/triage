@@ -1,5 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
-import { ManagedPage, errorMessage, initially, loadingRows } from './page.js'
+import { ManagedPage, errorMessage, loadingRows } from './page.js'
+import { initially } from '../view/initially.js'
 import { jsonEndpoint } from './admin-api.js'
 import commonStyles from './styles/common.css'
 import aliasStyles from './styles/repository-aliases.css'
