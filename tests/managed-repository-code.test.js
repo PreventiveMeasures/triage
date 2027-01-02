@@ -478,7 +478,7 @@ test('a repository renamed has what was kept under its name before removed as a 
   await request.settle()
   // The directory read by its new name, kept unless the read by its name
   // before removed its commit's as it found the name moved on.
-  const renamed = `cache/repository-code/1/${commit}/v1-${createHash('sha256').update(JSON.stringify(['org/renamed', 'src/allowed'])).digest('hex')}.json.br`
+  const renamed = `cache/repository-code/1/${commit}/v3-${createHash('sha256').update(JSON.stringify(['org/renamed', 'src/allowed'])).digest('hex')}.json.br`
   assert.deepEqual((await request.kept()).filter(key => key !== renamed), [], 'none kept under its name before')
   assert.equal((await request('src/allowed')).bytes.equals(read.bytes), true, 'read by its new name')
   await request.settle()
