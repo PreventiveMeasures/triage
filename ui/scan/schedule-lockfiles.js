@@ -145,11 +145,12 @@ export class ScheduleLockfiles extends LitElement {
     if (matching.length === 0) return null
     const paths = matching.map(row => row.path)
     const selected = paths.filter(path => chosen.has(path)).length
+    // Unticking a missing file drops its row, and the next row reuses its box: hence `live()`.
     return html`<div class="group" role="group" aria-label=${repo.label}>
-      <label class="group-head"><input type="checkbox" aria-label=${`All of ${repo.label}`} .checked=${selected === paths.length} .indeterminate=${selected > 0 && selected < paths.length} @change=${e => this._toggle(repo, paths, e.target.checked)}><strong data-tooltip-truncated data-tooltip=${repo.label}>${repo.label}</strong><span>${selected} of ${paths.length}${found?.status === 'loading' ? ' · searching…' : ''}</span></label>
-      ${matching.map(row => html`<label class="lockfile"><input type="checkbox" .checked=${chosen.has(row.path)} @change=${e => this._toggle(repo, [row.path], e.target.checked)}><span class="path" data-tooltip-truncated data-tooltip=${row.path}>${row.path}</span>${row.missing
+      <label class="group-head"><input type="checkbox" aria-label=${`All of ${repo.label}`} .checked=${live(selected === paths.length)} .indeterminate=${selected > 0 && selected < paths.length} @change=${e => this._toggle(repo, paths, e.target.checked)}><strong data-tooltip-truncated data-tooltip=${repo.label}>${repo.label}</strong><span>${selected} of ${paths.length}${found?.status === 'loading' ? ' · searching…' : ''}</span></label>
+      ${matching.map(row => html`<label class="lockfile"><input type="checkbox" .checked=${live(chosen.has(row.path))} @change=${e => this._toggle(repo, [row.path], e.target.checked)}><span class="path" data-tooltip-truncated data-tooltip=${row.path}>${row.path}</span>${row.missing
         ? html`<span class=${`tag ${found?.status === 'ready' && !found.cut ? 'warn' : ''}`}>${found?.status === 'ready' && !found.cut ? 'Not at the default branch head' : 'Chosen'}</span>`
-        : html`<span class="tag" data-tooltip=${row.configured ? 'Built from the entries its stasis.config.json lists' : 'No stasis.config.json beside it: built from the entry points Stasis suggests there'}>${row.configured ? 'stasis.config.json' : 'Suggested entries'}</span>`}</label>`)}
+        : html`<span class=${`tag ${row.configured ? '' : 'warn'}`} data-tooltip=${row.configured ? 'Built from the entries its stasis.config.json lists' : 'No stasis.config.json beside it lists entries to build: each run skips it'}>${row.configured ? 'stasis.config.json' : 'No stasis.config.json'}</span>`}</label>`)}
       ${found?.cut ? html`<p class="note">GitHub listed only part of this repository. Some stasis.lock.json files may be missing.</p>` : nothing}
     </div>`
   }
