@@ -171,6 +171,8 @@ test('a file reads as text, or is not UTF-8, holds controls, is a source map, ha
   assert.equal(category('lib/a.js', `${code}\nconst map = \`\n//# sourceMappingURL=data:application/json;base64,\${encode(map)}\``), 'ascii',
     'code that writes one has none')
   assert.equal(category('lib/a.js', `${code}\n//# sourceMappingURL=data:application/json,%7B%22version%22%3A3%7D`), 'inline-map', 'percent-encoded')
+  assert.equal(category('lib/a.css', `a { b: c }\n/*# sourceMappingURL=data:application/json;base64,e30=${' '.repeat(1e6)}*/${' '.repeat(1e6)}`), 'inline-map', 'blanks after it')
+  assert.equal(category('lib/a.js', `//# sourceMappingURL=data:application/json;base64,e30=${' '.repeat(1e6)}+ x`), 'minified', 'but no code, told in time as the line\'s length')
   for (const prose of ['README.md', 'docs/guide.markdown', 'LICENSE', 'CHANGELOG', 'CHANGELOG.md', 'HISTORY', 'notes.txt', 'LICENSE-MIT', 'LICENSE.txt',
     'LICENSE-LGPL2.1', 'LICENSE-GPL-3.0', 'README.org', 'README.rdoc', 'README.asc', 'History.mdown', 'CHANGES.2.0', 'LICENSE.2.0']) {
     assert.equal(category(prose, `${long} words\nmore`), 'ascii', `${prose}: prose wraps`)
@@ -302,6 +304,17 @@ test('code minified into shorter lines is minified too, by its lines\' length an
   assert.equal(category('src/d.css', `${Array.from({ length: 6 }, (_, i) => `.list .item-${i}`).join(', ')} { color: red; margin: 0 auto; }\n`), 'ascii')
   assert.equal(category('src/About.jsx', `export const About = () => <p>${'We build tools that make reviewing code a little easier for everyone '.repeat(8)}</p>\n`), 'ascii',
     'nor what minifiers never write, as JSX')
+})
+
+test('a stylesheet\'s average told in time as its length, whatever repeats in it', { timeout: 10_000 }, () => {
+  const minified = `${'.a{color:red;margin:0 auto}'.repeat(12)}\n`
+  const lines = repeated => `${repeated.repeat(Math.floor(900 / repeated.length))}\n`.repeat(500)
+  const category = (path, text) => npmFileReadability(path, `${minified}${text}`).category
+  assert.equal(category('dist/a.css', lines('\\/*')), 'minified', 'a comment never closed is one to its end')
+  assert.equal(category('dist/a.css', `"${'\\"\\\n'.repeat(1e6)}\n`), 'minified', 'a string never closed one to its line\'s, past those a `\\` joins to it')
+  assert.equal(category('dist/a.css', `"${`${'\\"'.repeat(100)}\\\n`.repeat(5000)}\\`), 'minified', 'to the text\'s where a `\\` is its last')
+  assert.equal(category('dist/a.css', `.a${' '.repeat(900)}.b\n`.repeat(4500)), 'minified', 'blanks a selector needs')
+  for (const repeated of ['.a + .b ', '--a + ', '--a:1 + ']) assert.equal(category('src/a.css', lines(repeated)), repeated.includes(':') ? 'minified' : 'ascii', repeated)
 })
 
 test('an obfuscator\'s fingerprint is 20 of its _0x names or more, or the loop it turns its strings with', () => {
@@ -1216,7 +1229,7 @@ test('the risk score is the first chip in the Overview and Compare: its ring and
   assert.doesNotMatch(shown, /Lowered by/u, 'none lowered a week out')
   // Out six years among the top 200: what its findings call for mostly taken off.
   answers.stats['scored-aged'] = { downloads: { start: '2026-08-01', end: '2026-09-30', days: Array.from({ length: 61 }, () => 30e6) } }
-  const aged = version('scored-aged', '1.0.0', '2020-01-01T00:00:00.000Z')
+  const aged = version('scored-aged', '1.0.0', new Date(Date.now() - 2370 * 86_400_000).toISOString())
   held(aged)
   const old = await settled(() => npmOverviewBadges({ npm: aged.npm }))
   assert.match(old, /<li><span class=npm-extension npm-risk-score is-low\s+data-tooltip=Risk \d of 100\n[^]*?Lowered by 90%: out 6 years, its package npm's top 200 by downloads/u, 'low, and why')

@@ -9,6 +9,8 @@ export const stringRecord = (value: unknown) => isObject(value)
 
 interface NpmPerson { name: string | null; email: string | null }
 const NPM_ACCOUNT = /^[\w.-]{1,214}$/u
+// npm gives a trusted CI this address. Its name alone could be an account's (`CircleCI`).
+const TRUSTED_EMAIL = 'npm-oidc-no-reply@github.com'
 // The npm accounts known to publish: those with standing on one of npm's
 // most downloaded packages (@preventive/publishers).
 const KNOWN_PUBLISHERS = new Set(publishers.map(name => name.toLowerCase()))
@@ -47,14 +49,16 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   // only match people up; none is kept.
   const author = npmPerson(json['author'])
   if (author?.name) pick['author'] = author.name
-  const accounts = [json['_npmUser'], ...Array.isArray(json['maintainers']) ? json['maintainers'] : []].map(npmPerson)
-    .filter((person): person is NpmPerson & { name: string } => person?.name != null && NPM_ACCOUNT.test(person.name))
   // The npm account that published it, for its profile; or, published by
   // a CI npm trusts (npm's trusted publishing), the CI, as npm names it
   // (`GitHub Actions`).
-  const publisher = npmPerson(json['_npmUser'])?.name
+  const user = npmPerson(json['_npmUser'])
+  const trusted = user?.name != null && isObject(json['_npmUser']) && isObject(json['_npmUser']['trustedPublisher']) && (user.email === TRUSTED_EMAIL || !NPM_ACCOUNT.test(user.name))
+  const accounts = [trusted ? null : user, ...(Array.isArray(json['maintainers']) ? json['maintainers'] : []).map(npmPerson)]
+    .filter((person): person is NpmPerson & { name: string } => person?.name != null && NPM_ACCOUNT.test(person.name))
+  const publisher = trusted ? null : user?.name
   if (publisher && NPM_ACCOUNT.test(publisher)) pick['publisher'] = publisher
-  else if (publisher && publisher.length <= 64 && isObject(json['_npmUser']) && isObject(json['_npmUser']['trustedPublisher'])) pick['trustedPublisher'] = publisher
+  else if (trusted && user.name!.length <= 64) pick['trustedPublisher'] = user.name
   const same = (a: string | null, b: string | null) => a !== null && b !== null && a.toLowerCase() === b.toLowerCase()
   const account = author && accounts.find(person => same(person.email, author.email) || same(person.name, author.name))
   if (account) pick['authorAccount'] = account.name

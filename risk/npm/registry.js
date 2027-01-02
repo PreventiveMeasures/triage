@@ -134,10 +134,13 @@ export async function npmPackageFacts(name, version, oldVersion, context) {
   let tagged = null
   if (cache && given !== undefined) {
     const wanted = given === null ? [version] : [version, given]
-    const [pkg, ...facts] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
+    const [pkg, ...held] = await readEach(cache, [['risk/npm/packages', name], ...wanted.map(at => ['risk/npm/versions', `${name}@${at}`])])
+    // Kept facts that take CircleCI, a CI npm trusts, for an account are read anew.
+    const facts = held.map(fact => fact?.manifest?.publisher === 'CircleCI' ? null : fact)
     const gone = at => Object.hasOwn(pkg.removed, at)
     const stands = oldVersion !== true || fresh(picked) || picked.etag === pkg?.etag
-    if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at))) {
+    // A picked version that npm has since removed is picked again.
+    if (pkg && 'removed' in pkg && stands && wanted.every((at, i) => facts[i] || gone(at)) && (oldVersion !== true || given === null || !gone(given))) {
       const known = () => ({ versions: new Map(wanted.flatMap((at, i) => gone(at) ? [] : [[at, facts[i]]])), removed: new Map(wanted.filter(gone).map(at => [at, pkg.removed[at]])),
         removals: Object.keys(pkg.removed).length, deprecated: pkg.deprecated, takenDown: pkg.takenDown, oldVersion: given })
       if (fresh(pkg)) return known()
@@ -251,7 +254,9 @@ export async function npmPublicFacts(name, context, spec = null) {
   const facts = await kept(context, 'risk/npm/public', spec === null ? name : `${name}@${spec}`, async () => {
     const doc = await packageDocument(name, context, false)
     if (!doc) return { at: context.now, missing: true }
-    const created = firstPublished(doc)
+    const created = firstPublished(doc), versions = plainObject(doc.versions) ? doc.versions : {}
+    // npm still answers for a package unpublished (its times) or taken down (a placeholder).
+    if (Object.keys(versions).length === 0 || npmPlaceholder(versions[doc['dist-tags']?.latest])) return { at: context.now, created, missing: true, installs: null }
     if (spec === null) return { at: context.now, created }
     const version = installedVersion(doc, spec)
     if (version === null) return { at: context.now, created, installs: null }
@@ -259,7 +264,7 @@ export async function npmPublicFacts(name, context, spec = null) {
     return { at: context.now, created, installs: { version, latest: typeof latest === 'string' ? latest : null, published: isTime(doc.time?.[version]) ? doc.time[version] : null,
       scripts: Boolean(npmVersionManifest(json).installScripts) || json?.gypfile === true || json?.hasInstallScript === true } }
   }, hit => context.now - hit.at < PACKAGE_MS)
-  return facts.missing ? null : { created: facts.created, ...spec === null ? {} : { installs: facts.installs } }
+  return facts.missing && !facts.created ? null : { created: facts.created, ...facts.missing ? { missing: true } : {}, ...spec === null ? {} : { installs: facts.installs } }
 }
 
 // From the first of the month before last to yesterday, as the npm viewer asks.

@@ -2,16 +2,22 @@
 // (install-commands.js), tagging services malware uses (HOST_TAGS). A quick
 // read, not a parse: hosts built at runtime (`'https://' + name`) go unseen,
 // so no label doesn't mean nothing is sent.
+import { stretched } from './characters.js'
 import { npmInstallCommands } from './install-commands.js'
 import { NPM_PROSE, SOURCE_MAP } from './readability.js'
 import { NPM_MAX_FOUND, jsMatchAll, jsOffset, lineOf, npmIsScript } from './script.js'
 
 const NPM_MAX_HOSTS = 1000
 
+// A URL's user, up to its `@`. No user follows a `?`, `#` or `\\`: the host came before
+// it (`https://a.dev?to=me@b.dev`). A template's code may hold a `?` or `#` (`${o?.id}@`),
+// so only those two look back for a `${`: doing so at every character is slow.
+const user = () => stretched(String.raw`[^\s/?#\\@'"\x60]|\\(?!\\)|[?#](?<=\$\{[^}\s/]{0,200})`)
 // A URL's host after its scheme (a regex's `https?://` too) and any user:
 // whole, not the start of one built at runtime (`api.service.com.${tld}`).
-const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?`
-const URL_HOST = new RegExp(String.raw`\b(?:https?|wss?|ftp)\??:\/\/(?:[^\s/@'"\x60]*@)?(${LABEL}(?:\.${LABEL})+)(?![\p{L}\p{N}-]|\.[\p{L}\p{N}_$-])`, 'giu')
+// The lengths are DNS's limits.
+const LABEL = String.raw`[\p{L}\p{N}](?:[\p{L}\p{N}-]{0,61}[\p{L}\p{N}])?`
+const URL_HOST = new RegExp(String.raw`\b(?:https?|wss?|ftp)\??:\/\/(?:${user()}@)?(?<name>${LABEL}(?:\.${LABEL}){1,126})(?![\p{L}\p{N}-]|\.[\p{L}\p{N}_$-])`, 'giu')
 const NAMED = /\.(?:\p{L}{2,}|xn--[a-z0-9-]+)$/u
 const IPV4 = /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/u
 // Hosts no code calls out to: this machine, RFC 2606/6761 names, local
@@ -33,20 +39,31 @@ const GITHUB_OWN = new Set(['sponsors', 'orgs', 'apps', 'marketplace', 'features
 const FILE_PATHS = new Set(['blob', 'tree', 'blame', 'wiki'])
 const FORMAT = /\.(?:patch|diff|atom)$/iu
 const GIT = /\.git$/iu
-const decoded = part => { try { return decodeURIComponent(part) } catch { return part } }
-function githubNamed(url) {
+// A github.com URL's path is read only this far, or many URLs run together would each
+// be read to the string's end. Of a longer path, only the repository is used.
+const LONGEST_PATH = 4096
+const GITHUB_PATH = new RegExp(String.raw`[^\s'"\x60]{0,${LONGEST_PATH}}`, 'uy')
+// Decodes only ASCII escapes, which are all a GitHub page's path needs, as
+// decodeURIComponent throws on any malformed one and is slow on thousands.
+const decoded = part => part.includes('%') ? part.replaceAll(/%[2-7][\da-f]/giu, escape => String.fromCodePoint(Number.parseInt(escape.slice(1), 16))) : part
+// Undoes the escaping of non-ASCII letters that parsing a URL does.
+const legible = name => { try { return decodeURIComponent(name) } catch { return decoded(name) } }
+// What looks like a user may be the real host (`https://evil.example\\.@github.com`).
+function githubNamed(url, path) {
   let parsed = null
-  try { parsed = new URL(url.replace(/^(\w+)\?:/u, '$1:').replace(/[)\]}>.,;:!]+$/u, '')) } catch {}
+  const read = path.length < LONGEST_PATH ? path : path.split('/', 3).join('/')
+  // A `?` or `#` before the host is a template's code: it starts no query or hash.
+  try { parsed = new URL(`${url.replace(/^(\w+)\?:/u, '$1:').replaceAll(/[?#]/gu, '_')}${read}`.replace(/(?<![)\]}>.,;:!])[)\]}>.,;:!]+$/u, '')) } catch {}
   if (!parsed) return 'github.com/'
   // Decoded as GitHub routes them (`pull/1%2Epatch`).
-  const segments = parsed.pathname.split('/').slice(1).map(decoded)
+  const parts = parsed.pathname.split('/').slice(1), segments = parts.map(decoded)
   if (segments.length > 1 && segments.at(-1) === '') segments.pop()
   const [owner, repo = '', section, ...rest] = segments
   const repositoryPage = owner !== '' && repo !== '' && !GIT.test(repo) && GITHUB_PAGES.has(section)
     && !(section === 'releases' && rest.includes('download')) && !(section === 'blob' && parsed.searchParams.has('raw'))
     && !(!FILE_PATHS.has(section) && FORMAT.test(segments.at(-1)))
   const page = parsed.hostname.replace(/\.$/u, '') === 'github.com' && (segments.length === 1 || GITHUB_OWN.has(owner) || repositoryPage)
-  return page ? 'github.com' : `github.com/${owner}/${repo.replace(GIT, '')}`.toLowerCase()
+  return page ? 'github.com' : `github.com/${legible(parts[0])}/${legible(parts[1] ?? '').replace(GIT, '')}`.toLowerCase()
 }
 
 // The hosts a script's strings, regexes and templates name, and those the
@@ -56,15 +73,20 @@ export function npmHosts(path, text, script = false, commands = npmInstallComman
   const scripted = npmIsScript(path, text, script) && (text.includes('://') || text.includes(':\\/\\/'))
   if (!scripted && commands.length === 0) return null
   const hosts = new Map(), line = lineOf(text)
-  // Escaped slashes unescaped, which shifts offsets, but only within a line.
+  // Unescaping shifts offsets, so the escapes before a host are counted back in.
   const read = (body, lineAt) => {
     const string = body.includes('\\') ? body.replaceAll(ESCAPED, '$1') : body
     if (!string.includes('://')) return
-    for (const { 1: name, index: at } of string.matchAll(URL_HOST)) {
+    const escapes = body.matchAll(ESCAPED)
+    let escape = escapes.next().value, removed = 0
+    for (const { 0: url, groups: { name }, index: at } of string.matchAll(URL_HOST)) {
       if (hosts.size >= NPM_MAX_HOSTS) break
       const host = name.toLowerCase()
-      const named = host === 'github.com' ? githubNamed(/^[^\s'"\u0060]*/u.exec(string.slice(at))[0]) : host
-      if (!hosts.has(named) && (NAMED.test(host) || IPV4.test(host)) && !LOCAL.test(host)) hosts.set(named, lineAt(at))
+      GITHUB_PATH.lastIndex = at + url.length
+      const named = host === 'github.com' ? githubNamed(url, GITHUB_PATH.exec(string)[0]) : host
+      if (hosts.has(named) || !(NAMED.test(host) || IPV4.test(host)) || LOCAL.test(host)) continue
+      for (; escape && escape.index - removed < at; escape = escapes.next().value) removed++
+      hosts.set(named, lineAt(at + removed))
     }
   }
   if (scripted) {
@@ -90,7 +112,7 @@ const host = (name, path = '') => new RegExp(String.raw`(?<!${NAME_CHAR})${name}
 // Names that look like files or code (`transfer.sh`, `file.io`) count only as
 // a URL's host: right after a URL's starting `//` and any user, not in a path
 // (`https://example.com/a//transfer.sh`) nor as the user itself.
-const inUrl = name => new RegExp(String.raw`(?<=(?:(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:[^\s/@'"\x60]*@)?(?:${NAME_CHAR}+\.)*)${name}(?!\.?${NAME_CHAR}|(?::[^\s/@'"\x60]*)?@)`, 'giu')
+const inUrl = name => new RegExp(String.raw`(?<=(?:^|[\s'"\x60(=,<>])(?:https?|wss?|ftp)\??:|['"\x60(=,])\\?\/\\?\/(?:${user()}@)?(?:${NAME_CHAR}{1,63}\.){0,127}${name}(?!\.?${NAME_CHAR}|(?::${user()})?@)`, 'giu')
 // Each tag's severity (stamps.js SEVERITIES): Exfiltration has no use in a
 // package but catching what is sent; Remote could be fine; IP lookup usually is.
 export const HOST_TAGS = new Map([['Exfiltration', 'critical'], ['Remote', 'high'], ['IP lookup', 'moderate']])

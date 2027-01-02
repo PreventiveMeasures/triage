@@ -9,7 +9,7 @@ export const npmPlaced = (dir, word) => ABSOLUTE.test(word) ? word : `${dir}${wo
 // No system takes a longer path.
 const MAX_PATH = 4096
 // `a/./b//../c` as `a/c`, and the directory the commands run in as ''.
-function plain(path) {
+export function npmPlain(path) {
   const parts = []
   for (const part of path.split('/')) {
     if (part === '..' && parts.length > 0 && parts.at(-1) !== '..') parts.pop()
@@ -45,7 +45,7 @@ function* sourcesOf(path, limit, at) {
       if (index >= limit) break
       for (let word = 0; word < count; word++) {
         const source = npmPlaced(dir, from[word])
-        yield { limit: index, mixed, paths: source.length > MAX_PATH ? [] : originals(plain(source), rest), read: Math.min(source.length, MAX_PATH) + LOOKUP }
+        yield { limit: index, mixed, paths: source.length > MAX_PATH ? [] : originals(npmPlain(source), rest), read: Math.min(source.length, MAX_PATH) + LOOKUP }
       }
     }
   }
@@ -76,7 +76,7 @@ export function npmCopied(files, copies) {
   for (const [index, copy] of copies.entries()) {
     read += Math.min(copy.to.length, MAX_PATH) + 1
     if (read > MAX_READ) return everyCopied(copies)
-    const place = copy.to.length > MAX_PATH ? null : plain(copy.to).toLowerCase()
+    const place = copy.to.length > MAX_PATH ? null : npmPlain(copy.to).toLowerCase()
     if (place !== null) at.set(place, at.get(place) ?? []).get(place).push({ ...copy, index })
   }
   // Whether it is new; again where more copies may have put it there.
@@ -88,7 +88,7 @@ export function npmCopied(files, copies) {
     pending.push({ by, limit, path })
     return before === undefined
   }
-  for (const { path, by } of files) if (path.length <= MAX_PATH) reach(plain(path), by, copies.length)
+  for (const { path, by } of files) if (path.length <= MAX_PATH) reach(npmPlain(path), by, copies.length)
   for (const place of at.keys()) {
     if (npmIsScript(place, '')) reach(place, 'node', copies.length)
     if (npmNamesShell(place)) reach(place, 'sh', copies.length)
