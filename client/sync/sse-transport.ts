@@ -100,6 +100,8 @@ export class SseTransport extends EventTarget implements WebSocketLike {
   private flushTimer: ReturnType<typeof setTimeout> | null = null
   // Concurrent POSTs are disallowed; the next flush waits on this (capped).
   private inFlightPost: Promise<void> | null = null
+  // One flush waits at a time; it sends whatever queued up meanwhile.
+  private flushWaiting = false
   // Superseded readers keep draining until the server ends them; shutdown
   // cancels them all so a hung response can't fire events past CLOSED.
   private readonly activeReaders = new Set<ReadableStreamDefaultReader<Uint8Array>>()
@@ -164,10 +166,12 @@ export class SseTransport extends EventTarget implements WebSocketLike {
   }
 
   private async flush(): Promise<void> {
-    if (this.readyState === SseTransport.CLOSED) return
+    if (this.readyState === SseTransport.CLOSED || this.flushWaiting) return
     if (this.inFlightPost) {
+      this.flushWaiting = true
       const timer = new Promise<void>((resolve) => { setTimeout(resolve, FLUSH_MAX_WAIT_MS) })
       await Promise.race([this.inFlightPost.catch(() => {}), timer])
+      this.flushWaiting = false
     }
     if (this.readyState === SseTransport.CLOSED) return
     const frames = this.outbound

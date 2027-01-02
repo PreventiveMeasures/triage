@@ -8,7 +8,7 @@
 const TAG_SIG_BASE_RE = /^[\w-]+$/u
 const NONCE_CIPHER_RE = /^[\w+/=-]+$/u
 export const MAX_FIELD_LEN = 128
-export const MAX_CIPHERTEXT_LEN = 2 * 1024 * 1024
+export { MAX_CIPHERTEXT_LEN } from '../common/save-error-reason.ts'
 
 export const validTagSigBase = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && s.length <= max && TAG_SIG_BASE_RE.test(s)
 export const validNonce = (s: unknown, max: number): s is string => typeof s === 'string' && s.length > 0 && s.length <= max && NONCE_CIPHER_RE.test(s)

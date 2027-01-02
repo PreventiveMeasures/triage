@@ -20,7 +20,7 @@ import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promi
 await import('./_polyfills.js')
 
 const { createSocketTransport } = await import('../client/sync/socket-transport.ts')
-const { setCachedSyncPassword } = await import('../client/sync/sync-auth-cache.ts')
+const { getCachedSyncPassword, setCachedSyncPassword } = await import('../client/sync/sync-auth-cache.ts')
 const { setSseDownstreamTimeoutMs } = await import('../client/sync/sse-transport.ts')
 
 // ─────────── fake WebSocket ───────────
@@ -920,6 +920,40 @@ describe('socket-transport: SSE fallback', () => {
     t.close()
   })
 
+  it('flushes waiting on one slow POST go out as a single next one', async ctx => {
+    const advance = mockTime(ctx)
+    const t = makeTransport()
+    t.acquire()
+    FakeWebSocket.last.simulateClose()
+    await advance(0)
+    lastStream().pushEvent('session', 'sid-x')
+    lastStream().pushMessage({ type: 'challenge', nonce: 'n' })
+    await advance(0)
+    // The next POST's headers are held back.
+    const answered = globalThis.fetch
+    let release
+    globalThis.fetch = async (url, opts) => {
+      const response = await answered(url, opts)
+      await new Promise((resolve) => { release = resolve })
+      return response
+    }
+    t.send({ type: 'f1' })
+    await advance(100)
+    globalThis.fetch = answered
+    t.send({ type: 'f2' })
+    await advance(100)
+    t.send({ type: 'f3' })
+    await advance(100)
+    assert.equal(fetchCalls.length, 2)
+    release()
+    await advance(0)
+    assert.deepEqual(fetchCalls.slice(1).map(({ opts }) => JSON.parse(opts.body).frames), [
+      [{ type: 'f1' }],
+      [{ type: 'f2' }, { type: 'f3' }],
+    ])
+    t.close()
+  })
+
   it('SSE fallback does NOT engage on a successful WS open', () => {
     const t = makeTransport()
     t.acquire()
@@ -1265,24 +1299,49 @@ describe('socket-transport: auth flow', () => {
   })
 
   it('resetCachedReplayGuard re-arms the cached replay on the current socket', async () => {
-    await setCachedSyncPassword('cached-pw')
+    await setCachedSyncPassword('stale-pw')
     const t = makeTransport({ authResolver: () => Promise.resolve(null) })
     t.acquire()
     FakeWebSocket.last.handshake('n0')
-    // First replay: succeeds via cached path.
+    // First replay: refused, and the prompt cancelled.
     const p1 = t.runAuthFlow()
     await delay(0)
-    FakeWebSocket.last.simulateMessage({ type: 'authenticated' })
-    await p1
+    FakeWebSocket.last.simulateMessage({ type: 'unauthorized', kind: 'auth-failed' })
+    assert.equal(await p1, false)
     const framesAfterFirst = FakeWebSocket.last.frames.length
-    // Re-arm + run again — should fire another cached-replay
-    // authenticate frame.
+    // Such as one typed in another tab.
+    await setCachedSyncPassword('cached-pw')
     t.resetCachedReplayGuard()
     const p2 = t.runAuthFlow()
     await delay(0)
     assert.ok(FakeWebSocket.last.frames.length > framesAfterFirst, 'second cached-replay fired')
     FakeWebSocket.last.simulateMessage({ type: 'authenticated' })
-    await p2
+    assert.equal(await p2, true)
+    t.close()
+  })
+
+  it('an authenticated session answers true at once; a new challenge starts over', async ctx => {
+    await setCachedSyncPassword('cached-pw')
+    const authResolver = ctx.mock.fn(() => Promise.resolve(null))
+    const t = makeTransport({ authResolver })
+    t.acquire()
+    const ws = FakeWebSocket.last
+    ws.handshake('n0')
+    const p1 = t.runAuthFlow()
+    await delay(0)
+    ws.simulateMessage({ type: 'authenticated' })
+    assert.equal(await p1, true)
+    // The server gives no answer to a second `authenticate`.
+    t.resetCachedReplayGuard()
+    assert.equal(await t.runAuthFlow(), true)
+    assert.equal(ws.frames.length, 1)
+    ws.simulateMessage({ type: 'challenge', nonce: 'n1' })
+    const p2 = t.runAuthFlow()
+    await delay(0)
+    assert.equal(ws.frames.length, 2)
+    ws.simulateMessage({ type: 'authenticated' })
+    assert.equal(await p2, true)
+    assert.equal(authResolver.mock.callCount(), 0)
     t.close()
   })
 
@@ -1333,6 +1392,49 @@ describe('socket-transport: auth flow', () => {
     resolverResolve('would-have-worked')
     const r = await p
     assert.equal(r, false, 'flow bails on socket swap')
+    t.close()
+  })
+
+  it('a password typed while the socket was replaced authenticates the new one', async ctx => {
+    const advance = mockTime(ctx)
+    const prompts = []
+    const t = makeTransport({ authResolver: () => new Promise((resolve) => { prompts.push(resolve) }) })
+    t.acquire()
+    FakeWebSocket.last.handshake('n0')
+    const p = t.runAuthFlow()
+    await advance(0)
+    assert.equal(prompts.length, 1)
+    FakeWebSocket.last.simulateClose()
+    await advance(1000)
+    assert.equal(FakeWebSocket.instances.length, 2)
+    const wsB = FakeWebSocket.last
+    wsB.handshake('n1')
+    // The gated reply on the new socket joins the open prompt.
+    const pB = t.runAuthFlow()
+    prompts[0]('typed-pw')
+    await advance(0)
+    assert.deepEqual(wsB.frames.map(JSON.parse), [{ type: 'authenticate', password: 'typed-pw' }])
+    wsB.simulateMessage({ type: 'authenticated' })
+    assert.deepEqual(await Promise.all([p, pB]), [true, true])
+    assert.equal(prompts.length, 1)
+    assert.equal(getCachedSyncPassword(), 'typed-pw')
+    t.close()
+  })
+
+  it('a password typed for one server is not sent to another', async () => {
+    let resolvePrompt
+    const t = makeTransport({ authResolver: () => new Promise((resolve) => { resolvePrompt = resolve }) })
+    t.acquire()
+    FakeWebSocket.last.handshake('n0')
+    const p = t.runAuthFlow()
+    await delay(0)
+    t.setServerUrl('ws://other.invalid/api/sync')
+    FakeWebSocket.last.handshake('n1')
+    resolvePrompt('typed-pw')
+    assert.equal(await p, false)
+    assert.equal(FakeWebSocket.last.url, 'ws://other.invalid/api/sync')
+    assert.deepEqual(FakeWebSocket.last.frames, [])
+    assert.equal(getCachedSyncPassword(), null)
     t.close()
   })
 

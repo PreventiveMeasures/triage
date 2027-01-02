@@ -47,8 +47,8 @@ export type SocketTransport = {
   // True while the live socket is the SSE fallback, so consumers can route
   // around its replica-hop fragility (objstore mints tokens over REST).
   isSse(): boolean
-  // Singleton per socket; concurrent callers coalesce. False on cancel,
-  // no resolver, or a socket swap mid-flow.
+  // One flow at a time; concurrent callers coalesce, even across a reconnect while
+  // it prompts. False on cancel, no resolver, or a socket lost mid-flow.
   runAuthFlow(): Promise<boolean>
   // Idempotent. Acquire handles held across `close()` become no-ops.
   close(): void
@@ -90,6 +90,8 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   let pongTimeoutId: ReturnType<typeof setTimeout> | null = null
 
   let authFlowInFlight: Promise<boolean> | null = null
+  // The server won't answer a second `authenticate`, but can still send a late `gated`.
+  let authenticated = false
   // Silent replay once per socket, so a wrong cached password doesn't
   // ping-pong `unauthorized` ↔ `authenticate`.
   let cachedPasswordTriedOnThisSocket = false
@@ -193,11 +195,13 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
         notifyDisconnected(SESSION_RESTART_REASON)
       }
       connectionNonce = msg['nonce']
+      authenticated = false
       notifyConnected(connectionNonce)
       return
     }
     // `authenticated` also reaches consumers (triage-sync's "kick deferred sends").
     if (msg.type === 'authenticated') {
+      authenticated = true
       settleAuthResponse(true)
       dispatchMessage(msg)
       return
@@ -241,8 +245,10 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
   function runAuthFlow(): Promise<boolean> {
     if (authFlowInFlight) return authFlowInFlight
     if (!socket || socket.readyState !== socket.OPEN) return Promise.resolve(false)
-    // A socket swap mid-flow bails false; the caller re-enters on the new socket.
-    const startSocket = socket
+    if (authenticated) return Promise.resolve(true)
+    // A socket swap mid-flow bails false, except during the prompt.
+    let startSocket = socket
+    const startUrl = serverUrl
     const promise = (async (): Promise<boolean> => {
       // Yield so `authFlowInFlight = promise` below lands before `finally`
       // can run; otherwise a synchronous bail would leave this settled
@@ -270,9 +276,12 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
             console.warn('socket-transport: authentication resolver threw:', err)
             return false
           }
-          if (socket !== startSocket) return false
           firstAttempt = false
           if (password == null || password === '') return false
+          // The prompt can outlast its socket. Callers on the new one joined this
+          // flow, so the password goes there, but never to another server.
+          if (serverUrl !== startUrl || !socket || socket.readyState !== socket.OPEN) return false
+          startSocket = socket
           const ok = await attemptAuthenticate(password)
           if (socket !== startSocket) return false
           if (ok) {
@@ -293,6 +302,7 @@ export function createSocketTransport(deps: SocketTransportDeps): SocketTranspor
     clearStableConnection()
     socket = null
     connectionNonce = null
+    authenticated = false
     cachedPasswordTriedOnThisSocket = false
     settleAuthResponse(false)
     stopHeartbeat()

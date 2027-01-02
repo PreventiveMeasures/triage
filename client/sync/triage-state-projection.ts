@@ -78,6 +78,7 @@ export function hydrateStateFromBaseState(baseState: TriageStateMap, ids: Iterab
 export function applyHydrationDecisions(
   conflicts: Conflict[],
   decisions: { [key: string]: 'local' | 'imported' },
+  baseState: TriageStateMap,
 ): void {
   const state = syncHost().state
   for (const c of conflicts) {
@@ -91,6 +92,11 @@ export function applyHydrationDecisions(
     } else if (c.property === 'fix') {
       patchEntry(state.triage, c.id, { fix: c.imported })
     } else if (c.property === 'triage') {
+      // Restore the chain's report ignores, which the local bucket had cleared.
+      const base = normalizeEntry(baseState[c.id])
+      if (!allowsReportIgnores(state.triage.get(c.id)) && allowsReportIgnores(base)) {
+        patchEntry(state.triage, c.id, { ignoredReports: base?.ignoredReports, scopedIgnoredReports: base?.scopedIgnoredReports })
+      }
       if (c.imported === 'inprogress' || c.imported === 'fixed' || c.imported === 'invalid' || c.imported === 'deleted' || c.imported === 'ignored') {
         // Mutex — clear the id's per-report ignore alongside the bucket.
         patchEntry(state.triage, c.id, { triage: c.imported, ...(c.imported === 'ignored' ? {} : { ignoredReports: undefined }) })

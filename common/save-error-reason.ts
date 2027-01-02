@@ -2,6 +2,9 @@
 // by server and client so a change to the closed set is a compile error rather
 // than a silent `'rejected'` coercion.
 
+// In base64 characters.
+export const MAX_CIPHERTEXT_LEN = 2 * 1024 * 1024
+
 // too-large: ciphertext over MAX_CIPHERTEXT_LEN, retry won't help. busy: the
 // per-socket inflight cap dropped it. stale-base: a concurrent commit moved the head.
 export type SaveErrorReason = 'too-large' | 'busy' | 'stale-base'
