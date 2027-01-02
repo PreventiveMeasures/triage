@@ -12,10 +12,15 @@
 import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { Duplex } from 'node:stream'
+import { setTimeout as delay, setImmediate } from 'node:timers/promises'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
-import { bootServer } from './_helpers.js'
+import { createHttpServer } from '../server-e2e/http.ts'
+import { bootServer, sendUnfinished } from './_helpers.js'
 
 // Native WebSocket is the same constructor the browser uses, so the
 // tests exercise the exact API surface the production client lives
@@ -392,6 +397,21 @@ describe('triage-sync server', { concurrency: true }, () => {
     assert.equal(bad.status, 400)
     const wrong = await fetch(`${httpOrigin}/api/sync/save`, { method: 'GET' })
     assert.equal(wrong.status, 405)
+  })
+
+  it('a request body cut short at its limit closes the connection', async () => {
+    const KiB = 1024, id = 'A'.repeat(43)
+    await Promise.all([
+      ['/api/sync/save', 4096 * KiB, 400],
+      [`/api/objstore/${id}/${id}`, 4 * KiB, 400],
+      ['/api/npm-advisories', 1024 * KiB, 413],
+    ].map(async ([url, limit, status]) => {
+      // Past the limit by more than the server reads ahead.
+      const response = await sendUnfinished(server.port, `POST ${url} HTTP/1.1`, limit + 300 * KiB)
+      assert.notEqual(response, null, `${url} left the connection open`)
+      // The reset can overtake the response.
+      if (response) assert.match(response, new RegExp(`^HTTP/1\\.1 ${status} [^]*\r\nconnection: close\r\n`, 'iu'), url)
+    }))
   })
 
   it('broadcast stringify-once: every subscriber receives byte-equal frame', async () => {
@@ -1231,6 +1251,72 @@ describe('triage-sync server', { concurrency: true }, () => {
     assert.match(text, /\r\nContent-Type: application\/json\r\n/u)
     assert.match(text, /\r\nConnection: close\r\n/u)
     assert.match(text, /\r\n\r\n\{"error":"not-found"\}$/u)
+  })
+})
+
+describe('triage-sync server: a failing database', () => {
+  it('answers a save it could not store with a retryable `busy`, and takes the retry', async (t) => {
+    const { serverUrl, serverDir, teardown } = await bootServer()
+    const db = new DatabaseSync(path.join(serverDir, 'data.db'))
+    t.after(() => db.close())
+    t.after(teardown)
+    const { sk, tag } = await makeKp()
+    const c = await connect(serverUrl)
+    const { msg, id } = await buildSave(sk, tag, null, 'stored on the retry')
+    db.exec('BEGIN IMMEDIATE')
+    c.ws.send(JSON.stringify(msg))
+    assert.deepEqual(await c.recv((m) => m.type === 'workspace-save-error'),
+      { type: 'workspace-save-error', workspaceTag: tag, base: null, reason: 'busy' })
+    db.exec('ROLLBACK')
+    c.ws.send(JSON.stringify(msg))
+    assert.equal((await c.recv((m) => m.type === 'workspace-save-ack')).id, id)
+    c.ws.close()
+  })
+})
+
+describe('triage-sync server: rejected WS upgrades', () => {
+  const rejected = [
+    { url: '/not-the-sync-path', headers: {} },
+    { url: '/api/sync', headers: { origin: 'http://foreign.example' } },
+    { url: '/api/sync', headers: { 'x-deepview-share': 'A'.repeat(43) } },
+  ]
+  const createServer = () => createHttpServer({
+    ui: false, serverInfo: { mode: 'e2e', managed: null }, isOriginAllowed: (req) => !req.headers.origin,
+    wss: { handleUpgrade() { assert.fail('a rejected upgrade was accepted') } },
+  })
+
+  it('a client that resets the connection drops only that connection', async () => {
+    const server = createServer()
+    for (const req of rejected) {
+      const socket = new Duplex({
+        read() {},
+        write(_chunk, _encoding, callback) { callback(Object.assign(new Error('write ECONNRESET'), { code: 'ECONNRESET' })) },
+      })
+      server.emit('upgrade', req, socket, Buffer.alloc(0))
+      await setImmediate()
+      assert.equal(socket.errored?.code, 'ECONNRESET')
+    }
+  })
+
+  it('a client that keeps its side open gets the whole response, and its socket is closed', async (t) => {
+    const { default: net } = await import('node:net')
+    const server = createServer()
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    for (const { url, headers } of rejected) {
+      const tcp = net.connect({ host: '127.0.0.1', port: server.address().port, allowHalfOpen: true })
+      t.after(() => tcp.destroy())
+      tcp.on('error', () => {})
+      let response = ''
+      tcp.on('data', (chunk) => { response += chunk })
+      tcp.write([`GET ${url} HTTP/1.1`, 'Host: relay', 'Upgrade: websocket', 'Connection: Upgrade',
+        ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`), '', ''].join('\r\n'))
+      await once(tcp, 'end')
+      const [, length, body] = /^HTTP\/1\.1 40[34] [^]*\r\nContent-Length: (\d+)\r\n[^]*?\r\n\r\n([^]*)$/u.exec(response)
+      assert.equal(body.length, Number(length))
+    }
+    const closed = new Promise((resolve) => { server.close(() => resolve(true)) })
+    assert.equal(await Promise.race([closed, delay(2_000, false)]), true, 'no rejected socket holds the server open')
   })
 })
 

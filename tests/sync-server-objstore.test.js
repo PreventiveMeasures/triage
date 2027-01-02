@@ -18,7 +18,7 @@ import path from 'node:path'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { signObjstoreDeleteRest } from '../client/sync/objstore-crypto.ts'
-import { bootServer } from './_helpers.js'
+import { bootServer, sendUnfinished } from './_helpers.js'
 
 const SUBSCRIBE_DOMAIN = 'deepview-triage-sync.v1.subscribe'
 const PUT_DOMAIN = 'deepview-objstore.v1.put'
@@ -1150,6 +1150,24 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     assert.equal(res.status, 500)
     const body = await res.json()
     assert.equal(body.error, 'io-error')
+    c.ws.close()
+  })
+
+  it('REST PUT failing with its body unread closes the connection', async () => {
+    const { sk, tag } = await makeKp()
+    const c = await connect(serverUrl)
+    await subscribeWS(c, sk, tag)
+    const fields = {
+      workspaceTag: tag, resourceTag: 'r-unread', prevVersion: null,
+      expectedLength: 1024 * 1024,
+      contentHash: syntheticHash(),
+    }
+    const signature = await signPut(sk, fields, c.connectionNonce)
+    c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
+    const tok = await c.recv((m) => m.type === 'objstore-put-token' && m.resourceTag === 'r-unread')
+    rmSync(path.join(serverDir, 'objstore', tag, '.staging'), { recursive: true, force: true })
+    const head = `PUT ${tok.urlPath} HTTP/1.1\r\nAuthorization: Bearer ${tok.token}`
+    assert.notEqual(await sendUnfinished(new URL(httpOrigin).port, head, fields.expectedLength), null)
     c.ws.close()
   })
 

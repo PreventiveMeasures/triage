@@ -3,7 +3,8 @@
 // than a silent `'rejected'` coercion.
 
 // too-large: ciphertext over MAX_CIPHERTEXT_LEN, retry won't help. busy: the
-// per-socket inflight cap dropped it. stale-base: a concurrent commit moved the head.
+// per-socket inflight cap dropped it, or the server failed handling it.
+// stale-base: a concurrent commit moved the head.
 export type SaveErrorReason = 'too-large' | 'busy' | 'stale-base'
 
 // Retried on a timer, or an idle client would strand its last edit. Not

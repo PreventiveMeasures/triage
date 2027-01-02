@@ -8,7 +8,7 @@ import { SAVE_ERROR_REASONS, type SaveErrorReason } from '../common/save-error-r
 import { type Handle, type RevisionRow, chainFrom, commitRevision, revisionExists } from './db.ts'
 import { type SaveMsg, type SubscribeMsg, canonicalSave, computeRevisionIdFromCanonical, verifyEd25519, verifySubscribeSig } from './sign.ts'
 import { MAX_CIPHERTEXT_LEN, MAX_FIELD_LEN, validCiphertextShape, validNonce, validTagSigBase } from './validation.ts'
-import { debugTag } from './util.ts'
+import { closeAfterResponse, debugTag } from './util.ts'
 import type { UnauthorizedContext } from './auth.ts'
 
 type WireRevision = {
@@ -81,7 +81,7 @@ export type SyncHandlers = {
   // `POST /api/sync/save`: the same pipeline as `handleSave`, as JSON.
   handleSaveRest: (req: IncomingMessage, res: ServerResponse) => Promise<void>
   handleSubscribe: (socket: WebSocket, msg: SubscribeMsg) => Promise<void>
-  // Also used by the dispatcher's inflight-cap `busy` NACK.
+  // Also used by the dispatcher's `busy` NACK.
   sendSaveError: (socket: WebSocket, workspaceTag: string, base: string | null, reason: SaveErrorReason) => void
 }
 
@@ -113,7 +113,7 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
   // Transport-agnostic save pipeline. `except` is the originating WS socket, or
   // null for REST, where the originator's echo on its own stream is an
   // idempotent no-op on the client.
-  async function commitSave(msg: SaveMsg, authRequired: boolean, except: WebSocket | null): Promise<SaveOutcome> {
+  async function commitSave(msg: SaveMsg, authRequired: () => boolean, except: WebSocket | null): Promise<SaveOutcome> {
     // `base` null is the chain-root marker.
     if (!validTagSigBase(msg.workspaceTag, MAX_FIELD_LEN) || !validNonce(msg.nonce, MAX_FIELD_LEN) || !validCiphertextShape(msg.ciphertext) || !validTagSigBase(msg.signature, MAX_FIELD_LEN) || (msg.base != null && !validTagSigBase(msg.base, MAX_FIELD_LEN))) return { kind: 'rejected' }
     // The id and the signature check use the same canonical bytes. The dup
@@ -139,8 +139,9 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
       return { kind: 'too-large', base: baseNorm }
     }
     // The TOCTOU against the commit is an accepted soft-policy race: a racer
-    // still needs a valid signature (holds the seed).
-    if (authRequired && !await workspaceExists(tag)) {
+    // still needs a valid signature (holds the seed). Checked again after
+    // the lookup, as the socket can authenticate during it.
+    if (authRequired() && !await workspaceExists(tag) && authRequired()) {
       if (debug) console.warn(`reject save: unauthorized (new workspace ${debugTag(tag)})`)
       return { kind: 'unauthorized', base: baseNorm }
     }
@@ -183,7 +184,7 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
   // `rejected` drops silently. Any other outcome passed tag validation, so
   // the string cast is sound.
   async function handleSave(socket: WebSocket, msg: SaveMsg): Promise<void> {
-    const outcome = await commitSave(msg, requiresAuth(socket), socket)
+    const outcome = await commitSave(msg, () => requiresAuth(socket), socket)
     if (outcome.kind === 'rejected') return
     const tag = msg.workspaceTag as string
     if (outcome.kind === 'unauthorized') { sendUnauthorized(socket, { kind: 'gated', workspaceTag: tag, base: outcome.base }); return }
@@ -202,8 +203,8 @@ export function createSyncHandlers(deps: SyncHandlersDeps): SyncHandlers {
   // password configured gets 401, routing the client to the in-band frame.
   async function handleSaveRest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const body = await readSaveBody(req)
-    if (!body || typeof body !== 'object') { respondJson(res, 400, { reason: 'bad-request' }); return }
-    const outcome = await commitSave(body as SaveMsg, passwordConfigured, null)
+    if (!body || typeof body !== 'object') { closeAfterResponse(res); respondJson(res, 400, { reason: 'bad-request' }); return }
+    const outcome = await commitSave(body as SaveMsg, () => passwordConfigured, null)
     if (outcome.kind === 'ack' || outcome.kind === 'duplicate') { respondJson(res, 200, { ok: true, id: outcome.id }); return }
     if (outcome.kind === 'stale-base') { respondJson(res, 409, { reason: 'stale-base', revisions: outcome.revisions }); return }
     if (outcome.kind === 'too-large') { respondJson(res, 413, { reason: 'too-large' }); return }

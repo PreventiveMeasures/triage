@@ -397,7 +397,8 @@ workspace-save-error { workspaceTag, base, reason }
                        // only a legit seed-holder sees it). Reasons (see
                        // common/save-error-reason.ts):
                        //   too-large  — ciphertext > 2 MiB; retry won't help.
-                       //   busy       — per-socket inflight cap; recoverable.
+                       //   busy       — per-socket inflight cap, or the server
+                       //                failed handling it; recoverable.
                        //   stale-base — head advanced; emitted AFTER the
                        //                catch-up workspace-state.
                        // `base` echoes the save's base for attribution.
@@ -787,6 +788,7 @@ Only transport failures reconnect.
 | Shape-invalid save field (newline, non-base64) | Silent drop | Open | Same as bad sig — legit clients never produce these. |
 | Save ciphertext > 2 MiB (`MAX_CIPHERTEXT_LEN`) | `workspace-save-error { too-large }` after sig verify | Open | Client clears `pending`, sets `session.error`; cleared via `dismissError` or a lifecycle handler (`setServerUrl` to a new URL, `setEnabled(true)`, `setForcedOff(false)`). |
 | Save dropped by inflight cap | `workspace-save-error { busy }` before the handler IIFE | Open | Client clears `pending`, re-arms `pendingSave`, and schedules a timed retry (~2 s); no `session.error` (recoverable). |
+| Save whose handling throws (the database fails or is locked) | `workspace-save-error { busy }` | Open | Same as for the inflight cap. |
 | Save `base` ≠ server head | `workspace-state` catch-up then `workspace-save-error { stale-base }` | Open | `handleChain` clears `pending` first; recoverable (catch-up rebases). Catch-up EMPTY or inapplicable (this deployment no longer has the client's base — wiped/migrated DB, rebuilt chain) → client re-anchors with one full-state push at `base=null` (CAS-rejected if the chain in fact survives); a repeat within the recovery cycle errors the session (the one-shot re-arms on ack / applied chain / reconnect). |
 | `objstore-put-begin` over the 100-resource cap (new resource) | `objstore-put-error { workspace-full }` after sig verify | Open | Re-uploads of existing resourceTags still succeed. |
 | Total WS frame > 4 MiB (`maxPayload`) | `ws` closes with 1009 | **Closed** | Reconnects; shouldn't happen given the 2 MiB ciphertext cap. |

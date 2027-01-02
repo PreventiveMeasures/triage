@@ -22,7 +22,7 @@ import type { LiveReader } from './blob.ts'
 import { type TokenSecret, extractBearer, verifyToken } from './tokens.ts'
 import { deny, denyConflict, sendJson } from './rest-deny.ts'
 import { handleRestMint } from './rest-mint.ts'
-import { debugId, debugTag, errMsg, errStack } from '../util.ts'
+import { closeAfterResponse, debugId, debugTag, errMsg, errStack } from '../util.ts'
 
 // Upload error codes that mean a server-side fault (500 `io-error`) rather
 // than a client abort (400 `aborted`). ENOENT covers the staging dir being
@@ -220,6 +220,7 @@ async function runUploadAndCommit(
     await writer.abort(err)
     const code = (err as NodeJS.ErrnoException)?.code
     const ioFault = code !== undefined && IO_FAULT_CODES.has(code)
+    closeAfterResponse(res)
     await fail(ioFault ? 500 : 400, ioFault ? 'io-error' : 'aborted')
     // Log the code only: fs error messages embed the full path, which holds
     // the raw workspaceTag (a public key).

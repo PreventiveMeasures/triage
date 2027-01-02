@@ -22,8 +22,9 @@
 //     workspace_object) → no gating, even on a fresh connection.
 
 import assert from 'node:assert/strict'
-import { after, before, describe, it } from 'node:test'
+import { after, before, describe, it, mock } from 'node:test'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -462,6 +463,65 @@ describe('triage-sync server: first-action password gate (password configured)',
     const rej = await c2.recv((m) => m.type === 'unauthorized')
     assert.equal(rej.kind, 'gated', 'workspace is still considered new after a blocked put-begin')
     c2.ws.close()
+  })
+})
+
+// In-process, to hold the workspace lookups while the socket authenticates.
+describe('triage-sync server: authenticating with first actions in flight', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'deepview-sync-auth-race-'))
+  const password = 'correct horse battery staple'
+  let onLookup, server, url
+  before(async () => {
+    const db = await import('../server-e2e/db.ts')
+    const mocked = mock.module('../server-e2e/db.ts', { exports: { ...db, openDb: (file) => {
+      const handle = db.openDb(file), { headFor } = handle
+      return { ...handle, headFor: { get: async (tag) => {
+        await onLookup()
+        return headFor.get(tag)
+      } } }
+    } } })
+    const { createE2eApp } = await import('../server-e2e/app.ts')
+    const { loadConfig } = await import('../server-e2e/config.ts')
+    mocked.restore()
+    ;({ httpServer: server } = await createE2eApp({ ...loadConfig(), dbPath: path.join(dir, 'data.db'), objstoreDir: path.join(dir, 'objstore'), password }, { ui: false }))
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    url = `ws://127.0.0.1:${server.address().port}/api/sync`
+  })
+  after(async () => {
+    await server?.[Symbol.asyncDispose]()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  // The answer to `frame`, sent before the socket authenticates.
+  const answerTo = async (c, frame) => {
+    const { promise: lookingUp, resolve: started } = Promise.withResolvers()
+    const { promise: authenticated, resolve: release } = Promise.withResolvers()
+    onLookup = () => { started(); return authenticated }
+    c.ws.send(JSON.stringify(frame))
+    await lookingUp
+    c.ws.send(JSON.stringify({ type: 'authenticate', password }))
+    await c.recv((m) => m.type === 'authenticated')
+    release()
+    return await c.recv((m) => m.type !== 'authenticated')
+  }
+
+  it('a save commits once its socket is authorized', async () => {
+    const { sk, tag } = await makeKp()
+    const c = await connect(url)
+    const answer = await answerTo(c, await buildSave(sk, tag, null, 'in-flight'))
+    assert.equal(answer.type, 'workspace-save-ack')
+    c.ws.close()
+  })
+
+  it('an objstore-put-begin gets its token once its socket is authorized', async () => {
+    const { sk, tag } = await makeKp()
+    const fields = { workspaceTag: tag, resourceTag: 'res-in-flight', prevVersion: null, prevIncarnation: null, expectedLength: 64, contentHash: b64url(new Uint8Array(32)) }
+    const c = await connect(url)
+    const signature = await buildObjstorePut(sk, tag, fields.resourceTag, null, null, 64, fields.contentHash, c.connectionNonce)
+    const answer = await answerTo(c, { type: 'objstore-put-begin', ...fields, signature })
+    assert.equal(answer.type, 'objstore-put-token')
+    c.ws.close()
   })
 })
 

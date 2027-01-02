@@ -5,8 +5,10 @@
 
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
+import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 
 // Boot a fresh `server-e2e/index.ts` against a per-test temp dir and
 // resolve when the listening banner appears on stdout. Returns the
@@ -119,6 +121,19 @@ function awaitListeningPort(proc, timeoutMs = 5_000) {
     proc.once('exit', onExit)
     proc.once('error', onError)
   })
+}
+
+// Sends a request but for the last byte of its body. Resolves to the response
+// once the server closes the connection, or to null if it's still open after 5 s.
+export async function sendUnfinished(port, head, bodyLength) {
+  const tcp = net.connect({ host: '127.0.0.1', port })
+  let response = ''
+  tcp.on('data', (chunk) => { response += chunk })
+  tcp.on('error', () => {})  // the reset of what was still being sent
+  const closed = new Promise((resolve) => { tcp.once('close', () => resolve(response)) })
+  tcp.write(`${head}\r\nHost: relay\r\nContent-Length: ${bodyLength}\r\n\r\n`)
+  tcp.write(Buffer.alloc(bodyLength - 1, 'x'))
+  try { return await Promise.race([closed, delay(5_000, null)]) } finally { tcp.destroy() }
 }
 
 // Shut down an in-process `ws` WebSocketServer without hanging.

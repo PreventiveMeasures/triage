@@ -28,6 +28,10 @@ export function writeJsonError(res: ServerResponse, status: number, error: strin
   res.end(JSON.stringify({ error }))
 }
 
+// For a request whose body may be left partly unread: its keep-alive socket would
+// stay paused, serving nothing more yet never timing out.
+export function closeAfterResponse(res: ServerResponse): void { res.setHeader('connection', 'close') }
+
 // Last-resort catch for a request handler's promise: log, then end the
 // response so the TCP socket doesn't dangle.
 export function catchRequestError(res: ServerResponse, label: string): (err: unknown) => void {
