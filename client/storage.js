@@ -90,24 +90,43 @@ function isEmptyPayload(bytes) {
     && bytes.at(-2) === 0 && bytes.at(-1) === 0
 }
 
+// Bytes that can't be decrypted (a locked vault) may be a real report, so not empty.
+async function isEmptyStored(bytes, name) {
+  try { return isEmptyPayload(await peelOpfsEnvelope(bytes, name)) } catch { return false }
+}
+
 // Removes a corrupt entry so every probe agrees it is gone. Skipped when the
 // write-gen moved since the read (`observedAtGen`): a concurrent writer owns
 // the entry and the empty snapshot is stale.
 async function quarantineEmptyEntry(name, observedAtGen) {
-  if (currentWriteGen(name) !== observedAtGen) return
-  console.warn(`storage: report "${name}" is an empty/corrupt on-disk entry — quarantining, will read as missing`)
-  await navigator.locks.request(VAULT_LOCK, { mode: 'exclusive' }, async () => {
-    if (currentWriteGen(name) !== observedAtGen) return
-    bumpWriteGen(name)
-    forgetText(name)
+  // True tells the caller to read the name again.
+  if (currentWriteGen(name) !== observedAtGen) return true
+  return await navigator.locks.request(VAULT_LOCK, { mode: 'exclusive' }, async () => {
+    if (currentWriteGen(name) !== observedAtGen) return true
+    // Look again under the lock: a sibling tab's save reads as empty until it commits.
+    let kept = false
     const dir = await getOpfsDir()
     if (dir) {
-      try { await dir.removeEntry(name) } catch {}
+      try {
+        const file = await (await dir.getFileHandle(name)).getFile()
+        kept = !await isEmptyStored(new Uint8Array(await file.arrayBuffer()), name)
+        if (!kept) await dir.removeEntry(name)
+      } catch (err) {
+        // Not removed, so another read would find it again, ahead of any localStorage copy.
+        if (!(err instanceof DOMException) || err.name !== 'NotFoundError') return false
+      }
     }
-    // Like deleteFile, the corrupt bytes may also be in the LS shadow.
-    removeLsShadow(name)
+    const stored = readLsRaw(name)
+    if (stored !== null) {
+      if (await isEmptyStored(Uint8Array.fromBase64(stored), name)) removeLsShadow(name)
+      else kept = true
+    }
+    if (kept) return true
+    console.warn(`storage: report "${name}" was an empty/corrupt on-disk entry — quarantined, reads as missing`)
     bumpWriteGen(name)
+    forgetText(name)
     notifyFileMutated(name, 'delete')
+    return false
   })
 }
 
@@ -190,6 +209,7 @@ function forgetText(name) {
 const writeGen = new Map()
 function bumpWriteGen(name) {
   writeGen.set(name, (writeGen.get(name) ?? 0) + 1)
+  inFlight.delete(name)
 }
 function currentWriteGen(name) {
   return writeGen.get(name) ?? 0
@@ -330,7 +350,7 @@ export async function readFile(name, { keep = true } = {}) {
       // Before the legacy branch, which once rewrote a zero-length entry as
       // gzip(''), making the truncation permanent.
       if (isEmptyPayload(bytes)) {
-        await quarantineEmptyEntry(name, startedAtGen)
+        if (await quarantineEmptyEntry(name, startedAtGen)) return await readFileFresh(name)
         throw new Error(`File not found: ${name}`)
       }
       if (isGzip(bytes)) return decodeUtf8(await gunzipBytes(bytes))
@@ -353,7 +373,7 @@ export async function readFile(name, { keep = true } = {}) {
     if (read.keep && currentWriteGen(name) === startedAtGen) keepText(name, content)
     return content
   } finally {
-    inFlight.delete(name)
+    if (inFlight.get(name) === read) inFlight.delete(name)
   }
 }
 
@@ -385,7 +405,7 @@ export async function readFileBytes(name) {
   bytes = await peelOpfsEnvelope(bytes, name)
   // An upload of corrupt bytes would replace the healthy cloud copy.
   if (isEmptyPayload(bytes)) {
-    await quarantineEmptyEntry(name, startedAtGen)
+    if (await quarantineEmptyEntry(name, startedAtGen)) return await readFileBytes(name)
     throw new Error(`File not found: ${name}`)
   }
   return bytes
@@ -447,7 +467,6 @@ export async function saveFileBytes(name, bytes) {
 export async function deleteFile(name) {
   bumpWriteGen(name)
   forgetText(name)
-  inFlight.delete(name)
   // Without the vault lock, a migration's write-back could resurrect the
   // deleted file (as plaintext, on disable).
   return mutateStoredItem('report', name, async () => {
@@ -543,9 +562,18 @@ async function readBundleMeta(dir) {
 async function writeBundleMeta(dir, meta) {
   let bytes = encodeUtf8(JSON.stringify(meta))
   bytes = await sealForStorage(bytes, sealForBundle, BUNDLE_META_SLOT, 'bundle metadata')
-  try { await dir.removeEntry(BUNDLE_META_FILE) } catch {}
-  const fh = await dir.getFileHandle(BUNDLE_META_FILE, { create: true })
-  await writeOpfsFile(fh, bytes)
+  await replaceBundleFile(dir, BUNDLE_META_FILE, bytes)
+}
+
+// No removeEntry first: a failed write must leave the old bytes in place.
+async function replaceBundleFile(dir, name, bytes) {
+  const fh = await dir.getFileHandle(name, { create: true })
+  try {
+    await writeOpfsFile(fh, bytes)
+  } catch (err) {
+    await removeIfTruncated(dir, fh, name)
+    throw err
+  }
 }
 
 // Serializes `_meta.json` read-modify-writes, so concurrent saves and
@@ -558,8 +586,7 @@ function lockBundleMeta(work) {
 export async function listBundles() {
   const dir = await getOpfsBundlesDir()
   if (!dir) return []
-  // Writers remove and recreate _meta.json, so a reader shares their lock
-  // rather than see an in-progress rewrite as an empty collection.
+  // Shares the writers' lock: the first _meta.json reads as empty until it commits.
   const meta = await navigator.locks.request(BUNDLE_META_LOCK, { mode: 'shared' }, () => readBundleMeta(dir))
   return meta.toSorted((a, b) => a.name.localeCompare(b.name))
 }
@@ -602,20 +629,22 @@ export async function saveBundle(name, content) {
     : bytes
   return mutateStoredItem('bundle', integrity, async () => {
     storeBytes = await sealForStorage(storeBytes, sealForBundle, integrity, `bundle "${name}"`)
-    try { await dir.removeEntry(opfsKey) } catch {}
-    const fh = await dir.getFileHandle(opfsKey, { create: true })
-    await writeOpfsFile(fh, storeBytes)
-    // On a metadata failure the bytes are removed, as nothing could list them.
+    await replaceBundleFile(dir, opfsKey, storeBytes)
+    // On a metadata failure the bytes are removed, unless an entry already lists them.
+    let listed = false
     try {
       await lockBundleMeta(async () => {
         const meta = await readBundleMeta(dir)
         const idx = meta.findIndex((e) => e.integrity === integrity)
-        if (idx >= 0) meta[idx] = { integrity, name }
+        listed = idx >= 0
+        if (listed) meta[idx] = { integrity, name }
         else meta.push({ integrity, name })
         await writeBundleMeta(dir, meta)
       })
     } catch (err) {
-      try { await dir.removeEntry(opfsKey); notifyBundleMutated(integrity, 'delete') } catch {}
+      if (!listed) {
+        try { await dir.removeEntry(opfsKey); notifyBundleMutated(integrity, 'delete') } catch {}
+      }
       throw err
     }
     notifyBundleMutated(integrity, 'save')
@@ -715,7 +744,6 @@ async function rawReadAndWrite(name, transform) {
       const next = await transform(bytes)
       if (next === null) return
       forgetText(name)
-      inFlight.delete(name)
       bumpWriteGen(name)
       const writeFh = await dir.getFileHandle(name, { create: true })
       try {
@@ -734,7 +762,6 @@ async function rawReadAndWrite(name, transform) {
   const next = await transform(bytes)
   if (next === null) return
   forgetText(name)
-  inFlight.delete(name)
   bumpWriteGen(name)
   localStorage.setItem(LS_REPORT_PREFIX + name, next.toBase64())
   bumpWriteGen(name)
