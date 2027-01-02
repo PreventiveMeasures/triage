@@ -88,8 +88,8 @@ const created = (tool, text) => text ? fetched(tool, createPackage(text)) : []
 const unlocked = tool => [{ kind: 'unlocked-install', tool }]
 // A tool asked for its version or help installs nothing.
 const isAsked = argv => argv.some(word => /^(?:-[vh]|--(?:version|help))$/u.test(word))
-// A local path or tarball, not a package to fetch.
-const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|\/|~\/|file:|link:|workspace:)/u.test(word) || (/\.(?:tgz|tar|tar\.gz)$/iu.test(word) && !word.includes('://'))
+// A local path or tarball, not a package to fetch. A scoped name is never a file's.
+const isInstalled = word => /^(?:\.{1,2}(?:\/|$)|\/|~\/|file:|link:|workspace:)/u.test(word) || (/\.(?:tgz|tar|tar\.gz)$/iu.test(word) && !/^@|:\/\//u.test(word))
 
 function npm(argv) {
   const [command = '', ...rest] = positional(argv, 1)

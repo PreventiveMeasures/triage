@@ -84,7 +84,7 @@ describe('what a script runs past a pin', () => {
     assert.deepEqual(finds('npm install --save-dev left-pad ./local file:../x'), [['package', 'npm install', 'left-pad', null, false, 0]])
     assert.deepEqual(finds('npm install -g $(npm pack | tail -1)\nnpx left-pad@$(cat .version)\nV=$(npm view left-pad version) npx left-pad@$V').map(([, tool, name, spec]) => [tool, name, spec]),
       [['npx', 'left-pad', '$(cat .version)'], ['npx', 'left-pad', '$V']], 'a substitution\'s words no packages')
-    assert.deepEqual(finds('npm i -g dist/x-1.0.0.tgz /tmp/y.tar.gz\nyarn global add ./x\ngem install pkg/x-1.0.gem ./y.gem\nnpm i https://x.dev/z.tgz').map(([, tool, name]) => [tool, name]), [['npm i', 'https://x.dev/z.tgz']], 'a file it holds no package fetched')
+    assert.deepEqual(finds('npm i -g dist/x-1.0.0.tgz /tmp/y.tar.gz\nyarn global add ./x\ngem install pkg/x-1.0.gem ./y.gem\nnpm i https://x.dev/z.tgz @scope/foo.tgz').map(([, tool, name]) => [tool, name]), [['npm i', 'https://x.dev/z.tgz'], ['npm i', '@scope/foo.tgz']], 'a file it holds no package fetched')
   })
 
   it('a tool asked for its version or its help, or looked for, installs nothing', () => {
