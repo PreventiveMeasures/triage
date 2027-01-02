@@ -131,6 +131,11 @@ describe('flowText', () => {
     assert.equal(flowText('First\nparagraph.\n\nSecond\nparagraph.'), 'First paragraph.\n\nSecond paragraph.')
   })
 
+  it('reads a line of only spaces or tabs as blank', () => {
+    assert.equal(flowText('The first\nparagraph.\r\n  \r\nA second.\n\t\nThird.'), 'The first paragraph.\n\nA second.\n\nThird.')
+    assert.equal(flowText('Before.\n\n```sh\na\n  \nb\n```'), 'Before.\n\n```sh\na\n  \nb\n```', 'but not inside a fence')
+  })
+
   it('preserves a run of blank lines verbatim', () => {
     assert.equal(flowText('A\n\n\nB'), 'A\n\n\nB')
   })
@@ -439,6 +444,20 @@ describe('listSegments', () => {
     assert.deepEqual(listSegments('1. Foo\n2. Bar.\n   ```js\n   http.request({}, cb)\n   ```\n3. Buz'), [
       { ordered: true, start: 1, items: ['Foo', 'Bar.\n```js\nhttp.request({}, cb)\n```', 'Buz'] },
     ])
+  })
+
+  it('starts an item whose text opens on a fence', () => {
+    assert.deepEqual(listSegments('1. Install\n2. ```sh\n   npm test\n   ```\n3. Done'), [
+      { ordered: true, start: 1, items: ['Install', '```sh\nnpm test\n```', 'Done'] },
+    ])
+    assert.deepEqual(listSegments('- ```sh\n  - not an item\n  ```\n- ```\n  b\n  ```'), [
+      { ordered: false, start: null, items: ['```sh\n- not an item\n```', '```\nb\n```'] },
+    ])
+    assert.deepEqual(listSegments('1. ```sh\n   never closed\n2. ```sh\n   nor this'), [
+      { ordered: true, start: 1, items: ['```sh\nnever closed', '```sh\nnor this'] },
+    ])
+    const steps = 'Steps:\n1. ```sh\n   npm i\n   ```\n2. Done'
+    assert.deepEqual(listSegments(flowText(steps)), ['Steps:', { ordered: true, start: 1, items: ['```sh\nnpm i\n```', 'Done'] }])
   })
 
   it('starts a new list when the marker switches kind', () => {

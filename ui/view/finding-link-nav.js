@@ -19,6 +19,7 @@ const NOT_FOUND = "Couldn't find that finding in any of your reports. "
   + 'Import the report it came from, then open the link again.'
 
 let flashTimer = null
+let flashed = null
 
 // Frames an element must hold still for a scroll to count as finished, and
 // the most to wait (a smooth scroll across a long list takes under two seconds).
@@ -30,11 +31,13 @@ const SCROLL_ROUNDS = 5
 
 function flash(el) {
   if (flashTimer !== null) clearTimeout(flashTimer)
-  for (const prev of document.querySelectorAll(`.${FLASH_CLASS}`)) prev.classList.remove(FLASH_CLASS)
+  // `flashed` is kept, as document.querySelector can't see into the table's shadow root.
+  flashed?.classList.remove(FLASH_CLASS)
+  flashed = el
   el.classList.add(FLASH_CLASS)
   flashTimer = setTimeout(() => {
     el.classList.remove(FLASH_CLASS)
-    flashTimer = null
+    flashTimer = flashed = null
   }, FLASH_MS)
 }
 

@@ -736,7 +736,7 @@ function tabBodyTemplate(f, isActive, idx, total, context, tabIds) {
       </div>` : nothing}
       ${severityBadge(f, { variant: 'full' })}
       <div class="value-label">Severity</div>
-      ${f.confidence === undefined ? nothing : confTemplate(f)}
+      ${f.confidence == null ? nothing : confTemplate(f)}
       ${revalidateStampTemplate(f)}
       ${codeButton}
     </div>
@@ -840,7 +840,7 @@ export function tableRowInnerTemplate(g) {
   return html`
     <div class="row-score">
       ${severityBadge(f, { variant: 'compact' })}
-      ${f.confidence === undefined ? nothing : html`<span class="row-conf"><strong>${f.confidence}</strong>/10</span>`}
+      ${f.confidence == null ? nothing : html`<span class="row-conf"><strong>${f.confidence}</strong>/10</span>`}
     </div>
     <div class="row-body">
       <div class="title-row">

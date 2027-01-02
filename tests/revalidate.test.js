@@ -1287,6 +1287,19 @@ describe('the confidence scale', () => {
     assert.equal(confidenceOnScale(makeFinding('A')), undefined)
   })
 
+  it('reads a written-out null score as an absent one', () => {
+    const unscored = { confidence: null }
+    assert.equal(confidenceOnScale(makeFinding('A', unscored)), undefined)
+    assert.equal(confidenceOnScale(makeFinding('A', { ...unscored, critical: true })), 10)
+    assert.equal(confidenceOnScale(imported('A', unscored)), 10)
+    const blank = makeFinding('B', { ...unscored, severity: 'critical' }), scored = makeFinding('C', { confidence: 9 })
+    assert.equal(rangeApplies([[scored], [blank]]), false, 'nothing without a score is hidden by a range')
+    assert.equal(rangeApplies([[imported('D', unscored)]]), false, 'an unscored import scores nothing itself')
+    state.sortBy = 'confidence-desc'
+    const critical = makeFinding('E', { ...unscored, critical: true })
+    assert.deepEqual(applySorting([[scored], [critical]]), [[critical], [scored]])
+  })
+
   it('rides the range like a 10', () => {
     const shown = (f, min, max) => { state.filterConfMin = min; state.filterConfMax = max; return matchesFilters(f) }
     for (const f of [imported('A'), makeFinding('B', { critical: true })]) {

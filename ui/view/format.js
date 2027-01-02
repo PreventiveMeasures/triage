@@ -384,7 +384,8 @@ function fenceSplit(text, ranges) {
 const BLOCK_LINE_RE = /^(?:\s+\S|[-*+] |\d+[.)] |>|#{1,6}(?:[ \t]|$)|\||`{3}|~{3})/u
 
 function flowParagraphs(text) {
-  return text.split(/(\n{2,})/u).map((chunk) => {
+  // A line of only spaces also separates paragraphs.
+  return text.replaceAll(/^[ \t]+$/gmu, '').split(/(\n{2,})/u).map((chunk) => {
     if (/^\n+$/u.test(chunk)) return chunk
     const lines = chunk.split('\n')
     if (lines.some((l) => BLOCK_LINE_RE.test(l) || HRULE_RE.test(l))) return chunk
@@ -468,13 +469,16 @@ function fencedLines(src) {
   const offsets = []
   let at = 0
   for (const line of lines) { offsets.push(at); at += line.length + 1 }
-  return { lines, inCode: (i) => inFence(ranges, offsets[i]) }
+  const opens = new Set(ranges.map(([from]) => from))
+  return { lines, inCode: (i) => inFence(ranges, offsets[i]), opensFence: (i) => opens.has(offsets[i]) }
 }
 
 export function listSegments(text) {
   const src = typeof text === 'string' ? text : ''
   if (!src) return [text]
-  const { lines, inCode } = fencedLines(src)
+  const { lines, inCode: fenced, opensFence } = fencedLines(src)
+  // A fence may open on a list marker's own line (`1. ```sh`), which still starts the item.
+  const inCode = (i) => fenced(i) && !(opensFence(i) && LIST_ITEM_RE.test(lines[i]))
   const startsItem = (i) => !inCode(i)
     && !HRULE_RE.test(lines[i])
     && LIST_ITEM_RE.test(lines[i])
