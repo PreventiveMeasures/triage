@@ -176,6 +176,8 @@ export function openWorkspace(workspaceId) {
     selfWrites: new Map(),
     // Per fileName: other writers' saves announced during our write.
     selfWriteNotices: new Map(),
+    // A download failed and hasn't been retried.
+    interrupted: false,
     // tag → tail of the per-tag write queue (`withTagLock`).
     tagLocks: new Map(),
     inFlight: new Map(),
@@ -281,14 +283,7 @@ export function openWorkspace(workspaceId) {
       // Writes back the pruned cache (only live tags were copied above).
       if (cacheMutated || cached) savePresenceCache(workspaceId, entry)
       notify()
-      ensureRemoteNames(entry)
-      // Catch up on replaces made while offline. Tags without a baseline
-      // are left to discovery, which compares rather than overwrites.
-      for (const tag of entry.remoteTags) {
-        if (remoteMovedPast(entry.baselines.get(tag), entry.remoteMeta.get(tag))) {
-          maybeApplyRemoteReplace(entry, tag).catch(() => {})
-        }
-      }
+      catchUp(entry)
       // Flag local changes made while this session was closed.
       scanLocalCopies(entry).catch(() => {})
     } catch (err) {
@@ -356,6 +351,35 @@ export function closeWorkspace(workspaceId) {
   sessions.delete(workspaceId)
   notify()
 }
+
+function catchUp(entry) {
+  entry.interrupted = false
+  ensureRemoteNames(entry)
+  // Catch up on replaces made while offline. Tags without a baseline
+  // are left to discovery, which compares rather than overwrites.
+  for (const tag of entry.remoteTags) {
+    if (remoteMovedPast(entry.baselines.get(tag), entry.remoteMeta.get(tag))) {
+      maybeApplyRemoteReplace(entry, tag).catch(() => {})
+    }
+  }
+}
+
+let timesOnline = 0
+
+// Retried when sync is next online, or now if it came back before the failure showed.
+function downloadFailed(entry, onlineAt) {
+  entry.interrupted = true
+  if (timesOnline !== onlineAt && triageSync.status === 'online') catchUp(entry)
+}
+
+triageSync.onStatusChange((status) => {
+  if (status !== 'online') return
+  timesOnline += 1
+  for (const entry of [...sessions.values()]) {
+    if (entry.err) { closeWorkspace(entry.workspaceId); openWorkspace(entry.workspaceId) }
+    else if (entry.interrupted) catchUp(entry)
+  }
+})
 
 onSyncHostInstalled((host) => {
   listWorkspaces = host.listWorkspaces
@@ -601,9 +625,9 @@ function localChangedSince(baseline, localHash) {
 }
 
 // Would taking the cloud copy discard the user's work? A later cloud
-// Replace doesn't settle an unsynced baseline: the user resolves it.
+// Replace doesn't settle a missing or unsynced baseline: the user resolves it.
 function keepsLocalCopy(baseline, localHash) {
-  return (!!baseline && !baseline.synced) || localChangedSince(baseline, localHash)
+  return !baseline?.synced || localChangedSince(baseline, localHash)
 }
 
 function needsRecheck(entry, tag) {
@@ -773,6 +797,7 @@ async function ensureRemoteNames(entry) {
       // fails while the cloud state moved on (e.g. delete + re-upload),
       // fetch again as part of this chain.
       const startedAt = entry.remoteMeta.get(tag)
+      const onlineAt = timesOnline
       const retryIfMoved = () => {
         if (entry.disposed || !entry.remoteTags.has(tag) || entry.remoteMeta.get(tag) === startedAt) return null
         return ensureRemoteNames(entry).then(() => null, () => null)
@@ -796,7 +821,7 @@ async function ensureRemoteNames(entry) {
           await maybeAutoDownload(entry, tag, got)
           return null
         },
-        () => { entry.inFlight.delete(tag); return retryIfMoved() },
+        () => { entry.inFlight.delete(tag); downloadFailed(entry, onlineAt); return retryIfMoved() },
       )
       entry.inFlight.set(tag, p)
     }
@@ -936,9 +961,11 @@ async function maybeApplyRemoteReplace(entry, tag, attempt = 0) {
     if (!stillWanted()) return
     const baseline = entry.baselines.get(tag)
     if (baseline?.synced && !remoteMovedPast(baseline, entry.remoteMeta.get(tag))) return
+    const onlineAt = timesOnline
     let got
     try { got = await entry.session.fetchByTag(tag) }
     catch (err) {
+      downloadFailed(entry, onlineAt)
       console.warn(`replace-refetch: fetchByTag failed for tag in workspace "${entry.workspaceId}":`, err)
       return
     }

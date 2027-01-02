@@ -160,6 +160,45 @@ describe('client/sync/objstore-presence', () => {
     return createObjstoreSession({ serverUrl, httpOrigin, keys })
   }
 
+  // Turns sync back on, then deletes `ws` and `files`, as the test ends.
+  function cleanUpAfter(t, ws, ...files) {
+    t.after(async () => {
+      triageSync.setProtocolLocked(false)
+      triageSync.setEnabled(true)
+      closeWorkspace(ws.id)
+      await deleteWorkspace(ws.id)
+      for (const fileName of files) await deleteFile(fileName).catch(() => {})
+    })
+  }
+
+  async function openPeerFor(t, ws) {
+    const peer = await openPeerSession(ws)
+    t.after(() => peer.close())
+    return peer
+  }
+
+  async function putReport(peer, fileName, text, prev = null) {
+    const put = await peer.put({ fileName, content: await gzipBytes(encodeUtf8(text)), prev })
+    assert.equal(put.ok, true)
+    return put.meta
+  }
+
+  // Opens a workspace with the relay out of reach until opening it failed,
+  // cutting short the 10 s the client waits for a connection.
+  async function openWithoutRelay(t, name) {
+    const ws = await createWorkspaceWithReports(name, [])
+    cleanUpAfter(t, ws)
+    triageSync.setProtocolLocked(true)
+    const { setTimeout } = globalThis
+    const shortened = t.mock.method(globalThis, 'setTimeout', (cb, ms, ...args) => setTimeout(cb, ms === 10_000 ? 50 : ms, ...args))
+    openWorkspace(ws.id)
+    const failed = __test__.getEntry(ws.id)
+    await failed.ready
+    shortened.mock.restore()
+    assert.match(String(failed.err), /connect timeout/u)
+    return { ws, failed }
+  }
+
   it('isInRemote returns false for any workspace that has not been opened', () => {
     assert.equal(isInRemote('nonexistent-ws-id', 'some-file.json'), false)
   })
@@ -2422,6 +2461,104 @@ describe('client/sync/objstore-presence', () => {
       await deleteWorkspace(ws.id)
       await deleteFile(fileName).catch(() => {})
     }
+  })
+
+  // Answers the next object's download with `answer()`; resolves as it is asked for.
+  function answerNextDownload(t, answer) {
+    const { fetch } = globalThis
+    const { promise: asked, resolve } = Promise.withResolvers()
+    const mocked = t.mock.method(globalThis, 'fetch', (url, init) => {
+      if (init?.method !== 'GET') return fetch(url, init)
+      mocked.mock.restore()
+      resolve()
+      return answer()
+    })
+    return asked
+  }
+  const failDownload = () => Promise.reject(new TypeError('Failed to fetch'))
+  // Down until `setProtocolLocked(false)`.
+  const loseConnection = () => {
+    triageSync.setProtocolLocked(true)
+    return failDownload()
+  }
+
+  it('a workspace that failed to open is reopened once sync is back online', async (t) => {
+    const { ws } = await openWithoutRelay(t, 'presence-reopened-online')
+    t.after(() => deleteFile('theirs.json').catch(() => {}))
+    const peer = await openPeerFor(t, ws)
+    await putReport(peer, 'theirs.json', reportJson('peer'))
+    triageSync.setProtocolLocked(false)
+    await awaitPresence(() => isInRemote(ws.id, 'theirs.json'), 'cloud report seen')
+    assert.equal((await putFile(ws.id, 'mine.json', await gzipBytes(encodeUtf8(reportJson('mine'))))).ok, true)
+  })
+
+  it('a Replace whose download the connection interrupted lands once sync is back online', async (t) => {
+    const fileName = 'interrupted-replace.json'
+    const newer = reportJson('newer')
+    const { ws, put } = await openSyncedReport('presence-interrupted-replace', fileName, reportJson('synced'))
+    cleanUpAfter(t, ws, fileName)
+    const peer = await openPeerFor(t, ws)
+    const dropped = answerNextDownload(t, loseConnection)
+    await putReport(peer, fileName, newer, put.meta)
+    await dropped
+    await localChecksFinished(ws.id)
+    triageSync.setProtocolLocked(false)
+    assert.equal(await waitForLocalText(fileName, newer), newer)
+    assert.deepEqual(differingReports(ws.id), [])
+  })
+
+  it('a download that fails only after the connection is back is tried again', async (t) => {
+    const fileName = 'interrupted-late.json'
+    const newer = reportJson('newer')
+    const { ws, put } = await openSyncedReport('presence-interrupted-late', fileName, reportJson('synced'))
+    cleanUpAfter(t, ws, fileName)
+    const peer = await openPeerFor(t, ws)
+    const { promise: hung, reject: fail } = Promise.withResolvers()
+    const started = answerNextDownload(t, () => hung)
+    await putReport(peer, fileName, newer, put.meta)
+    await started
+    triageSync.setProtocolLocked(true)
+    triageSync.setProtocolLocked(false)
+    await awaitSyncOnline()
+    fail(new TypeError('Failed to fetch'))
+    assert.equal(await waitForLocalText(fileName, newer), newer)
+  })
+
+  it('the downloads of a first open the connection interrupted go on once sync is back online', async (t) => {
+    const names = ['interrupted-open-1.json', 'interrupted-open-2.json']
+    const ws = await createWorkspaceWithReports('presence-interrupted-open', [])
+    cleanUpAfter(t, ws, ...names)
+    const peer = await openPeerFor(t, ws)
+    for (const fileName of names) await putReport(peer, fileName, reportJson(fileName))
+    const dropped = answerNextDownload(t, loseConnection)
+    openWorkspace(ws.id)
+    await dropped
+    await Promise.all(__test__.getEntry(ws.id).inFlight.values())
+    triageSync.setProtocolLocked(false)
+    for (const fileName of names) assert.equal(await waitForLocalText(fileName, reportJson(fileName)), reportJson(fileName))
+  })
+
+  it('a cloud Replace does not overwrite a local copy that was never compared with the cloud', async (t) => {
+    const fileName = 'never-compared.json'
+    const localText = reportJson('mine, never uploaded')
+    const ws = await createWorkspaceWithReports('presence-never-compared', [fileName])
+    cleanUpAfter(t, ws, fileName)
+    await saveFileBytes(fileName, await gzipBytes(encodeUtf8(localText)))
+    const peer = await openPeerFor(t, ws)
+    const synced = await putReport(peer, fileName, reportJson('cloud'))
+    // The download that would compare the two copies.
+    const failed = answerNextDownload(t, failDownload)
+    openWorkspace(ws.id)
+    await failed
+    const e = __test__.getEntry(ws.id)
+    await Promise.all(e.inFlight.values())
+    assert.equal(e.baselines.size, 0)
+    await putReport(peer, fileName, reportJson('cloud-newer'), synced)
+    for (const until = Date.now() + 5_000; e.baselines.size === 0 && Date.now() < until;) {
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+    }
+    assert.equal(await localReportText(fileName), localText, 'local copy kept')
+    assert.deepEqual(differingReports(ws.id), [fileName], 'left to the user')
   })
 
   it('a peer Replace landing while our upload is in flight is not clobbered by the upload\'s baseline (review r4098898714)', async () => {
