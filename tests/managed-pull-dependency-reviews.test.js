@@ -649,6 +649,12 @@ test('an admin sets a repository\'s review: whether it is enabled, how many revi
   }
   assert.equal((await send(SETTING, { body: { ...setting, repoId: 999 } })).status, 404)
   assert.equal((await send(SETTING, { who: 'alice', body: setting })).status, 403)
+  // The most paths allowed, each as long as allowed and mostly not ASCII.
+  const most = excluding(...Array.from({ length: 100 }, (_, n) => `${String(n).padStart(3, '0')}/${'\u4E2D'.repeat(281)}/pnpm-lock.yaml`))
+  assert.equal(most.paths[0].length, 300)
+  const saved = await send(SETTING, { body: { ...setting, lockfiles: most } })
+  assert.equal(saved.status, 200)
+  assert.deepEqual(saved.body.dependencyReview.lockfiles, most)
   assert.deepEqual((await send(SETTING, { body: { repoId: 1, enabled: false, required: 1, lockfiles: excluding() } })).body.dependencyReview,
     { enabled: false, required: 1, since: null, lockfiles: excluding() })
 })
@@ -819,6 +825,37 @@ test('where the host reads an open pull request\'s comments, the reviews they ma
   assert.equal(answer.body.review.commentReviews, 1)
   assert.deepEqual(parsed[0].dependencies.map(dependency => dependency.name).toSorted(), ['kept', 'left-pad', 'ms'])
   assert.equal(answer.body.open, undefined, 'whether it is open told to none')
+})
+
+test('a reader losing access while what their review reads of GitHub is asked for is refused it, all else of the answer kept', async t => {
+  const reads = {
+    'the baseline of a pull request': { from: since, asked: since, read: ({ pull }) => pull({ review: '1' }) },
+    'the baseline of the default branch': { from: since, asked: since, read: ({ branch }) => branch() },
+    'a pull request\'s comments': { from: null, asked: '/graphql', read: ({ pull }) => pull({ review: '1' }),
+      more: { reviewedDependencies: { lookup: () => Promise.resolve(false), parseComments: () => Promise.resolve([]) } } },
+  }
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
+  for (const [name, { from, asked, read, more }] of Object.entries(reads)) {
+    coldInstance()
+    const { db, users, ...asking } = await fixture(t, more)
+    github(t, { ...PULL, graphql: () => ({ repository: { ...commented().repository, defaultBranchRef: { target: { oid: head } } } }) })
+    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: null })
+    assert.equal((await read(asking)).status, 200, name)
+    // All else is kept from here on, a pull request's comments only for a minute.
+    await db.setRepoDependencyReview(1, { enabled: true, required: 1, since: from })
+    t.mock.timers.setTime(Date.now() + 61_000)
+    const answered = globalThis.fetch
+    let lost = false
+    t.mock.method(globalThis, 'fetch', async (input, init) => {
+      if (String(input.url ?? input).includes(asked)) {
+        lost = true
+        await db.setUserRole(users.admin.userId, 'none')
+      }
+      return answered(input, init)
+    })
+    const { status } = await read(asking)
+    assert.deepEqual([lost, status], [true, 403], name)
+  }
 })
 
 test('where the host formats dependency reviews, a pull request tells the reader\'s own reviews of its versions formatted, to copy; another\'s never', async t => {

@@ -25,6 +25,7 @@ import { RETRY_MS, plainClick, sessionKept } from './activity-reads.js'
 import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
+import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
 import { keep } from './kept-entries.js'
 import { subscribers } from './while-connected.js'
 
@@ -519,7 +520,10 @@ class TeamDependencies extends StateElement {
     const listed = (this._listed ?? []).filter(({ entry }) => entry.status === 'ready').map(pull => {
       const key = `${pull.repo.repoId}#${pull.item.number}`
       const versions = keep(watched, key, () => new Set())
-      for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) if (pkg.version) versions.add(`${pkg.name}@${pkg.version}`)
+      for (const pkg of [...addedVersions(pull.entry).versions, ...unreviewedVersions(pull.entry).versions]) {
+        // The server refuses the whole batch for one name or version it doesn't accept.
+        if (isNpmPackageName(pkg.name) && isNpmPackageSpec(pkg.version)) versions.add(`${pkg.name}@${pkg.version}`)
+      }
       return { pull, versions }
     })
     const asked = since === null ? [] : [...new Set(listed.flatMap(({ versions }) => [...versions]))].map(key => {
@@ -570,7 +574,7 @@ class TeamDependencies extends StateElement {
     const open = this._open.has(key)
     return html`<div class="team-deps-disclosed">
       ${disclosureButton(open, () => this.toggle(key), label)}
-      ${open ? html`${this.rows(key, items, row, SHOWN_LISTED)}${unlisted > 0
+      ${open ? html`${this.rows(`${key}:all`, items, row, SHOWN_LISTED)}${unlisted > 0
         ? html`<p class="team-deps-quiet">and ${grouped(unlisted)} more, not listed</p>` : nothing}` : nothing}
     </div>`
   }

@@ -897,10 +897,10 @@ test('a card links to review its versions together where one is left to its read
   }
 })
 
-test('a card\'s own versions shown whole up to fifteen, more folded to ten; those another lists up to six, more folded to three; the rest behind "and N more"', async () => {
+test('a card\'s own versions shown whole up to fifteen, more folded to ten; those another lists up to six, more folded to three; those on its base branch, once opened, up to 48; the rest behind "and N more"', async () => {
   TEAM.push(17)
   branches[17] = { cut: false, review: { ...terms, unreviewed: 0 }, lockfiles: [dir()] }
-  pulls[17] = { items: [1, 2, 3, 4, 5].map(number => pull(number)), more: false }
+  pulls[17] = { items: [1, 2, 3, 4, 5, 6].map(number => pull(number)), more: false }
   const named = (prefix, count) => Array.from({ length: count }, (_, at) => wants(`${prefix}${at}`))
   Object.assign(dependencies, {
     // Seven alike in two, one of which adds another besides: seven dimmed there.
@@ -911,6 +911,7 @@ test('a card\'s own versions shown whole up to fifteen, more folded to ten; thos
     // Six alike in two, one of which adds another besides: six dimmed there.
     '17#4': { cut: false, review: terms, lockfiles: [dir({ added: named('six-', 6) })] },
     '17#5': { cut: false, review: terms, lockfiles: [dir({ added: [...named('six-', 6), wants('other')] })] },
+    '17#6': { cut: false, review: terms, lockfiles: [dir({ added: [wants('sole')], unreviewed: named('base-', 130) })] },
   })
   Object.assign(state, { managedSession: { id: 'folded', role: 'triage' }, teamDependenciesTab: 'pulls', teamDependenciesSort: 'newest' })
   try {
@@ -933,6 +934,14 @@ test('a card\'s own versions shown whole up to fifteen, more folded to ten; thos
     assert.equal(listed(card(text, 2)), 8)
     view.toggle('org/f#3:own')
     assert.equal(listed(card(templateText(view.render()), 3)), 10, 'and folded again')
+    view.toggle('org/f#6:others')
+    text = card(templateText(view.render()), 6)
+    assert.equal(listed(text), 49, 'those on its base branch cut, its own besides')
+    assert.match(text, /aria-expanded=true [^]*130 on the base branch<\/button>[^]*aria-expanded=false [^]*<\/svg>and 82 more<\/button>/u)
+    view.toggle('org/f#6:others:all')
+    text = card(templateText(view.render()), 6)
+    assert.equal(listed(text), 131)
+    assert.match(text, /<\/svg>Show fewer<\/button>/u)
   } finally {
     Object.assign(state, { teamDependenciesTab: 'pulls', teamDependenciesSort: 'fewest' })
     routes.length = 0
@@ -1083,7 +1092,8 @@ test('a tab showing asks which of the versions it lists had reviews counting for
   Object.assign(dependencies, {
     '31#1': { cut: false, review: terms, lockfiles: [dir({ added: [wants('reviewed')] })] },
     '31#2': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched')], unreviewed: [wants('reviewed', { version: '2.0.0' })] })] },
-    '31#3': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched')] })] },
+    // The server refuses a whole request over a name like `-`.
+    '31#3': { cut: false, review: terms, lockfiles: [dir({ added: [wants('untouched'), wants('-', { version: '0.0.1' })] })] },
   })
   // Each as it is told once asked again: the first's version reviewed once since, the second's other version passing, so listed no more.
   answers.set('31#1', { number: 1, cut: false, review: terms, lockfiles: [dir({ added: [wants('reviewed', { reviews: 1 })] })] })

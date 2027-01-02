@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { ACTOR, type GraphAccount, actorOf } from './github-accounts.ts'
 import { githubGraphql, repositoryGraphql } from './github-graphql.ts'
 import { type Lru, lru } from './lru.ts'
+import type { GithubAsked } from './pull-dependencies.ts'
 import type { CommentReviews } from './pull-dependency-reviews.ts'
 import type { PublishedReview } from './repository-dependency-reviews.ts'
 import { nextCursor } from './repository-history.ts'
@@ -62,10 +63,11 @@ async function inlineComments(review: Node, room: number, token: string, fetchIm
 // Pull request `number`'s comments, its reviews' and those on its diff, each
 // review's all of them, and whether it is open, as kept, else read of GitHub
 // a page at a time.
-async function pullComments(fullName: string, token: string, number: number, fetchImpl: typeof fetch = globalThis.fetch): Promise<PullComments> {
+async function pullComments(fullName: string, token: string, number: number, fetchImpl: typeof fetch = globalThis.fetch, asked?: GithubAsked): Promise<PullComments> {
   const key = `${fullName}\0${number}`
   const known = comments.get(key)
   if (known && Date.now() - known.at < KEPT_MS) return known
+  if (asked) asked.github = true
   const read: Authored[] = []
   let open: boolean | null = null
   // Each connection read on from its cursor till it has no more, the other
@@ -129,13 +131,13 @@ function counted(answer: CommentReview[], read: Authored[], reviewers: Map<strin
 // The reviews pull request `number`'s comments make of the versions still wanting one, none where
 // it isn't open (the parser then not asked); `reviewers` maps accounts to the app's users whose
 // reviews count for the repository, by lowercase login.
-export function commentReviews({ fullName, number, token, parse, reviewers, fetchImpl = globalThis.fetch }: {
+export function commentReviews({ fullName, number, token, parse, reviewers, fetchImpl = globalThis.fetch, asked }: {
   fullName: string; number: number; token: string; parse: NonNullable<ReviewedDependencies['parseComments']>
-  reviewers: (accounts: { login: string; githubId: number | null }[]) => Promise<Map<string, string>>; fetchImpl?: typeof fetch
+  reviewers: (accounts: { login: string; githubId: number | null }[]) => Promise<Map<string, string>>; fetchImpl?: typeof fetch; asked?: GithubAsked
 }): CommentReviews {
   return async wanting => {
     try {
-      const { open, read } = await pullComments(fullName, token, number, fetchImpl)
+      const { open, read } = await pullComments(fullName, token, number, fetchImpl, asked)
       if (!open) return { reviews: [], failed: false }
       const accounts = new Map(read.flatMap(({ account }) => account.login ? [[account.login.toLowerCase(), { login: account.login, githubId: account.id }]] : []))
       const answer = await parsed(parse, { repository: fullName, number, comments: read.map(({ comment }) => comment), dependencies: wanting })
