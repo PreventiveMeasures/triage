@@ -6,7 +6,7 @@ import { assertPasskey, deriveContentKey, hasEnvelopeMagic, importContentKey, is
 import { encodeUtf8 } from '../common/utf8.js'
 // A circular import: secure-storage registers its vault listener in
 // `hydrate()`, not at module init, so it never touches this module in TDZ.
-import { drainWriteChain as drainSecureStorageWriteChain } from './secure-storage.js'
+import { SECURE_KEYS, drainWriteChain as drainSecureStorageWriteChain } from './secure-storage.js'
 
 const VAULT_KEY = 'deepview.passkey.v1'
 // Survives disable, so re-registering reuses the authenticator's slot for
@@ -72,11 +72,7 @@ function readOrCreateUserId() {
       if (bytes.length === 16) return bytes
     }
   } catch {}
-  const fresh = crypto.getRandomValues(new Uint8Array(16))
-  try {
-    localStorage.setItem(USER_ID_KEY, fresh.toBase64({ alphabet: 'base64url', omitPadding: true }))
-  } catch {}
-  return fresh
+  return crypto.getRandomValues(new Uint8Array(16))
 }
 
 // Stored in metadata at registration, so later calls keep the bound RP.
@@ -292,12 +288,20 @@ export function enableEncryption({ migrate, userName, rpName, signal, acknowledg
       rpId,
       createdAt: Date.now(),
     }
+    // Before the session key is set: without metadata (localStorage full), no
+    // later load could open what it seals.
+    try { writeMetadata(meta) }
+    catch (err) {
+      await discardCredential()
+      throw err
+    }
     // Listeners fire only after migrating: secure-storage re-hydrating from a
     // half-migrated disk could overwrite fresh writes with stale values.
     sessionKey = key
     sessionIdentityTag = userIdB64
     sessionCredentialId = reg.credentialId
-    writeMetadata(meta)
+    // Only now: an id left by a cancelled registration would read as a lost vault.
+    try { localStorage.setItem(USER_ID_KEY, userIdB64) } catch {}
     if (typeof migrate === 'function') {
       const sealForKey = (bytes, aad) => sealEnvelope(key, bytes, aad)
       await migrate({ seal: sealForKey })
@@ -436,14 +440,7 @@ export async function wipeAllVaultData({ refuseIfEnabled = false } = {}) {
       try { localStorage.removeItem(USER_ID_KEY) } catch {}
       try { localStorage.removeItem(CLEAN_DISABLE_KEY) } catch {}
       for (const k of [
-        'deepview.workspaces',
-        'deepview.sync.sessions',
-        'deepview.sync.userEnabled',
-        'deepview.repoUrls',
-        'deepview.fileCounts',
-        'deepview.workspaceApp',
-        'deepview.lastFile',
-        'deepview.scan.access',
+        ...SECURE_KEYS,
         'deepview.triage',
         'deepview.triage.pending',
         'deepview.passkey.firstImportPrompted',
@@ -451,12 +448,12 @@ export async function wipeAllVaultData({ refuseIfEnabled = false } = {}) {
       ]) {
         try { localStorage.removeItem(k) } catch {}
       }
-      // Reports stored in localStorage where OPFS is unavailable.
+      // Reports stored in localStorage where OPFS is unavailable, and cloud file names.
       try {
         const keys = []
         for (let i = 0; i < localStorage.length; i += 1) {
           const k = localStorage.key(i)
-          if (k && k.startsWith('deepview.report:')) keys.push(k)
+          if (k && (k.startsWith('deepview.report:') || k.startsWith('deepview.objstore-presence.'))) keys.push(k)
         }
         for (const k of keys) {
           try { localStorage.removeItem(k) } catch {}

@@ -8,6 +8,7 @@ import { beforeEach, describe, it } from 'node:test'
 
 await import('./_polyfills.js')
 const ss = await import('../client/secure-storage.js')
+const vault = await import('../client/passkey-vault.js')
 
 describe('secure-storage: removeItem', () => {
   beforeEach(() => {
@@ -208,5 +209,85 @@ describe('secure-storage: onAfterHydrate late-subscriber catch-up', () => {
     } finally {
       console.warn = realWarn
     }
+  })
+})
+
+describe('secure-storage: rehydrate under an unlocked vault', () => {
+  const [WORKSPACES, SESSIONS] = ss.SECURE_KEYS
+
+  beforeEach(async () => {
+    ss.__test__.reset()
+    vault.__test__.reset()
+    globalThis.localStorage.clear()
+    globalThis.localStorage.setItem('deepview.passkey.v1', JSON.stringify({
+      enabled: true, credentialId: 'test-cred', prfSalt: 's', userId: 'test-user',
+    }))
+    const { importContentKey } = await import('../client/passkey-crypto.ts')
+    vault.__test__.setSessionKeyForTesting(await importContentKey(new Uint8Array(32).fill(7)))
+    await ss.setItem(WORKSPACES, 'w1')
+    await ss.setItem(SESSIONS, 's1')
+    await ss.hydrate()
+  })
+
+  it('stored values stay readable while they are decrypted again', async (t) => {
+    const seen = []
+    const { decrypt } = crypto.subtle
+    t.mock.method(crypto.subtle, 'decrypt', function (...args) {
+      seen.push(ss.getItem(WORKSPACES), ss.getItem(SESSIONS))
+      return decrypt.apply(this, args)
+    })
+    await ss.hydrate()
+    assert.deepEqual(seen, ['w1', 's1', 'w1', 's1'])
+  })
+
+  it('one key read again stays readable meanwhile', async () => {
+    const read = ss.hydrateKey(WORKSPACES)
+    assert.equal(ss.getItem(WORKSPACES), 'w1')
+    assert.equal(await read, 'w1')
+  })
+
+  it('a key a sibling tab removed reads as absent', async () => {
+    globalThis.localStorage.removeItem(WORKSPACES)
+    await ss.hydrate()
+    assert.equal(ss.getItem(WORKSPACES), null)
+    assert.equal(ss.getItem(SESSIONS), 's1')
+  })
+
+  it('a value that no longer decrypts, or a locked vault, reads as absent', async () => {
+    globalThis.localStorage.setItem(WORKSPACES, globalThis.localStorage.getItem(SESSIONS))
+    await ss.hydrate()
+    assert.equal(ss.getItem(WORKSPACES), null)
+    vault.__test__.setSessionKeyForTesting(null)
+    await ss.hydrate()
+    assert.equal(ss.getItem(SESSIONS), null)
+  })
+
+  it('a value a sibling tab rewrites during its decrypt is read again', async () => {
+    const before = globalThis.localStorage.getItem(WORKSPACES)
+    await ss.setItem(WORKSPACES, 'w2')
+    const after = globalThis.localStorage.getItem(WORKSPACES)
+    globalThis.localStorage.setItem(WORKSPACES, before)
+    const hydrated = ss.hydrate()
+    globalThis.localStorage.setItem(WORKSPACES, after)
+    await hydrated
+    assert.equal(ss.getItem(WORKSPACES), 'w2')
+  })
+
+  it('values stay readable while a disable rewrites them', async () => {
+    const { promise: migrating, resolve: release } = Promise.withResolvers()
+    const disabled = vault.disableEncryption({
+      migrate: async ({ open }) => {
+        await migrating
+        await ss.migrateToPlaintext({ open })
+      },
+    })
+    while (vault.isUnlocked()) await new Promise((resolve) => { setImmediate(resolve) })
+    await ss.mutate(WORKSPACES, (current) => `${current}+w2`)
+    assert.equal(ss.getItem(SESSIONS), 's1')
+    assert.equal(await ss.hydrateKey(SESSIONS), 's1')
+    release()
+    await disabled
+    assert.equal(ss.getItem(WORKSPACES), 'w1+w2')
+    assert.equal(globalThis.localStorage.getItem(SESSIONS), 's1')
   })
 })

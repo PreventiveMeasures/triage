@@ -154,7 +154,7 @@ export async function hydrate() {
   }
   hydratedOnce = true
   for (const k of [...cache.keys()]) {
-    if (!pendingValues.has(k)) cache.delete(k)
+    if (!pendingValues.has(k) && !SECURE_KEYS.includes(k)) cache.delete(k)
   }
   await hydrateKeys(SECURE_KEYS, true)
 }
@@ -163,32 +163,40 @@ export async function hydrate() {
 // sync sessions, or their full-cache hydration listeners in managed mode.
 export async function hydrateKey(key) {
   if (!SECURE_KEYS.includes(key)) throw new Error(`secure-storage: unknown secure key "${key}"`)
-  if (!pendingValues.has(key)) cache.delete(key)
   const values = await hydrateKeys([key], false)
   return values.get(key) ?? null
 }
 
+// A cached value stays until it is reread: a reader that found none could save over it.
 async function hydrateKeys(keys, notify) {
   const sessionKey = getSessionKey()
   const needsSelfHeal = []
   const values = new Map()
-  for (const key of keys) {
+  const queue = [...keys]
+  for (const key of queue) {
     if (pendingValues.has(key)) { values.set(key, getItem(key)); continue } // optimistic write protected
     const raw = localStorage.getItem(key)
-    if (raw === null) continue
+    if (raw === null) { cache.delete(key); continue }
     const envelopeBytes = tryDecodeEnvelope(raw)
     if (envelopeBytes) {
-      if (!sessionKey) continue  // locked vault — leave un-cached
+      if (!sessionKey) {
+        // With the vault off, a disable is still rewriting this; the cached value is good.
+        if (isEncryptionEnabled()) cache.delete(key)
+        else if (cache.has(key)) values.set(key, getItem(key))
+        continue
+      }
       try {
         const plain = await openEnvelope(sessionKey, envelopeBytes, aadFor(key))
         // A write may have been pinned during the await.
         if (pendingValues.has(key)) { values.set(key, getItem(key)); continue }
+        if (localStorage.getItem(key) !== raw) { queue.push(key); continue }
         const value = decodeUtf8(plain)
         cache.set(key, value)
         values.set(key, value)
       } catch (err) {
         // Left uncached, so consumers see no data.
         console.warn(`secure-storage: decrypt failed for "${key}":`, err)
+        if (!pendingValues.has(key) && localStorage.getItem(key) === raw) cache.delete(key)
       }
     } else {
       cache.set(key, raw)
