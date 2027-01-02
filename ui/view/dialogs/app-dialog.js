@@ -2,7 +2,6 @@
 // deep elements, which `::slotted` can't reach. `showModal()` stacks over an open
 // modal; one opened `exclusive` refuses with `modal-conflict` instead.
 import { html, nothing, unsafeCSS } from 'lit'
-import { makeStackedModalError } from '../dom.js'
 import { SeededElement } from '../initially.js'
 import { hasOpenModal } from '../open-modal.js'
 import { installShadowTooltipListener } from '../tooltip.js'
@@ -112,4 +111,4 @@ export function defineDialog(tagName, dialog, options) {
 }
 
 // `conflict` for callers that surface why the dialog didn't open.
-export const rejectStacked = (cause) => { throw makeStackedModalError(cause) }
+export const rejectStacked = (cause) => { throw new Error('Another dialog is already open. Close it and try again.', { cause }) }

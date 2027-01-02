@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
 
-// Keep the real modal completion logic; only stub its document-level imports.
-mock.module('../ui/view/dom.js', { namedExports: { makeStackedModalError: cause => new Error('Modal conflict', { cause }) } })
+// Keep the real modal completion logic; only stub its document-level import.
 mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListener() {} } })
 for (const name of ['delete-report', 'local-content-import', 'triage-comparison']) {
   await import(`../ui/view/dialogs/${name}-dialog.js`)

@@ -24,10 +24,6 @@ export function persistGrantFlavor() {
   return 'chromium'
 }
 
-function isItpGoverned() {
-  return persistGrantFlavor() === 'webkit'
-}
-
 // navigator.storage.estimate() is fuzzed already: one decimal is plenty.
 function formatStorageSize(n) {
   if (n >= 1e9) return `${(n / 1e9).toFixed(1)} GB`
@@ -48,7 +44,7 @@ function paint() {
     : ` Using ${formatStorageSize(info.usage)} of ${formatStorageSize(info.quota)}.`
   button.querySelector('.storage-label').textContent = 'Storage at risk'
   button.dataset.tooltip = 'Reports, bundles and triage are in best-effort storage — the browser may delete them all under disk pressure or after long inactivity. '
-    + (isItpGoverned()
+    + (persistGrantFlavor() === 'webkit'
       ? 'Click for how to protect them (on Safari and iOS browsers this needs the app installed to the Home Screen or Dock).'
       : 'Click to request persistent storage — if the browser declines, instructions for enabling it follow.')
     + usageDetail
@@ -63,12 +59,12 @@ function logRequestOutcome(granted, viaGesture) {
     console.info(`storage: persistent-storage request granted${suffix}`)
     return
   }
-  const localhostNote = !isItpGoverned() && location.hostname === 'localhost'
+  const localhostNote = persistGrantFlavor() !== 'webkit' && location.hostname === 'localhost'
     ? ' Note: plain localhost can NEVER pass — Chromium keys site importance by registerable domain (IP literals excepted) and localhost has none; for local testing use 127.0.0.1 instead.'
     : ''
   console.info(
     `storage: persistent-storage request not granted${suffix} — `
-    + (isItpGoverned()
+    + (persistGrantFlavor() === 'webkit'
       ? 'Safari ties persistence to install state; add the app to the Home Screen / Dock.'
       : 'Chromium-based browsers never prompt and silently deny origins they don\'t consider important; installing the app, bookmarking it, allowing notifications, or regular use flips the heuristic (re-evaluated on every request). Firefox shows a prompt instead.')
     + localhostNote,

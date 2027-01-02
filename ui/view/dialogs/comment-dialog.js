@@ -14,9 +14,8 @@ class CommentDialog extends FieldDialog {
   // Caret at the end, so a returning writer keeps typing.
   focusInitial() {
     const ta = this.renderRoot.querySelector('textarea')
-    if (!ta) return
     ta.focus()
-    try { ta.setSelectionRange(ta.value.length, ta.value.length) } catch {}
+    ta.setSelectionRange(ta.value.length, ta.value.length)
   }
 
   // An unchanged value resolves null, as a cancel does.

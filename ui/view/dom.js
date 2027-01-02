@@ -40,9 +40,3 @@ export function downloadBlob(blob, filename) {
   host.remove()
   URL.revokeObjectURL(url)
 }
-
-// The rejection for a dialog refusing to open over another modal
-// (`AppDialog`'s `exclusive` check).
-export function makeStackedModalError(cause) {
-  return new Error('Another dialog is already open. Close it and try again.', { cause })
-}

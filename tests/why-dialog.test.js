@@ -4,7 +4,6 @@ import { Bundle } from '@exodus/stasis-core/bundle'
 import { createBundleMetadata, parseBundleMetadata } from '../common/bundle-metadata.js'
 import { bundleWhy, layoutWhy } from '../ui/view/bundle-why.js'
 
-mock.module('../ui/view/dom.js', { namedExports: { makeStackedModalError: cause => new Error('Modal conflict', { cause }) } })
 mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListener() {} } })
 await import('../ui/view/dialogs/why-dialog.js')
 

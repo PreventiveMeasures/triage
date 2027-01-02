@@ -1,12 +1,13 @@
 import { css, html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
+import { SCAN_REGIME_MODES } from '../../common/managed/scan-schedule.ts'
 import { emit } from '../view/emit.js'
 import { SeededElement, initially } from '../view/initially.js'
 import { loadLatest } from '../view/scan-model-picker.js'
 import './depth-toggle.js'
 import { effortName, modelName } from '../view/scan-models.js'
-import { REGIME_MODES, duplicateRegimes, normalizeModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
+import { duplicateRegimes, normalizeModel, normalizeRegimes, sharedRegimeModel } from './regimes.js'
 
 export class RegimeEditor extends SeededElement {
   static properties = {
@@ -108,7 +109,7 @@ export class RegimeEditor extends SeededElement {
   }
   _row(row, index, duplicate, pending = false) {
     return html`<div class=${`row${duplicate ? ' duplicate' : ''}`} ?inert=${pending} role="group" aria-label=${`Regime ${index + 1}`} aria-describedby=${duplicate ? `duplicate-${row.id}` : nothing}>
-      <div class="mode" role="radiogroup" aria-label="Scan mode">${REGIME_MODES.map(mode => html`<label class="mode-choice"><input type="radio" name=${`regime-mode-${row.id}`} .checked=${row.mode === mode} @change=${() => this._change(row.id, { mode })}><span>${mode[0].toUpperCase() + mode.slice(1)}</span></label>`)}</div>
+      <div class="mode" role="radiogroup" aria-label="Scan mode">${SCAN_REGIME_MODES.map(mode => html`<label class="mode-choice"><input type="radio" name=${`regime-mode-${row.id}`} .checked=${row.mode === mode} @change=${() => this._change(row.id, { mode })}><span>${mode[0].toUpperCase() + mode.slice(1)}</span></label>`)}</div>
       <scan-model-picker .pending=${pending} .loadModels=${this._sharedModels} .value=${live(row.model)} .effort=${live(row.effort)} @model-change=${e => { e.stopPropagation(); this._change(row.id, e.detail) }}></scan-model-picker>
       <div class="row-actions">
         <scan-depth-toggle vertical .isolate=${row.isolate} @depth-change=${event => { event.stopPropagation(); this._change(row.id, { isolate: event.detail.isolate }) }}></scan-depth-toggle>

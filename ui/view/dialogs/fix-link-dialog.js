@@ -15,9 +15,8 @@ class FixLinkDialog extends FieldDialog {
   // Select all: the common edit of a URL is pasting a new one over it.
   focusInitial() {
     const input = this.renderRoot.querySelector('input[type="url"]')
-    if (!input) return
     input.focus()
-    try { input.select() } catch {}
+    input.select()
   }
 
   get _trimmed() { return this._value.trim() }

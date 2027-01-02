@@ -1,8 +1,6 @@
 import { defaultEffort } from '../view/scan-models.js'
 import { SCAN_REGIME_MODES } from '../../common/managed/scan-schedule.ts'
 
-// Shared with the server's schedule validation.
-export const REGIME_MODES = SCAN_REGIME_MODES
 const regimeKey = regime => JSON.stringify([regime.mode, regime.model, regime.effort, regime.isolate])
 
 export function sharedRegimeModel(regimes) {
@@ -22,7 +20,7 @@ export function normalizeModel(selection, catalogue) {
 export function normalizeRegimes(regimes, catalogue) {
   if (catalogue.models.length === 0) return []
   return (regimes.length > 0 ? regimes : [{ mode: 'generic', isolate: false }]).map(regime => ({ ...regime,
-    mode: REGIME_MODES.includes(regime.mode) ? regime.mode : 'generic', ...normalizeModel(regime, catalogue), isolate: !!regime.isolate }))
+    mode: SCAN_REGIME_MODES.includes(regime.mode) ? regime.mode : 'generic', ...normalizeModel(regime, catalogue), isolate: !!regime.isolate }))
 }
 
 export function duplicateRegimes(regimes) {
