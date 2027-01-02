@@ -47,7 +47,7 @@ function clearAll() {
 }
 
 // storage.js's LS fallback stores report bytes gzipped under
-// `deepview.report:<name>`. The GC reads via `readFile` which
+// `deepview.report:<name>`. The GC reads via `readFileFresh` which
 // decompresses, so saveFile is the right entry point — it writes
 // the gzipped form storage's reader expects.
 async function saveReport(name, findings) {
@@ -169,6 +169,23 @@ describe('analyzeTriageImpact: orphan vs. shared split', () => {
     await saveReport('kept.json', [{ id: FINDING_A }])
     const impact = await analyzeTriageImpact(['deleted.json'])
     assert.deepEqual(impact, { orphanedCount: 0, sharedCount: 0 })
+  })
+})
+
+describe('a report another tab imported again since this one read it', () => {
+  beforeEach(clearAll)
+
+  it('is read as stored, so triage of its new findings is reachable', async () => {
+    const otherTab = await import('../client/storage.js?tab=other')
+    await saveReport('kept.json', [{ id: FINDING_A }])
+    await saveReport('deleted.json', [{ id: FINDING_B }])
+    await storage.readFile('kept.json')
+    await otherTab.saveFile('kept.json', JSON.stringify({ findings: [{ id: FINDING_A }, { id: FINDING_B }] }))
+    patchEntry(state.triage, FINDING_B, { comment: 'theirs' })
+    assert.deepEqual(await analyzeTriageImpact(['deleted.json']), { orphanedCount: 0, sharedCount: 1 })
+    await storage.deleteFile('deleted.json')
+    await pruneOrphanTriage()
+    assert.equal(state.triage.get(FINDING_B)?.comment, 'theirs')
   })
 })
 

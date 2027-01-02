@@ -163,7 +163,6 @@ export async function hydrate() {
 // sync sessions, or their full-cache hydration listeners in managed mode.
 export async function hydrateKey(key) {
   if (!SECURE_KEYS.includes(key)) throw new Error(`secure-storage: unknown secure key "${key}"`)
-  if (!pendingValues.has(key)) cache.delete(key)
   const values = await hydrateKeys([key], false)
   return values.get(key) ?? null
 }

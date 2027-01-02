@@ -3,7 +3,7 @@
 import { state } from './state.ts'
 import { bucketOf, isReportIgnored, patchEntry, setReportIgnored } from './triage-entry.ts'
 import { SESSION_ID_RE, saveTriage } from './triage.js'
-import { listFiles, readFile } from './storage.js'
+import { listFiles, readFileFresh } from './storage.js'
 import { loadFindings } from '@preventive/report'
 
 // Read failures propagate: pruning keys a destructive decision on these ids,
@@ -18,7 +18,8 @@ async function collectReachableIds(names) {
   for (const name of names) {
     let content
     try {
-      content = await readFile(name)
+      // `readFile` may return a kept text without findings a sibling tab has imported since.
+      content = await readFileFresh(name)
     } catch (err) {
       if (isReadFileNotFound(err)) continue
       throw new Error(`Failed to read ${name}: ${err.message}`, { cause: err })
