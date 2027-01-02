@@ -116,7 +116,6 @@ function clearLoadedReports() {
 }
 
 function clearManagedReport() {
-  state.managedReport = null
   state.managedReports = []
   state.managedComments.clear()
   state.managedIssues.clear()
@@ -539,7 +538,6 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
       : opened.analyzer === LINKS_KIND ? [] : [{ id: opened.id, filename: opened.filename }]
   state.managedComments.clear()
   state.managedIssues.clear()
-  state.managedReport = null
   // The board is drawn from `lite` reports, so they are asked for first; the
   // whole ones, far larger, are asked for beside them, at a low priority.
   const previewed = hiddenReport?.id ?? null
@@ -565,7 +563,6 @@ export async function switchToManagedTeam(team, reportId = null, { history = tru
   state.currentFile = reportId === null ? null : workspace.find(r => r.id === reportId).filename
   setManagedWorkspace(team.id, workspace)
   state.managedReports = selected.map((entry) => ({ id: entry.id, filename: entry.filename }))
-  state.managedReport = reportId === null ? null : state.managedReports[0] ?? null
   state.currentReportWorkspace = null
   state.currentLinks = null
   state.selectedBundle = null

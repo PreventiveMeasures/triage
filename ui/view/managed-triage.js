@@ -68,28 +68,21 @@ const findingIdsOf = reports => new Set(reports.flatMap(report => (report.groups
   .flatMap(f => typeof f.id === 'string' && f.id ? [f.id] : []))
 const loadedFindingIds = () => findingIdsOf(state.reports)
 
-function activeManagedReports() {
-  if (Array.isArray(state.managedReports) && state.managedReports.length > 0) return state.managedReports
-  return state.managedReport == null ? [] : [state.managedReport]
-}
-
 function findingIdsForManagedReport(reportId) {
   const own = state.reports.filter(report => report._managedReportId === reportId)
-  // A single-report open predates the source-id stamp; its loaded findings
-  // are the complete scope for the active report.
+  // Where no loaded report is stamped as it, all those loaded are its scope.
   return own.length > 0 || state.reports.length === 0 ? findingIdsOf(own) : loadedFindingIds()
 }
 
 function reportForFinding(id) {
-  const active = activeManagedReports()
   for (const report of state.reports) {
     if (report._managedReportId == null) continue
     if ((report.groups ?? []).some((group) => group.some((finding) => finding.id === id))) {
-      const match = active.find((candidate) => candidate.id === report._managedReportId)
+      const match = state.managedReports.find((candidate) => candidate.id === report._managedReportId)
       if (match) return match
     }
   }
-  return active[0] ?? null
+  return state.managedReports[0] ?? null
 }
 
 function canPushTriage() {
@@ -180,8 +173,7 @@ function flushPending() {
 
 // Runs at the tail of every saveTriage; a burst (a kanban drag, typing) is one POST.
 function scheduleTriagePush() {
-  const active = activeManagedReports()
-  if (active.length === 0 || !canPushTriage() || hydratedReports.size === 0) return
+  if (state.managedReports.length === 0 || !canPushTriage() || hydratedReports.size === 0) return
   for (const id of loadedFindingIds()) {
     const wire = wireEntryOf(state.triage.get(id))
     const key = wireKey(wire)
@@ -242,7 +234,7 @@ export async function hydrateManagedReportTriage(reportId, { signal, readAnnotat
   const isCurrent = () => !signal?.aborted && state.serverMode === 'managed' && state.localMode !== true
     && state.managedSession != null && state.managedSession.id === userId && state.managedSession.role === role
     && state.reports === reports && state.currentManagedTeam === teamId
-    && activeManagedReports().some((report) => report.id === reportId)
+    && state.managedReports.some((report) => report.id === reportId)
   if (!isCurrent()) return false
   hydratedReports.delete(scopeFor(reportId))
   // Pending edits land first, so "server wins" confirms an edit made moments

@@ -223,10 +223,8 @@ export interface State {
   managedSession: { id: string; login: string; name: string | null; avatarUrl: string | null; role: string; csrfToken: string | null; publicShare?: boolean } | null
   // Empty when logged out / e2e.
   managedTeams: { id: string; name: string; permissions?: { dependencies: boolean; security: boolean }; reports: { id: string; filename: string; analyzer?: string | null }[]; bundles: { id: string; filename: string; repoFullName: string }[] }[]
-  // The open managed team report, which keys server-side triage
-  // (ui/view/managed-triage.js).
-  managedReport: { id: string; filename: string } | null
-  // A merged team view's reports, to route each finding's triage.
+  // The open managed reports, several in a merged team view: each finding's
+  // server-side triage is its own report's (ui/view/managed-triage.js).
   managedReports: { id: string; filename: string }[]
   managedComments: Map<string, ManagedComment[]>
   managedIssues: Map<string, { url: string; autoFix: string | null; duplicateOf: string | null }>
@@ -571,7 +569,6 @@ export const state: State = store<State>({
   managed: INITIAL_SERVER_INFO?.managed ?? null,
   managedSession: null,
   managedTeams: [],
-  managedReport: null,
   managedReports: [],
   managedComments: new Map(),
   managedIssues: new Map(),

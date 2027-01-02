@@ -13,7 +13,6 @@ import { watchTeamFeed } from '../client/managed/team-feed.js'
 const state = {
   serverMode: 'managed',
   managedSession: { role: 'triage', csrfToken: 'tok' },
-  managedReport: null,
   managedReports: [],
   reports: [],
   triage: new Map(),
@@ -66,7 +65,7 @@ const drain = async () => { mock.timers.tick(500); await settle() }
 // entries hydrated — what openTeamReport does after switchToFile.
 function load(id, findingIds) {
   state.reports = [{ groups: findingIds.map((f) => [{ id: f }]) }]
-  state.managedReport = { id, filename: `${id}.json` }
+  state.managedReports = [{ id, filename: `${id}.json` }]
 }
 async function open(id, findingIds) {
   load(id, findingIds)
@@ -81,7 +80,7 @@ const push = (id, entries) => ({ id, entries, csrfToken: 'tok' })
 beforeEach(async () => {
   await drain()
   resetManagedTriage()
-  state.triage.clear(); state.reports = []; state.managedReport = null; state.managedReports = []
+  state.triage.clear(); state.reports = []; state.managedReports = []
   state.localMode = false
   state.currentManagedTeam = null
   state.currentManagedReport = null
@@ -161,7 +160,7 @@ test('managed triage never hydrates or pushes the legacy shared comment field', 
 test('a view switch inside the debounce window still flushes the edits to the report they were made in', async () => {
   await open('B', ['y'])
   await edit('y', { triage: 'inprogress' })
-  state.managedReport = null
+  state.managedReports = []
   state.reports = []
   await drain()
   assert.deepEqual(pushes(), [push('B', { y: { triage: 'inprogress' } })])
@@ -180,7 +179,7 @@ test('a comment link to another team preserves an edit made inside the debounce 
   await settle()
   assert.deepEqual(calls, [{ fetch: 'B' }, push('B', { y: { triage: 'inprogress' } }), { fetch: 'C' }])
   assert.equal(browser.location.pathname, '/team/second/report/C/finding/q')
-  assert.equal(state.managedReport.id, 'C')
+  assert.equal(state.managedReports[0].id, 'C')
 })
 
 test('edits in two reports flush as separate batches, each to its own report', async () => {
