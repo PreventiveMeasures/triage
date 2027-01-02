@@ -519,6 +519,24 @@ describe('bundle-finding-index — package-keyed view', () => {
     assert.equal(idx.get('.pnpm'), undefined, '.pnpm itself never surfaces as a package')
   })
 
+  it('files a nested install under its own package, with no version of the outer one', async () => {
+    const tag = `nested-${Date.now()}`
+    await seedReport({
+      findings: [
+        { id: `${tag}-f1`, severity: 'high', file: `node_modules/${tag}-outer/node_modules/${tag}/src/node.js`, description: 'npm', repo: { github: `acme/${tag}` } },
+        { id: `${tag}-f2`, severity: 'high', file: `node_modules/.pnpm/${tag}-outer@9.0.0/node_modules/${tag}-outer/node_modules/${tag}/a.js`, description: 'bundled in a pnpm install' },
+        { id: `${tag}-f3`, severity: 'high', file: `node_modules/${tag}-ships/lib/dependencies/Import.js`, description: 'own folder' },
+      ],
+    })
+    await ensureBundleFindingsIndexed()
+    const idx = getPackagesIndex()
+    assert.equal(idx.has(`${tag}-outer`), false)
+    assert.deepEqual([...idx.get(tag).repos], [`acme/${tag}`])
+    assert.deepEqual([...idx.get(tag).byVersion.keys()], [null])
+    assert.equal(idx.get(`${tag}-ships`).findings.length, 1, 'a dependencies/ folder a package ships is its own')
+    assert.equal(idx.has('Import.js'), false)
+  })
+
   it('captures @scope/name packages whole', async () => {
     const tag = `scoped${Date.now()}`
     await seedReport({
@@ -581,6 +599,15 @@ describe('bundle-finding-index — per-version sub-buckets', () => {
     await ensureBundleFindingsIndexed()
     const bucket = getPackagesIndex().get(tag)
     assert.ok(bucket.byVersion.get('1.2.3'), 'bare version, no peer-dep tail')
+  })
+
+  it('reads the version past an underscore in the package name itself', () => {
+    const versionAt = (dir, name) => packageVersionOf({ file: `node_modules/.pnpm/${dir}/node_modules/${name}/index.js` })
+    assert.equal(versionAt('string_decoder@1.3.0', 'string_decoder'), '1.3.0')
+    assert.equal(versionAt('@types+babel__core@7.20.5', '@types/babel__core'), '7.20.5')
+    assert.equal(versionAt('string_decoder@1.3.0_react@18.0.0', 'string_decoder'), '1.3.0')
+    assert.equal(versionAt('@scope+a_b@1.0.0_@babel+core@7.0.0', '@scope/a_b'), '1.0.0')
+    assert.equal(versionAt('unversioned', 'unversioned'), null)
   })
 
   it('extracts the version for @scope/name packages encoded with `+`', async () => {
@@ -1201,6 +1228,40 @@ describe('bundle-finding-index — pBucket.repos pruning on invalidation', () =>
 
     await deleteFile(r1)
     assert.equal(getPackagesIndex().get(tag), undefined, 'package cleared entirely with its sole contributor')
+  })
+
+  it('drops a deleted report\'s finding from every version it stood at', async () => {
+    const tag = `two-versions-${Date.now()}`
+    const at = version => ({ id: `${tag}-shared`, severity: 'high', file: `node_modules/.pnpm/${tag}@${version}/node_modules/${tag}/merge.js`, description: 'd' })
+    const both = await seedReport({ findings: [at('1.0.0'), at('1.0.1')] })
+    const one = await seedReport({ findings: [at('1.0.1')] })
+    const other = await seedReport({ findings: [{ id: `${tag}-other`, severity: 'low', file: `node_modules/.pnpm/${tag}@2.0.0/node_modules/${tag}/x.js`, description: 'd' }] })
+    await ensureBundleFindingsIndexed()
+    const versions = () => [...getPackagesIndex().get(tag).byVersion].map(([version, slot]) => [version, slot.findings.length, [...slot.reports]]).toSorted()
+    assert.deepEqual(versions(), [['1.0.0', 1, [both]], ['1.0.1', 1, [both, one]], ['2.0.0', 1, [other]]])
+    await deleteFile(one)
+    assert.deepEqual(versions(), [['1.0.0', 1, [both]], ['1.0.1', 1, [both]], ['2.0.0', 1, [other]]])
+    await deleteFile(both)
+    assert.deepEqual(versions(), [['2.0.0', 1, [other]]])
+  })
+
+  it('drops a finding\'s file with its last report, whichever path that report gave it', async () => {
+    const tag = `two-paths-${Date.now()}`
+    const repo = `acme/${tag}`
+    for (const [index, key, dir] of [[getPackagesIndex(), tag, `node_modules/${tag}/`], [getRepositoriesIndex(), repo, '']]) {
+      const at = (id, file) => seedReport({ findings: [{ id: `${tag}-${id}`, severity: 'high', file, description: 'd', repo: { github: repo } }] })
+      const first = await at('shared', `${dir}src/db.js`)
+      const second = await at('shared', `packages/core/${dir}src/db.js`)
+      await at('other', `${dir}src/z.js`)
+      await ensureBundleFindingsIndexed()
+      await deleteFile(first)
+      assert.equal(index.get(key).findings.length, 2)
+      await deleteFile(second)
+      for (const bucket of [index.get(key), ...index.get(key).byVersion?.values() ?? []]) {
+        assert.deepEqual(bucket.findings.map(f => f.id), [`${tag}-other`])
+        assert.deepEqual([...bucket.files], [[`${dir}src/z.js`, bucket.findings]])
+      }
+    }
   })
 
   it('keeps unrelated packages\' repos untouched when one report is deleted', async () => {
