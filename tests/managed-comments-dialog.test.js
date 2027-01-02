@@ -19,7 +19,7 @@ class TestDialog {
   _finish() { this._settled = true; this.isConnected = false; this.disconnectedCallback() }
 }
 mock.module('../client/index.js', { namedExports: { state, isManagedUiMode: () => !state.localMode } })
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), openAppDialog() {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 mock.module('../ui/view/client-managed.js', { namedExports: {
   fetchReportComments: () => Promise.resolve(serverComments),
   deleteReportComment: (...args) => deleteComment(...args),

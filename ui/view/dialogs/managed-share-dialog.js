@@ -1,6 +1,6 @@
 import { html, nothing, unsafeCSS } from 'lit'
 import { actions, button } from './actions.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import { changeWorkspaceShare, listWorkspaceShares } from '../../../client/managed/session.js'
 import { managedAppState } from '../../managed/state.js'
 import { initially } from '../initially.js'
@@ -84,5 +84,5 @@ class ManagedShareDialog extends AppDialog {
     `)
   }
 }
-customElements.define('managed-share-dialog', ManagedShareDialog)
-export function openManagedShareDialog(team, initialId = '', session = null) { return openAppDialog('managed-share-dialog', { team, initialId, session }) }
+
+export const openManagedShareDialog = defineDialog('managed-share-dialog', ManagedShareDialog)

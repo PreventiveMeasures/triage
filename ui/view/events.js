@@ -783,7 +783,7 @@ const REPORT_CLICKS = [
     const activeTab = focusedTabOf(e)
     if (!activeTab || !canTriageFinding(activeTab)) return
     if (isManagedUiMode()) {
-      openManagedCommentsDialog(activeTab, renderPreservingTableScroll)
+      openManagedCommentsDialog({ finding: activeTab, changed: renderPreservingTableScroll })
         .catch(() => showToast('Could not open comments. Please retry.'))
       return
     }

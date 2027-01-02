@@ -7,7 +7,7 @@ import { renderCommentText } from '../render-finding.js'
 import { managedCommentAvatar, managedCommentTemplate } from '../managed-comment.js'
 import { DELETE_ICON_SVG, EDIT_ICON_SVG } from '../icons.js'
 import { initially } from '../initially.js'
-import { AppDialog, openAppDialog } from './app-dialog.js'
+import { AppDialog, defineDialog } from './app-dialog.js'
 import findingCSS from './dialog-finding.css'
 import commentCSS from './dialog-comment.css'
 import managedCommentCSS from '../managed-comment.css'
@@ -204,8 +204,5 @@ class ManagedCommentsDialog extends AppDialog {
     </dialog>`
   }
 }
-customElements.define('managed-comments-dialog', ManagedCommentsDialog)
 
-export function openManagedCommentsDialog(finding, changed) {
-  return openAppDialog('managed-comments-dialog', { finding, changed })
-}
+export const openManagedCommentsDialog = defineDialog('managed-comments-dialog', ManagedCommentsDialog)

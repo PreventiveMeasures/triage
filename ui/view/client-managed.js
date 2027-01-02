@@ -59,7 +59,7 @@ export function fetchFixes(...args) { return call('fetchFixes', args) }
 
 // The session as it is once the module has loaded.
 export async function openManagedShareDialog(team) {
-  return (await loadManagedBundle()).openManagedShareDialog(team, '', state.managedSession)
+  return (await loadManagedBundle()).openManagedShareDialog({ team, session: state.managedSession })
 }
 
 // `render` is the caller's: API-only consumers must not load the renderer or touch

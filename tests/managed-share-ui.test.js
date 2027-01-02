@@ -6,7 +6,7 @@ import { ManagedAppState } from '../ui/managed/state.js'
 import { seeded } from './_lit.js'
 
 class TestDialog { static styles = []; _finish() { this._settled = true } }
-mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), openAppDialog: () => {} } })
+mock.module('../ui/view/dialogs/app-dialog.js', { namedExports: { AppDialog: seeded(TestDialog), defineDialog: (tag, type) => customElements.define(tag, type) } })
 await import('../ui/view/dialogs/managed-share-dialog.js')
 const Dialog = customElements.get('managed-share-dialog')
 const Links = customElements.get('managed-admin-links')

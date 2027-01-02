@@ -17,7 +17,7 @@ class ManagedAdminLinks extends ManagedPage {
   static collection = ['links', 'public links', fetchLinks]
 
   async _edit(link) {
-    await openManagedShareDialog({ id: link.teamId, name: link.teamName }, link.id, this.session)
+    await openManagedShareDialog({ team: { id: link.teamId, name: link.teamName }, initialId: link.id, session: this.session })
     if (this.isConnected) await this._load()
   }
 
