@@ -139,7 +139,8 @@ function jobFindings(job, triggers, { owner, lockfiles, external, own }) {
       for (const each of scriptFindings(step.run, { locked, installed: before, external, triggers })) found.push(each)
     }
     for (const each of stepFindings(step, triggers, own)) found.push(each)
-    installed.add(installs(step, own))
+    const made = installs(step, own)
+    if (made.length > 0) installed.add(made)
   }
   return found
 }
