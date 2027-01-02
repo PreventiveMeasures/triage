@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 import { makeLargeGraph } from '../examples/large-graph-sample.js'
-const { computeTransitiveCounts, mergeReportsTree } = await import('../ui/view/file-counts.js')
+const { computeTransitiveCounts, mergeReportsTree, treeAnchor } = await import('../ui/view/file-counts.js')
 const { SEVERITIES } = await import('../ui/view/format.js')
 
 function original(tree, counts, files = Object.keys(tree)) {
@@ -57,4 +57,11 @@ it('mergeReportsTree keeps its merge for the same trees and merges again for oth
   assert.deepEqual(first['a.js'].imports, ['b.js'], 'a kept merge is never added to')
   assert.equal(mergeReportsTree([{ tree: null }]), null)
   assert.deepEqual(Object.keys(mergeReportsTree([b])), ['a.js', 'b.js'])
+})
+
+it('anchors every file apart, by an id a selector takes as it is', () => {
+  const files = ['src/foo.test.js', 'src/foo/test.js', 'src/foo_test.js', 'src/foo-test.js', 'src//foo.js', 'src/foo.js', 'src/日本.ts', 'src/中国.ts', 'src/😀.ts', '@s/p/a b.js', '_2f_', '/']
+  const anchors = files.map(treeAnchor)
+  assert.equal(new Set(anchors).size, files.length)
+  for (const anchor of anchors) assert.match(anchor, /^tree-[\w-]*$/u)
 })
