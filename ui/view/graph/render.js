@@ -1,5 +1,6 @@
 import { html } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
+import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from '../style-map.js'
 import { appMarkup } from '../markup.js'
@@ -61,7 +62,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
   ></triage-filter>` : null
   // Path / package filter, dimming the canvas. Its clear button is always
   // rendered and hidden by CSS while empty, so typing redraws the canvas
-  // without re-rendering the topbar.
+  // without re-rendering the topbar; hence `live`, for when the filter is reset.
   const pathFilter = html`<div class="toolbar-search g2-path-filter-wrap">
     ${SEARCH_ICON}
     <input
@@ -69,7 +70,7 @@ export function renderTopBar(graph, options, extraControls = null, placement = {
       class="g2-path-filter"
       id="g2-path-filter"
       placeholder="filter path/package…"
-      .value=${graph2.pathFilter}>
+      .value=${live(graph2.pathFilter)}>
     <button type="button" class="g2-path-filter-clear" id="g2-path-filter-clear" aria-label="Clear filter">✕</button>
   </div>`
   // Toggles body.report-fullscreen.

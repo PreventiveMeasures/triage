@@ -74,7 +74,8 @@ class DependencyMatrix extends LitElement {
       e.preventDefault()
       if (e.ctrlKey || e.metaKey) this.zoom(Math.exp(-e.deltaY * .005), e.offsetX, e.offsetY)
       else {
-        this.view.x += e.shiftKey ? e.deltaY : e.deltaX
+        // macOS turns a Shift+wheel sideways itself, leaving deltaY 0.
+        this.view.x += e.shiftKey && Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX
         this.view.y += e.shiftKey ? 0 : e.deltaY
         this.clamp(); this.hover = null; this.paint()
       }

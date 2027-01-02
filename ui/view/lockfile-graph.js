@@ -32,7 +32,11 @@ class LockfileGraph extends LitElement {
     this.addEventListener('input', (e) => this._input(e))
     whileConnected(this, () => {
       if (this.hasUpdated && this._prep) void this._attach()
-      return () => this._detach()
+      return () => {
+        this._detach()
+        // The button that leaves fullscreen goes with it.
+        document.body.classList.remove('report-fullscreen')
+      }
     })
   }
 

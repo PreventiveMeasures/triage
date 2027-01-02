@@ -133,3 +133,19 @@ test('Size flow rows ignore paths through hidden packages', () => {
   assert.equal(layout.byId.get('f:src/x.js').level, 2, 'the hidden helper at row 2 no longer pushes x.js to row 3')
   assert.equal(layout.byId.has('f:src/only-via-helper.js'), false, 'bars reached only through hidden files are not drawn')
 })
+
+test('Size flow shows a crowded package while one of its files, or its bar, is followed', () => {
+  const Flow = customElements.get('size-flow')
+  for (const [packages, id, shown] of [[false, `f:${helper}`, [`f:${helper}`, `f:${nested}`]], [true, 'p:@babel/runtime', ['p:@babel/runtime']]]) {
+    const host = new Flow()
+    host.graph = graphOf(301); host.packages = packages; host.willUpdate(new Map([['graph', null]]))
+    assert.equal(host.layout.byId.has(id), false)
+    // As from the Imports list of a file that imports it, which still names it.
+    host.follow(id); host.willUpdate(new Map())
+    assert.deepEqual(host.layout.nodes.map(n => n.id), shown)
+    assert.equal(host.selection.node, id)
+    assert.equal(host.matchesNode(host.model.byId.get(id)), true)
+    host.select(null); host.willUpdate(new Map())
+    assert.equal(host.layout.byId.has(id), false)
+  }
+})

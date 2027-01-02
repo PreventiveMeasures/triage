@@ -69,7 +69,6 @@ class SizeFlow extends LitElement {
       this.hover = null
     }
     if (rebuild || this.layoutFocus !== this.focus) this.largeSuppressed = this.isSmallFocus()
-    if (this.focus && this.model.byId.get(this.focus).filterSize < this.minSize) this.focus = null
     if (rebuild || this.layoutFocus !== this.focus || this.layoutMinSize !== this.minSize) {
       if (this.renderRoot) hideTooltip(this.renderRoot)
       this.layout = fitSizeFlowWidth(layoutSizeFlow(this.model, { focus: this.focus, minSize: this.minSize }), availableWidth(this.width), this.height)
@@ -153,6 +152,8 @@ class SizeFlow extends LitElement {
 
   isSmallFocus() {
     if (!this.focus) return false
+    // Large would hide the followed node itself.
+    if (this.model.byId.get(this.focus).filterSize < this.largeThreshold) return true
     // Count the import subtree before Large filtering, stopping at the cutoff.
     // Suppress Large for this view without changing the user's saved setting.
     const pending = [this.focus], seen = new Set(pending)

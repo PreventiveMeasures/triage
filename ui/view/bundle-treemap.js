@@ -473,7 +473,7 @@ class BundleTreemap extends LitElement {
     const dir = kind === 'dir'
     const block = kind !== 'file'
     const pos = { left: `${c.x}px`, top: `${c.y}px`, width: `${c.w}px`, height: `${c.h}px` }
-    const { color, label } = dir ? {} : this._paint(node)
+    const { color, label, named } = dir ? {} : this._paint(node)
     // Plain divs, no `:hover`: thousands of focusable buttons bloated the accessibility tree
     // and per-cell hover repaints janked big trees. Keyboard users have the Files and Code tabs.
     return keyed(dir, html`<div
@@ -482,7 +482,7 @@ class BundleTreemap extends LitElement {
       data-treemap-into=${block ? node.path : nothing}
       data-bundle-view-source=${block || node.resource ? nothing : node.origPath}
       data-tt-path=${block ? `${node.path}/` : node.path}
-      data-tt-pkg=${label ?? nothing}
+      data-tt-pkg=${block && !named ? nothing : label ?? nothing}
       data-tt-color=${dir ? nothing : color}
       data-tt-meta=${nodeMeta(node, this._meta.total)}
     ><span class=${dir ? 'bundle-treemap-dirname' : 'bundle-treemap-label'}>${kind === 'agg' ? `${node.name}/` : node.name}</span></div>`)

@@ -745,8 +745,10 @@ const REPORT_CLICKS = [
     if (next === 'dependencies') graph2.dependencyPackagesView = false
     rebuildGraph('selected', 'solo', 'focusedPkg')
   }],
+  // A solo of another package would dim every file of this one.
   [deep('[data-g2-focus-pkg]'), (el) => {
     graph2.focusedPkg = el.dataset.g2FocusPkg
+    if (graph2.solo !== graph2.focusedPkg) graph2.solo = null
     rebuildGraph()
   }],
   // A file picked inside the drill-in has no node on the packages view.
