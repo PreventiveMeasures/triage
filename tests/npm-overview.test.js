@@ -1216,7 +1216,7 @@ test('the risk score is the first chip in the Overview and Compare: its ring and
   assert.doesNotMatch(shown, /Lowered by/u, 'none lowered a week out')
   // Out six years among the top 200: what its findings call for mostly taken off.
   answers.stats['scored-aged'] = { downloads: { start: '2026-08-01', end: '2026-09-30', days: Array.from({ length: 61 }, () => 30e6) } }
-  const aged = version('scored-aged', '1.0.0', '2020-01-01T00:00:00.000Z')
+  const aged = version('scored-aged', '1.0.0', new Date(Date.now() - 2370 * 86_400_000).toISOString())
   held(aged)
   const old = await settled(() => npmOverviewBadges({ npm: aged.npm }))
   assert.match(old, /<li><span class=npm-extension npm-risk-score is-low\s+data-tooltip=Risk \d of 100\n[^]*?Lowered by 90%: out 6 years, its package npm's top 200 by downloads/u, 'low, and why')
