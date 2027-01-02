@@ -138,6 +138,23 @@ test('all installation pages are listed with bounded parallel installation work'
   assert.equal(peak, 4)
 })
 
+test('a suspended installation is passed over, its token not asked for; one refused for any other reason still fails the list', async (t) => {
+  const other = { id: 8, suspended_at: '2026-01-01T00:00:00Z' }
+  let asked = 0
+  const { directory, advance } = fixture(t, path => {
+    if (path === '/app/installations') return Response.json([{ id: 7, suspended_at: null }, other])
+    if (path !== '/app/installations/8/access_tokens') return null
+    asked++
+    return Response.json({ message: 'This installation has been suspended' }, { status: 403 })
+  })
+  const listed = async () => names(await directory.list('installed', 'a', null, true))
+  assert.deepEqual(await listed(), ['Org/Other', 'Org/Public', 'Org/Team'])
+  assert.equal(asked, 0)
+  other.suspended_at = null
+  advance()
+  await assert.rejects(listed(), /github-status-403/u)
+})
+
 test('internal and unknown visibility require permission checks even with private=false', async (t) => {
   const extra = [
     { id: 11, full_name: 'Org/InternalAllowed', private: false, visibility: 'internal' },

@@ -52,6 +52,11 @@ function migrateTeamRepoPaths(db: DatabaseSync): void {
     CREATE INDEX team_repo_repo_idx ON managed_team_repo(repo_id);`))
 }
 
+// In one transaction: a column added without its fill would never be filled.
+function ensureFilledColumn(db: DatabaseSync, table: string, column: string, type: string, fill: string): void {
+  sqliteTransaction(db, 'BEGIN IMMEDIATE', () => { if (ensureColumn(db, table, column, type)) db.exec(fill) })
+}
+
 export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}): ManagedDb {
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
@@ -75,7 +80,8 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     ensureColumn(db, 'managed_user', 'gh_tokens_encrypted', 'INTEGER NOT NULL DEFAULT 0')
     // Existing names are the sign-in accounts' own: none was chosen yet.
     for (const [column, type] of GITHUB_LINK_USER_COLUMNS) {
-      if (ensureColumn(db, 'managed_user', column, type) && column === 'github_name') db.exec('UPDATE managed_user SET github_name = name')
+      if (column === 'github_name') ensureFilledColumn(db, 'managed_user', column, type, 'UPDATE managed_user SET github_name = name')
+      else ensureColumn(db, 'managed_user', column, type)
     }
     ensureColumn(db, 'managed_github_metadata', 'state_reason', GITHUB_STATE_REASON_COLUMN)
     ensureColumn(db, 'managed_github_metadata', 'attempted_at', 'INTEGER')
@@ -84,13 +90,11 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     ensureColumn(db, 'managed_workspace_share', 'security', 'INTEGER NOT NULL DEFAULT 0')
     migrateTeamRepoPaths(db)
     migrateSlugs(db)
-    if (ensureColumn(db, 'managed_user', 'last_seen_at', 'INTEGER')) {
-      // Session creation is known authentication activity. updated_at is not:
-      // role changes and token refreshes also wrote it. Keep unknowns NULL.
-      db.exec(`UPDATE managed_user SET last_seen_at = (
+    // Session creation is known authentication activity. updated_at is not:
+    // role changes and token refreshes also wrote it. Keep unknowns NULL.
+    ensureFilledColumn(db, 'managed_user', 'last_seen_at', 'INTEGER', `UPDATE managed_user SET last_seen_at = (
         SELECT MAX(s.created_at) FROM managed_session s WHERE s.user_id = managed_user.id
       )`)
-    }
     ensureColumn(db, 'managed_report', 'uploaded_by_login', 'TEXT')
     ensureColumn(db, 'managed_report', 'repo_embedded', 'INTEGER NOT NULL DEFAULT 0')
     migrateReportLocations(db, join(dirname(path), 'reports'))
@@ -100,7 +104,7 @@ export function openSqliteManagedDb(path: string, options: ManagedDbOptions = {}
     for (const [column, type] of REPORT_OPENING_COLUMNS) ensureColumn(db, 'managed_report', column, type)
     // Existing rows predate publication controls and were already visible; new
     // rows still use the hidden default and must be explicitly published.
-    if (ensureColumn(db, 'managed_report', 'visible', 'INTEGER NOT NULL DEFAULT 0')) db.prepare('UPDATE managed_report SET visible = 1 WHERE visible = 0').run()
+    ensureFilledColumn(db, 'managed_report', 'visible', 'INTEGER NOT NULL DEFAULT 0', 'UPDATE managed_report SET visible = 1 WHERE visible = 0')
     ensureColumn(db, 'managed_bundle', 'uploaded_by_login', 'TEXT')
     ensureColumn(db, 'managed_bundle', 'repo_directory', "TEXT NOT NULL DEFAULT ''")
     db.exec(REPO_UPLOAD_INDEXES)

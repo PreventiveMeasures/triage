@@ -124,14 +124,15 @@ export function appJwt(appId: string, privateKeyPem: string, now: number = Date.
 }
 
 // The repositories App's installation ids (one per org/user that installed it).
+// Suspended ones are left out: GitHub lists them, but gives no token for them.
 async function listInstallationIds(jwt: string, fetchImpl: typeof fetch): Promise<number[]> {
   const ids: number[] = []
   for (let page = 1; ; page++) {
     const body = await githubJson(`${GITHUB_API}/app/installations?per_page=${PER_PAGE}&page=${page}`, jwt, fetchImpl)
     if (!Array.isArray(body)) throw new GithubApiError(502, 'github-malformed')
     for (const inst of body) {
-      const id = (inst as { id?: unknown }).id
-      if (isId(id)) ids.push(id)
+      const { id, suspended_at: suspended } = inst as { id?: unknown; suspended_at?: unknown }
+      if (isId(id) && suspended == null) ids.push(id)
     }
     if (body.length < PER_PAGE) break
   }

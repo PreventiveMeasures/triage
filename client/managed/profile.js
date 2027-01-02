@@ -29,12 +29,12 @@ async function profileRequest(url, { method = 'GET', body, csrfToken, signal }, 
 
 function profileFrom(body) {
   const text = value => typeof value === 'string' ? value : null
+  const number = value => Number.isSafeInteger(value) ? value : null
   if (typeof body?.login !== 'string' || !Array.isArray(body.accounts)) return null
   return {
     login: body.login, name: text(body.name), githubName: text(body.githubName),
     nameAccount: text(body.nameAccount), avatarAccount: text(body.avatarAccount),
     accounts: body.accounts.filter(account => typeof account?.id === 'string' && typeof account.login === 'string')
-      .map(account => ({ id: account.id, login: account.login, name: text(account.name),
-        linkedAt: Number.isSafeInteger(account.linkedAt) ? account.linkedAt : null })),
+      .map(account => ({ id: account.id, githubId: number(account.githubId), login: account.login, name: text(account.name), linkedAt: number(account.linkedAt) })),
   }
 }

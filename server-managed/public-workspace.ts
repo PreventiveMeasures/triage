@@ -182,7 +182,7 @@ async function sources(res: ServerResponse, deps: ManagedHttpDeps, snapshot: Wor
   const report = await deps.db.getReport(id)
   const bundle = report?.bundleId ? await deps.db.getBundle(report.bundleId) : null
   const empty = async () => { await recheck(); res.writeHead(204, { 'cache-control': 'private, no-store' }); res.end() }
-  if (!report || !bundle || !['stasis', 'sourcemap'].includes(bundle.kind ?? '') || bundle.repoId !== report.repoId) { await empty(); return }
+  if (!report || !bundle?.visible || !['stasis', 'sourcemap'].includes(bundle.kind ?? '') || bundle.repoId !== report.repoId) { await empty(); return }
   if (!deps.reportSourcesCache) { json(res, 503, { error: 'unavailable' }); return }
   let cached
   try { cached = await deps.reportSourcesCache.open(report, bundle, snapshot.permissions, paths) }

@@ -38,6 +38,7 @@ A view is read-only:
 - Controls stay as the viewed user has them, so the admin sees what that user is offered, and the app shows each refusal.
 - Reads behave as for the viewed user.
 - Requests never use the viewed user's GitHub authorization, so private pull request and issue status, repository browsing, discovery and issue creation are left out.
+  What the server keeps of the user's own reads (a repository's last commit, sparkline and Stasis mark, a team's Dependencies, a risk scan) is neither shown nor changed.
 - A combined deployment's E2E requests are unaffected.
 
 Security rules:
