@@ -42,8 +42,8 @@ test('a directory too large to open is drawn from its files\' sizes as its tree 
   // Drawn as a directory opened is, its common directory aside, each file a cell opening nothing.
   const treemap = Object.assign(new BundleTreemap(), { details })
   treemap._rebuild()
-  assert.equal(treemap._status, 'ok')
-  assert.deepEqual(treemap._meta, { total: 31_600, prefix: 'vendor/' })
+  assert.equal(treemap._root.value, 31_600)
+  assert.equal(treemap._prefix, 'vendor/')
   const leaves = []
   const walk = node => {
     for (const child of node.children?.values() ?? []) {

@@ -232,8 +232,8 @@ class BundleTreemap extends LitElement {
     details: { attribute: false },
     _w: { state: true },
     _h: { state: true },
-    // Nodes from the root down to the focused one (none for the whole
-    // bundle), a new array on every navigation.
+    // The node filling the plot: the root for the whole bundle, null before
+    // the tree stands.
     _focus: { state: true },
     _mode: { state: true },
     _reason: { state: true },
@@ -248,7 +248,7 @@ class BundleTreemap extends LitElement {
     this.details = null
     this._w = 0
     this._h = 0
-    this._focus = []
+    this._focus = null
     this._mode = _sharedMode
     this._reason = ''
     this._kind = _sharedKind
@@ -296,17 +296,16 @@ class BundleTreemap extends LitElement {
   // every render, as that depends on the measured size. The old tree's
   // focus goes with it, the bundle's remembered one resolved again at the end.
   _rebuild() {
-    this._root = null
-    this._focus = []
+    this._root = this._focus = null
     this._dirByPath = new Map()
     this._reasons = { ids: [] }
     this._mixedKinds = false
-    this._meta = { total: 0, prefix: '' }
+    this._prefix = ''
     this._hideTooltip()
-    if (!this.details) { this._status = 'loading'; return }
+    if (!this.details) return
     const sizes = bundleFileSizes(this.details)
     const origPaths = [...sizes.keys()].filter((path) => sizes.get(path) !== null)
-    if (origPaths.length === 0) { this._status = 'empty'; return }
+    if (origPaths.length === 0) return
     this._reasons = bundleScopes(this.details, origPaths)
     if (!this._reasons.has(this._reason)) {
       this._reason = ''
@@ -330,7 +329,6 @@ class BundleTreemap extends LitElement {
     // colored by directory group instead, the largest group first.
     const { groups, ranks } = singlePackageGroups(pkgs, stripped, prefix, origPaths.map((path) => sizes.get(path)))
     const root = { name: '', children: new Map(), value: 0, isFile: false }
-    let total = 0
     for (let i = 0; i < origPaths.length; i++) {
       if (reasonFiles && !reasonFiles.has(origPaths[i])) continue
       if (kind && isResource(origPaths[i]) !== (kind === 'resources')) continue
@@ -350,54 +348,24 @@ class BundleTreemap extends LitElement {
         group: groups.get(stripped[i]) ?? null, resource: isResource(origPaths[i]) || this.details.listedOnly === true }))
       if (!leaf.isFile) continue
       leaf.value += size
-      total += size
     }
-    if (total === 0) { this._status = 'empty'; return }
+    if (root.children.size === 0) return
     for (const c of root.children.values()) collapseNode(c)
-    const dirByPath = new Map()
-    finalize(root, '', null, dirByPath)
+    finalize(root, '', null, this._dirByPath)
     this._groupRanks = ranks
     this._root = root
-    this._dirByPath = dirByPath
-    this._meta = { total, prefix }
-    this._status = 'ok'
-    const remembered = this.details?.integrity ? _focusPathByBundle.get(this.details.integrity) : null
-    if (remembered) {
-      const node = dirByPath.get(remembered)
-      if (node) this._focus = this._chainTo(node)
-      else _focusPathByBundle.delete(this.details.integrity)
-    }
+    this._prefix = prefix
+    const { integrity } = this.details
+    this._focus = this._dirByPath.get(_focusPathByBundle.get(integrity)) ?? root
+    remember(_focusPathByBundle, integrity, this._focus.path)
   }
 
-  // The node filling the plot.
-  get _focusNode() {
-    return this._focus.length > 0 ? this._focus.at(-1) : this._root
-  }
-
-  // The focus chain down to `node`, the virtual root left out.
-  _chainTo(node) {
-    const chain = []
-    for (let n = node; n && n !== this._root; n = n.parent) chain.push(n)
-    chain.reverse()
-    return chain
-  }
-
-  // Focus `chain`, remembered for the bundle (none at the root).
-  _setFocus(chain) {
-    this._focus = chain
-    remember(_focusPathByBundle, this.details?.integrity, chain.at(-1)?.path)
+  // Focus `node`, if any, remembered for the bundle (none at the root).
+  _setFocus(node) {
+    if (!node) return
+    this._focus = node
+    remember(_focusPathByBundle, this.details?.integrity, node.path)
     this._hideTooltip()
-  }
-
-  // Drill into a directory. Files and empty nodes aren't navigable.
-  _drillInto(node) {
-    if (node && !node.isFile && node.children?.size > 0) this._setFocus(this._chainTo(node))
-  }
-
-  // Jump to a breadcrumb, -1 the home crumb; the current one changes nothing.
-  _focusTo(index) {
-    const next = index < 0 ? [] : this._focus.slice(0, index + 1)
-    if (next.length !== this._focus.length) this._setFocus(next)
   }
 
   _toggleMode() {
@@ -421,29 +389,26 @@ class BundleTreemap extends LitElement {
   // Directory cells drill in; a file cell's click goes on to events.js.
   _onPlotClick(e) {
     const nav = e.target.closest('[data-treemap-into]')
-    if (!nav) return
-    const node = this._dirByPath.get(nav.dataset.treemapInto)
-    if (node) this._drillInto(node)
+    if (nav) this._setFocus(this._dirByPath.get(nav.dataset.treemapInto))
   }
 
   // Home and ancestors sit in a shrinkable, clipped lead group, so a deep drill-in clips
   // the middle ancestors while the current crumb keeps its room.
   _renderCrumbs() {
-    const focus = this._focus
-    const atRoot = focus.length === 0
-    const lead = focus.slice(0, -1)
-    const current = atRoot ? null : focus.at(-1)
+    const lead = []
+    for (let node = this._focus; node?.parent; node = node.parent) lead.unshift(node)
+    const current = lead.pop()
     return html`<nav class="bundle-treemap-crumbs" aria-label="Treemap location">
       <span class="bundle-treemap-crumbs-lead">
         <button
           type="button"
-          class=${classMap({ 'bundle-treemap-crumb-home': true, 'at-root': atRoot })}
-          @click=${() => this._focusTo(-1)}
+          class=${classMap({ 'bundle-treemap-crumb-home': true, 'at-root': !current })}
+          @click=${() => this._setFocus(this._root)}
         >Source ${this._mode === 'sunburst' ? 'sunburst' : 'treemap'}</button>
-        ${lead.map((node, i) => html`<span class="bundle-treemap-crumb-sep" aria-hidden="true">›</span><button
+        ${lead.map(node => html`<span class="bundle-treemap-crumb-sep" aria-hidden="true">›</span><button
           type="button"
           class="bundle-treemap-crumb"
-          @click=${() => this._focusTo(i)}
+          @click=${() => this._setFocus(node)}
           data-tooltip-truncated data-tooltip=${node.path}
         >${node.name}</button>`)}
       </span>
@@ -484,7 +449,7 @@ class BundleTreemap extends LitElement {
       data-tt-path=${block ? `${node.path}/` : node.path}
       data-tt-pkg=${label ?? nothing}
       data-tt-color=${dir ? nothing : color}
-      data-tt-meta=${nodeMeta(node, this._meta.total)}
+      data-tt-meta=${nodeMeta(node, this._root.value)}
     ><span class=${dir ? 'bundle-treemap-dirname' : 'bundle-treemap-label'}>${kind === 'agg' ? `${node.name}/` : node.name}</span></div>`)
   }
 
@@ -519,7 +484,7 @@ class BundleTreemap extends LitElement {
     const rings = levelsBelow(focus, MAX_DEPTH)
     const r0 = Math.min(Math.max(R * 0.18, 26), R * 0.45)
     const thick = (R - r0) / rings
-    const total = this._meta.total || 1
+    const total = this._root.value
     const arcs = []
     const add = (node, a0, a1, depth) => {
       const span = a1 - a0
@@ -539,7 +504,7 @@ class BundleTreemap extends LitElement {
     // The center disc is the focused directory: drilled in, a click zooms
     // out a level (the root's path '' resolving to the whole bundle); at the
     // root it is inert, the label's anchor.
-    const focused = this._focus.length > 0
+    const focused = focus !== this._root
     const centerR = Math.max(r0 - 4, 10)
     const center = focused
       ? svg`<circle
@@ -559,19 +524,18 @@ class BundleTreemap extends LitElement {
   }
 
   render() {
-    const focus = this._focusNode
+    const focus = this._focus
     const sunburst = this._mode === 'sunburst'
-    const ready = this._status === 'ok' && focus && focus.children && this._w > 0 && this._h > 0
+    const ready = focus && this._w > 0 && this._h > 0
     const cells = []
     if (ready && !sunburst) layoutChildren(focus, { x: 0, y: 0, w: this._w, h: this._h }, 1, cells)
-    const { prefix } = this._meta
     // What is on screen: the focused subtree's, none before the tree stands.
     const curFiles = focus ? focus.count : 0
     const curBytes = focus ? focus.value : 0
     return html`<header class="bundle-treemap-head">
         ${this._renderCrumbs()}
         <span class="bundle-treemap-head-right">
-          <span class="bundle-treemap-sub">${curFiles} ${curFiles === 1 ? 'file' : 'files'} · ${formatBytes(curBytes)}${prefix ? html` · <span class="mono">${prefix}</span>` : ''}</span>
+          <span class="bundle-treemap-sub">${curFiles} ${curFiles === 1 ? 'file' : 'files'} · ${formatBytes(curBytes)}${this._prefix ? html` · <span class="mono">${this._prefix}</span>` : ''}</span>
           ${this._reasons.ids.length > 0 ? html`<bundle-scope-selector compact
             .reasons=${scopeOptions(this._reasons)} .value=${this._reason} label="Filter files"
             @scope-change=${this._changeReason}
@@ -585,15 +549,15 @@ class BundleTreemap extends LitElement {
         </span>
       </header>
       <div class="bundle-treemap-plot" @click=${this._onPlotClick} @pointermove=${this._onPointerMove} @pointerleave=${this._hideTooltip}>
-        ${this._status === 'loading'
-          ? html`<div class="bundle-treemap-empty">Loading…</div>`
-          : this._status === 'empty'
+        ${focus
+          ? sunburst
+            ? (ready ? this._renderSunburst(focus) : nothing)
+            : cells.map((c) => this._cell(c))
+          : this.details
             ? html`<div class="bundle-treemap-empty">${!this._mixedKinds || !this._kind
               ? "This bundle doesn't carry any source content."
               : this._kind === 'code' ? 'No code here, only resources.' : 'No resources here, only code.'}</div>`
-            : sunburst
-              ? (ready ? this._renderSunburst(focus) : nothing)
-              : cells.map((c) => this._cell(c))}
+            : html`<div class="bundle-treemap-empty">Loading…</div>`}
         <div class="bundle-treemap-tooltip"></div>
       </div>`
   }

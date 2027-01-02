@@ -22,7 +22,7 @@ const press = (treemap, label) => {
   treemap._rebuild()
 }
 const pressed = treemap => pill(treemap).filter(button => button.pressed === 'true').map(button => button.label)
-const shownFiles = treemap => treemap._root ? treemap._focusNode.count : 0
+const shownFiles = treemap => treemap._focus?.count ?? 0
 
 test('the Code | Resources pill switches straight from one kind to the other, and the shown kind\'s press returns to all', () => {
   const treemap = Object.assign(new BundleTreemap(), { details })
