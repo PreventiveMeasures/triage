@@ -34,7 +34,7 @@ const shownLabel = option => option.displayLabel ?? option.label
 // several to a row. Options come from `bundles` (bundleOptions) or as `options`.
 class BundleSelector extends SearchableSelector {
   static nouns = ['bundle', 'bundles']
-  static properties = { bundles: { attribute: false }, noun: {}, versions: { type: Boolean, reflect: true } }
+  static properties = { bundles: { attribute: false, initial: null }, noun: { initial: 'bundle' }, versions: { type: Boolean, reflect: true, initial: false } }
   static styles = [SearchableSelector.styles, css`
     .bundle-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 1.05rem; width: 1.05rem; height: 1.05rem; color: var(--muted); }
     /* The icon keeps its muted color in the list: the base selector colors an
@@ -61,11 +61,6 @@ class BundleSelector extends SearchableSelector {
     :host([versions]) .trigger .detail { flex: 1 1 0%; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     :host([versions]) .trigger .detail.is-noted { flex: none; margin-left: auto; }
   `]
-
-  constructor() {
-    super()
-    this.bundles = null; this.noun = 'bundle'; this.versions = false
-  }
 
   get many() { return `${this.noun}s` }
   get emptyLabel() { return this.noun === 'bundle' ? 'No stored bundles' : `No other ${this.many}` }
