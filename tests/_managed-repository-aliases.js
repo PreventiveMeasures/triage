@@ -94,4 +94,23 @@ export async function checkRepositoryRenames(db) {
   await db.deactivateRepo(2)
   assert.deepEqual(new Set(await ourRepositoryNames(db)), new Set(['org/renamed', 'org/four', 'org/repo1', 'org/repo2', 'org/second']),
     'org/second still by its alias of a directory, to repository 1')
+
+  // An old name taken by another repository is that repository's, unless an administrator maps it.
+  const located = async github => (await db.getRepositoryImportLocation(github, 'src')).repoId
+  await connect(11, 'org/app')
+  await connect(12, 'org/app-next')
+  assert.equal(await rename(11, 'org/app', 'org/app-legacy'), true)
+  assert.equal(await located('org/app'), 11)
+  assert.equal(await rename(12, 'org/app-next', 'Org/App'), true)
+  assert.deepEqual([await located('org/app'), await located('org/app-next')], [12, 12])
+  await connect(13, 'org/lib')
+  assert.equal(await rename(13, 'org/lib', 'org/lib-old'), true)
+  await db.saveRepositoryAlias(sid, null, { oldRepo: 'org/lib', oldPath: 'sub', repoId: 11, newPath: '' })
+  await connect(14, 'Org/Lib')
+  assert.equal(await located('org/lib'), 14)
+  assert.deepEqual((await aliases()).filter(alias => alias.oldRepo === 'org/lib'), [{ oldRepo: 'org/lib', oldPath: 'sub', repoId: 11, newPath: '' }])
+  await db.saveRepositoryAlias(sid, null, whole('org/lib', 13))
+  await connect(14, 'org/lib')
+  assert.equal(await rename(14, 'org/lib', 'Org/Lib'), true)
+  assert.equal(await located('org/lib'), 13)
 }

@@ -61,6 +61,11 @@ function parseAlias(input: unknown): RepositoryAliasInput {
   return { oldRepo: github.toLowerCase(), oldPath: old.path ?? '', repoId, newPath: target.path ?? '' }
 }
 
+// Drops the alias of this name that another repository's rename left: it would hide this one.
+export async function takeRepositoryName(db: ManagedSql, repoId: number, fullName: string): Promise<void> {
+  await db.prepare(`DELETE FROM managed_repository_alias WHERE old_repo = ? AND old_path = '' AND new_path = '' AND repo_id <> ?`).run(fullName.toLowerCase(), repoId)
+}
+
 export function repositoryAliasMethods(db: ManagedSql): RepositoryAliasStore {
   async function listRepositoryAliases() {
     return await db.prepare(`SELECT id, old_repo AS oldRepo, old_path AS oldPath, repo_id AS repoId, new_path AS newPath
@@ -88,6 +93,7 @@ export function repositoryAliasMethods(db: ManagedSql): RepositoryAliasStore {
     async renameRepository(repo, from, redirected) {
       if (!Number((await db.prepare('UPDATE managed_selected_repo SET full_name = ?, html_url = ?, updated_at = ? WHERE repo_id = ? AND full_name = ?')
         .run(repo.fullName, repo.htmlUrl, Date.now(), repo.repoId, from)).changes)) return false
+      if (from.toLowerCase() !== repo.fullName.toLowerCase()) await takeRepositoryName(db, repo.repoId, repo.fullName)
       // Normalized as an administrator's is (parseAlias); none where only the
       // name's case changed, which aliases never tell apart.
       const old = reportRepoGithub({ repo: { github: from } })?.toLowerCase()

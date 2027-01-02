@@ -12,6 +12,7 @@ import { brotliDecompressSync } from 'node:zlib'
 
 import { prepareWorkspaceImport, runWorkspaceImport } from '../client/managed/workspace-import.js'
 import { hashToken, randomToken, safeEqual } from '../server-managed/crypto.ts'
+import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { endSession, readSession } from '../server-managed/session.ts'
 import { OAuthError, buildLoginRedirect, ensureUserAccessToken, handleCallback, refreshUserToken } from '../server-managed/github-oauth.ts'
 import { appJwt, collectRepos, githubAppConfigured, installUrl, listInstalledRepos, listUserRepos, mergeRepos, repoAccessToken } from '../server-managed/github-app.ts'
@@ -168,6 +169,26 @@ test('last seen migration: only known session creation is backfilled, and reopen
   await db.deleteExpiredSessions(2000)
   db = await file.reopen()
   assert.equal(await lastSeen(known), 300)
+})
+
+test('an upgrade cut short between adding a column and filling it from what was there fills it on the next open', async t => {
+  const { path, db } = await openDbFile(t), raw = new DatabaseSync(path)
+  t.after(() => raw.close())
+  const user = await db.upsertUser(identity(1, 'ann', 'Ann'), 100)
+  await db.createSession({ id: 'session', userId: user, csrfToken: 'csrf', expiresAt: 1000 }, 200)
+  await db.insertReport({ id: 'report', filename: 'r.json', contentType: 'application/json', byteSize: 1, sha256: 'x', uploadedBy: user, repoId: null, visible: true }, 100)
+  for (const [table, column, filled] of [['managed_user', 'github_name', 'Ann'], ['managed_user', 'last_seen_at', 200], ['managed_report', 'visible', 1]]) {
+    raw.exec(`ALTER TABLE ${table} DROP COLUMN ${column}`)
+    const { exec } = DatabaseSync.prototype
+    const { mock } = t.mock.method(DatabaseSync.prototype, 'exec', function (sql) {
+      if (sql.startsWith(`UPDATE ${table} SET ${column} = `)) throw new Error('cut short')
+      return exec.call(this, sql)
+    })
+    assert.throws(() => openSqliteManagedDb(path), /cut short/u)
+    mock.restore()
+    await openSqliteManagedDb(path).close()
+    assert.equal(raw.prepare(`SELECT ${column} AS value FROM ${table}`).get().value, filled, column)
+  }
 })
 
 test('session: create → read → expire → end', async t => {
@@ -2596,6 +2617,7 @@ test('issue API falls back outside team/installations and requests permissions o
   await assert.rejects(prepare(noFetch, { repository: 'outside/repo' }), /bad-issue-repository/u)
   assert.equal((await prepare(noFetch, {}, { config })).mode, 'form')
   assert.equal((await prepare(() => jsonResponse({}, 404))).mode, 'form')
+  assert.equal((await prepare(() => jsonResponse({ permissions: { issues: 'write' }, suspended_at: '2026-01-01T00:00:00Z' }))).mode, 'form', 'suspended, as not installed')
   const permissions = await prepare(() => jsonResponse({ permissions: { issues: 'read' } }))
   assert.equal(permissions.mode, 'permissions')
   assert.equal(permissions.authorizationPath, 'https://github.com/apps/triage/installations/new')

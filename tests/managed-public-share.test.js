@@ -265,6 +265,29 @@ test('whole-repository bundles stay scoped and directory shares expose only cite
   assert.equal((await h.request('/api/bundles/bundle/download', { token: whole })).status, 404)
 })
 
+test('a hidden bundle\'s source is read by no public link, as by no viewer', async t => {
+  const h = await fixture(t), tokens = [await h.mint(), await h.mint('whole')]
+  let opened = 0, whileOpening = () => {}
+  h.deps.reportSourcesCache = { async open() {
+    opened++
+    await whileOpening()
+    return { stream: Readable.from(['{}']), size: 2, repo: { github: 'org/repo1' } }
+  } }
+  const read = async as => (await h.request('/api/reports/visible/sources?team=whole', as)).status
+  const shared = async token => (await h.request('/api/reports/visible/sources', { token })).status
+  for (const token of tokens) assert.equal(await shared(token), 200)
+  assert.equal(await read({ role: 'view' }), 200)
+  await h.db.setBundleVisible('bundle', false)
+  opened = 0
+  for (const token of tokens) assert.equal(await shared(token), 204)
+  assert.equal(await read({ role: 'view' }), 204)
+  assert.equal(opened, 0)
+  assert.equal(await read({ role: 'manage' }), 200, 'its managers keep theirs')
+  await h.db.setBundleVisible('bundle', true)
+  whileOpening = () => h.db.setBundleVisible('bundle', false)
+  assert.equal(await shared(tokens[0]), 404)
+})
+
 test('revocation and live role, membership, publication and scope changes invalidate public reads', async t => {
   for (const change of ['revoke', 'role', 'membership', 'publication', 'scope', 'delete', 'flag']) {
     const h = await fixture(t), token = await h.mint()
@@ -349,6 +372,30 @@ test('link permissions are independent opt-ins and edits filter cached findings,
   assert.equal(cacheKeys.size, 4, 'permission edits change the client report cache key')
   const notOptedIn = await h.mint('team', { security: 'true', dependencies: 1 })
   assert.deepEqual((await h.db.getWorkspaceShare(hashToken(notOptedIn))).permissions, { dependencies: false, security: false })
+})
+
+test('a link\'s catalog follows its team\'s repositories, as they tell which findings are the team\'s own', async t => {
+  const h = await fixture(t)
+  // A finding in a dependency of another repository: hidden from the link, unless the team has that repository.
+  await h.seed('dep', { findings: [{ id: 'dep-finding', file: 'node_modules/foo/index.js', package: { npm: { name: 'foo', version: '1.0.0' } },
+    advisory: { ghsa: 'GHSA-aaaa-bbbb-cccc', package: 'foo' }, repo: { github: 'org/repo2' } }] })
+  await h.db.createTeam('twin', 'Twin', Date.now())
+  await h.db.setTeamRepo('twin', 1, 'app')
+  await h.db.setTeamRepo('twin', 2, 'docs')
+  await h.db.setTeamMember('twin', h.sessions.manage.userId, { dependencies: true, security: true })
+  const tokens = { team: await h.mint(), twin: await h.mint('twin') }
+  const dep = async team => {
+    const as = { token: tokens[team] }
+    const listed = (await h.request(`/api/teams/${team}/shared`, as)).body.team.reports.some(report => report.id === 'dep')
+    const { data } = (await h.request(`/api/teams/${team}/reports`, as)).body.reports.find(report => report.id === 'dep')
+    return [listed, data.findings.map(finding => finding.id)]
+  }
+  assert.deepEqual(await dep('team'), [false, []])
+  assert.deepEqual(await dep('twin'), [true, ['dep-finding']])
+  await h.db.setTeamRepo('team', 2, 'docs')
+  assert.deepEqual(await dep('team'), [true, ['dep-finding']])
+  await h.db.removeTeamRepo('team', 2, 'docs')
+  assert.deepEqual(await dep('team'), [false, []])
 })
 
 test('link listings include creators, scope managers to their teams, and let admins manage all links', async t => {

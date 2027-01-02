@@ -73,7 +73,9 @@ function keptProgress(value) {
 // (server-managed/team-progress.ts keptProgressFor).
 export async function probeTeams({ fallback = [], signal, onRevision } = {}) {
   const share = getPublicShare()
-  const shared = share ? await getJson(publicShareBootstrapPath(share), null, { signal }) : null
+  const failed = {}
+  const shared = share ? await getJson(publicShareBootstrapPath(share), failed, { signal }) : null
+  if (shared === failed) return fallback
   const body = share ? { teams: shared?.team ? [shared.team] : [] } : await getJson('/api/teams', { teams: fallback }, { signal })
   const teams = body?.teams
   if (!Array.isArray(teams)) return body == null ? [] : fallback

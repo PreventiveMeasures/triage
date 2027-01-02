@@ -46,7 +46,7 @@ interface RepositoryRiskSource<R extends RepositoryRiskRepo> extends AuditSource
   // none watched without it.
   stasisBuilt?(build: StasisBuild): Promise<StasisRead>
   // What a scan told of each repository, told first where asked and `readable`.
-  kept?: KeptRepositories
+  kept?: KeptRepositories | undefined
   readable?(repo: R): Promise<boolean>
   // Once what its stores were given is kept, where they keep it behind their writers.
   written?(): Promise<void>

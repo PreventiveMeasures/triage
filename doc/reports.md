@@ -60,6 +60,7 @@ Editing an alias or connecting a repository moves no existing content, and findi
 
 A repository renamed or transferred on GitHub is renamed here, by its GitHub ID, once a page reads it from GitHub, as the code viewer or a risk scan does.
 Its old name becomes an alias of its root, unless GitHub has given that name to another repository since, or a connected repository, active or not, or an alias of a whole repository already has it here.
+Once another repository takes that name here, connected or renamed to it, such an alias of the whole is removed, as the name is then that repository's own; one made while it has the name stays.
 
 ## Team workspaces
 

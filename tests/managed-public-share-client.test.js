@@ -64,6 +64,26 @@ test('public startup uses only scoped bootstrap and clears revoked access withou
   assert.deepEqual(await probeTeams({ fallback: teams }), [])
 })
 
+test('a public link keeps its workspace through a failed read, and only a refusal empties it', async t => {
+  const fallback = [{ id: 'team' }]
+  let answer
+  t.mock.method(globalThis, 'fetch', () => answer())
+  for (const failure of [
+    () => Promise.reject(new TypeError('network')),
+    () => Promise.resolve(new Response('', { status: 503 })),
+    () => Promise.resolve(Response.json({ error: 'workspace-changed' }, { status: 404 })),
+    () => Promise.resolve(new Response('not json')),
+  ]) {
+    answer = failure
+    assert.equal(await probeTeams({ fallback }), fallback)
+    assert.equal(await probeTeams({ fallback: null }), null, 'the shared catalog probe caches nothing and retries')
+  }
+  for (const status of [401, 403]) {
+    answer = () => Promise.resolve(Response.json({ error: 'invalid-share' }, { status }))
+    assert.deepEqual(await probeTeams({ fallback }), [])
+  }
+})
+
 test('public bootstrap resolves by link credential on team and bundle deep links', async t => {
   const original = globalThis.location.pathname
   t.after(() => { globalThis.location.pathname = original })
