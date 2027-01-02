@@ -20,6 +20,7 @@ import { Buffer } from 'node:buffer'
 
 import { __test__, createObjstoreClient, deriveObjstoreKeys } from '../client/sync/objstore.ts'
 import { computeContentHash } from '../client/sync/objstore-crypto.ts'
+import { verifyObjstoreDeleteSig, verifyObjstoreFetchSig, verifyObjstorePutSig } from '../server-e2e/objstore/sign.ts'
 // Use the production reason constant (not a hardcoded copy) so this test
 // stays coupled to the same string the objstore put-retry guard matches —
 // a reword of the reason can't leave the test green while the real retry
@@ -85,12 +86,12 @@ async function waitFor(pred, label, timeoutMs = 2_000) {
   }
 }
 
-async function openSession(transport) {
+async function openSession(transport, deps = {}) {
   const keys = await deriveObjstoreKeys(
     crypto.getRandomValues(new Uint8Array(32)).toBase64(),
     crypto.randomUUID(),
   )
-  const client = createObjstoreClient({ serverUrl: '', httpOrigin: HTTP_ORIGIN, transport })
+  const client = createObjstoreClient({ serverUrl: '', httpOrigin: HTTP_ORIGIN, transport, ...deps })
   // `getNonce()` is already truthy, so openWorkspace resolves the connect
   // gate immediately; the subscription's `resources` seeds an empty
   // inventory.
@@ -104,7 +105,7 @@ async function openSession(transport) {
 
 // Reply to a captured put-begin with a valid put-token addressed to the
 // same workspaceTag + resourceTag the predicate in `_rawPutOnce` pins on.
-function deliverPutToken(transport, begin) {
+function deliverPutToken(transport, begin, extra = {}) {
   transport.deliver({
     type: 'objstore-put-token',
     workspaceTag: begin.workspaceTag,
@@ -113,6 +114,7 @@ function deliverPutToken(transport, begin) {
     token: 'rest-token',
     expiresAt: Date.now() + 60_000,
     stagingId: 'staging1',
+    ...extra,
   })
 }
 
@@ -236,6 +238,109 @@ describe('objstore _rawPut session-restart retry', () => {
       assert.equal(await fetchP, null)
       assert.equal(transport.count('objstore-fetch'), 1, 'no restart → no replay')
     } finally { client.close() }
+  })
+})
+
+// A session whose requests time out soon, over a fake transport.
+async function openImpatientSession(t) {
+  const transport = makeFakeTransport('nonce-1')
+  const { client, session } = await openSession(transport, { requestTimeoutMs: 100 })
+  t.after(() => client.close())
+  return { transport, session }
+}
+
+describe('objstore frames are signed for the challenge they go out under', () => {
+  for (const [type, verify, run] of [
+    ['objstore-put-begin', verifyObjstorePutSig, (session) => session.put({ fileName: 'signed.json', content: Buffer.from('{}'), prev: null })],
+    ['objstore-fetch', verifyObjstoreFetchSig, (session) => session.fetchByTag('resource-tag-signed')],
+    ['objstore-delete', verifyObjstoreDeleteSig, (session) => session.delete('signed.json', null)],
+  ]) {
+    it(`${type} is signed again when a new challenge arrives while it is being signed`, async (t) => {
+      const { transport, session } = await openImpatientSession(t)
+      const { getNonce } = transport
+      transport.getNonce = () => {
+        transport.getNonce = getNonce
+        queueMicrotask(() => transport.restart('nonce-2'))
+        return getNonce()
+      }
+      const done = run(session).catch(() => {})
+      await waitFor(() => transport.count(type) === 1, 'frame sent')
+      assert.equal(getNonce(), 'nonce-2')
+      assert.equal(await verify(transport.last(type), 'nonce-2'), true)
+      await done
+    })
+  }
+
+  it('a put-begin sent again after the password prompt carries the current nonce', async (t) => {
+    const { transport, session } = await openImpatientSession(t)
+    transport.runAuthFlow = () => {
+      transport.restart('nonce-2')
+      return Promise.resolve(true)
+    }
+    const done = session.put({ fileName: 'gated.json', content: Buffer.from('{}'), prev: null }).catch(() => {})
+    await waitFor(() => transport.beginCount() === 1, 'first put-begin')
+    const begin = transport.lastBegin()
+    assert.equal(await verifyObjstorePutSig(begin, 'nonce-1'), true)
+    transport.deliver({ type: 'unauthorized', kind: 'gated', workspaceTag: begin.workspaceTag, resourceTag: begin.resourceTag })
+    await waitFor(() => transport.beginCount() === 2, 'put-begin sent again')
+    assert.equal(await verifyObjstorePutSig(transport.lastBegin(), 'nonce-2'), true)
+    await done
+  })
+})
+
+// A reply can outlive its request's timeout while the socket stays up. It must
+// not answer the next request on the same name.
+describe('objstore replies arriving after their request timed out', () => {
+  const put = (session) => session.put({ fileName: 'late.json', content: Buffer.from('{"findings":[]}'), prev: null })
+
+  // Accepts every upload and returns the tokens they came with.
+  function acceptUploads(t) {
+    const tokens = []
+    t.mock.method(globalThis, 'fetch', async (_url, { headers, body }) => {
+      tokens.push(headers.authorization)
+      return Response.json({ version: 1, incarnation: 'incarnation-test', contentHash: await computeContentHash(body), contentLength: body.byteLength })
+    })
+    return tokens
+  }
+
+  it('a retried put uploads under its own token, not the late one', async (t) => {
+    const putTokens = acceptUploads(t)
+    const { transport, session } = await openImpatientSession(t)
+    await assert.rejects(put(session), /response timeout/u)
+    deliverPutToken(transport, transport.lastBegin(), { token: 'late' })
+    const retry = put(session)
+    await waitFor(() => transport.beginCount() === 2, 'retried put-begin')
+    await new Promise((resolve) => { setImmediate(resolve) })
+    deliverPutToken(transport, transport.lastBegin(), { token: 'own' })
+    assert.equal((await retry).ok, true)
+    assert.deepEqual(putTokens, ['Bearer own'])
+  })
+
+  it('a put-token naming other content is skipped while the retry waits', async (t) => {
+    const putTokens = acceptUploads(t)
+    const { transport, session } = await openImpatientSession(t)
+    await assert.rejects(put(session), /response timeout/u)
+    const abandoned = transport.lastBegin()
+    const retry = put(session)
+    await waitFor(() => transport.beginCount() === 2, 'retried put-begin')
+    const begin = transport.lastBegin()
+    assert.notEqual(begin.contentHash, abandoned.contentHash, 'each attempt encrypts afresh')
+    deliverPutToken(transport, abandoned, { token: 'late', contentHash: abandoned.contentHash })
+    deliverPutToken(transport, begin, { token: 'own', contentHash: begin.contentHash })
+    assert.equal((await retry).ok, true)
+    assert.deepEqual(putTokens, ['Bearer own'])
+  })
+
+  it('a second delete waits for its own acknowledgment', async (t) => {
+    const { transport, session } = await openImpatientSession(t)
+    await assert.rejects(session.delete('late.json', null), /response timeout/u)
+    const { workspaceTag, resourceTag } = transport.last('objstore-delete')
+    transport.deliver({ type: 'objstore-deleted-ack', workspaceTag, resourceTag, deletedVersion: 1 })
+    const second = session.delete('late.json', null)
+    await waitFor(() => transport.count('objstore-delete') === 2, 'second delete')
+    await new Promise((resolve) => { setImmediate(resolve) })
+    transport.deliver({ type: 'objstore-conflict', action: 'delete', workspaceTag, resourceTag })
+    assert.deepEqual(await second, { ok: false, reason: 'conflict', current: null })
   })
 })
 

@@ -464,8 +464,8 @@ objstore-fetch  { workspaceTag, resourceTag, signature }   // bound to connectio
 Server → client:
 
 ```
-objstore-put-token    { workspaceTag, resourceTag, stagingId, urlPath,
-                        token, expiresAt }
+objstore-put-token    { workspaceTag, resourceTag, contentHash, stagingId, urlPath,
+                        token, expiresAt }   // contentHash echoes the put-begin
 objstore-fetch-token  { workspaceTag, resourceTag, version, incarnation, contentHash,
                         contentLength, signature, urlPath, token, expiresAt }
 objstore-fetch-not-found { workspaceTag, resourceTag }
@@ -519,9 +519,10 @@ PUT  /api/objstore/{workspaceTag}/{resourceTag}
   Headers: Authorization: Bearer <put-token>
            Content-Length: <expectedLength>
            Content-Type:   application/octet-stream
-  Body:    raw ciphertext (matches expectedLength exactly)
+  Body:    raw ciphertext (matches expectedLength and contentHash exactly)
   200 { version, incarnation, contentHash, contentLength }   committed
   400 { error: "length-mismatch" }    Content-Length ≠ token's expectedLength / size mismatch
+  400 { error: "hash-mismatch" }      body's SHA-256 ≠ put-begin's contentHash
   400 { error: "aborted" }            pipe failure mid-body
   401 { error: "unauthorized" }       missing / bad / expired token
   405 { error: "method-not-allowed" } token op ≠ method

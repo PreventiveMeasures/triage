@@ -135,12 +135,12 @@ export type ObjstoreClient = {
 
 type WireMessage = { type?: unknown; workspaceTag?: unknown; resourceTag?: unknown; [k: string]: unknown }
 
-// Unmatched frames beyond this are dropped (oldest first).
-const MAX_QUEUE_SIZE = 64
-
 // Enough for a bulk recovery to ride out a few SSE replica hops, few enough
 // that a flapping socket surfaces its error.
 const MAX_SESSION_RESTART_RETRIES = 5
+
+// A relay silently drops what a socket sends over its in-flight cap (64 by default).
+const MAX_WS_FETCHES = 16
 
 // A REST GET can race a commit (404) or blob propagation lag (503): re-mint
 // with backoff. A truly absent resource fails the mint, so this never loops.
@@ -207,7 +207,6 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
   const acquiresByTag = new Map<string, AcquireHandle>()
 
   // Shared across sessions; waiter predicates match on `workspaceTag`.
-  const queue: WireMessage[] = []
   const waiters: Array<{ predicate: (m: WireMessage) => boolean; resolve: (m: WireMessage) => void; reject: (err: Error) => void }> = []
 
   function noteVersion(state: SessionState, tag: string, incarnation: string, version: number): void {
@@ -302,10 +301,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     }).finally(() => clearTimeout(t))
   }
 
-  function recv(predicate: (m: WireMessage) => boolean): Promise<WireMessage> {
-    for (let i = 0; i < queue.length; i++) {
-      if (predicate(queue[i]!)) return Promise.resolve(queue.splice(i, 1)[0]!)
-    }
+  // Only later frames can match: an earlier one answered a request that timed out.
+  function request(msg: object, predicate: (m: WireMessage) => boolean): Promise<WireMessage> {
     return new Promise((resolve, reject) => {
       const w: typeof waiters[number] = {
         predicate,
@@ -320,11 +317,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       const t = setTimeout(() => w.reject(new Error(`objstore: response timeout after ${timeoutMs}ms`)), timeoutMs)
       w.resolve = (m) => { clearTimeout(t); resolve(m) }
       waiters.push(w)
+      if (!transport.send(msg)) w.reject(new Error('objstore: socket not open'))
     })
-  }
-
-  function send(msg: object): void {
-    if (!transport.send(msg)) throw new Error('objstore: socket not open')
   }
 
   // So in-flight requests fail fast instead of waiting out the timeout.
@@ -382,10 +376,7 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
       return
     }
 
-    // triage-sync's frames share the socket; don't let them pile up in `queue`.
-    if (msg.type === 'workspace-state' || msg.type === 'workspace-save-ack' || msg.type === 'workspace-save-error' || msg.type === 'workspace-subscribed' || msg.type === 'authenticated' || msg.type === 'server-info') return
-
-    // First matching waiter wins, else queue for a later `recv`.
+    // First matching waiter wins; unmatched frames are triage-sync's or late replies.
     for (let i = 0; i < waiters.length; i++) {
       if (waiters[i]!.predicate(msg)) {
         const w = waiters[i]!
@@ -393,12 +384,6 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
         w.resolve(msg)
         return
       }
-    }
-    queue.push(msg)
-    if (queue.length > MAX_QUEUE_SIZE) {
-      const dropped = queue.splice(0, queue.length - MAX_QUEUE_SIZE)
-      const types = [...new Set(dropped.map((m) => m.type ?? '<no-type>'))].slice(0, 4)
-      console.warn(`objstore: dropping ${dropped.length} unmatched frame(s) over MAX_QUEUE_SIZE=${MAX_QUEUE_SIZE} (types: ${types.join(', ')})`)
     }
   }
 
@@ -444,6 +429,15 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     return nonce
   }
 
+  // The server silently drops a frame signed for a superseded challenge.
+  async function signForSocket(sign: (nonce: string) => Promise<string>): Promise<string> {
+    while (true) {
+      const nonce = requireNonce()
+      const signature = await sign(nonce)
+      if (transport.getNonce() === nonce) return signature
+    }
+  }
+
   // REST mint in SSE mode, else the WS handshake. A REST `unauthorized`
   // (operator gate, or stale ts / replay) falls back to WS: nonce-bound,
   // and it runs the operator auth flow.
@@ -458,19 +452,19 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'workspace-full' }
     | { kind: 'unauthorized' }
 
-  // On a `gated` reply, runs the operator auth flow and retries once (the
-  // signature stays valid: same socket, same nonce).
+  // On a `gated` reply, runs the operator auth flow and retries once, signed anew
+  // because the socket may have been re-challenged during the prompt.
   async function wsPutBegin(state: SessionState, resourceTag: string, fields: ObjstorePutBeginFields): Promise<PutBeginOutcome> {
-    const signature = await signObjstorePut(state.signingKey, fields, requireNonce())
     let reply: WireMessage
     let attemptedAuth = false
     while (true) {
-      send({ type: 'objstore-put-begin', ...fields, signature })
+      const signature = await signForSocket((nonce) => signObjstorePut(state.signingKey, fields, nonce))
       // Pin on `kind: 'gated'` so the `auth-failed` reply from our own
       // in-flight `authenticate` can't satisfy this predicate.
-      reply = await recv((m) =>
+      reply = await request({ type: 'objstore-put-begin', ...fields, signature }, (m) =>
         m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
-          m.type === 'objstore-put-token' ||
+          // A different hash answers a timed-out attempt. Older relays don't echo it.
+          (m.type === 'objstore-put-token' && (m['contentHash'] === undefined || m['contentHash'] === fields.contentHash)) ||
           m.type === 'objstore-put-error' ||
           m.type === 'objstore-conflict' ||
           (m.type === 'unauthorized' && m['kind'] === 'gated')
@@ -604,10 +598,24 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'not-found' }
     | { kind: 'unauthorized' }
 
+  let wsFetches = 0
+  const wsFetchQueue: Array<() => void> = []
   async function wsFetchToken(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
-    const signature = await signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, requireNonce())
-    send({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature })
-    const reply = await recv((m) =>
+    if (wsFetches < MAX_WS_FETCHES) wsFetches++
+    else await new Promise<void>((resolve) => { wsFetchQueue.push(resolve) })
+    try {
+      if (state.closed) throw new Error('objstore: session closed')
+      return await wsFetchTokenNow(state, resourceTag)
+    } finally {
+      const next = wsFetchQueue.shift()
+      if (next) next()
+      else wsFetches--
+    }
+  }
+
+  async function wsFetchTokenNow(state: SessionState, resourceTag: string): Promise<FetchTokenOutcome> {
+    const signature = await signForSocket((nonce) => signObjstoreFetch(state.signingKey, state.workspaceTag, resourceTag, nonce))
+    const reply = await request({ type: 'objstore-fetch', workspaceTag: state.workspaceTag, resourceTag, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === resourceTag && (
         m.type === 'objstore-fetch-token' ||
         m.type === 'objstore-fetch-not-found'
@@ -691,9 +699,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     | { kind: 'unauthorized' }
 
   async function wsDelete(state: SessionState, fields: ObjstoreDeleteFields): Promise<DeleteOutcome> {
-    const signature = await signObjstoreDelete(state.signingKey, fields, requireNonce())
-    send({ type: 'objstore-delete', ...fields, signature })
-    const reply = await recv((m) =>
+    const signature = await signForSocket((nonce) => signObjstoreDelete(state.signingKey, fields, nonce))
+    const reply = await request({ type: 'objstore-delete', ...fields, signature }, (m) =>
       m.workspaceTag === state.workspaceTag && m.resourceTag === fields.resourceTag && (
         m.type === 'objstore-deleted-ack' ||
         m.type === 'objstore-delete-error' ||
