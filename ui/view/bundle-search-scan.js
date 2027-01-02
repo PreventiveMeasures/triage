@@ -1,6 +1,7 @@
 // The bundle Search tab's scan. Walking every line is the expensive part, so recent
 // results are kept: a substring query containing an earlier exhaustive one ("foo" →
 // "food") re-checks only its hit lines. Tags are integrities, so cached `lines` never go stale.
+import { readKept, trimKept } from './kept-entries.js'
 
 // Caps a keystroke's work and DOM, as a bare `.` matches almost everything.
 export const SEARCH_MAX_TOTAL_HITS = 5000
@@ -79,48 +80,37 @@ export function matchingLines(lines, matcher, limit = RAIL_MAX_FILE_HITS, from =
   return hits
 }
 
-function fullSearch(sources, matcher, allPaths) {
+// Every match in `files`, each `{ path, lines, at }` with the line indices to look at, up to the caps.
+function searchLines(files, matcher) {
   const fileResults = []
   let totalHits = 0
-  let truncated = false
-  for (const path of allPaths) {
-    const content = sources.get(path)
-    if (typeof content !== 'string') continue
-    const lines = content.split('\n')
+  for (const { path, lines, at } of files) {
     const hits = []
-    for (let i = 0; i < lines.length; i++) {
+    for (const i of at) {
       const ranges = matcher.ranges(lines[i])
       if (ranges.length === 0) continue
       hits.push({ ln: i + 1, ranges })
       totalHits++
-      if (totalHits >= SEARCH_MAX_TOTAL_HITS) { truncated = true; break }
+      if (totalHits >= SEARCH_MAX_TOTAL_HITS) break
     }
     if (hits.length > 0) fileResults.push({ path, lines, hits })
-    if (truncated) break
-    if (fileResults.length >= SEARCH_MAX_FILES) { truncated = true; break }
-  }
-  return { fileResults, totalHits, truncated }
-}
-
-// Exhaustive in turn, as a subset of an exhaustive result under the caps.
-function refineSearch(base, matcher) {
-  const fileResults = []
-  let totalHits = 0
-  for (const { path, lines, hits } of base.fileResults) {
-    const kept = []
-    for (const { ln } of hits) {
-      const ranges = matcher.ranges(lines[ln - 1])
-      if (ranges.length === 0) continue
-      kept.push({ ln, ranges })
-      totalHits++
-    }
-    if (kept.length > 0) fileResults.push({ path, lines, hits: kept })
+    if (totalHits >= SEARCH_MAX_TOTAL_HITS || fileResults.length >= SEARCH_MAX_FILES) return { fileResults, totalHits, truncated: true }
   }
   return { fileResults, totalHits, truncated: false }
 }
 
-// Most recent first, of one tag and modifier set at a time.
-const history = { tag: null, useRegex: false, caseSensitive: false, entries: [] }
+// Split a file at a time, as the caps may leave the rest unread.
+function* everyLine(sources, paths) {
+  for (const path of paths) {
+    const content = sources.get(path)
+    if (typeof content !== 'string') continue
+    const lines = content.split('\n')
+    yield { path, lines, at: lines.keys() }
+  }
+}
+
+// Results by query, the most recent last, of one tag and modifier set at a time.
+const history = { of: null, results: new Map() }
 
 export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, order = null) {
   // Never kept: every query contains '', so it would base any refinement.
@@ -128,36 +118,27 @@ export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, or
   const matcher = buildSearchMatcher(query, useRegex, caseSensitive)
   // A regex not compiling yet (`foo(`) leaves the history to serve on.
   if (matcher.error) return { error: matcher.error }
-  if (history.tag !== tag || history.useRegex !== useRegex || history.caseSensitive !== caseSensitive) {
-    history.tag = tag
-    history.useRegex = useRegex
-    history.caseSensitive = caseSensitive
-    history.entries.length = 0
+  const of = `${tag}\0${useRegex}\0${caseSensitive}`
+  if (history.of !== of) {
+    history.of = of
+    history.results.clear()
   }
   // Substrings matching case-insensitively are the same search folded;
   // patterns compare verbatim, as `i` doesn't fold pattern text (`\W`).
-  const fold = useRegex || caseSensitive ? (q) => q : (q) => q.toLowerCase()
-  const key = fold(query)
-  let base = null
-  let baseLen = -1
-  for (let i = 0; i < history.entries.length; i++) {
-    const entry = history.entries[i]
-    const entryKey = fold(entry.query)
-    if (entryKey === key) {
-      // Moved to the front, so a query returned to outlives a burst.
-      history.entries.splice(i, 1)
-      history.entries.unshift(entry)
-      return entry.result
-    }
-    // A truncated base misses matches past its cap; regex containment says nothing (`a|b` contains `a`).
-    if (useRegex || entry.result.truncated) continue
-    if (entryKey.length <= baseLen || !key.includes(entryKey)) continue
-    // The longest contained query leaves the fewest lines to check.
-    base = entry.result
-    baseLen = entryKey.length
+  const key = useRegex || caseSensitive ? query : query.toLowerCase()
+  const kept = readKept(history.results, key)
+  if (kept) return kept
+  // The longest contained query leaves the fewest lines to check. A truncated one misses
+  // matches past its cap; regex containment says nothing (`a|b` contains `a`).
+  let base = ''
+  for (const [held, { truncated }] of useRegex ? [] : history.results) {
+    if (!truncated && held.length > base.length && key.includes(held)) base = held
   }
-  const result = base ? refineSearch(base, matcher) : fullSearch(sources, matcher, order ?? [...sources.keys()].toSorted())
-  history.entries.unshift({ query, result })
-  if (history.entries.length > SEARCH_HISTORY_MAX) history.entries.pop()
+  // Exhaustive in turn, as a subset of an exhaustive result under the caps.
+  const files = base ? history.results.get(base).fileResults.map(({ path, lines, hits }) => ({ path, lines, at: hits.map(({ ln }) => ln - 1) }))
+    : everyLine(sources, order ?? [...sources.keys()].toSorted())
+  const result = searchLines(files, matcher)
+  history.results.set(key, result)
+  trimKept(history.results, SEARCH_HISTORY_MAX)
   return result
 }
