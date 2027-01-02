@@ -457,13 +457,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   flex: 1;
   min-height: 0;
 }
-:is(bundle-compare-code, bundle-compare-all) > .bundle-code-view {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  background: var(--bg);
-}
 /* Narrow, in a host that is a `comparison` container (a review's, a pull
    request's changes'), its rail over its diff. */
 @container comparison (width <= 600px) {

@@ -622,9 +622,10 @@ team-dependencies,
 }
 .bundles-slide-body > .bundle-issues { padding: .75rem; }
 
-.bundles-slide-body > .bundle-code-view {
+.bundle-code-view {
   display: flex;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   background: var(--bg);
 }
@@ -1126,10 +1127,6 @@ button.bundle-code-importers-item:hover { background: var(--surface); }
   -webkit-app-region: no-drag; app-region: no-drag;
 }
 .bundle-code-view.is-single-file {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  background: var(--bg);
   border: 1px solid var(--border);
   border-radius: var(--ui-radius, 6px);
   box-shadow: var(--shadow-glass);
