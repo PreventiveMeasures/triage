@@ -3,7 +3,7 @@ import { isObject } from '../common/managed/finding-values.js'
 import { BundleBuildError, buildableEntry } from './bundle-build.ts'
 import { GithubApiError } from './github-errors.ts'
 import { directoryOf, normalizeTeamPath } from './repo-path.ts'
-import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.ts'
+import { type ConfigListing, MAX_STASIS_CONFIG_BYTES, configEntries, parseStasisConfig } from './stasis-config.js'
 
 export const MAX_PACKAGE_BYTES = 256 * 1024
 const MAX_ENTRY_POINTS = 100

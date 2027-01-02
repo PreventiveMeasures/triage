@@ -24,7 +24,7 @@ npx -p @preventive/triage triage-server --mode managed   # or managed-e2e / e2e-
 
 From a checkout, build the UI with `pnpm build` first, then start the server with `node cli.js --mode managed`.
 
-`--help` (`triage-server --help`, or `node cli.js --help` in a checkout) lists the environment each mode reads.
+`--help` (`triage-server --help`, or `node cli.js --help` in a checkout) lists the modes and what each needs set.
 In a combined mode, the first mode named is the client's default.
 The main settings are:
 

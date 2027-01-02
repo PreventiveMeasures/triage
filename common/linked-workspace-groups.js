@@ -1,4 +1,4 @@
-import { disjointSets } from './disjoint-sets.ts'
+import { disjointSets } from './disjoint-sets.js'
 
 // Explicit links combine already-resolved workspace App rows: a view grouping,
 // not report deduplication, so links never create report conflicts.

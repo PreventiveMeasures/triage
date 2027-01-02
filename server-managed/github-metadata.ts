@@ -1,4 +1,4 @@
-import type { GithubFixRef, GithubFixStatus, GithubIssueClosedReason } from '../common/github-pr.ts'
+import type { GithubFixRef, GithubFixStatus, GithubIssueClosedReason } from '../common/github-pr.js'
 import type { ManagedSql } from './sql.ts'
 
 export interface GithubMetadata {

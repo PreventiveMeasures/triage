@@ -1,5 +1,5 @@
 import { Buffer } from 'node:buffer'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { tmpdir, totalmem } from 'node:os'
 import { join, posix } from 'node:path'
 import { Worker } from 'node:worker_threads'
@@ -90,32 +90,6 @@ export function parseBundleBuild(value: unknown): BundleBuildInput {
   return { repoId, commit, entries: selected, directory: parts.join('/'), options, conditions: recorded, ...(branchName(branch) && { branch }) }
 }
 
-// A package name as a filename base: `@scope/name` as `scope-name`, or as
-// `name` alone where it is `scope` or already starts with `scope-`. Null for
-// a name npm could not publish by its length or leading dot.
-function packageBase(name: string): string | null {
-  const match = name.length <= 214 ? /^(?:@([^/.][^/]*)\/)?([^/.][^/]*)$/u.exec(name) : null
-  if (!match) return null
-  const base = match[2]!, scope = match[1]
-  return scope === undefined || base === scope || base.startsWith(`${scope}-`) ? base : `${scope}-${base}`
-}
-
-// Same portable name and 255-character limit as Stasis's githubBundleFile
-// (src/cmd/github-bundle.js, not a public export), except that a usable
-// `packageName` replaces both the repo and the directory.
-export function githubBundleFilename(github: string, directory: string, commit: string, packageName: string | null = null, format: 'br' | 'tgz' = 'br'): string {
-  const portable = (value: string) => value.replaceAll(/[^\w.-]/gu, '_')
-  const tail = `.${portable(commit.slice(0, 7))}.${format === 'tgz' ? 'stasis.tgz' : 'stasis.code.br'}`
-  const named = packageName === null ? null : packageBase(packageName)
-  if (named !== null) return `${portable(named)}${tail}`
-  const repo = portable(github.replace('/', '-'))
-  if (!directory) return `${repo}${tail}`
-  const room = 255 - `${repo}.${tail}`.length
-  let dir = portable(directory.replaceAll('/', '-'))
-  if (dir.length > room) dir = `${dir.slice(0, room - 9)}_${createHash('sha256').update(directory).digest('hex').slice(0, 8)}`
-  return `${repo}.${dir}${tail}`
-}
-
 interface BuiltBundle { bytes: Buffer; directory: string; filename: string }
 interface BuildRequest {
   input: BundleBuildInput; github: string; token: string | null; maxBytes: number; scopes: (string | null)[]
@@ -129,7 +103,7 @@ interface BuildRequest {
 export interface StasisDependency { name: string; version: string; integrity?: string; patch?: string; reason?: Record<string, number> }
 export type StasisReached = StasisDependency & { files: Record<string, string> }
 // A version of another ecosystem than npm's it reaches, as a bundle's audit asks
-// upstream of it (bundle-advisory-inventory.ts auditedModule), for its advisories alone.
+// upstream of it (audited-module.js auditedModule), for its advisories alone.
 export interface StasisAdvised { ecosystem: Exclude<Package['ecosystem'], 'npm'>; name: string; version: string; github?: string; reason?: Record<string, number> }
 export interface StasisLockfile { dependencies: StasisReached[]; advised: StasisAdvised[] }
 export interface LockfileInput { repoId: number; commit: string; config: string; branch?: string }

@@ -4,7 +4,7 @@
 import { Buffer } from 'node:buffer'
 import { createHash } from 'node:crypto'
 import { YamlError, parseYaml } from '@preventive/lockfile/yaml.js'
-import { isGithubRepoName } from '../common/github-pr.ts'
+import { isGithubRepoName } from '../common/github-pr.js'
 import { isObject } from '../common/managed/finding-values.js'
 import { isPatchHash, isRepositoryPath } from '../common/managed/npm-packages.js'
 import { GithubApiError } from './github-errors.ts'

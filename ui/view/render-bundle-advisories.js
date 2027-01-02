@@ -10,7 +10,7 @@ import { fetchBundleAdvisories } from './client-managed.js'
 import { bundleKind } from './ingest.js'
 import { bundlePackageVersions } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
-import { isDirectoryEcosystem, malformedDirectoryPackage } from '../../common/managed/directory-packages.ts'
+import { isDirectoryEcosystem, malformedDirectoryPackage } from '../../common/managed/directory-packages.js'
 import { SCAN_ICON_SVG } from './icons.js'
 import { styleMap } from './style-map.js'
 import { advisoryRow } from './advisory-parts.js'
@@ -59,7 +59,7 @@ const bundleHasAdvisoryCandidates = details => someModule(details, (dir, info) =
   dir.includes('node_modules') && info?.name && typeof info.version === 'string' && info.version)
 
 // A dependency package as the managed audit inventories one (server-managed/
-// bundle-advisory-inventory.ts), short of its server-only evidence-file rule. One installed
+// audited-module.js), short of its server-only evidence-file rule. One installed
 // from a directory is the repository's own code, unless malformed (listed as not audited).
 const bundleHasDependencyPackages = details => someModule(details, (dir, info) =>
   dir !== '.' && typeof info?.name === 'string' && info.name && typeof info.version === 'string' && info.version

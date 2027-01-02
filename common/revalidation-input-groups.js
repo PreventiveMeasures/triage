@@ -1,4 +1,4 @@
-import { disjointSets } from './disjoint-sets.ts'
+import { disjointSets } from './disjoint-sets.js'
 
 // Recover source-level row boundaries before hiding the App layer: App
 // deduplication alone does not make the underlying code findings equivalent.

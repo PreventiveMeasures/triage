@@ -1,7 +1,7 @@
 // Managed client pages only. API paths and E2E share hashes are not routes.
 import { BUNDLE_TABS } from '../bundle-tabs.js'
 import { MAX_FINDING_ID_LENGTH, isLinkableFindingId } from '../finding-id.js'
-import { isGithubRepoName } from '../github-pr.ts'
+import { isGithubRepoName } from '../github-pr.js'
 import { isNpmPackageName, isNpmPackageSpec, isPatchHash, isRepositoryPath } from './npm-packages.js'
 import { parseRiskRoute, parseRiskView, parseTeamRiskRoute, riskPath, riskViewFields, riskViewPath, riskViewQuery, withRiskSearch } from './risk-routes.js'
 import { reviewViewOf, reviewViewQuery } from './review-view-routes.js'

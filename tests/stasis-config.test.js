@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { configEntries, configEntryKey, namesEntry, namesLockfiles, parseStasisConfig } from '../server-managed/stasis-config.ts'
+import { configEntries, configEntryKey, namesEntry, namesLockfiles, parseStasisConfig } from '../server-managed/stasis-config.js'
 
 const config = (entries, directory) => parseStasisConfig(JSON.stringify({ entries }), directory)
 const keys = (entries, directory) => config(entries, directory).entries.map(({ key }) => key)
