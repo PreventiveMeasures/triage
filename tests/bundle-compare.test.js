@@ -57,7 +57,6 @@ function compare() {
 
 test('the summary row offers Overview and Code, Overview first, and a file row opens its diff in Code', () => {
   const view = compare()
-  view._status = 'ready'
   const tabs = renderText(view._renderSummary(diffOf(view))).match(/<div class="bundle-compare-modes"[^]*?<\/div>/u)?.[0] ?? ''
   assert.deepEqual([...tabs.matchAll(/aria-selected=(\w+)/gu)].map(m => m[1]), ['true', 'false'])
   assert.deepEqual([...tabs.matchAll(/>(\w+)<\/button>/gu)].map(m => m[1]), ['Overview', 'Code'])
@@ -69,7 +68,6 @@ test('the summary row offers Overview and Code, Overview first, and a file row o
 
 test('a source\'s chip opening a line opens Code at the open version\'s file there, each time anew', () => {
   const view = compare()
-  view._status = 'ready'
   view._openLine({ path: 'b.js', line: 3, query: 'x.dev' })
   assert.equal(view._mode, 'code')
   assert.equal(view._codePath, 'b.js')
@@ -88,7 +86,6 @@ test('a source\'s chip opening a line opens Code at the open version\'s file the
 test('Code lists every file\'s diff while that list is under 25,000 rows, and a file at a time beside the tree past it', t => {
   t.after(() => { combinedRows = 10 })
   const view = compare()
-  view._status = 'ready'
   view._mode = 'code'
   const listed = renderText(view.render())
   assert.match(listed, /<bundle-compare-all /u)
@@ -150,7 +147,6 @@ test('bundles each naming a tree the other doesn\'t are compared within a pair o
   const view = compare()
   view.details = trees('base', { app: ['app.js'], deps: ['a.js'] })
   view._otherDetails = trees('other', { app: ['app.js'], lib: ['b.js'] })
-  view._status = 'ready'
   const selector = templates(view.render()).find(template => template.strings.some(part => part.includes('<bundle-scope-selector')))
   const scopes = selector.values[0]
   assert.deepEqual(scopes.map(scope => scope.label), ['app', 'lib → deps'])
@@ -292,7 +288,6 @@ test('the Files section lists as changed a file whose record alone changed, sayi
 
 test('Swap hands both parsed bundles to their new roles instead of loading them again', () => {
   const view = compare()
-  view._status = 'ready'
   const base = view.details, other = view._otherDetails
   let swapped = null
   view.addEventListener('bundle-swap', event => {
@@ -310,14 +305,12 @@ test('Swap hands both parsed bundles to their new roles instead of loading them 
   view.willUpdate(new Map([['integrity', 'base'], ['details', base]]))
   assert.equal(view._targetIntegrity, 'base')
   assert.equal(view._otherDetails, base)
-  assert.equal(view._status, 'ready')
   assert.equal(loads, 0, 'nothing is read again')
   assert.deepEqual([...handedOff.bundles.keys()], ['other'], 'the old base was taken; the new one waits for its open')
 })
 
 test('a swap that lands on another bundle is dropped, not resumed later', () => {
   const view = compare()
-  view._status = 'ready'
   view._swap()
   view.integrity = 'third'
   view.willUpdate(new Map([['integrity', 'base']]))
@@ -400,7 +393,8 @@ test('a request picks the bundle and mode to compare with; the user\'s picks and
   view.willUpdate(new Map([['integrity', undefined], ['details', undefined], ['request', undefined]]))
   assert.equal(view._targetIntegrity, 'other')
   assert.equal(view._mode, 'code')
-  assert.equal(view._status, 'loading')
+  assert.equal(view._otherDetails, null)
+  assert.match(renderText(view.render()), /Comparing…/u, 'loading')
   assert.equal(loads, before + 1)
   view.request = { ...view.request }
   view.willUpdate(new Map([['request', null]]))
@@ -425,8 +419,8 @@ test('a withdrawn request — the same bundle reopened on a bare Compare route �
   view.request = null
   view.willUpdate(new Map([['request', previous]]))
   assert.equal(view._targetIntegrity, null)
+  assert.equal(view._otherDetails, null)
   assert.equal(view._mode, 'overview')
-  assert.equal(view._status, 'idle')
   // A comparison picked with no request (local bundles) is left alone.
   view._choose('other')
   view.willUpdate(new Map([['request', null]]))
@@ -527,7 +521,6 @@ test('a source\'s options, names and loads stand in for the bundles on hand', as
   await Promise.resolve()
   assert.deepEqual(calls.loads, ['1.0.0'])
   assert.equal(view._otherDetails.integrity, 'sha512-1.0.0')
-  assert.equal(view._status, 'ready')
   const diff = renderText(view._renderDiff(diffOf(view)))
   assert.match(diff, /<h3 class="bundle-compare-section-head">Dependencies<\/h3>/u, 'its dependencies in place of Packages')
   assert.doesNotMatch(diff, />Packages</u)
@@ -544,7 +537,7 @@ test('what a source reads may stand for what was picked, as a branch read stands
   view._pick('heads/next')
   await Promise.resolve()
   assert.equal(view._targetIntegrity, 'c0ffee')
-  assert.equal(view._status, 'ready')
+  assert.equal(view._otherDetails.integrity, 'sha512-c0ffee')
   assert.deepEqual(reported, ['heads/next', 'c0ffee'], 'as picked, then as read')
 })
 
@@ -636,7 +629,6 @@ test('a source opens the other side to swap, which compares with the old base on
   const { view, calls, source, npm } = sourced()
   view._targetIntegrity = '1.0.0'
   view._otherDetails = npm('sha512-1.0.0', '1.0.0')
-  view._status = 'ready'
   view._swap()
   assert.deepEqual(calls.opens, [['1.0.0', '2.0.0', 'overview']], 'the other side opens, compared with this one')
   const old = view.details
@@ -665,7 +657,6 @@ test('a source says when its options are loading, missing or failed, and a faile
 
 test('this side is a picker too, listing the open bundle and those it compares with; picking the target swaps', () => {
   const view = compare()
-  view._status = 'ready'
   const events = []
   view.addEventListener('bundle-swap', event => events.push(event.detail))
   assert.deepEqual(view._baseOptions().map(option => option.filename), ['Before', 'After'])
@@ -679,7 +670,6 @@ test('a pick on this side opens it compared with the same target, handing over t
   compareState.bundles.push({ integrity: 'third', name: 'Third' })
   t.after(() => { compareState.bundles.pop(); handedOff = null })
   const view = compare()
-  view._status = 'ready'
   const other = view._otherDetails
   let detail = null
   view.addEventListener('bundle-swap', event => { detail = event.detail })
@@ -694,7 +684,6 @@ test('a pick on this side opens it compared with the same target, handing over t
   view.willUpdate(new Map([['integrity', 'base']]))
   assert.equal(view._targetIntegrity, 'other')
   assert.equal(view._otherDetails, other)
-  assert.equal(view._status, 'ready')
 })
 
 test('a source\'s own side lists every choice; a pick opens it with the same target, or with none', () => {

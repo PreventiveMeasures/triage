@@ -59,10 +59,9 @@ class BundleCompare extends LitElement {
     // npm-package.js npmCompareSource: offers what to compare with in place of the bundles
     // on hand; its ids stand where integrities do, and its `dependencies` replace Packages.
     source: { attribute: false },
-    // The one picked to compare with (null: none yet), its parsed details, and their load status.
+    // The one picked to compare with (null: none yet), and its parsed details (null till read).
     _targetIntegrity: { state: true },
     _otherDetails: { state: true },
-    _status: { state: true },
     _scope: { state: true },
     _fileSort: { state: true },
     _pkgSort: { state: true },
@@ -85,7 +84,6 @@ class BundleCompare extends LitElement {
     this.source = null
     this._targetIntegrity = null
     this._otherDetails = null
-    this._status = 'idle'
     this._scope = ''
     this._fileSort = { removed: 'name', added: 'name', changed: 'name' }
     this._pkgSort = { removed: 'size', added: 'size', changed: 'size' }
@@ -103,7 +101,7 @@ class BundleCompare extends LitElement {
     // A package version's files are what it is: listed open, unlike a
     // bundle's, which can run to thousands.
     if (changed.has('source') && this.source && !changed.get('source')) this._openSections = new Set([...this._openSections, 'files'])
-    if ((changed.has('_otherDetails') || changed.has('details')) && this._status === 'ready'
+    if ((changed.has('_otherDetails') || changed.has('details')) && this._otherDetails
       && !bundleCompareScopes(this._otherDetails, this.details).some(scope => scope.id === this._scope)) this._scope = ''
     // Reset only when the base's integrity changes: new details for the same
     // one (its parse landing, fileHashes attaching) are the same content.
@@ -179,7 +177,6 @@ class BundleCompare extends LitElement {
     // The old base is still parsed: compared with as it stands.
     const handed = target && !this.source ? takeHandedOffBundle(target, details => Boolean(details.json || details.bundle)) : null
     this._otherDetails = handed
-    this._status = handed ? 'ready' : target ? 'loading' : 'idle'
     if (target && !handed) this._loadOther(target)
   }
 
@@ -240,14 +237,13 @@ class BundleCompare extends LitElement {
     this._targetIntegrity = integrity
     this._otherDetails = null
     this._codePath = null
-    if (!integrity) { this._status = 'idle'; this._scope = ''; return }
-    this._status = 'loading'
+    if (!integrity) { this._scope = ''; return }
     this._loadOther(integrity)
   }
 
   async _loadOther(integrity) {
     const entry = this.source ? null : bundleComparisonCandidates(state.bundles ?? [], this.integrity).find(b => b.integrity === integrity)
-    if (!this.source && !entry) { this._status = 'idle'; this._targetIntegrity = null; this._notify(); return }
+    if (!this.source && !entry) { this._targetIntegrity = null; this._notify(); return }
     let details
     try { details = await (this.source ? this.source.load(integrity) : buildBundleDetails(integrity, entry)) }
     catch (err) {
@@ -258,7 +254,6 @@ class BundleCompare extends LitElement {
     // A stale answer, for a pick (or a base) that no longer stands, is dropped.
     if (this._targetIntegrity !== integrity) return
     this._otherDetails = details
-    this._status = 'ready'
     if (this.source && details?.compareId && details.compareId !== integrity) {
       this._targetIntegrity = details.compareId
       this._notify()
@@ -515,7 +510,7 @@ class BundleCompare extends LitElement {
     const scopeSelector = scopes.length > 0
       ? html`<bundle-scope-selector .reasons=${scopes} .value=${this._scope} label="Compare scope" @scope-change=${event => { this._scope = event.detail.value }}></bundle-scope-selector>`
       : nothing
-    const ready = hasTarget && this._status === 'ready' && this._otherDetails && (this._otherDetails.json || this._otherDetails.bundle) && !this._otherDetails.error
+    const ready = hasTarget && this._otherDetails && (this._otherDetails.json || this._otherDetails.bundle) && !this._otherDetails.error
     const paired = this._baseReady && ready ? this._comparison() : null
     const diff = paired?.status === 'ready' ? paired.diff : null
     const comparison = diff ? { base: this._otherDetails, other: this.details, files: diff.files } : null
@@ -544,7 +539,7 @@ class BundleCompare extends LitElement {
       return empty(html`No other bundles to compare with. Drop a second <code>.map</code>, <code>.stasis.code.br</code> or <code>.stasis.tgz</code> bundle to diff against this one.`)
     }
     if (!hasTarget) return empty(html`Pick a ${noun} above to compare ${name} against.`)
-    if (this._status === 'loading' || !this._otherDetails) return empty('Comparing…')
+    if (!this._otherDetails) return empty('Comparing…')
     if (this._otherDetails.error) return empty(`Couldn't read the selected ${noun}: ${this._otherDetails.error}`, true)
     if (!this._otherDetails.json && !this._otherDetails.bundle) return empty(`The selected ${noun} couldn't be parsed.`, true)
     if (paired?.status === 'error') return empty(`Couldn't compare the ${noun}s: ${paired.message}`, true)
