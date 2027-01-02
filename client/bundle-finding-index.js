@@ -8,7 +8,8 @@ export { findingTitleForId, reportRowsCitingFindingIds, reportRowsForFindingIds,
 import { addFindingToBucket, dropKeyFromBucket, indexFindingByVersion, isPlaceholderNpmPackage, newBucket, packageVersionOf, pruneVersionSlot, recomputeBucketReports } from './bundle-finding-versions.js'
 import { listFiles, onFileMutated, readFile } from './storage.js'
 import { dropForeignRepo } from '../common/finding-repo.js'
-import { findingTitle, isAppFinding, loadFindings, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
+import { reportCommit } from '../common/repo-commit.js'
+import { findingTitle, isAppFinding, loadFindings, repoDirectory, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
 
 const byHash = new Map()
 const byPackage = new Map()
@@ -100,6 +101,12 @@ export function reportsForFindingByPackage(pkg, finding) {
 }
 export function reportsForFindingByRepo(repo, finding) {
   return [...byRepo.get(repo)?._keyReports.get(findingDedupeKey(finding)) ?? []]
+}
+
+export function reportsInBucket(bucket, findings) {
+  const reports = new Set()
+  for (const f of findings) for (const name of bucket._keyReports.get(findingDedupeKey(f)) ?? []) reports.add(name)
+  return reports
 }
 
 // The analyzer's `id` where present, else a content tuple. Copies of one id
@@ -251,11 +258,13 @@ async function indexOne(name) {
     if (!reportFallback) {
       try { reportFallback = loadRepoUrlFor(name) } catch {}
     }
+    // What a finding's links resolve against, stamped as in `stampReportFinding`.
+    const target = { _repoFallback: reportFallback, _repoDirectory: repoDirectory(data.repo), _repoCommit: reportCommit(data, reportFallback) }
     let added = false
     // A finding on an advisory may name the advised package's repository as
     // its own, which nothing reads (common/finding-repo.js).
     for (const raw of findings) {
-      const f = dropForeignRepo(raw, reportFallback)
+      const f = Object.assign(dropForeignRepo(raw, reportFallback), target)
       const key = findingDedupeKey(f)
       if (f.fileHash && indexFindingByHash(f, key, name)) added = true
       if (f.file && indexFindingByPackage(f, key, name)) added = true

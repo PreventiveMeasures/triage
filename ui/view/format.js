@@ -276,8 +276,10 @@ export function prettyRepoLabel(s) {
 }
 
 // A typed repo (URL, `github.com/user/repo` or a slug) as a base URL.
-function repoBaseUrl(s) {
-  if (!s) return null
+export function repoBaseUrl(s) {
+  if (typeof s !== 'string') return null
+  const slug = reportRepoGithub({ repo: { github: s } })
+  if (slug) return `https://github.com/${slug}`
   const trimmed = s.trim().replace(/\/$/u, '')
   if (!trimmed) return null
   if (/^https?:\/\//iu.test(trimmed)) return trimmed
@@ -300,6 +302,10 @@ function repoTarget(repo) {
   return { id: typeof repo.github === 'string' ? repo.github : '', prefix: dir ? `${dir}/` : '', commit: repoCommit(repo) }
 }
 
+// Parentheses are escaped too, as they would end the markdown link a path goes in.
+const urlPath = (path) => encodeURI(path.replaceAll('\\', '/').toWellFormed())
+  .replaceAll(/[?#()]/gu, (c) => `%${c.codePointAt(0).toString(16).toUpperCase()}`)
+
 // The finding's own `repo` wins. The revision is the one the report read, so
 // anchors survive branch moves: own commit, the report's for the same repo,
 // `auditedCommit` (not for a dependency), HEAD. Never `commitHash` (the bug's origin).
@@ -314,12 +320,12 @@ export function fileUrl(file, repo, repoFallback, auditedCommit = '') {
     const sameRepo = sameRepoSlug(slug, reportRepoGithub({ repo: { github: fallback.id } }))
     const ref = own.commit || (sameRepo ? fallback.commit : '')
       || (sameRepo || !hasDependencyMarker(file) ? audited : '') || 'HEAD'
-    return `${base}/blob/${ref}/${own.prefix}${stripPackagePrefix(file)}`
+    return `${base}/blob/${ref}/${urlPath(`${own.prefix}${stripPackagePrefix(file)}`)}`
   }
   if (isModule(file)) return null
   const base = repoBaseUrl(fallback.id)
   if (!base) return null
-  return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${fallback.prefix}${file}`
+  return `${base}/blob/${fallback.commit || audited || 'HEAD'}/${urlPath(`${fallback.prefix}${file}`)}`
 }
 
 // `text`, a link where there is a `url`.
@@ -362,8 +368,10 @@ export function githubRefLabel(url) {
   const m = typeof url === 'string' ? GH_BLOB_RE.exec(url) : null
   if (!m) return ''
   const anchor = GH_LINE_ANCHOR_RE.exec(m[2])
-  if (!anchor) return `${m[1]}/${m[2]}`
-  return `${m[1]}/${m[2].slice(0, anchor.index)}:${anchor[2] ? `${anchor[1]}-${anchor[2]}` : anchor[1]}`
+  let path = anchor ? m[2].slice(0, anchor.index) : m[2]
+  try { path = decodeURIComponent(path) } catch {} // Shown as written.
+  if (!anchor) return `${m[1]}/${path}`
+  return `${m[1]}/${path}:${anchor[2] ? `${anchor[1]}-${anchor[2]}` : anchor[1]}`
 }
 
 // [prose, fence, prose, …, prose], prose '' where a fence sits at either end.
@@ -835,11 +843,8 @@ export function lineLink(f, repoFallback) {
 }
 
 export function commitUrl(githubRepo, hash) {
-  if (!githubRepo || !hash) return null
-  const base = /^https?:/iu.test(githubRepo)
-    ? githubRepo.replace(/\/$/u, '')
-    : `https://github.com/${githubRepo}`
-  return `${base}/commit/${hash}`
+  const base = repoBaseUrl(githubRepo)
+  return base && hash ? `${base}/commit/${hash}` : null
 }
 
 const HANDOFF_SECTIONS = [

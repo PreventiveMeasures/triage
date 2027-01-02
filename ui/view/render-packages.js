@@ -8,10 +8,10 @@ import { repeat } from 'lit/directives/repeat.js'
 import { TRIAGE_LABELS } from '@preventive/report'
 import { styleMap } from './style-map.js'
 import { appMarkup } from './markup.js'
-import { compareVersionsDesc, ensureBundleFindingsIndexed, getPackagesIndex, state } from '#client/index.js'
+import { compareVersionsDesc, ensureBundleFindingsIndexed, getPackagesIndex, reportsInBucket, state } from '#client/index.js'
 import { sharedFindingTriage } from '../../client/ignored-triage.js'
 import { tabKey } from './group.js'
-import { displayedSeverity } from './format.js'
+import { displayedSeverity, repoBaseUrl } from './format.js'
 import { emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { FILE_ICONS, displayName, groupOf } from './file-display.js'
 import { pkgColor } from './graph/utils.js'
@@ -35,18 +35,18 @@ const pushTo = (map, key, value) => { keep(map, key, () => []).push(value) }
 export const newTriageCounts = () => Object.fromEntries(TRIAGE_STATES.map(t => [t, 0]))
 
 // Tally each finding's triage bucket into `counts`, and return those in the
-// bucket on screen (`state.shownTriage`), with their files.
-export function shownFindings(findings, counts) {
+// bucket on screen (`state.shownTriage`), with their files and reports.
+export function shownFindings(bucket, counts) {
   const shown = []
   const files = new Map()
-  for (const f of findings) {
+  for (const f of bucket.findings) {
     const t = triageOf(f)
     if (Object.hasOwn(counts, t)) counts[t]++
     if (t !== state.shownTriage) continue
     shown.push(f)
     pushTo(files, f.file, f)
   }
-  return { findings: shown, files }
+  return { findings: shown, files, reports: reportsInBucket(bucket, shown) }
 }
 
 // The slide's sub-views: `invalid` / `deleted`, and `live` for the rest.
@@ -64,7 +64,6 @@ function findingsByFile(files, mode, keyOf = (file) => file) {
 
 const countOf = (byFile) => [...byFile.values()].reduce((n, fs) => n + fs.length, 0)
 const countsLine = (bucket) => `${plainPlural(bucket.files.size, 'file')} · ${plainPlural(bucket.reports.size, 'report')}`
-const githubUrl = (slug) => /^https?:/iu.test(slug) ? slug : `https://github.com/${slug}`
 
 function severityChips(findings, options) {
   const counts = emptySeverityCounts()
@@ -102,7 +101,7 @@ export function entityRow(kind, { classes, key, version = nothing, name, label, 
 
 // The Overview's row linking a repository on GitHub.
 export const repositoryMeta = (slug, label = slug) =>
-  html`<dt>Repository</dt><dd class="mono"><a href=${githubUrl(slug)} target="_blank" rel="noopener">${label}</a></dd>`
+  html`<dt>Repository</dt><dd class="mono"><a href=${repoBaseUrl(slug)} target="_blank" rel="noopener">${label}</a></dd>`
 
 // The page: header, list and the open row's details. `filtered` is every row in the triage
 // bucket on screen; `rows(visible)` draws those the search leaves, matched by key or `labelOf`.
@@ -198,14 +197,14 @@ export function entityDetails(kind, { files, meta, bucket, fileLabel = (file) =>
   </ul>`
 }
 
-// The full-width Issues slide for the open row, in the bundle slide's chrome. `files` is the
-// raw bucket's, filtered by the slide's own `state.<kind>SlideTriage` (null = live); `bucket`
-// the page-filtered slice the title line counts.
-export function entitySlide(kind, { name, key, files, bucket, keyOf }) {
+// The full-width Issues slide for the open row, in the bundle slide's chrome. `bucket` is the
+// raw one, filtered by the slide's own `state.<kind>SlideTriage` (null = live).
+export function entitySlide(kind, { name, key, bucket, keyOf }) {
   const counts = { live: 0, invalid: 0, deleted: 0 }
-  for (const findings of files.values()) for (const f of findings) counts[slideBucket(f)]++
+  for (const findings of bucket.files.values()) for (const f of findings) counts[slideBucket(f)]++
   const mode = state[`${kind}SlideTriage`] ?? 'live'
-  const issueFindingsByFile = findingsByFile(files, mode, keyOf)
+  const issueFindingsByFile = findingsByFile(bucket.files, mode, keyOf)
+  const shown = { files: issueFindingsByFile, reports: reportsInBucket(bucket, [...issueFindingsByFile.values()].flat()) }
   const total = countOf(issueFindingsByFile)
   return html`<div class="packages-view packages-slide-view">
     <header class="bundles-slide-bar">
@@ -217,7 +216,7 @@ export function entitySlide(kind, { name, key, files, bucket, keyOf }) {
       >← Back</button>
       <div class="bundles-slide-title">
         <div class="bundles-slide-name" data-tooltip-truncated data-tooltip=${name}>${name}</div>
-        <div class="bundles-slide-integrity">${plainPlural(total, mode === 'live' ? 'issue' : `${mode} issue`)} · ${countsLine(bucket)}</div>
+        <div class="bundles-slide-integrity">${plainPlural(total, mode === 'live' ? 'issue' : `${mode} issue`)} · ${countsLine(shown)}</div>
       </div>
       <slide-triage-tabs kind=${kind} .counts=${counts}></slide-triage-tabs>
     </header>
@@ -248,14 +247,14 @@ export function renderPackagesView() {
     const versions = []
     const agg = { findings: [], files: new Map(), reports: new Set() }
     for (const [version, sub] of bucket.byVersion) {
-      const { findings, files } = shownFindings(sub.findings, triageCounts)
-      if (findings.length === 0) continue
-      versions.push([version, { findings, files, reports: sub.reports }])
-      for (const f of findings) {
+      const shown = shownFindings(sub, triageCounts)
+      if (shown.findings.length === 0) continue
+      versions.push([version, shown])
+      for (const f of shown.findings) {
         agg.findings.push(f)
         pushTo(agg.files, f.file, f)
       }
-      for (const r of sub.reports) agg.reports.add(r)
+      for (const r of shown.reports) agg.reports.add(r)
     }
     if (versions.length === 0) continue
     versions.sort(([va], [vb]) => compareVersionsDesc(va, vb))
@@ -271,17 +270,17 @@ export function renderPackagesView() {
   // `undefined` for the package-wide aggregate, unlike `null`'s slot.
   const version = selectedVersionEntry ? selectedVersionEntry[0] : undefined
   const rawBucket = selectedEntry ? buckets.get(selectedEntry[0]) : null
-  const rawFiles = (version === undefined ? rawBucket?.files : rawBucket?.byVersion.get(version)?.files) ?? new Map()
+  const raw = version === undefined ? rawBucket : rawBucket?.byVersion.get(version)
   if (selectedEntry && state.packageDetailsTab === 'issues') {
     const pkg = selectedEntry[0]
     return entitySlide('package', { name: `${pkg}${typeof version === 'string' ? ` @ ${version}` : ''}`, key: pkg,
-      files: rawFiles, bucket: selectedBucket, keyOf: (file) => pkgRelativePath(pkg, file) })
+      bucket: raw, keyOf: (file) => pkgRelativePath(pkg, file) })
   }
   // The search narrows the list only: the open row stays open.
   return entityPage('package', {
     indexing: buckets.size === 0, filtered, triageCounts,
     rows: (visible) => repeat(buildVisibleRows(visible), keyForVisibleRow, (row) => renderPackageRow(row, selected, state.selectedPackageVersion)),
-    details: selectedEntry && entityDetails('package', { files: rawFiles, bucket: selectedBucket,
+    details: selectedEntry && entityDetails('package', { files: raw.files, bucket: selectedBucket,
       meta: packageMeta(selectedEntry[0], version, rawBucket), fileLabel: (file) => pkgRelativePath(selectedEntry[0], file) }),
   })
 }

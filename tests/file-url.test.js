@@ -12,7 +12,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 
-const { configureDependencyRepos, configureDepsDir, evidenceMarkdown, evidenceUrl, fileUrl, findingUrl, githubRefLabel, isPkgRef, locationLabel, markdownLinkToken } = await import('../ui/view/format.js')
+const { commitUrl, configureDependencyRepos, configureDepsDir, evidenceMarkdown, evidenceUrl, fileUrl, findingUrl, githubIssueUrl, githubRefLabel, isPkgRef, locationLabel, markdownLinkToken } = await import('../ui/view/format.js')
 
 describe('isPkgRef', () => {
   it('matches bare and scoped package references', () => {
@@ -106,6 +106,36 @@ describe('fileUrl — repository directory', () => {
       assert.equal(fileUrl('src/a.js', { github }, ''), 'https://github.com/o/r/blob/HEAD/src/a.js', github)
     }
     assert.equal(fileUrl('src/a.js', { github: 'https://gitlab.com/o/r' }, ''), 'https://gitlab.com/o/r/blob/HEAD/src/a.js')
+  })
+
+  it('links the commit a finding was introduced in under that same slug', () => {
+    for (const github of ['o/r', 'https://github.com/o/r/', 'https://github.com/o/r.git', 'github.com/o/r/tree/main', 'https://www.github.com/o/r']) {
+      assert.equal(commitUrl(github, 'abcdef1'), 'https://github.com/o/r/commit/abcdef1', github)
+    }
+    assert.equal(commitUrl('https://gitlab.com/o/r/', 'abcdef1'), 'https://gitlab.com/o/r/commit/abcdef1')
+    for (const [github, hash] of [[undefined, 'abcdef1'], ['', 'abcdef1'], ['o/r', undefined]]) assert.equal(commitUrl(github, hash), null)
+  })
+
+  it('encodes a path so it names the whole file, in a markdown link too', () => {
+    const at = (file) => findingUrl({ file, line: 7 }, 'o/r')
+    for (const [file, path] of [['src/C#/a.cs', 'src/C%23/a.cs'], ['what?.js', 'what%3F.js'], ['100%.js', '100%25.js'], ['docs/my file.md', 'docs/my%20file.md'],
+      ['app/(auth)/[id].tsx', 'app/%28auth%29/%5Bid%5D.tsx'], ['src/@types/x.d.ts', 'src/@types/x.d.ts'], ['src\\win\\a.js', 'src/win/a.js'], ['a\uD800.js', 'a%EF%BF%BD.js']]) {
+      assert.equal(at(file), `https://github.com/o/r/blob/HEAD/${path}#L7`)
+      assert.equal(fileUrl(`node_modules/pkg/${file}`, 'o/r', ''), `https://github.com/o/r/blob/HEAD/${path}`)
+      assert.notEqual(markdownLinkToken(`[a](${at(file)})`), null, file)
+    }
+    assert.equal(githubRefLabel(at('docs/my file.md')), 'o/r/docs/my file.md:7')
+    assert.equal(githubRefLabel('https://github.com/o/r/blob/HEAD/100%.js#L7'), 'o/r/100%.js:7')
+  })
+
+  it('reads a typed GitHub URL down to its repository for every link', () => {
+    for (const typed of ['https://github.com/o/r', 'https://github.com/o/r.git', 'https://github.com/o/r/tree/main', 'https://github.com/o/r?tab=readme-ov-file',
+      'https://github.com/o/r#readme', 'http://www.github.com/o/r/', 'github.com/o/r/tree/main', ' o/r ']) {
+      assert.equal(findingUrl({ file: 'src/a.js', line: 7 }, typed), 'https://github.com/o/r/blob/HEAD/src/a.js#L7', typed)
+      assert.equal(githubIssueUrl(typed), 'https://github.com/o/r/issues/new', typed)
+    }
+    assert.equal(findingUrl({ file: 'src/a.js', line: 7 }, 'https://gitlab.com/o/r/'), 'https://gitlab.com/o/r/blob/HEAD/src/a.js#L7')
+    assert.equal(githubIssueUrl('https://gitlab.com/o/r'), null)
   })
 
   it('links exactly as before without one', () => {
