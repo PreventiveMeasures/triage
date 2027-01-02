@@ -99,8 +99,6 @@
 .mark-fix.has-fix,
 .mark-flag.flagged { color: var(--accent); }
 
-.mark-flag svg { display: block; }
-
 /* Brief pulse after a successful copy / link / claude action (events.js).
    The buttons share the group's border, so it paints the cell instead. */
 .mark-copy.copied,

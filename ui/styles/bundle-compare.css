@@ -860,8 +860,6 @@ bundle-compare-all { min-width: 0; background: var(--bg); }
   text-align: center;
   color: var(--muted);
   font-size: .82rem;
-
-  & p { margin: 0; }
 }
 .bundle-compare-code-action {
   padding: .3rem .7rem;

@@ -361,7 +361,6 @@ team-dependencies,
   display: inline-flex; align-items: center;
   color: var(--muted);
 }
-.bundles-slide-icon > svg { display: block; }
 .bundles-slide-back {
   flex-shrink: 0;
   background: var(--bg);
@@ -846,7 +845,6 @@ bundle-code-search { margin: .35rem .5rem; padding: 0 .2rem 0 .45rem; }
   list-style: none; margin: 0;
   padding: 0 0 0 .25rem;
 }
-.bundle-code-search-hit { padding: 0; }
 .bundle-code-search-hit-link {
   display: flex; align-items: baseline; gap: .35rem;
   padding: .15rem .35rem;
@@ -871,7 +869,6 @@ bundle-code-search { margin: .35rem .5rem; padding: 0 .2rem 0 .45rem; }
 .bundle-code-search-issues {
   list-style: none; margin: 0; padding: 0;
 }
-.bundle-code-search-issue { padding: 0; }
 .bundle-code-largest-file.current,
 .bundle-code-search-file.current .bundle-code-search-file-name,
 .bundle-code-search-issue.current .bundle-code-search-issue-link {
@@ -970,7 +967,6 @@ bundle-code-search { margin: .35rem .5rem; padding: 0 .2rem 0 .45rem; }
 .bundle-code-tree-package-name { overflow: hidden; text-overflow: ellipsis; }
 .bundle-code-tree-package-version { flex-shrink: 0; max-width: 50%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .bundle-code-tree-variant { flex: none; font: .6rem system-ui; color: var(--muted); }
-.bundle-code-tree-file { padding: 0; }
 .bundle-code-tree-dir > details > summary:hover,
 .bundle-code-tree-link:hover { background: var(--surface-active); }
 .bundle-code-tree-link.current {
@@ -1380,7 +1376,6 @@ bundle-search {
 }
 .bundle-issues-file-name:hover { color: var(--accent); }
 .bundle-issues-file-name-link {
-  text-decoration: none;
   display: block;
 }
 .bundle-issues-file-count {
@@ -1394,7 +1389,6 @@ bundle-search {
   list-style: none; margin: 0; padding: 0;
   display: flex; flex-direction: column;
 }
-.bundle-issues-finding { padding: 0; }
 .bundle-issues-finding-link {
   display: flex; flex-direction: column;
   gap: .2rem;
@@ -1427,7 +1421,6 @@ bundle-search {
   padding: 1px .35rem;
   border-radius: 3px;
   border: 1px solid currentcolor;
-  background: transparent;
   white-space: nowrap;
   &.triage-ignored { color: var(--muted); }
 }
@@ -2032,7 +2025,6 @@ npm-delta-tip { display: contents; }
   & .bundles-reports-list {
     list-style: none; margin: 0; padding: 0;
 
-    & li { padding: 0; }
     & .bundles-report-chip { gap: .4rem; height: auto; max-width: none; }
     & .bundles-report-chip .report-chip-label {
       overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
@@ -2225,7 +2217,6 @@ body.report-fullscreen {
 }
 .bundle-source-panel-triage {
   border: 1px solid currentcolor;
-  background: transparent;
   flex-shrink: 0;
 }
 .bundle-source-panel-close {
@@ -2370,11 +2361,8 @@ body.report-fullscreen {
 .bundle-source-code {
   flex: 1;
   padding: .5rem .75rem;
-  white-space: pre;
   font: inherit;
-  color: inherit;
-  background: transparent;
-  & code { font: inherit; background: transparent; padding: 0; }
+  & code { font: inherit; }
 }
 /* The underline paints in the button's color, so that is the code's text
    color: a C `#include` string nests in the macro's token and would inherit
@@ -2385,7 +2373,6 @@ body.report-fullscreen {
   background: transparent;
   color: var(--text);
   font: inherit;
-  line-height: inherit;
   white-space: inherit;
   text-align: inherit;
   text-decoration: underline dotted;
@@ -2609,7 +2596,6 @@ body.report-fullscreen {
   & .packages-row-expand {
     padding: .15rem .5rem .15rem .4rem;
     display: inline-flex; align-items: center; gap: .3rem;
-    cursor: default;
     & .packages-row-expand-chevron {
       display: inline-block;
       width: .35rem; height: .35rem;
@@ -2985,7 +2971,6 @@ repository-code-source {
 
 .bundles-slide-placeholder.repository-code-failed {
   flex-direction: column;
-  & > p { margin: 0; }
 }
 .repository-code-listing {
   width: min(100%, 48rem); margin-top: 1rem; color: var(--muted); text-align: left;
@@ -3072,7 +3057,6 @@ repository-history { container: history / inline-size; }
     &[aria-pressed=true] {
       background: var(--surface-active); color: var(--text); box-shadow: var(--graph-layout-active-shadow, inset 0 0 0 1px var(--border));
     }
-    & svg { display: block; }
   }
 }
 .history-scroll { flex: 1; min-height: 0; overflow: auto; padding: .3rem 0 .5rem; }
@@ -3679,14 +3663,13 @@ body:is(.theme-light, .theme-pink, .theme-w95, .theme-paper) repository-pulse {
 
 /* The canvas reads its colors off the hidden swatches (.replay-swatches). */
 repository-replay {
-  --replay-added: var(--green); --replay-modified: var(--warning); --replay-removed: var(--critical);
   container: replay / inline-size;
   color: var(--text);
 
   /* Each a swatch's, and its mark's in the key. */
-  & .is-added { color: var(--replay-added); }
-  & .is-modified { color: var(--replay-modified); }
-  & .is-removed { color: var(--replay-removed); }
+  & .is-added { color: var(--green); }
+  & .is-modified { color: var(--warning); }
+  & .is-removed { color: var(--critical); }
 }
 .replay-stage { position: relative; flex: 1; min-height: 12rem; overflow: hidden; }
 .replay-canvas { position: absolute; inset: 0; display: block; width: 100%; height: 100%; touch-action: none; }
@@ -3733,7 +3716,6 @@ repository-replay {
 .replay-status {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem;
   color: var(--muted); text-align: center;
-  & p { margin: 0; }
   &.is-error p { color: var(--critical); }
   &.is-waiting {
     inset: .6rem auto auto 50%; translate: -50% 0; padding: .2rem .6rem;
@@ -3753,7 +3735,6 @@ repository-replay {
   border: 1px solid var(--border); border-radius: 50%; background: var(--surface); color: var(--text); cursor: default;
   &:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
   &:disabled { opacity: .5; }
-  & svg { display: block; }
 }
 .replay-track {
   position: relative; flex: 1; min-width: 6rem; height: 1.25rem;
@@ -3940,7 +3921,7 @@ repository-replay {
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .npm-figures-actions { display: flex; align-items: center; gap: .75rem; margin-top: .5rem; }
 .npm-overview-badges {
-  margin-top: .9rem; align-items: center;
+  align-items: center;
 
   /* Each chip centered in its row: Socket's, its gauge first, has no baseline to
      sit on as the others do. */
@@ -4056,7 +4037,6 @@ npm-downloads-chart {
 }
 .npm-extensions {
   display: flex; flex-wrap: wrap; gap: .3rem;
-  margin: 0; padding: 0;
   list-style: none;
 }
 .npm-extension {
@@ -4412,8 +4392,6 @@ a.npm-compare-publisher {
 .npm-lookup-message {
   min-height: 1.5em; margin-top: .75rem;
   font-size: .85rem; line-height: 1.5;
-
-  & p { margin: 0; }
 }
 .npm-lookup-error { color: var(--critical); }
 .npm-lookup-recent {

@@ -63,8 +63,5 @@ dialog { max-width: 520px; width: min(94vw, 520px); }
   background: var(--critical); border-color: var(--critical);
   color: var(--surface);
 
-  &:hover:not(:disabled) {
-    border-color: var(--critical); color: var(--surface);
-    filter: brightness(1.08);
-  }
+  &:hover:not(:disabled) { color: var(--surface); }
 }

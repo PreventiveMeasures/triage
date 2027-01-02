@@ -20,5 +20,4 @@
   &:hover:not(:disabled) { color: var(--text); }
   &[aria-selected='true'] { color: var(--accent); border-bottom-color: var(--accent); }
   &:disabled { opacity: .5; }
-  & svg { display: block; }
 }
