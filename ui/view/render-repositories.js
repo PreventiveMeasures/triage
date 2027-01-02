@@ -13,20 +13,20 @@ export function renderRepositoriesView() {
   const triageCounts = newTriageCounts()
   const filtered = []
   for (const [repo, bucket] of buckets) {
-    const { findings, files } = shownFindings(bucket.findings, triageCounts)
-    if (findings.length > 0) filtered.push([repo, { findings, files, reports: bucket.reports }])
+    const shown = shownFindings(bucket, triageCounts)
+    if (shown.findings.length > 0) filtered.push([repo, shown])
   }
   const selected = state.selectedRepository
   const selectedEntry = selected ? filtered.find(([repo]) => repo === selected) ?? null : null
-  const files = (selectedEntry && buckets.get(selectedEntry[0])?.files) ?? new Map()
+  const raw = selectedEntry && buckets.get(selectedEntry[0])
   if (selectedEntry && state.repositoryDetailsTab === 'issues') {
-    const [repo, bucket] = selectedEntry
-    return entitySlide('repository', { name: prettyRepoLabel(repo), key: repo, files, bucket })
+    const [repo] = selectedEntry
+    return entitySlide('repository', { name: prettyRepoLabel(repo), key: repo, bucket: raw })
   }
   return entityPage('repository', {
     indexing: buckets.size === 0, filtered, triageCounts, labelOf: prettyRepoLabel,
     rows: (visible) => repeat(visible, ([repo]) => repo, ([repo, bucket]) => renderRepositoryRow(repo, bucket, repo === selected)),
-    details: selectedEntry && entityDetails('repository', { files, bucket: selectedEntry[1],
+    details: selectedEntry && entityDetails('repository', { files: raw.files, bucket: selectedEntry[1],
       meta: repositoryMeta(selectedEntry[0], prettyRepoLabel(selectedEntry[0])) }),
   })
 }

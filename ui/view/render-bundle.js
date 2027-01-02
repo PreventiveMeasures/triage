@@ -53,7 +53,7 @@ import { isManagedUiMode, findingsForFileHash as localFindingsForFileHash, index
 const findingsForFileHash = hash => isManagedUiMode() ? [] : localFindingsForFileHash(hash)
 const indexedHashFindingCount = () => isManagedUiMode() ? 0 : localIndexedHashFindingCount()
 
-import { SEVERITIES, SEVERITY_ORDER, formatRunMeta, stripCommonPathPrefix, titledDescription } from './format.js'
+import { SEVERITIES, SEVERITY_ORDER, fileUrl, formatRunMeta, stripCommonPathPrefix, titledDescription } from './format.js'
 import { formatBytes } from '../scan/metrics.js'
 import { utf8ByteLength } from '../../common/utf8.js'
 import { bundleFileKinds, bundleFileSizes, bundlePackageDirs, bundleSourceLines, bundleSourceOrder, bundleSourceSizes, bundleSourcesAsMap } from '../../common/bundle-sources.js'
@@ -69,7 +69,7 @@ import { openWhyDialog } from './lazy-dialogs.js'
 import { renderBundleCodeImporters } from './bundle-code-importers.js'
 import { bundleEntryPackages, bundleFlowEntries, bundleImportsAsMap, bundleLayerRoots, bundleOwnSourcePackages, filterBundleGraphReason } from './bundle-graph-inputs.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
-import { tabKey } from './group.js'
+import { findingRepoTarget, tabKey } from './group.js'
 import { langForPath, highlight as prismHighlight } from './prism-highlight.js'
 import { computeTransitiveCounts, emptySeverityCounts, severityCountChips } from './file-counts.js'
 import { pkgColor } from './graph/utils.js'
@@ -1624,8 +1624,8 @@ function renderBundleIssuesList(details) {
 const LIST_TRIAGE = { fixed: 'FIXED', invalid: 'INVALID', deleted: 'DELETED', inprogress: 'In progress', ignored: 'Ignored' }
 
 // Findings grouped by file, worst first: the bundle Issues tab's, and the package and repository
-// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub at HEAD
-// (`bucketKey` its URL or slug); a package's are plain, the report chips navigating.
+// slides'. A bundle's open the source viewer; a repository's file heads link to GitHub at their
+// first finding's revision; a package's are plain, the report chips navigating.
 export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = {}) {
   // The shared root shows once, in the summary line.
   const allFiles = [...findingsByFile.keys()]
@@ -1646,9 +1646,8 @@ export function renderIssuesGroupedByFile(findingsByFile, { kind, bucketKey } = 
         const bare = fileToBare.get(file) ?? file
         const sortedFindings = findings.toSorted((a, b) => (SEVERITY_ORDER[b.severity] ?? 0) - (SEVERITY_ORDER[a.severity] ?? 0)
           || (parseInt(a.line, 10) || 0) - (parseInt(b.line, 10) || 0))
-        const repoFileUrl = kind === 'repository' && bucketKey
-          ? `${/^https?:/iu.test(bucketKey) ? bucketKey.replace(/\/$/u, '') : `https://github.com/${bucketKey}`}/blob/HEAD/${file}`
-          : null
+        const [first] = sortedFindings
+        const repoFileUrl = kind === 'repository' ? fileUrl(file, first.repo, findingRepoTarget(first), first.auditedCommit) : null
         return html`<li class="bundle-issues-file-group">
           <header class="bundle-issues-file-header">
             ${kind === 'bundle'

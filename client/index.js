@@ -12,6 +12,7 @@ export {
   reportsForFinding,
   reportsForFindingByPackage,
   reportsForFindingByRepo,
+  reportsInBucket,
   reportsForFindingId,
   reportRowsCitingFindingIds,
   reportRowsForFindingIds,
