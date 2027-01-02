@@ -8,8 +8,7 @@ import { prettyRepoLabel } from './format.js'
 import './repository-selector.js'
 
 class RepoFilter extends ToolbarControl {
-  static properties = { options: { attribute: false } }
-  constructor() { super(); this.options = [] }
+  static properties = { options: { attribute: false, initial: () => [] } }
 
   render() {
     const options = [

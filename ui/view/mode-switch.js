@@ -1,24 +1,17 @@
 // Owners control `checked` and handle the native composed click event.
-import { LitElement, html, unsafeCSS } from 'lit'
+import { html, unsafeCSS } from 'lit'
+import { SeededElement } from './initially.js'
 import switchCSS from './mode-switch.css'
 
-class ModeSwitch extends LitElement {
+class ModeSwitch extends SeededElement {
   static properties = {
-    checked: { type: Boolean, reflect: true },
-    disabled: { type: Boolean, reflect: true },
-    label: { type: String },
-    accessibleLabel: { type: String, attribute: 'accessible-label' },
+    checked: { type: Boolean, reflect: true, initial: false },
+    disabled: { type: Boolean, reflect: true, initial: false },
+    label: { type: String, initial: '' },
+    accessibleLabel: { type: String, attribute: 'accessible-label', initial: '' },
   }
 
   static styles = unsafeCSS(switchCSS)
-
-  constructor() {
-    super()
-    this.checked = false
-    this.disabled = false
-    this.label = ''
-    this.accessibleLabel = ''
-  }
 
   _checkboxClick(event) {
     // A label click also synthesizes an input click. Only the input click

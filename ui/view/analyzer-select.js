@@ -8,6 +8,7 @@ import { ToolbarControl, pressButton } from './toolbar-control.js'
 import { state } from '#client/index.js'
 import { NULL_ANALYZER_SENTINEL, NULL_MODEL_SENTINEL, runFilterCounts, runFilterValue } from './filters.js'
 import { SOURCE_LABELS } from '@preventive/report'
+import { initially } from './initially.js'
 import { MENU_CHEVRON } from './lit-icons.js'
 import { placePopover } from './place-popover.js'
 
@@ -30,22 +31,13 @@ const DIMENSIONS = [
 
 class AnalyzerSelect extends ToolbarControl {
   static properties = {
-    analyzers: { attribute: false },
-    models:    { attribute: false },
-    validationModels: { attribute: false },
-    groups:    { attribute: false },
+    analyzers: { attribute: false, initial: () => [] },
+    models:    { attribute: false, initial: () => [] },
+    validationModels: { attribute: false, initial: () => [] },
+    groups:    { attribute: false, initial: () => [] },
     // Opening triggers an update whose `updated()` re-measures the panel:
     // `beforetoggle` fires while it is still display:none.
-    _open: { state: true },
-  }
-
-  constructor() {
-    super()
-    this.analyzers = []
-    this.models = []
-    this.validationModels = []
-    this.groups = []
-    this._open = false
+    _open: initially(false),
   }
 
   render() {

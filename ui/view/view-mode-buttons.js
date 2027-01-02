@@ -58,18 +58,12 @@ const ALL_MODES = Object.keys(MODES)
 class ViewModeButtons extends ToolbarControl {
   static properties = {
     // A comma-separated subset of the modes (the Files tab's "table,list").
-    modes: { type: String },
+    modes: { type: String, initial: ALL_MODES.join(',') },
     // Which slot the highlight reads and `view-mode-change` writes.
-    kind: { type: String },
+    kind: { type: String, initial: 'findings' },
   }
 
   groupLabel = 'View mode'
-
-  constructor() {
-    super()
-    this.modes = ALL_MODES.join(',')
-    this.kind = 'findings'
-  }
 
   render() {
     const current = this.kind === 'files' ? state.filesViewMode : state.viewMode

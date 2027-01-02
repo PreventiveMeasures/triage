@@ -18,14 +18,8 @@ const PARTIAL_FACES = {
 
 class RevalidateFilter extends ToolbarControl {
   static properties = {
-    options: { attribute: false },
-    hasPartial: { type: Boolean, attribute: 'has-partial' },
-  }
-
-  constructor() {
-    super()
-    this.options = []
-    this.hasPartial = false
+    options: { attribute: false, initial: () => [] },
+    hasPartial: { type: Boolean, attribute: 'has-partial', initial: false },
   }
 
   render() {

@@ -21,17 +21,12 @@ const REPOSITORIES_ICON = html`<svg viewBox="0 0 16 16" width="14" height="14" f
 </svg>`
 
 class SidebarViewButton extends KindControl {
-  static properties = { count: { type: Number } }
+  static properties = { count: { type: Number, initial: 0 } }
 
   // Each kind is also the view it shows.
   static kinds = {
     packages:     { title: 'Show packages',     icon: PACKAGES_ICON },
     repositories: { title: 'Show repositories', icon: REPOSITORIES_ICON },
-  }
-
-  constructor() {
-    super()
-    this.count = 0
   }
 
   render() { return this.count === 0 ? nothing : super.render() }

@@ -6,9 +6,10 @@ import { StateElement, html } from '@rray/frontend/state-element'
 import { state } from '#client/index.js'
 import { emit } from './emit.js'
 import { ensureHostAria } from './host-aria.js'
+import { Seeded } from './initially.js'
 
 // Light DOM, for toolbar.css; a `role="group"` host where `groupLabel` names one.
-export class ToolbarControl extends StateElement {
+export class ToolbarControl extends Seeded(StateElement) {
   createRenderRoot() { return this }
 
   connectedCallback() {
@@ -22,12 +23,7 @@ export class ToolbarControl extends StateElement {
 // A control whose `draw` takes the entry of `static kinds` its `kind` names. A missing
 // or mistyped `kind` warns with the accepted values rather than silently rendering nothing.
 export class KindControl extends ToolbarControl {
-  static properties = { kind: { type: String } }
-
-  constructor() {
-    super()
-    this.kind = ''
-  }
+  static properties = { kind: { type: String, initial: '' } }
 
   render() {
     const { kinds } = this.constructor
@@ -43,16 +39,9 @@ export class KindControl extends ToolbarControl {
 // on every toggle — DO NOT drop that push.
 export class CountedChips extends ToolbarControl {
   static properties = {
-    counts:   { attribute: false },
-    selected: { attribute: false },
-    kind:     { type: String },
-  }
-
-  constructor() {
-    super()
-    this.counts = {}
-    this.selected = []
-    this.kind = 'findings'
+    counts:   { attribute: false, initial: () => ({}) },
+    selected: { attribute: false, initial: () => [] },
+    kind:     { type: String, initial: 'findings' },
   }
 
   // The picked values: `selected` on the graph, else the filter's set in state.

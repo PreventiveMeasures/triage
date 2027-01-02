@@ -1,10 +1,11 @@
 // Create a bundle: a connected repository, a revision of it (revision-select.js)
 // and its directories at that revision, browsed for files to pick as entry
 // points, built with Stasis.
-import { LitElement, html, nothing, unsafeCSS } from 'lit'
+import { html, nothing, unsafeCSS } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { managedFetch } from '../../client/managed/request.js'
 import { emit } from '../view/emit.js'
+import { SeededElement, initially } from '../view/initially.js'
 import { REMOVE_ICON } from '../view/lit-icons.js'
 import { toggled } from '../view/toggled.js'
 import { sourceFileIcon, sourceFolderIcon } from '../view/source-file-icon.js'
@@ -57,32 +58,26 @@ function entryPointSuggestions(paths, selected, apply, label, name, limited = fa
   </aside>`
 }
 
-export class ManagedCreateBundle extends LitElement {
+export class ManagedCreateBundle extends SeededElement {
   static styles = [unsafeCSS(commonStyles), unsafeCSS(browserStyles), unsafeCSS(styles)]
   static properties = {
-    initialRepoId: { attribute: false }, createBundle: { attribute: false },
-    _repos: { state: true }, _loadingRepos: { state: true }, _reposError: { state: true },
-    _repoId: { state: true }, _refs: { state: true }, _refKind: { state: true }, _refName: { state: true },
-    _path: { state: true }, _directory: { state: true }, _commit: { state: true },
-    _loadingRefs: { state: true }, _loading: { state: true }, _error: { state: true }, _refsError: { state: true },
-    _building: { state: true }, _opening: { state: true }, _buildError: { state: true }, _selected: { state: true },
+    initialRepoId: { attribute: false, initial: null }, createBundle: { attribute: false },
+    _repos: initially(() => []), _loadingRepos: initially(true), _reposError: initially(''),
+    _repoId: initially(null), _refs: initially(() => ({ branches: [], tags: [] })), _refKind: initially('branch'), _refName: initially(''),
+    _path: initially(''), _directory: initially(NO_DIRECTORY), _commit: initially(''),
+    _loadingRefs: initially(false), _loading: initially(false), _error: initially(''), _refsError: initially(''),
+    _building: initially(false), _opening: initially(false), _buildError: initially(''), _selected: initially(() => new Set()),
   }
 
-  constructor() {
-    super()
-    Object.assign(this, { _repos: [], _loadingRepos: true, _reposError: '', initialRepoId: null, _repoId: null, _refs: { branches: [], tags: [] },
-      _refKind: 'branch', _refName: '', _path: '', _directory: NO_DIRECTORY, _commit: '', _loadingRefs: false, _loading: false, _error: '', _refsError: '',
-      _building: false, _opening: false, _buildError: '', _selected: new Set() })
-    // Resolved commits' directories, by repository, commit and path.
-    this._directories = new Map()
-    this._dismissedSuggestions = new Set()
-    // The selected entries a directory read selected, which the user has not touched.
-    this._suggested = new Set()
-    this._bundleConditions = defaultBundleConditions()
-    // Each entry a stasis.config.json lists -> its directory: the nearest
-    // one's, at or above it, that lists it, as the build takes it.
-    this._configs = new Map()
-  }
+  // Resolved commits' directories, by repository, commit and path.
+  _directories = new Map()
+  _dismissedSuggestions = new Set()
+  // The selected entries a directory read selected, which the user has not touched.
+  _suggested = new Set()
+  _bundleConditions = defaultBundleConditions()
+  // Each entry a stasis.config.json lists -> its directory: the nearest
+  // one's, at or above it, that lists it, as the build takes it.
+  _configs = new Map()
 
   firstUpdated() {
     installPageTooltips(this.renderRoot)

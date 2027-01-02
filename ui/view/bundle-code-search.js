@@ -23,12 +23,7 @@ const MODES = {
 
 class BundleCodeSearch extends ToolbarControl {
   static properties = {
-    modes: { attribute: false },
-  }
-
-  constructor() {
-    super()
-    this.modes = []
+    modes: { attribute: false, initial: () => [] },
   }
 
   render() {

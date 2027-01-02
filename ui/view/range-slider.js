@@ -1,30 +1,22 @@
 // `<range-slider>`: two stacked native range inputs, emitting `range-input` while dragging
 // and `range-change` on release, with `{ low, high }`, the min and max of the two, so thumbs
 // may cross. The inputs are uncontrolled, so a mid-drag render never yanks the held thumb back.
-import { LitElement, html, unsafeCSS } from 'lit'
+import { html, unsafeCSS } from 'lit'
+import { SeededElement } from './initially.js'
 import { styleMap } from './style-map.js'
 import sliderCSS from './range-slider.css'
 import { emit } from './emit.js'
 
-class RangeSlider extends LitElement {
+class RangeSlider extends SeededElement {
   static properties = {
-    min:  { type: Number },
-    max:  { type: Number },
-    step: { type: Number },
-    low:  { type: Number },
-    high: { type: Number },
+    min:  { type: Number, initial: 0 },
+    max:  { type: Number, initial: 100 },
+    step: { type: Number, initial: 1 },
+    low:  { type: Number, initial: 0 },
+    high: { type: Number, initial: 100 },
   }
 
   static styles = unsafeCSS(sliderCSS)
-
-  constructor() {
-    super()
-    this.min = 0
-    this.max = 100
-    this.step = 1
-    this.low = 0
-    this.high = 100
-  }
 
   // A host pushing `low > high` doesn't briefly render a reversed range.
   willUpdate() {

@@ -9,14 +9,9 @@ import { ToolbarControl } from './toolbar-control.js'
 import { state } from '#client/index.js'
 
 class TriageSelector extends ToolbarControl {
-  static properties = { counts: { attribute: false } }
+  static properties = { counts: { attribute: false, initial: () => ({}) } }
 
   groupLabel = 'Triage view'
-
-  constructor() {
-    super()
-    this.counts = {}
-  }
 
   render() {
     // With nothing to show, the host (the bordered pill, toolbar.css) hides

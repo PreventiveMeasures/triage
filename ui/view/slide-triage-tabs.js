@@ -9,7 +9,7 @@ import { state } from '#client/index.js'
 const BUCKETS = ['invalid', 'deleted']
 
 class SlideTriageTabs extends KindControl {
-  static properties = { counts: { attribute: false } }
+  static properties = { counts: { attribute: false, initial: () => ({}) } }
 
   static kinds = {
     package:    { stateKey: 'packageSlideTriage' },
@@ -17,11 +17,6 @@ class SlideTriageTabs extends KindControl {
   }
 
   groupLabel = 'Triage view'
-
-  constructor() {
-    super()
-    this.counts = {}
-  }
 
   draw({ stateKey }) {
     const current = state[stateKey]
