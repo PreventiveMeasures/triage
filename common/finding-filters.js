@@ -58,13 +58,13 @@ export function activeRevalidateKinds(value, partialMode) {
 // (not `severity`) stands in for a top score, as does any import: its producer
 // emits no confidence, and an unscored finding would disable the range for all.
 export function confidenceOnScale(f) {
-  if (f.confidence !== undefined) return f.confidence
+  if (f.confidence != null) return f.confidence
   if (f.critical === true || f._source) return 10
   return undefined
 }
 
 // Whether a finding puts itself on the scale rather than ride an import's stand-in.
-const scoresItself = (f) => f.confidence !== undefined || f.critical === true
+const scoresItself = (f) => f.confidence != null || f.critical === true
 
 // Whether the confidence range is a live control over these on-screen rows:
 // every row has a place on the scale (else lifting off 0 silently drops some),
