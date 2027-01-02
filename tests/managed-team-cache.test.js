@@ -4,6 +4,12 @@ import { setImmediate } from 'node:timers/promises'
 import { loadTeamReports, loadTeamReportsResponse, teamFindingIds, teamSourcePaths, teamWorkspaceFindingIds } from '../server-managed/team-reports.ts'
 import { readTeamResponse } from './_team-response.js'
 
+// A report as a team's access snapshot lists it, and such a snapshot of a member's.
+const reportRow = (byteSize, more = {}) => ({ id: 'report', filename: 'report.json', byteSize, sha256: 'immutable',
+  repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true }, ...more })
+const snapshotOf = (reports, { id = 'user', role = 'view', teamId = 'team' } = {}) => ({
+  user: { id, role, login: id, name: null, avatarUrl: null }, teamId, repositories: [], reports })
+
 function fixture(pathCount, description = '') {
   const content = Buffer.from(JSON.stringify({ findings: [{ id: 'finding', description, evidence: Array.from({ length: pathCount }, (_, i) => ({ file: `src/${i}.js` })) }] }))
   const snapshots = new Map()
@@ -11,12 +17,7 @@ function fixture(pathCount, description = '') {
   const db = { getTeamReportAccessSnapshot: (_session, _now, team) => { snapshotReads++; return Promise.resolve(snapshots.get(team)) } }
   const store = { get: () => { reads++; return Promise.resolve(content) } }
   function snapshot(team) {
-    if (!snapshots.has(team)) {
-      snapshots.set(team, {
-        user: { id: 'user', role: 'view', login: 'user', name: null, avatarUrl: null }, teamId: team, repositories: [],
-        reports: [{ id: 'report', filename: 'report.json', byteSize: content.length, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true } }],
-      })
-    }
+    if (!snapshots.has(team)) snapshots.set(team, snapshotOf([reportRow(content.length)], { teamId: team }))
     return snapshots.get(team)
   }
   return {
@@ -55,8 +56,7 @@ test('a team\'s board and visibility are answered before its whole reports and t
     inFlight--
     return content
   } }
-  const snapshot = { user: { id: 'user', role: 'view', login: 'user', name: null, avatarUrl: null }, teamId: 'team', repositories: [],
-    reports: Array.from({ length: count }, (_, i) => ({ id: `report-${i}`, filename: `${i}.json`, byteSize: content.length, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true } })) }
+  const snapshot = snapshotOf(Array.from({ length: count }, (_, i) => reportRow(content.length, { id: `report-${i}`, filename: `${i}.json` })))
   const answered = [], bodies = {}
   // The whole reports asked for first, as the browser may reach the server.
   await Promise.all(['reports', 'trees', 'lite'].map(async part => {
@@ -78,13 +78,12 @@ test('a team workspace that failed to build is built again by the next to ask', 
   const db = {}
   let failing = true
   const store = { get: () => failing ? Promise.reject(new Error('blob read failed')) : Promise.resolve(Buffer.from('{"findings":[]}')) }
-  const snapshot = { user: { id: 'user', role: 'view' }, teamId: 'team', repositories: [],
-    reports: [{ id: 'report', filename: 'report.json', byteSize: 1, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies: true, security: true } }] }
   for (const part of ['lite', 'reports', 'trees']) {
+    const snapshot = { ...snapshotOf([reportRow(1)]), linkRevision: '', hiddenReportId: part }
     failing = true
-    await assert.rejects(loadTeamReportsResponse(db, store, { ...snapshot, linkRevision: '', hiddenReportId: part }, part), /blob read failed/u)
+    await assert.rejects(loadTeamReportsResponse(db, store, snapshot, part), /blob read failed/u)
     failing = false
-    assert.ok((await loadTeamReportsResponse(db, store, { ...snapshot, linkRevision: '', hiddenReportId: part }, part)).length > 0, part)
+    assert.ok((await loadTeamReportsResponse(db, store, snapshot, part)).length > 0, part)
   }
 })
 
@@ -92,10 +91,7 @@ test('members whose snapshots agree share one workspace build, and other grants 
   const content = Buffer.from(JSON.stringify({ findings: [{ id: 'own', file: 'src/a.js' }, { id: 'dependency', file: 'node_modules/dep/index.js' }] }))
   let reads = 0
   const db = {}, store = { get: () => { reads++; return Promise.resolve(content) } }
-  const snapshot = (id, role, dependencies) => ({
-    user: { id, role, login: id, name: null, avatarUrl: null }, teamId: 'team', repositories: [],
-    reports: [{ id: 'report', filename: 'report.json', byteSize: content.length, sha256: 'immutable', repo: { github: null, directory: '' }, permissions: { dependencies, security: true } }],
-  })
+  const snapshot = (id, role, dependencies) => snapshotOf([reportRow(content.length, { permissions: { dependencies, security: true } })], { id, role })
   const body = await loadTeamReportsResponse(db, store, snapshot('first', 'view', true))
   assert.equal(await loadTeamReportsResponse(db, store, snapshot('second', 'triage', true)), body)
   assert.equal(reads, 1)

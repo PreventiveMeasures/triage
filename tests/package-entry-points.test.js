@@ -4,6 +4,12 @@ import { MAX_PACKAGE_BYTES, configEntryPoints, packageEntryPoints, readConfigEnt
 import { MAX_STASIS_CONFIG_BYTES } from '../server-managed/stasis-config.ts'
 import { GithubApiError } from '../server-managed/github-errors.ts'
 
+// As GitHub answers for a file holding `value` as JSON.
+const blobOf = value => {
+  const bytes = Buffer.from(JSON.stringify(value))
+  return { encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
+}
+
 test('package declarations support main, nested conditional exports, arrays, and binary maps', () => {
   assert.deepEqual(packageEntryPoints({
     main: 'index.js',
@@ -27,9 +33,7 @@ test('suggestions omit unsafe, blocked, type-only, wildcard, and invalid declara
 })
 
 test('manifest reads use the listed immutable blob and ignore malformed or oversized data', async () => {
-  const sha = 'b'.repeat(40)
-  const bytes = Buffer.from(JSON.stringify({ main: './index.js' }))
-  const blob = { encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
+  const blob = blobOf({ main: './index.js' }), sha = 'b'.repeat(40)
   const read = suffix => { assert.equal(suffix, `/git/blobs/${sha}`); return Promise.resolve(blob) }
   assert.deepEqual(await readPackageEntryPoints(sha, 'pkg', read), ['pkg/index.js'])
   for (const invalid of [null, {}, { ...blob, encoding: 'utf-8' }, { ...blob, size: MAX_PACKAGE_BYTES + 1 }, { ...blob, size: 1 }, { encoding: 'base64', size: 1, content: 'ew==' }]) {
@@ -66,10 +70,6 @@ test('stasis.config.json suggests the entries it lists that a build takes, as re
 test('a stasis.config.json’s patterns suggest the files they match, read from its listing and the trees it names, never the pattern', async () => {
   const sha = 'c'.repeat(40)
   const tree = name => name.padEnd(40, '0')
-  const blobOf = text => {
-    const bytes = Buffer.from(text)
-    return { encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
-  }
   // GitHub's: a directory's contents by path, a tree's names by `path`.
   const trees = {
     [tree('a')]: [{ path: 'main.ts', type: 'blob', mode: '100644', sha: 'f'.repeat(40) }, { path: 'link.ts', type: 'blob', mode: '120000' },
@@ -79,7 +79,7 @@ test('a stasis.config.json’s patterns suggest the files they match, read from 
   const reads = []
   const read = suffix => {
     reads.push(suffix)
-    if (suffix === `/git/blobs/${sha}`) return Promise.resolve(blobOf(JSON.stringify({ entries: { 'src/*.ts': {}, '*/index.js': {}, 'none/*.ts': {}, '*.md': {}, 'src/**/*.ts': {} } })))
+    if (suffix === `/git/blobs/${sha}`) return Promise.resolve(blobOf({ entries: { 'src/*.ts': {}, '*/index.js': {}, 'none/*.ts': {}, '*.md': {}, 'src/**/*.ts': {} } }))
     const listed = trees[suffix.replace('/git/trees/', '')]
     return listed ? Promise.resolve({ sha: suffix.slice(-40), tree: listed, truncated: false }) : Promise.reject(new Error('unavailable'))
   }
@@ -98,7 +98,7 @@ test('a stasis.config.json’s patterns suggest the files they match, read from 
   const fanned = []
   const fanning = suffix => {
     fanned.push(suffix)
-    return suffix.startsWith('/git/blobs/') ? Promise.resolve(blobOf(JSON.stringify({ entries: { '*/*.js': {} } }))) : Promise.resolve({ tree: trees[tree('c')] })
+    return suffix.startsWith('/git/blobs/') ? Promise.resolve(blobOf({ entries: { '*/*.js': {} } })) : Promise.resolve({ tree: trees[tree('c')] })
   }
   // Each directory read is the config’s own listing beside at most 19 trees.
   assert.deepEqual(await readConfigEntryPoints(sha, '', fanning, many), many.slice(0, 19).map(({ name }) => `${name}/index.js`))
@@ -108,20 +108,17 @@ test('a stasis.config.json’s patterns suggest the files they match, read from 
   await assert.rejects(readConfigEntryPoints(sha, '', fanning, many, true), /too-many-entries/u)
   // Its config without the `**` a build's refuses (config-patterns).
   const failing = suffix => suffix === `/git/trees/${tree('d')}` ? Promise.reject(new GithubApiError(502, 'github-unreachable'))
-    : suffix === `/git/blobs/${sha}` ? Promise.resolve(blobOf(JSON.stringify({ entries: { '*/index.js': {} } }))) : read(suffix)
+    : suffix === `/git/blobs/${sha}` ? Promise.resolve(blobOf({ entries: { '*/index.js': {} } })) : read(suffix)
   await assert.rejects(readConfigEntryPoints(sha, 'pkg', failing, listing('pkg/'), true), /github-unreachable/u)
   assert.deepEqual(await readConfigEntryPoints(sha, 'pkg', failing, listing('pkg/')), ['pkg/bin/index.js'], 'browsing lists those it read')
 })
 
 test('config reads use the listed immutable blob and list none where Stasis can’t tell its entries', async () => {
-  const sha = 'c'.repeat(40)
-  const bytes = Buffer.from(JSON.stringify({ entries: { 'index.js': {} } }))
-  const blob = { encoding: 'base64', size: bytes.length, content: bytes.toString('base64') }
+  const blob = blobOf({ entries: { 'index.js': {} } }), sha = 'c'.repeat(40)
   const read = suffix => { assert.equal(suffix, `/git/blobs/${sha}`); return Promise.resolve(blob) }
   assert.deepEqual(await readConfigEntryPoints(sha, 'pkg', read), ['pkg/index.js'])
-  const refused = Buffer.from(JSON.stringify({ entries: ['index.js'] }))
   for (const invalid of [null, { ...blob, size: MAX_STASIS_CONFIG_BYTES + 1 }, { ...blob, size: 1 }, { encoding: 'base64', size: 1, content: 'ew==' },
-    { encoding: 'base64', size: refused.length, content: refused.toString('base64') }]) {
+    blobOf({ entries: ['index.js'] })]) {
     assert.deepEqual(await readConfigEntryPoints(sha, '', () => Promise.resolve(invalid)), [])
   }
   assert.deepEqual(await readConfigEntryPoints(sha, '', () => Promise.reject(new Error('unavailable'))), [])

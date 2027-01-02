@@ -1,33 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Readable } from 'node:stream'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { MAX_REPORT_QUERY_BYTES, MAX_REPORT_QUERY_COUNT } from '../server-managed/report-query.ts'
+import { signInAs } from './_managed-accounts.js'
+import { changedDuring } from './_managed-db-races.js'
+import { repo } from './_managed-repository.js'
+import { ask, openDb, routesOf } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
 import { readTeamResponse } from './_team-response.js'
 
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3600000 }
-  const blobs = new Map(), reads = [], sessions = {}
-  for (const [i, role] of ['admin', 'manage', 'triage', 'view', 'none'].entries()) {
-    const s = await createSession(config, db, { githubUserId: i + 1, login: role, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(s.userId, role)
-    sessions[role] = s
-  }
-  await db.selectRepo({ repoId: 1, fullName: 'own/repo', private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: sessions.admin.userId }, Date.now())
+  const db = openDb(t)
+  const blobs = new Map(), reads = []
+  const sessions = await signInAs(db, { admin: 'admin', manage: 'manage', triage: 'triage', view: 'view', none: 'none' })
+  await db.selectRepo({ ...repo, fullName: 'own/repo' }, Date.now())
   for (const [team, security, dependencies] of [['restricted', false, false], ['broad', true, true], ['no-deps', true, false], ['no-security', false, true]]) {
     await db.createTeam(team, team, Date.now())
     await db.setTeamRepo(team, 1, 'app')
     for (const s of Object.values(sessions)) await db.setTeamMember(team, s.userId, { security, dependencies })
   }
   const store = { async get(id) { reads.push(id); await store.afterRead?.(id); return blobs.get(id) } }
-  async function seed(id, data, { directory = 'app', visible = true, filename = `${id}.json`, analyzer = null, byteSize } = {}) {
+  async function seed(id, data, { directory = 'app', ...more } = {}) {
     const body = Buffer.from(typeof data === 'string' ? data : JSON.stringify(data))
     blobs.set(id, body)
-    await db.insertReport({ id, filename, analyzer, repoId: 1, repoDirectory: directory, contentType: 'application/json', byteSize: byteSize ?? body.length, sha256: body.toString('base64'), uploadedBy: sessions.admin.userId, visible, bundleId: null, bundleIntegrity: null }, Date.now())
+    await insertReport(db, id, body, { filename: `${id}.json`, repoId: 1, repoDirectory: directory, uploadedBy: sessions.admin.userId, visible: true, ...more })
   }
   await seed('a', { findings: [
     { id: 'own', file: 'src/a.js' }, { id: 'other', file: 'src/b.js' },
@@ -45,23 +40,22 @@ async function fixture(t) {
   // Neither unpublished nor out-of-scope links affect ordinary team answers.
   await seed('private-links', [[{ id: 'own' }, { id: 'secret' }]], { visible: false })
   await seed('foreign-links', [[{ id: 'other' }, { id: 'secret' }]], { directory: 'elsewhere' })
-  let pending
-  const handler = createManagedRequestHandler({ config, db, reportStore: store,
-    originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track: p => { pending = p } })
+  const routes = routesOf(db, { reportStore: store })
   async function request(path, role = 'triage', method = 'GET', body) {
-    const session = sessions[role]
-    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
-    Object.assign(req, { url: path, method, headers: { cookie: session?.setCookie.split(';')[0], 'x-csrf-token': session?.csrfToken } })
-    const res = { statusCode: 0, body: '', headersSent: false,
-      writeHead(status) { this.statusCode = status }, write(data) { this.body += data; return true }, end(data) { this.body += data ?? ''; this.headersSent = true } }
-    handler(req, res)
-    await pending
+    const { status, body: sent } = await ask(routes, path, { method, session: sessions[role], body })
     // A team's reports read as its reader reads them, and as they were sent.
-    const sent = res.body ? JSON.parse(res.body) : null
-    return { status: res.statusCode, body: /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? readTeamResponse(sent) : sent, sent }
+    return { status, body: /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? readTeamResponse(sent) : sent, sent }
   }
-  return { db, store, seed, sessions, reads, request }
+  // The user of role `triage` given what `sees` says in `team`, and removed from it.
+  const grant = (team, sees) => db.setTeamMember(team, sessions.triage.userId, sees)
+  const leave = team => db.removeTeamMember(team, sessions.triage.userId)
+  return { db, store, seed, sessions, reads, request, grant, leave }
 }
+const workspace = (h, team, role) => h.request(`/api/teams/${team}/reports`, role)
+const board = h => h.request('/api/teams/broad/reports?lite=1')
+const preview = (h, id, role) => h.request(`/api/teams/broad/reports?reportId=${id}`, role)
+const reportOf = ({ reports }, id) => reports.find(report => report.id === id)
+const ids = report => (report.data.findings ?? report.data.groups).flat().map(f => f.id).toSorted()
 
 test('finding history requires triage or higher and uses the selected team visibility', async t => {
   const h = await fixture(t)
@@ -92,29 +86,22 @@ test('finding history requires triage or higher and uses the selected team visib
   }
 })
 
-for (const change of ['security', 'dependencies', 'role', 'membership', 'links']) {
+for (const [change, { report = 'a', id = 'own', team = 'broad', revoke }] of Object.entries({
+  security: { report: 'b', id: 'secret', revoke: h => h.grant('broad', { security: false, dependencies: true }) },
+  dependencies: { id: 'dependent', revoke: h => h.grant('broad', { security: true, dependencies: false }) },
+  role: { revoke: h => h.db.setUserRole(h.sessions.triage.userId, 'view') },
+  membership: { revoke: h => h.leave('broad') },
+  links: { team: 'restricted', revoke: h => h.seed('revoked-links', [[{ id: 'own' }, { id: 'secret' }]]) },
+})) {
   test(`finding history discards an in-flight read after ${change} revocation`, async t => {
     const h = await fixture(t)
-    const id = change === 'security' ? 'secret' : change === 'dependencies' ? 'dependent' : 'own'
-    const report = change === 'security' ? 'b' : 'a'
-    const team = change === 'links' ? 'restricted' : 'broad'
     await h.db.setTriage(id, { fix: 'must not leak' }, h.sessions.admin.userId, 'admin', Date.now())
-    const read = h.db.listTriageHistory.bind(h.db)
-    t.mock.method(h.db, 'listTriageHistory', async (...args) => {
-      const events = await read(...args)
-      if (change === 'role') await h.db.setUserRole(h.sessions.triage.userId, 'view')
-      else if (change === 'membership') await h.db.removeTeamMember(team, h.sessions.triage.userId)
-      else if (change === 'links') await h.seed('revoked-links', [[{ id: 'own' }, { id: 'secret' }]])
-      else await h.db.setTeamMember(team, h.sessions.triage.userId, { security: true, dependencies: true, [change]: false })
-      return events
-    })
+    changedDuring(h.db, 'listTriageHistory', () => revoke(h))
     const result = await h.request(`/api/reports/${report}/triage/history?team=${team}&finding=${id}`)
     assert.equal(result.status, 404)
     assert.equal(JSON.stringify(result.body).includes('must not leak'), false)
   })
 }
-const ids = report => (report.data.findings ?? report.data.groups).flat().map(f => f.id).toSorted()
-const workspace = (h, team, role) => h.request(`/api/teams/${team}/reports`, role)
 
 test('managed catalogs identify Claude Markdown before loading it, and team navigation serves its findings', async t => {
   const h = await fixture(t)
@@ -127,10 +114,10 @@ test('managed catalogs identify Claude Markdown before loading it, and team navi
   h.store.get = get
   assert.equal(catalog.status, 200)
   const broad = catalog.body.teams.find(team => team.id === 'broad')
-  assert.equal(broad.reports.find(report => report.id === 'claude').analyzer, 'claude-security')
-  assert.equal(broad.reports.find(report => report.id === 'a').analyzer, null)
+  assert.equal(reportOf(broad, 'claude').analyzer, 'claude-security')
+  assert.equal(reportOf(broad, 'a').analyzer, null)
   assert.equal(broad.app, null)
-  const loaded = (await workspace(h, 'broad')).body.reports.find(report => report.id === 'claude')
+  const loaded = reportOf((await workspace(h, 'broad')).body, 'claude')
   assert.equal(loaded.filename, 'report.md')
   assert.equal(loaded.data.source, 'claude-security')
   assert.equal(loaded.data.findings.length, 1)
@@ -174,7 +161,7 @@ test('ordinary users cannot fetch individual or arbitrary report batches; invali
   assert.deepEqual(h.reads, [])
   for (const role of ['admin', 'manage']) assert.equal((await h.request('/api/reports/a', role)).status, 200)
   await h.db.createTeam('empty', 'Empty', Date.now())
-  await h.db.setTeamMember('empty', h.sessions.triage.userId, { dependencies: false, security: false })
+  await h.grant('empty', { dependencies: false, security: false })
   assert.deepEqual((await workspace(h, 'empty')).body, { reports: [] })
 })
 
@@ -193,15 +180,14 @@ test('triage and comments use the team visible IDs, while annotations remain sha
 })
 
 test('membership, grants, links and report changes during storage reads reject the complete workspace', async t => {
-  for (const change of ['membership', 'permission', 'links']) {
+  for (const [name, change] of Object.entries({
+    membership: h => h.leave('restricted'),
+    permission: h => h.grant('restricted', { dependencies: true, security: true }),
+    links: h => h.seed('new-links', [[{ id: 'other' }, { id: 'secret' }]]),
+  })) {
     const h = await fixture(t)
-    h.store.afterRead = async () => {
-      h.store.afterRead = null
-      if (change === 'membership') await h.db.removeTeamMember('restricted', h.sessions.triage.userId)
-      if (change === 'permission') await h.db.setTeamMember('restricted', h.sessions.triage.userId, { dependencies: true, security: true })
-      if (change === 'links') await h.seed('new-links', [[{ id: 'other' }, { id: 'secret' }]])
-    }
-    assert.equal((await workspace(h, 'restricted')).status, 404, change)
+    h.store.afterRead = async () => { h.store.afterRead = null; await change(h) }
+    assert.equal((await workspace(h, 'restricted')).status, 404, name)
   }
 })
 
@@ -223,7 +209,7 @@ test('team response cache reuses immutable content and invalidates on permission
   const reads = h.reads.length
   assert.deepEqual(await workspace(h, 'broad'), first)
   assert.equal(h.reads.length, reads, 'repeat navigation reads no report blobs')
-  await h.db.setTeamMember('broad', h.sessions.triage.userId, { dependencies: false, security: false })
+  await h.grant('broad', { dependencies: false, security: false })
   const changed = await workspace(h, 'broad')
   assert.equal(changed.status, 200)
   assert.ok(h.reads.length > reads)
@@ -234,16 +220,8 @@ test('team response cache reuses immutable content and invalidates on permission
 test('warm encoded team responses recheck access before sending cached findings', async t => {
   const h = await fixture(t)
   assert.equal((await workspace(h, 'broad')).status, 200)
-  const reads = h.reads.length, snapshot = h.db.getTeamReportAccessSnapshot
-  let first = true
-  t.mock.method(h.db, 'getTeamReportAccessSnapshot', async (...args) => {
-    const result = await snapshot(...args)
-    if (first) {
-      first = false
-      await h.db.removeTeamMember('broad', h.sessions.triage.userId)
-    }
-    return result
-  })
+  const reads = h.reads.length
+  changedDuring(h.db, 'getTeamReportAccessSnapshot', () => h.leave('broad'))
   const result = await workspace(h, 'broad')
   assert.equal(result.status, 404)
   assert.equal(result.body.reports, undefined)
@@ -317,19 +295,16 @@ test('team annotation batches match report reads and preserve per-report permiss
 })
 
 for (const focused of [false, true]) {
-  for (const change of ['role', 'membership', 'permission', 'publication']) {
-    test(`${focused ? 'focused' : 'team'} annotations discard a batch after a concurrent ${change} change`, async t => {
+  for (const [name, change] of Object.entries({
+    role: h => h.db.setUserRole(h.sessions.triage.userId, 'none'),
+    membership: h => h.leave('broad'),
+    permission: h => h.grant('broad', { dependencies: false, security: false }),
+    publication: h => h.db.setReportVisible('a', false),
+  })) {
+    test(`${focused ? 'focused' : 'team'} annotations discard a batch after a concurrent ${name} change`, async t => {
       const h = await fixture(t)
       await h.db.setTriage('own', { fix: 'private value' }, null, null, 1)
-      const original = h.db.getAnnotations
-      h.db.getAnnotations = async findingIds => {
-        const result = await original(findingIds)
-        if (change === 'role') await h.db.setUserRole(h.sessions.triage.userId, 'none')
-        if (change === 'membership') await h.db.removeTeamMember('broad', h.sessions.triage.userId)
-        if (change === 'permission') await h.db.setTeamMember('broad', h.sessions.triage.userId, { dependencies: false, security: false })
-        if (change === 'publication') await h.db.setReportVisible('a', false)
-        return result
-      }
+      changedDuring(h.db, 'getAnnotations', () => change(h))
       const result = await h.request(`/api/teams/broad/annotations${focused ? '?reportId=a' : ''}`)
       assert.equal(result.status, 404)
       assert.equal(JSON.stringify(result.body).includes('private value'), false)
@@ -341,9 +316,8 @@ test('focused annotations query only findings visible in the selected report', a
   const h = await fixture(t)
   await h.db.setTriage('own', { color: 'blue' }, null, null, 1)
   for (let i = 0; i < 100; i++) await h.db.createComment({ findingId: 'secret', body: 'unrelated', authorId: null, authorLogin: null }, i)
-  const original = h.db.getAnnotations
   let queried
-  h.db.getAnnotations = findingIds => { queried = findingIds; return original(findingIds) }
+  changedDuring(h.db, 'getAnnotations', findingIds => { queried = findingIds })
   const response = await h.request('/api/teams/restricted/annotations?reportId=a')
   assert.equal(response.status, 200)
   assert.ok(queried.includes('own'))
@@ -371,15 +345,15 @@ test('hidden reports stay individually accessible without joining team findings,
   await h.db.setTriage('draft-finding', { color: 'red' }, null, 'admin', 1)
   for (const role of ['admin', 'manage']) {
     const catalog = await h.request('/api/teams', role)
-    assert.equal(catalog.body.teams.find(team => team.id === 'broad').reports.find(r => r.id === 'draft').visible, false)
-    const combined = await h.request('/api/teams/broad/reports', role)
+    assert.equal(reportOf(catalog.body.teams.find(team => team.id === 'broad'), 'draft').visible, false)
+    const combined = await workspace(h, 'broad', role)
     assert.equal(combined.status, 200)
     assert.deepEqual(combined.body.reports.map(r => r.id), ['a', 'b', 'links'])
     assert.equal(combined.body.reports[0].data.findings.flat().find(f => f.id === 'own').isSecurity, false, 'hidden links do not classify published findings')
     const annotations = await h.request('/api/teams/broad/annotations', role)
     assert.equal(annotations.body.entries['draft-finding'], undefined)
     assert.equal(annotations.body.reports.draft, undefined)
-    const selected = await h.request('/api/teams/broad/reports?reportId=draft', role)
+    const selected = await preview(h, 'draft', role)
     assert.equal(selected.status, 200)
     assert.deepEqual(selected.body.reports.map(r => r.id), ['draft'], 'the selected draft loads independently of the published workspace')
     const focused = await h.request('/api/teams/broad/annotations?reportId=draft', role)
@@ -387,16 +361,16 @@ test('hidden reports stay individually accessible without joining team findings,
     assert.deepEqual(focused.body.reports, { draft: ['draft-finding'] })
     assert.deepEqual(focused.body.entries['draft-finding'], { color: 'red' })
     assert.equal((await h.request('/api/reports/draft', role)).status, 200)
-    assert.equal((await h.request('/api/teams/broad/reports?reportId=foreign-links', role)).status, 404)
+    assert.equal((await preview(h, 'foreign-links', role)).status, 404)
   }
   for (const role of ['view', 'triage']) {
-    assert.equal((await h.request('/api/teams/broad/reports?reportId=draft', role)).status, 404)
+    assert.equal((await preview(h, 'draft', role)).status, 404)
     assert.equal((await h.request('/api/teams/broad/annotations?reportId=draft', role)).status, 404)
   }
   await h.db.setReportVisible('draft', true)
-  assert.ok((await h.request('/api/teams/broad/reports', 'manage')).body.reports.some(r => r.id === 'draft'))
+  assert.ok((await workspace(h, 'broad', 'manage')).body.reports.some(r => r.id === 'draft'))
   await h.db.setReportVisible('draft', false)
-  assert.ok(!(await h.request('/api/teams/broad/reports', 'manage')).body.reports.some(r => r.id === 'draft'))
+  assert.ok(!(await workspace(h, 'broad', 'manage')).body.reports.some(r => r.id === 'draft'))
 })
 
 for (const limit of ['count', 'bytes']) {
@@ -411,23 +385,23 @@ for (const limit of ['count', 'bytes']) {
     }
     await h.seed('draft', { findings: [{ id: 'draft-finding', file: 'src/draft.js' }] }, { visible: false })
     for (const role of ['admin', 'manage']) {
-      assert.equal((await h.request('/api/teams/broad/reports', role)).status, 200, 'the published workspace itself is valid')
+      assert.equal((await workspace(h, 'broad', role)).status, 200, 'the published workspace itself is valid')
       h.reads.length = 0
-      const focused = await h.request('/api/teams/broad/reports?reportId=draft', role)
+      const focused = await preview(h, 'draft', role)
       assert.equal(focused.status, 200, 'individual hidden content has independent capacity')
       assert.deepEqual(focused.body.reports.map(r => r.id), ['draft'])
       // A manager's snapshot of the preview matches the admin's: one build serves both.
       assert.deepEqual(h.reads, role === 'admin' ? ['draft'] : [], 'preview does not download published reports')
     }
     await h.seed('oversized-draft', { findings: [] }, { visible: false, byteSize: MAX_REPORT_QUERY_BYTES + 1 })
-    assert.equal((await h.request('/api/teams/broad/reports?reportId=oversized-draft', 'manage')).status, 413, 'the individual response is still bounded')
+    assert.equal((await preview(h, 'oversized-draft', 'manage')).status, 413, 'the individual response is still bounded')
   })
 }
 
 test('individual hidden links retain their references without loading published reports', async t => {
   const h = await fixture(t)
   h.store.afterRead = id => assert.equal(id, 'private-links')
-  const focused = await h.request('/api/teams/broad/reports?reportId=private-links', 'manage')
+  const focused = await preview(h, 'private-links', 'manage')
   assert.equal(focused.status, 200)
   assert.deepEqual(focused.body.reports.map(r => r.id), ['private-links'])
   assert.deepEqual(focused.body.reports[0].data.links, [['own', 'secret']])
@@ -436,7 +410,7 @@ test('individual hidden links retain their references without loading published 
 test('publication changes reject an in-flight individual preview', async t => {
   const h = await fixture(t)
   h.store.afterRead = async id => { if (id === 'private-links') await h.db.setReportVisible(id, true) }
-  const focused = await h.request('/api/teams/broad/reports?reportId=private-links', 'manage')
+  const focused = await preview(h, 'private-links', 'manage')
   assert.equal(focused.status, 404)
 })
 
@@ -445,14 +419,14 @@ test('a team\'s reports tell their trees\' files and the dependency directory th
   const tree = { 'src/a.js': { imports: ['vendor/lib/x.js'], size: 10, fileHash: 'f', treeHash: 't' }, 'vendor/lib/x.js': { imports: [] } }
   await h.seed('treed', { findings: [{ id: 'treed-own', file: 'src/a.js' }], tree })
   await h.seed('hidden-treed', { findings: [{ id: 'hidden-own', file: 'src/h.js' }], tree: { 'src/h.js': {} } }, { visible: false })
-  const reports = await h.request('/api/teams/broad/reports')
+  const reports = await workspace(h, 'broad')
   assert.equal(reports.status, 200)
-  const treed = reports.body.reports.find(report => report.id === 'treed').data
+  const treed = reportOf(reports.body, 'treed').data
   assert.equal(Object.hasOwn(treed, 'tree'), false, 'the tree is not sent with its report')
   assert.equal(treed.treeFiles, 2)
   assert.equal(treed.treeDependencies, 'vendor')
   assert.ok(reports.body.reports.every(report => !Object.hasOwn(report.data, 'tree')))
-  assert.equal(Object.hasOwn(reports.body.reports.find(report => report.id === 'a').data, 'treeFiles'), false, 'a report without one tells none')
+  assert.equal(Object.hasOwn(reportOf(reports.body, 'a').data, 'treeFiles'), false, 'a report without one tells none')
   const reads = h.reads.length
   const trees = await h.request('/api/teams/broad/trees')
   assert.equal(trees.status, 200)
@@ -461,8 +435,8 @@ test('a team\'s reports tell their trees\' files and the dependency directory th
   assert.equal(h.reads.length, reads, 'built with its reports, and kept with them')
   // A restricted team's reports keep their tree as they keep their report.
   assert.deepEqual((await h.request('/api/teams/restricted/trees')).body, { trees: { treed: sent } })
-  const preview = await h.request('/api/teams/broad/trees?reportId=hidden-treed', 'admin')
-  assert.deepEqual(Object.keys(preview.body.trees), ['hidden-treed'])
+  const hidden = await h.request('/api/teams/broad/trees?reportId=hidden-treed', 'admin')
+  assert.deepEqual(Object.keys(hidden.body.trees), ['hidden-treed'])
   for (const [path, role] of [
     ['/api/teams/broad/trees?reportId=hidden-treed', 'triage'], ['/api/teams/broad/trees', 'none'], ['/api/teams/broad/trees', 'missing'],
     ['/api/teams/missing/trees', 'triage'], ['/api/teams/broad/trees?reportId=missing', 'admin'],
@@ -486,17 +460,17 @@ test('a team\'s board reports send its findings without their detail, an untitle
     [{ id: 'untitled', file: 'src/b.js', severity: 'low', description: '\nFirst line\nmore', ...shared, ...unread }, { id: 'bare', file: 'src/c.js' }],
   ] })
   const reads = h.reads.length
-  const [full, lite] = await Promise.all([h.request('/api/teams/broad/reports'), h.request('/api/teams/broad/reports?lite=1')])
+  const [full, lite] = await Promise.all([workspace(h, 'broad'), board(h)])
   assert.equal(lite.status, 200)
   assert.deepEqual(h.reads.slice(reads).filter(id => id === 'detailed'), ['detailed'], 'both answered by one build of the workspace')
-  const sent = response => response.body.reports.find(report => report.id === 'detailed').data
+  const sent = response => reportOf(response.body, 'detailed').data
   for (const response of [full, lite]) {
     const { values, keys, reports } = response.sent
-    const [first, [second]] = reports.find(report => report.id === 'detailed').data.findings
+    const [first, [second]] = reportOf(response.sent, 'detailed').data.findings
     const told = (finding, field) => finding[keys[finding[0]].indexOf(field) + 1]
     assert.deepEqual([told(first, 'package'), told(second, 'package')], [0, 0], 'a package sent once, its findings telling its index')
     assert.deepEqual(values.package, [shared.package])
-    assert.ok(reports.every(report => Number.isInteger(report.repo)) && values.repo.some(repo => repo.directory === 'app'), 'a report\'s own repository sent once with its findings\'')
+    assert.ok(reports.every(report => Number.isInteger(report.repo)) && values.repo.some(({ directory }) => directory === 'app'), 'a report\'s own repository sent once with its findings\'')
   }
   const findings = response => sent(response).findings
   const [titled, [untitled, bare]] = findings(lite)
@@ -522,14 +496,14 @@ test('a team opening in App mode sends its board of a row the revalidation pass 
   const h = await fixture(t)
   const pass = { id: 'pass', file: 'src/a.js', isApp: true, revalidate: 'revalidation', title: 'App', revalidateInputs: ['input'] }
   await h.seed('revalidated', { findings: [[pass, { id: 'input', file: 'src/a.js', revalidate: 'partial', title: 'Source' }], { id: 'alone', file: 'src/b.js', revalidate: 'refuted' }] })
-  const rows = (response, id = 'revalidated') => response.body.reports.find(report => report.id === id).data.findings.map(entry => [entry].flat().map(f => f.id))
-  const [full, lite] = await Promise.all([h.request('/api/teams/broad/reports'), h.request('/api/teams/broad/reports?lite=1')])
+  const rows = (response, id = 'revalidated') => reportOf(response.body, id).data.findings.map(entry => [entry].flat().map(f => f.id))
+  const [full, lite] = await Promise.all([workspace(h, 'broad'), board(h)])
   assert.deepEqual([rows(lite), lite.body.folded, lite.body.lens], [[['pass'], ['alone']], 'rows', { drop: true, detail: true, upstream: true }])
   assert.deepEqual(rows(full), [['pass', 'input'], ['alone']], 'the whole reports keep the rows beneath it')
   assert.deepEqual(['folded', 'lens'].filter(key => Object.hasOwn(full.body, key)), [])
   assert.deepEqual(lite.body.links, full.body.links)
   await h.seed('contradicting', { findings: [[pass, { id: 'input', file: 'src/a.js', revalidate: 'refuted' }]] })
-  const contradicted = await h.request('/api/teams/broad/reports?lite=1')
+  const contradicted = await board(h)
   assert.deepEqual([rows(contradicted), rows(contradicted, 'contradicting'), Object.hasOwn(contradicted.body, 'folded')],
     [[['pass', 'input'], ['alone']], [['pass', 'input']], false])
 })

@@ -1,17 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { loadStatic } from '../server-e2e/static.ts'
 import { bootServer } from './_helpers.js'
+import { tempDir } from './_temp-dir.js'
 
 for (const configured of ['', 'https://scan.example:8443/prefix']) {
   test(`E2E discovery and CSP use runtime scan configuration (${configured || 'unset'})`, async (t) => {
-    // CI runs tests without building out/. Give the static loader its own
-    // source HTML fixture rather than depending on or modifying local builds.
-    const assets = await mkdtemp(join(tmpdir(), 'scan-runtime-'))
-    t.after(() => rm(assets, { recursive: true, force: true }))
+    // Not out/, which CI tests without building.
+    const assets = await tempDir(t)
     const original = await readFile(new URL('../ui/index.html', import.meta.url), 'utf8')
     const index = join(assets, 'index.html')
     await writeFile(index, original)

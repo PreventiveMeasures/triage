@@ -1,18 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
 import { keptProgressFor, mergeRows, rowTriage } from '../server-managed/team-progress.ts'
 import { allowedRepositories } from '../server-managed/workspace-repositories.ts'
+import { repo as orgRepo } from './_managed-repository.js'
+import { ask, openDb, routesOf, signIn } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
+import { unread } from './_managed-unread.js'
 
-const config = {
-  port: 8765, host: '127.0.0.1', dbPath: ':memory:', debug: false,
-  githubClientId: 'cid', githubClientSecret: 'secret',
-  oauthCallbackUrl: 'http://127.0.0.1:8765/api/oauth/github/callback',
-  cookieSecure: false, sessionCookieName: 'dvsid', sessionTtlMs: 3_600_000,
-  maxReportBytes: 10_485_760, maxBundleBytes: 104_857_600,
-}
 const repo = 'ExampleOrg/ExampleRepo'
 const pull = number => `https://github.com/${repo}/pull/${number}`
 const issue = number => `https://github.com/${repo}/issues/${number}`
@@ -21,11 +15,9 @@ const none = { inprogress: 0, fixed: 0, issues: { open: 0, closed: 0 }, pulls: {
 // Two teams on one repository: `team` reads its `src` reports, `wide` those
 // and one of `lib`'s, so they share `src`'s findings.
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const session = await createSession(config, db, { githubUserId: 1, login: 'alice', name: null, avatarUrl: null }, Date.now())
-  await db.setUserRole(session.userId, 'view')
-  await db.selectRepo({ repoId: 7, fullName: repo, private: true, installationId: 99, defaultBranch: 'main', htmlUrl: `https://github.com/${repo}`, addedBy: session.userId }, Date.now())
+  const db = openDb(t)
+  const session = await signIn(db, 'alice', { role: 'view' })
+  await db.selectRepo({ ...orgRepo, repoId: 7, fullName: repo, private: true, installationId: 99, htmlUrl: `https://github.com/${repo}` }, Date.now())
   for (const [id, path] of [['team', 'src'], ['wide', null]]) {
     await db.createTeam(id, id, Date.now())
     await db.setTeamRepo(id, 7, path)
@@ -35,35 +27,27 @@ async function fixture(t) {
   async function seed(id, data, { directory = 'src', visible = true } = {}) {
     const bytes = Buffer.from(JSON.stringify(data))
     blobs.set(id, bytes)
-    await db.insertReport({ id, filename: `${id}.json`, repoId: 7, repoDirectory: directory, visible,
-      byteSize: bytes.length, sha256: id, contentType: 'application/json', uploadedBy: session.userId,
-      bundleId: null, bundleIntegrity: null }, Date.now())
+    await insertReport(db, id, bytes, { filename: `${id}.json`, repoId: 7, repoDirectory: directory, visible, uploadedBy: session.userId })
   }
   await seed('main', { findings: [{ id: 'a', file: 'src/a.js' }, { id: 'b', file: 'src/b.js' }, { id: 'c', file: 'src/c.js' }, { id: 'd', file: 'src/d.js' }] })
   await seed('lib', { findings: [{ id: 'e', file: 'lib/e.js' }, { id: 'f', file: 'lib/f.js' }] }, { directory: 'lib' })
   await seed('draft', { findings: [{ id: 'g', file: 'src/g.js' }] }, { visible: false })
-  let pending
-  const handler = createManagedRequestHandler({ config, db, reportStore: { get: id => Promise.resolve(blobs.get(id)) },
-    originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track: job => { pending = job } })
-  const send = async ({ path = '/api/teams/progress', cookie = session.setCookie.split(';')[0], method = 'GET' } = {}) => {
-    const req = { url: path, method, headers: { cookie }, [Symbol.asyncIterator]() { assert.fail('progress reads no body') } }
-    const res = { writeHead(status, headers) { this.status = status; this.headers = headers }, end(text) { this.body = JSON.parse(text) } }
-    handler(req, res); await pending
-    return res
-  }
+  const routes = unread(routesOf(db, { reportStore: { get: id => Promise.resolve(blobs.get(id)) } }))
+  const send = ({ path = '/api/teams/progress', as = session, method } = {}) => ask(routes, path, { method, session: as, csrf: null })
+  const triage = entries => db.setTriageEntries(entries, session.userId, 'alice', Date.now())
   const cache = (entries, fetchedAt = Date.now()) => db.setGithubMetadata(entries.map(([key, status, stateReason = null]) =>
     ({ key, title: key, description: null, status, stateReason, fetchedAt })))
-  return { db, session, seed, send, cache }
+  return { db, session, seed, send, triage, cache }
 }
 
 test('progress counts each team\'s In progress and Fixed findings and its linked issues and pull requests by their cached status, and their total once each', async t => {
   const f = await fixture(t)
   t.mock.method(globalThis, 'fetch', () => assert.fail('progress never asks GitHub'))
-  await f.db.setTriageEntries([
+  await f.triage([
     ['a', { triage: 'inprogress', fix: pull(1) }], ['b', { triage: 'fixed', fix: pull(2) }], ['c', { triage: 'invalid', fix: issue(3) }],
     ['d', { fix: pull(4) }], ['e', { triage: 'fixed', fix: pull(5) }], ['f', { triage: 'inprogress', fix: pull(6) }],
     ['g', { triage: 'fixed', fix: pull(7) }],
-  ], f.session.userId, 'alice', Date.now())
+  ])
   // A saved issue of `d`'s, its fixing pull request one of the Fix links.
   await f.db.claimManagedIssue({ findingId: 'd', repoId: 7, repository: repo, requestId: 'r', createdBy: f.session.userId, createdAt: Date.now() })
   await f.db.finishManagedIssue('d', 'r', issue(8))
@@ -90,13 +74,13 @@ test('findings count by their rows as the findings view merges them, a row once 
   await f.seed('app', { findings: [app('app', 's1', 's2'), app('mixed', 'm1', 'm2'), app('half', 'h1', 'h2')] })
   await f.seed('again', { findings: [app('dup', 's2', 's3')] })
   await f.seed('linked', { source: 'links', findings: [], links: [['app', 'dup']] })
-  await f.db.setTriageEntries([
+  await f.triage([
     ...['app', 'dup', 's1', 's2', 's3'].map(id => [id, { triage: 'fixed' }]),
     // Its findings differing: in neither, as the view shows it.
     ['mixed', { triage: 'fixed' }], ['m1', { triage: 'inprogress' }],
     // Some triaged, the rest none: the bucket they agree on.
     ['half', { triage: 'inprogress' }], ['h1', { triage: 'inprogress' }],
-  ], f.session.userId, 'alice', Date.now())
+  ])
   const { body } = await f.send()
   assert.deepEqual(body.teams.team, { ...none, inprogress: 1, fixed: 1 })
   assert.deepEqual(body.teams.wide, { ...none, inprogress: 1, fixed: 1 })
@@ -116,12 +100,12 @@ test('a row is in the bucket its findings agree on, and rows of several workspac
 
 test('progress reads only the reader\'s teams, and none of a signed-out request', async t => {
   const f = await fixture(t)
-  await f.db.setTriageEntries([['e', { triage: 'fixed' }]], f.session.userId, 'alice', Date.now())
+  await f.triage([['e', { triage: 'fixed' }]])
   await f.db.removeTeamMember('wide', f.session.userId)
   assert.deepEqual((await f.send()).body, { teams: { team: none }, total: none })
   await f.db.removeTeamMember('team', f.session.userId)
   assert.deepEqual((await f.send()).body, { teams: {}, total: none })
-  assert.equal((await f.send({ cookie: '' })).status, 401)
+  assert.equal((await f.send({ as: null })).status, 401)
   assert.equal((await f.send({ method: 'POST' })).status, 405)
   await f.db.setUserRole(f.session.userId, 'none')
   assert.equal((await f.send()).status, 403)
@@ -129,7 +113,7 @@ test('progress reads only the reader\'s teams, and none of a signed-out request'
 
 test('a team whose workspace cannot be read is left out, its total too', async t => {
   const f = await fixture(t)
-  await f.db.setTriageEntries([['a', { triage: 'fixed' }], ['e', { triage: 'fixed' }]], f.session.userId, 'alice', Date.now())
+  await f.triage([['a', { triage: 'fixed' }], ['e', { triage: 'fixed' }]])
   await f.seed('broken', 'not a report', { directory: 'lib' })
   const { body } = await f.send()
   assert.deepEqual(Object.keys(body.teams), ['team'])
@@ -138,10 +122,10 @@ test('a team whose workspace cannot be read is left out, its total too', async t
 
 test('Fix links a user entered count whether they name an issue or a pull request, on the team\'s repositories alone', async t => {
   const f = await fixture(t)
-  await f.db.selectRepo({ repoId: 8, fullName: 'OtherOrg/OtherRepo', private: true, installationId: 99, defaultBranch: 'main', htmlUrl: '', addedBy: f.session.userId }, Date.now())
-  await f.db.setTriageEntries([
+  await f.db.selectRepo({ ...orgRepo, repoId: 8, fullName: 'OtherOrg/OtherRepo', private: true, installationId: 99 }, Date.now())
+  await f.triage([
     ['a', { fix: issue(1) }], ['b', { fix: `${pull(2)}/files#diff` }], ['c', { fix: 'https://github.com/OtherOrg/OtherRepo/pull/3' }], ['d', { fix: 'https://example.test/ticket/4' }],
-  ], f.session.userId, 'alice', Date.now())
+  ])
   await f.cache([['7:issue:1', 'open'], ['7:pull:2', 'merged'], ['8:pull:3', 'merged']])
   assert.deepEqual((await f.send()).body.teams.team, { ...none, issues: { open: 1, closed: 0 }, pulls: { open: 0, merged: 1 } },
     'another repository\'s, or one not on GitHub, counts in none')
@@ -151,10 +135,10 @@ test('a link naming a repository as GitHub named it before a rename counts as it
   const f = await fixture(t)
   assert.ok(await f.db.renameRepository({ repoId: 7, fullName: 'NewOrg/NewRepo', htmlUrl: 'https://github.com/NewOrg/NewRepo' }, repo, true))
   const renamed = number => `https://github.com/neworg/newrepo/pull/${number}`
-  await f.db.setTriageEntries([
+  await f.triage([
     ['a', { fix: pull(1) }], ['b', { fix: `${renamed(1)}/files` }], ['c', { fix: issue(1) }], ['d', { fix: 'https://github.com/NewOrg/NewRepo/issues/2' }],
     ['e', { fix: issue(2) }],
-  ], f.session.userId, 'alice', Date.now())
+  ])
   // Pull request 1 read as one and as an issue: one item, GitHub's numbers
   // being an issue's and a pull request's both.
   await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open'], ['7:issue:2', 'closed', 'completed']])
@@ -171,7 +155,7 @@ test('a number one team links as a pull request and another as an issue counts a
     await f.db.setTeamRepo(id, 7, 'lib')
     await f.db.setTeamMember(id, f.session.userId, { dependencies: true, security: true })
   }
-  await f.db.setTriageEntries([['a', { fix: pull(1) }], ['e', { fix: issue(1) }]], f.session.userId, 'alice', Date.now())
+  await f.triage([['a', { fix: pull(1) }], ['e', { fix: issue(1) }]])
   await f.cache([['7:pull:1', 'merged'], ['7:issue:1', 'open']])
   const { body } = await f.send()
   assert.deepEqual(body.teams, { first: { ...none, issues: { open: 1, closed: 0 } }, team: { ...none, pulls: { open: 0, merged: 1 } },
@@ -186,10 +170,10 @@ test('the catalog sends each team\'s counts and their total as the landing last 
     return { teams: Object.fromEntries(body.teams.flatMap(team => team.progress ? [[team.id, team.progress]] : [])), total: body.progressTotal }
   }
   assert.deepEqual(await catalog(), { teams: {}, total: undefined }, 'none before the landing counts')
-  await f.db.setTriageEntries([['a', { triage: 'fixed' }], ['e', { triage: 'inprogress' }]], f.session.userId, 'alice', Date.now())
+  await f.triage([['a', { triage: 'fixed' }], ['e', { triage: 'inprogress' }]])
   const { body } = await f.send()
   assert.deepEqual(await catalog(), body)
-  await f.db.setTriageEntries([['b', { triage: 'fixed' }]], f.session.userId, 'alice', Date.now())
+  await f.triage([['b', { triage: 'fixed' }]])
   assert.deepEqual(await catalog(), body, 'triage moving on is told once the landing counts again')
   await f.seed('more', { findings: [{ id: 'h', file: 'lib/h.js' }] }, { directory: 'lib' })
   assert.deepEqual(await catalog(), { teams: { team: body.teams.team }, total: undefined }, 'a team\'s reports changing drops its counts and the total')

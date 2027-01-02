@@ -3,13 +3,14 @@ import { beforeEach, mock, test } from 'node:test'
 
 const state = { serverMode: 'managed', localMode: false, managedSession: null, currentManagedTeam: 'team', managedReports: [], reports: [], managedComments: new Map() }
 let deleteResult, deletes, fetchResult, saveResult, writes
+const answer = result => Promise.resolve(typeof result === 'function' ? result() : result)
 mock.module('../client/index.js', { namedExports: {
   state, isManagedUiMode: () => state.serverMode === 'managed' && !state.localMode,
 } })
 mock.module('../ui/view/client-managed.js', { namedExports: {
-  fetchReportComments: () => Promise.resolve(typeof fetchResult === 'function' ? fetchResult() : fetchResult),
-  saveReportComment: (...args) => { writes.push(args); return Promise.resolve(typeof saveResult === 'function' ? saveResult() : saveResult) },
-  deleteReportComment: (...args) => { deletes.push(args); return Promise.resolve(typeof deleteResult === 'function' ? deleteResult() : deleteResult) },
+  fetchReportComments: () => answer(fetchResult),
+  saveReportComment: (...args) => { writes.push(args); return answer(saveResult) },
+  deleteReportComment: (...args) => { deletes.push(args); return answer(deleteResult) },
 } })
 const { canDeleteManagedComment, deleteManagedComment, loadManagedReportComments, managedCommentsFor, writeManagedComment } = await import('../ui/view/managed-comments.js')
 const finding = { id: 'f', _managedReportId: 'r' }
@@ -93,12 +94,12 @@ test('admins can delete unattributed comments but cannot edit them or delete oth
 })
 
 test('stale deletions cannot change another view and read-only users cannot delete', async () => {
-  let finish
+  const answered = Promise.withResolvers()
   state.managedComments.set('f', [comment])
-  deleteResult = () => new Promise(resolve => { finish = resolve })
+  deleteResult = () => answered.promise
   const pending = deleteManagedComment(finding, comment)
   state.reports = []
-  finish(204)
+  answered.resolve(204)
   assert.equal(await pending, 0)
   assert.deepEqual(managedCommentsFor(finding), [comment])
   state.reports = [{ _managedReportId: 'r', groups: [[finding]] }]
@@ -129,29 +130,29 @@ test('posting and editing use separate requests and preserve other authors comme
   assert.equal(managedCommentsFor(finding).find(entry => entry.id === 'c').body, 'Edited', 'failed edits never optimistically replace stored text')
 })
 
-function staleLoadTest(transition) {
-  return async () => {
-    let finish
-    fetchResult = () => new Promise(resolve => { finish = resolve })
+const transitions = Object.entries({
+  local() { state.localMode = true },
+  report() { state.reports = [] },
+  user() { state.managedSession = { ...state.managedSession, id: 'bob' } },
+})
+transitions.forEach(([transition, change]) => {
+  test(`in-flight comments cannot hydrate after a ${transition} switch`, async () => {
+    const answered = Promise.withResolvers()
+    fetchResult = () => answered.promise
     const pending = loadManagedReportComments('r')
-    if (transition === 'local') state.localMode = true
-    if (transition === 'report') state.reports = []
-    if (transition === 'user') state.managedSession = { ...state.managedSession, id: 'bob' }
-    finish([comment])
+    change()
+    answered.resolve([comment])
     assert.equal(await pending, false)
     assert.equal(state.managedComments.size, 0)
-  }
-}
-for (const transition of ['local', 'report', 'user']) {
-  test(`in-flight comments cannot hydrate after a ${transition} switch`, staleLoadTest(transition))
-}
+  })
+})
 
 test('stale saves and read-only/local modes cannot mutate managed comment state', async () => {
-  let finish
-  saveResult = () => new Promise(resolve => { finish = resolve })
+  const answered = Promise.withResolvers()
+  saveResult = () => answered.promise
   const pending = writeManagedComment(finding, 'Note')
   state.localMode = true
-  finish({ status: 201, comment })
+  answered.resolve({ status: 201, comment })
   assert.equal((await pending).status, 0)
   assert.equal(state.managedComments.size, 0)
   assert.deepEqual(managedCommentsFor(finding), [])

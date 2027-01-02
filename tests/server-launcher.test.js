@@ -8,32 +8,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { createSession } from '../server-managed/session.ts'
+import { run, runModule, serverEnv } from './_server-process.js'
+import { tempDir } from './_temp-dir.js'
 
-function environment(dir) {
-  return {
-    ...process.env, HOST: '127.0.0.1', PORT: '0', DATABASE_URL: '', E2E_DATABASE_URL: '', MANAGED_DATABASE_URL: '',
-    CRON_SECRET: 'test-cron-secret', OBJSTORE_REAP_DISABLED: 'true',
-    CONFIG_PATH: join(dir, 'config.json'), DB_PATH: join(dir, 'e2e.db'),
-    MANAGED_DB_PATH: join(dir, 'managed.db'), OBJSTORE_DIR: join(dir, 'objstore'),
-    GITHUB_CLIENT_ID: 'test-client', GITHUB_CLIENT_SECRET: 'test-secret',
-    OAUTH_CALLBACK_URL: 'http://127.0.0.1/api/oauth/github/callback',
-    SESSION_COOKIE_NAME: 'test-session', DEEPVIEW_SCAN_SERVER: 'http://127.0.0.1:3123/',
-    GITHUB_NEW_ISSUE_LABELS: 'team,needs-review',
-  }
-}
-
-// spawnSync's result, without blocking the other tests in this file.
-function run(args, { env, timeout = 30000, killSignal = 'SIGTERM' } = {}) {
-  return new Promise(resolve => {
-    const proc = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
-    let error, stderr = '', stdout = ''
-    proc.stdout.setEncoding('utf8').on('data', data => { stdout += data })
-    proc.stderr.setEncoding('utf8').on('data', data => { stderr += data })
-    const timer = setTimeout(() => { error = new Error(`Timed out after ${timeout}ms`); proc.kill(killSignal) }, timeout)
-    proc.once('error', failure => { error = failure })
-    proc.once('close', status => { clearTimeout(timer); resolve({ status, stdout, stderr, error }) })
-  })
-}
+const environment = (dir, values) => serverEnv(dir, {
+  CRON_SECRET: 'test-cron-secret', OBJSTORE_REAP_DISABLED: 'true', OAUTH_CALLBACK_URL: 'http://127.0.0.1/api/oauth/github/callback',
+  DEEPVIEW_SCAN_SERVER: 'http://127.0.0.1:3123/', GITHUB_NEW_ISSUE_LABELS: 'team,needs-review', ...values,
+})
 
 async function boot(t, args, env) {
   const proc = spawn(process.execPath, args, { env, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -148,7 +129,7 @@ function scenarioChild(group, script, { args = [], env = {}, timeout = 30000 } =
       ${script}
       // A failed scenario may leave its server open; passing ones must exit by themselves.
       if (failed) process.exit()
-    `, '--', ...args], { env: { ...environment(dir), ...env }, timeout, killSignal: 'SIGKILL' })
+    `, '--', ...args], { env: environment(dir, env), timeout, killSignal: 'SIGKILL' })
       .finally(() => rmSync(dir, { recursive: true, force: true })))
   }
   return scenarioRuns.get(group)
@@ -269,21 +250,19 @@ describe('server launcher', { concurrency: 4 }, () => {
     }
   }
 
-  test('standalone e2e entry points handle both help flags without opening storage', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-e2e-help-'))
-    try {
-      const env = environment(dir)
-      for (const entry of ['server-e2e/cli.js', 'server-e2e/index.ts']) {
-        for (const flag of ['--help', '-h']) {
-          const proc = await run([entry, flag], { env, timeout: 5000 })
-          assert.equal(proc.status, 0, proc.stderr)
-          assert.match(proc.stdout, /Usage: node server-e2e\/index.ts/u)
-          assert.match(proc.stdout, /DB_PATH/u)
-          assert.equal(existsSync(env.DB_PATH), false)
-          assert.equal(existsSync(env.OBJSTORE_DIR), false)
-        }
+  test('standalone e2e entry points handle both help flags without opening storage', async t => {
+    const dir = await tempDir(t)
+    const env = environment(dir)
+    for (const entry of ['server-e2e/cli.js', 'server-e2e/index.ts']) {
+      for (const flag of ['--help', '-h']) {
+        const proc = await run([entry, flag], { env, timeout: 5000 })
+        assert.equal(proc.status, 0, proc.stderr)
+        assert.match(proc.stdout, /Usage: node server-e2e\/index.ts/u)
+        assert.match(proc.stdout, /DB_PATH/u)
+        assert.equal(existsSync(env.DB_PATH), false)
+        assert.equal(existsSync(env.OBJSTORE_DIR), false)
       }
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+    }
   })
 
   for (const mode of modes) {
@@ -352,57 +331,53 @@ describe('server launcher', { concurrency: 4 }, () => {
     }
   }
 
-  test('managed disposal drains work on a separate host before closing the database', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-dispose-drain-'))
-    try {
-      const proc = await run(['--experimental-test-module-mocks', '--input-type=module', '--eval', `
-        import assert from 'node:assert/strict'
-        import { once } from 'node:events'
-        import { createServer } from 'node:http'
-        import { setImmediate } from 'node:timers/promises'
-        import { mock } from 'node:test'
-        import { openManagedStorage } from './server-managed/storage.ts'
-        const entered = Promise.withResolvers(), release = Promise.withResolvers()
-        let closed = false, disposed = false
-        await mock.module('./server-managed/storage.ts', { exports: { openManagedStorage: async config => {
-          const storage = await openManagedStorage(config)
-          const reap = storage.db.deleteExpiredSessions, close = storage.db.close
-          storage.db.deleteExpiredSessions = async now => {
-            entered.resolve()
-            await release.promise
-            return reap(now)
-          }
-          storage.db.close = async () => { closed = true; await close() }
-          return storage
-        } } })
-        const { init } = await import('./server.ts')
-        const server = await init('managed')
-        const [handler] = server.listeners('request')
-        const host = createServer(handler)
-        host.listen(0, '127.0.0.1')
-        await once(host, 'listening')
-        const url = 'http://127.0.0.1:' + host.address().port
-        const request = fetch(url + '/api/reap', { headers: { authorization: 'Bearer test-cron-secret' } })
-        await entered.promise
-        const disposing = server[Symbol.asyncDispose]().then(() => { disposed = true })
-        await setImmediate()
-        assert.equal(closed, false, 'tracked work still owns the database')
-        assert.equal(disposed, false)
-        const stopped = await fetch(url + '/api/auth/session')
-        assert.equal(stopped.status, 503)
-        await stopped.text()
-        release.resolve()
-        const response = await request
-        assert.equal(response.status, 200)
-        await response.text()
-        await disposing
-        assert.equal(closed, true)
-        await host[Symbol.asyncDispose]()
-        console.log('drained')
-      `], { env: environment(dir), timeout: 30000 })
-      assert.equal(proc.status, 0, proc.error?.message || proc.stderr)
-      assert.match(proc.stdout, /drained/u)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+  test('managed disposal drains work on a separate host before closing the database', async t => {
+    const dir = await tempDir(t)
+    await runModule(`
+      import assert from 'node:assert/strict'
+      import { once } from 'node:events'
+      import { createServer } from 'node:http'
+      import { setImmediate } from 'node:timers/promises'
+      import { mock } from 'node:test'
+      import { openManagedStorage } from './server-managed/storage.ts'
+      const entered = Promise.withResolvers(), release = Promise.withResolvers()
+      let closed = false, disposed = false
+      await mock.module('./server-managed/storage.ts', { exports: { openManagedStorage: async config => {
+        const storage = await openManagedStorage(config)
+        const reap = storage.db.deleteExpiredSessions, close = storage.db.close
+        storage.db.deleteExpiredSessions = async now => {
+          entered.resolve()
+          await release.promise
+          return reap(now)
+        }
+        storage.db.close = async () => { closed = true; await close() }
+        return storage
+      } } })
+      const { init } = await import('./server.ts')
+      const server = await init('managed')
+      const [handler] = server.listeners('request')
+      const host = createServer(handler)
+      host.listen(0, '127.0.0.1')
+      await once(host, 'listening')
+      const url = 'http://127.0.0.1:' + host.address().port
+      const request = fetch(url + '/api/reap', { headers: { authorization: 'Bearer test-cron-secret' } })
+      await entered.promise
+      const disposing = server[Symbol.asyncDispose]().then(() => { disposed = true })
+      await setImmediate()
+      assert.equal(closed, false, 'tracked work still owns the database')
+      assert.equal(disposed, false)
+      const stopped = await fetch(url + '/api/auth/session')
+      assert.equal(stopped.status, 503)
+      await stopped.text()
+      release.resolve()
+      const response = await request
+      assert.equal(response.status, 200)
+      await response.text()
+      await disposing
+      assert.equal(closed, true)
+      await host[Symbol.asyncDispose]()
+      console.log('drained')
+    `, { env: environment(dir), timeout: 30000, printed: /drained/u })
   })
 
   for (const mode of modes) {
@@ -473,80 +448,70 @@ describe('server launcher', { concurrency: 4 }, () => {
     })
   }
 
-  test('launcher validates arguments before opening stores; help needs no managed credentials', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-cli-'))
-    try {
-      const env = { ...environment(dir), GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }
-      for (const args of [['--mode', 'bad'], ['--mode'], ['--unknown']]) {
-        assert.notEqual((await run(['cli.js', ...args], { env })).status, 0)
-      }
-      const help = await run(['cli.js', '--mode=managed-e2e', '--help'], { env })
-      assert.equal(help.status, 0)
-      assert.match(help.stdout, /managed-e2e/u)
-      assert.equal(existsSync(env.DB_PATH), false)
-      assert.equal(existsSync(env.MANAGED_DB_PATH), false)
-      for (const script of ['server', 'server-e2e']) {
-        const scriptHelp = await run(['--run', script, '--', '--help'], { env, timeout: 5000 })
-        assert.equal(scriptHelp.status, 0, `${script} forwards arguments`)
-        assert.match(scriptHelp.stdout, /DB_PATH/u)
-      }
-      const sameDb = await run(['cli.js', '--mode=managed-e2e'], {
-        env: { ...environment(dir), MANAGED_DB_PATH: join(dir, 'e2e.db') },
-      })
-      assert.notEqual(sameDb.status, 0)
-      assert.match(sameDb.stderr, /must differ/u)
-      assert.equal(existsSync(env.DB_PATH), false)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+  test('launcher validates arguments before opening stores; help needs no managed credentials', async t => {
+    const dir = await tempDir(t)
+    const env = environment(dir, { GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' })
+    for (const args of [['--mode', 'bad'], ['--mode'], ['--unknown']]) {
+      assert.notEqual((await run(['cli.js', ...args], { env })).status, 0)
+    }
+    const help = await run(['cli.js', '--mode=managed-e2e', '--help'], { env })
+    assert.equal(help.status, 0)
+    assert.match(help.stdout, /managed-e2e/u)
+    assert.equal(existsSync(env.DB_PATH), false)
+    assert.equal(existsSync(env.MANAGED_DB_PATH), false)
+    for (const script of ['server', 'server-e2e']) {
+      const scriptHelp = await run(['--run', script, '--', '--help'], { env, timeout: 5000 })
+      assert.equal(scriptHelp.status, 0, `${script} forwards arguments`)
+      assert.match(scriptHelp.stdout, /DB_PATH/u)
+    }
+    const sameDb = await run(['cli.js', '--mode=managed-e2e'], { env: environment(dir, { MANAGED_DB_PATH: join(dir, 'e2e.db') }) })
+    assert.notEqual(sameDb.status, 0)
+    assert.match(sameDb.stderr, /must differ/u)
+    assert.equal(existsSync(env.DB_PATH), false)
   })
 
-  test('server.ts does not start itself, parse arguments or open storage', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-import-'))
-    try {
-      const env = { ...environment(dir), GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' }
-      const proc = await run(['--input-type=module', '--eval',
-        "import { init, start } from './server.ts'; console.log(typeof init, typeof start)", '--', '--unknown'],
-      { env, timeout: 5000 })
-      assert.equal(proc.status, 0, proc.stderr)
-      assert.equal(proc.stdout.trim(), 'function function')
-      const direct = await run(['server.ts', '--unknown'], { env, timeout: 5000 })
-      assert.equal(direct.status, 0, direct.stderr)
-      assert.equal(direct.stdout, '')
-      assert.equal(existsSync(env.DB_PATH), false)
-      assert.equal(existsSync(env.MANAGED_DB_PATH), false)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+  test('server.ts does not start itself, parse arguments or open storage', async t => {
+    const dir = await tempDir(t)
+    const env = environment(dir, { GITHUB_CLIENT_ID: '', GITHUB_CLIENT_SECRET: '' })
+    const proc = await run(['--input-type=module', '--eval',
+      "import { init, start } from './server.ts'; console.log(typeof init, typeof start)", '--', '--unknown'],
+    { env, timeout: 5000 })
+    assert.equal(proc.status, 0, proc.stderr)
+    assert.equal(proc.stdout.trim(), 'function function')
+    const direct = await run(['server.ts', '--unknown'], { env, timeout: 5000 })
+    assert.equal(direct.status, 0, direct.stderr)
+    assert.equal(direct.stdout, '')
+    assert.equal(existsSync(env.DB_PATH), false)
+    assert.equal(existsSync(env.MANAGED_DB_PATH), false)
   })
 
-  test('init rejects unsupported modes before opening storage', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-invalid-mode-'))
-    try {
-      const env = environment(dir)
-      const proc = await run(['--input-type=module', '--eval',
-        "import { init } from './server.ts'; await init('bad')"], { env, timeout: 5000 })
-      assert.equal(proc.status, 1)
-      assert.match(proc.stderr, /Unknown mode: bad/u)
-      assert.equal(existsSync(env.DB_PATH), false)
-      assert.equal(existsSync(env.MANAGED_DB_PATH), false)
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+  test('init rejects unsupported modes before opening storage', async t => {
+    const dir = await tempDir(t)
+    const env = environment(dir)
+    const proc = await run(['--input-type=module', '--eval',
+      "import { init } from './server.ts'; await init('bad')"], { env, timeout: 5000 })
+    assert.equal(proc.status, 1)
+    assert.match(proc.stderr, /Unknown mode: bad/u)
+    assert.equal(existsSync(env.DB_PATH), false)
+    assert.equal(existsSync(env.MANAGED_DB_PATH), false)
   })
 
-  test('both combined launchers reject mixed backends and ambiguous URLs before opening storage', async () => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-launcher-databases-'))
-    try {
-      for (const mode of ['managed-e2e', 'e2e-managed']) {
-        for (const urls of [
-          { E2E_DATABASE_URL: 'postgres://example/e2e' },
-          { MANAGED_DATABASE_URL: 'postgres://example/managed' },
-          { DATABASE_URL: 'postgres://example/shared', E2E_DATABASE_URL: 'postgres://example/e2e' },
-          { DATABASE_URL: 'postgres://example/shared', MANAGED_DATABASE_URL: 'postgres://example/managed' },
-        ]) {
-          const env = { ...environment(dir), ...urls }
-          const proc = await run(['cli.js', '--mode', mode], { env, timeout: 5000 })
-          assert.notEqual(proc.status, 0)
-          assert.match(proc.stderr, /Mixing Neon and SQLite|DATABASE_URL cannot be combined/u)
-          assert.equal(existsSync(env.DB_PATH), false)
-          assert.equal(existsSync(env.MANAGED_DB_PATH), false)
-        }
+  test('both combined launchers reject mixed backends and ambiguous URLs before opening storage', async t => {
+    const dir = await tempDir(t)
+    for (const mode of ['managed-e2e', 'e2e-managed']) {
+      for (const urls of [
+        { E2E_DATABASE_URL: 'postgres://example/e2e' },
+        { MANAGED_DATABASE_URL: 'postgres://example/managed' },
+        { DATABASE_URL: 'postgres://example/shared', E2E_DATABASE_URL: 'postgres://example/e2e' },
+        { DATABASE_URL: 'postgres://example/shared', MANAGED_DATABASE_URL: 'postgres://example/managed' },
+      ]) {
+        const env = environment(dir, urls)
+        const proc = await run(['cli.js', '--mode', mode], { env, timeout: 5000 })
+        assert.notEqual(proc.status, 0)
+        assert.match(proc.stderr, /Mixing Neon and SQLite|DATABASE_URL cannot be combined/u)
+        assert.equal(existsSync(env.DB_PATH), false)
+        assert.equal(existsSync(env.MANAGED_DB_PATH), false)
       }
-    } finally { rmSync(dir, { recursive: true, force: true }) }
+    }
   })
 })

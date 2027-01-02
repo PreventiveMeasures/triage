@@ -6,31 +6,54 @@ import '../ui/client-managed.js'
 import './_scan-bundle.js'
 import { ManagedPage } from '../ui/managed/page.js'
 import { adminNavigation } from '../ui/managed/navigation.js'
+import { setRepo, uploadBundle, uploadReport } from '../ui/managed/admin-api.js'
 import { ManagedAppState, managedAppState } from '../ui/managed/state.js'
+import { answerFetch } from './_fetch.js'
+import { genericMarkdown } from './_generic-markdown.js'
+import { heldFetch } from './_held-fetch.js'
 import { templateText, templates } from './_lit.js'
-
-function createPage(Page, appState = new ManagedAppState()) {
-  const page = new Page()
-  page.appState = appState
-  return page
-}
 
 // Lit's Node implementation lets us exercise the actual async controllers
 // without a document. Browser checks cover the rendered controls separately.
+const createPage = (Page, properties) => Object.assign(new Page(), { appState: new ManagedAppState() }, properties)
+const connected = page => Object.defineProperty(page, 'isConnected', { value: true })
 const Repositories = customElements.get('managed-admin-repos')
 const Reports = customElements.get('managed-admin-reports')
+const Bundles = customElements.get('managed-admin-bundles')
+const Teams = customElements.get('managed-admin-teams')
+const History = customElements.get('managed-admin-history')
+const Scans = customElements.get('managed-admin-scans')
 const repo = { id: 7, fullName: 'owner/repo' }
 const impact = { repoId: 7, reports: [{ id: 'r', filename: 'report.json' }], bundles: [], triageCount: 0 }
+const adminSession = { id: 'me', login: 'admin', role: 'admin', csrfToken: 'current-token' }
+
+// What a template's control does as it is used.
+const use = (template, event) => template.values.find(value => typeof value === 'function')(event)
+// The location editor's control by its label.
+const inEditor = (page, label, id = 'origin') => templates(page._locationEditor({ id })).find(template => template.values.includes(label))
+
+// How many times pull requests' reviews are told to be read again while `work` runs.
+async function reviewsChanged(work) {
+  let told = 0
+  const changed = () => { told++ }
+  globalThis.addEventListener('dependency-review-changed', changed)
+  await work()
+  globalThis.removeEventListener('dependency-review-changed', changed)
+  return told
+}
+
+// A global of the browser's, until the test ends.
+function setGlobal(t, name, value) {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, name)
+  Object.defineProperty(globalThis, name, { configurable: true, value })
+  t.after(() => { if (previous) Object.defineProperty(globalThis, name, previous); else delete globalThis[name] })
+}
 
 test('managed report labels, actions and search use decoded product names', (t) => {
   const page = createPage(Reports)
   const report = { id: 'generic', filename: 'Audit%20notes: Product%20A%2FB%20100%25.generic-md', visible: true }
   const name = 'Audit notes: Product A/B 100%'
-  function values(value) {
-    if (Array.isArray(value)) return value.flatMap(values)
-    return value?.strings ? value.values.flatMap(values) : [value]
-  }
-  const labels = values(page._row(report)).filter(value => typeof value === 'string')
+  const labels = templates(page._row(report)).flatMap(template => template.values).flat(Infinity).filter(value => typeof value === 'string')
   assert.ok(labels.includes(name), 'visible label and tooltip decode the stored name')
   for (const action of ['Preview', 'Hide', 'Download', 'Delete']) assert.ok(labels.includes(`${action} ${name}`))
   assert.ok(!labels.some(label => label.includes('%20') || label.includes('.generic-md')))
@@ -45,15 +68,10 @@ test('managed report labels, actions and search use decoded product names', (t) 
 })
 
 test('managed bundle rows label server builds, which search can find', (t) => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  // Static template text as well as interpolated values.
-  function markup(value) {
-    if (Array.isArray(value)) return value.map(markup).join('')
-    return value?.strings ? value.strings.map((part, i) => part + (i < value.values.length ? markup(value.values[i]) : '')).join('') : String(value ?? '')
-  }
+  const page = createPage(Bundles)
   const bundle = { id: 'b', filename: 'org-repo.aaaaaaa.stasis.code.br', kind: 'stasis', byteSize: 1, visible: true }
-  assert.match(markup(page._row({ ...bundle, provenance: 'build' })), /class="bundle-provenance"[^>]*>Built</u)
-  for (const provenance of ['upload', null]) assert.doesNotMatch(markup(page._row({ ...bundle, provenance })), /bundle-provenance/u)
+  assert.match(templateText(page._row({ ...bundle, provenance: 'build' })), /class="bundle-provenance"[^>]*>Built</u)
+  for (const provenance of ['upload', null]) assert.doesNotMatch(templateText(page._row({ ...bundle, provenance })), /bundle-provenance/u)
   page._data = { bundles: [{ ...bundle, provenance: 'build' }, { ...bundle, id: 'u', provenance: 'upload' }] }
   const row = t.mock.method(page, '_row', () => null)
   page._query = 'built'
@@ -82,7 +100,7 @@ test('a connected repository\'s row shows its team by icon and name, or its team
 test('repository removal requires valid impact and confirmation, including after a failed load', async (t) => {
   const page = createPage(Repositories)
   let response = new Response('unavailable', { status: 503 })
-  const fetch = t.mock.method(globalThis, 'fetch', () => Promise.resolve(response))
+  const fetch = answerFetch(t, () => response)
   page._openDetail(repo)
   await setImmediate()
   assert.equal(page._impactLoading, false)
@@ -113,14 +131,12 @@ test('repository removal requires valid impact and confirmation, including after
 })
 
 test('a repository\'s dependency review is switched on or off at once, its required reviews and the commit reviewed since saved together', async (t) => {
-  const page = createPage(Repositories)
-  page.session = { csrfToken: 'csrf' }
-  Object.defineProperty(page, 'isConnected', { value: true })
+  const page = connected(createPage(Repositories, { session: { csrfToken: 'csrf' } }))
   const sent = []
-  t.mock.method(globalThis, 'fetch', (url, init) => {
+  answerFetch(t, (url, init) => {
     sent.push([url, JSON.parse(init.body), init.headers['x-csrf-token']])
     const { enabled, required, since } = JSON.parse(init.body)
-    return Promise.resolve(Response.json({ ok: true, dependencyReview: { enabled, required, since } }))
+    return { ok: true, dependencyReview: { enabled, required, since } }
   })
   const off = { ...repo, dependencyReview: { enabled: false, required: 1, since: null } }
   page._detail = off
@@ -131,18 +147,9 @@ test('a repository\'s dependency review is switched on or off at once, its requi
   let text = templateText(page._dependencyReviewSection(off))
   assert.match(text, /<div class="section-head panel-head"><h2>Dependency review<\/h2>\s*<mode-switch [^>]*accessible-label="Review dependencies"/u, 'its switch in its heading')
   assert.doesNotMatch(text, /Reviews each version needs|settings-copy/u, 'its terms only once on, and nothing more')
-  const told = []
-  const changed = () => told.push('changed')
-  globalThis.addEventListener('dependency-review-changed', changed)
-  await page._saveDependencyReview(off, { ...off.dependencyReview, enabled: true })
-  globalThis.removeEventListener('dependency-review-changed', changed)
-  assert.deepEqual(told, ['changed'], 'pull requests\' reviews read before asked again')
-  const left = createPage(Repositories)
-  left.session = { csrfToken: 'csrf' }
-  globalThis.addEventListener('dependency-review-changed', changed)
-  await left._saveDependencyReview(off, { ...off.dependencyReview, enabled: true })
-  globalThis.removeEventListener('dependency-review-changed', changed)
-  assert.deepEqual(told, ['changed', 'changed'], 'the page left while it saved, all the same')
+  const turnOn = from => reviewsChanged(() => from._saveDependencyReview(off, { ...off.dependencyReview, enabled: true }))
+  assert.equal(await turnOn(page), 1, 'pull requests\' reviews read before asked again')
+  assert.equal(await turnOn(createPage(Repositories, { session: page.session })), 1, 'the page left while it saved, all the same')
   assert.deepEqual(sent.at(-1), ['/api/admin/repositories/dependency-review', { repoId: 7, enabled: true, required: 1, since: null }, 'csrf'])
   assert.deepEqual(page._detail.dependencyReview, { enabled: true, required: 1, since: null })
   assert.deepEqual(page._data.repositories[0].dependencyReview, page._detail.dependencyReview)
@@ -171,18 +178,16 @@ test('a repository\'s dependency review is switched on or off at once, its requi
 })
 
 test('a repository\'s dependency review holds to every lockfile, all but those selected, or those alone, of its default branch\'s or named', async (t) => {
-  const page = createPage(Repositories)
-  page.session = { csrfToken: 'csrf' }
-  Object.defineProperty(page, 'isConnected', { value: true })
+  const page = connected(createPage(Repositories, { session: { csrfToken: 'csrf' } }))
   const asked = []
-  t.mock.method(globalThis, 'fetch', (url, init) => {
-    asked.push([url, init?.body ? JSON.parse(init.body) : null])
-    if (String(url).startsWith('/api/admin/repositories/lockfiles')) {
-      return Promise.resolve(Response.json({ head: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'examples/app/yarn.lock', format: 'yarn' }],
-        configs: ['apps/wallet/stasis.config.json'] }))
+  answerFetch(t, (url, init) => {
+    asked.push([url, init.body ? JSON.parse(init.body) : null])
+    if (url.startsWith('/api/admin/repositories/lockfiles')) {
+      return { head: 'a'.repeat(40), lockfiles: [{ path: 'package-lock.json', format: 'npm' }, { path: 'examples/app/yarn.lock', format: 'yarn' }],
+        configs: ['apps/wallet/stasis.config.json'] }
     }
     const { enabled, required, since, lockfiles } = JSON.parse(init.body)
-    return Promise.resolve(Response.json({ ok: true, dependencyReview: { enabled, required, since, lockfiles } }))
+    return { ok: true, dependencyReview: { enabled, required, since, lockfiles } }
   })
   const on = { ...repo, dependencyReview: { enabled: true, required: 1, since: null, lockfiles: { mode: 'exclude', paths: [] } } }
   page._detail = on
@@ -197,15 +202,14 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
   await setImmediate()
   assert.deepEqual(asked.map(([url]) => url), ['/api/admin/repositories/lockfiles?repoId=7'], 'its default branch\'s read once it names some')
   text = templateText(page._dependencyReviewSection(on))
-  const listed = [...text.matchAll(/<input type="checkbox" \.checked=(true|false)[^]*?<code>([^<]+)<\/code>(?:<span>([^<]+)<\/span>)?/gu)].map(m => [m[2], m[1], m[3] ?? null])
-  assert.deepEqual(listed, [['docs/', 'true', 'every lockfile under it'], ['examples/app/yarn.lock', 'false', null], ['package-lock.json', 'false', null]])
+  const rows = () => [...templateText(page._dependencyReviewSection(on)).matchAll(/<input type="checkbox" \.checked=(true|false)[^]*?<code>([^<]+)<\/code>(?:<span>([^<]+)<\/span>)?/gu)]
+    .map(m => [m[2], m[1], m[3] ?? null])
+  assert.deepEqual(rows(), [['docs/', 'true', 'every lockfile under it'], ['examples/app/yarn.lock', 'false', null], ['package-lock.json', 'false', null]])
   assert.doesNotMatch(text, /listed, but not reviewed/u)
   assert.match(text, /<button type="submit" class="btn" \?disabled=false>Save<\/button>/u, 'changed, to save')
   assert.doesNotMatch(text, /stasis\.config\.json/u, 'a stasis.config.json is no lockfile to leave out: none offered there')
 
   // Among those reviewed alone, its stasis.config.json files too, each by what its entries reach.
-  const rows = () => [...templateText(page._dependencyReviewSection(on)).matchAll(/<input type="checkbox" \.checked=(true|false)[^]*?<code>([^<]+)<\/code>(?:<span>([^<]+)<\/span>)?/gu)]
-    .map(m => [m[2], m[1], m[3] ?? null])
   page._reviewDraft = { scope: { mode: 'include', paths: ['old/stasis.config.json'] } }
   assert.deepEqual(rows(), [['apps/wallet/stasis.config.json', 'false', null], ['examples/app/yarn.lock', 'false', null],
     ['old/stasis.config.json', 'true', 'not on the default branch'], ['package-lock.json', 'false', null]])
@@ -213,10 +217,9 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
   assert.match(text, /A <code>stasis\.config\.json<\/code> holds the review to the versions its entries reach[^]*can take minutes/u, 'told once one is selected')
   assert.match(text, /Another lockfile, a directory ending in \/, or a stasis\.config\.json/u)
   // Left out instead: those named among them dropped, none sent.
-  const select = templateText(page._dependencyReviewSection(on))
-  assert.match(select, /aria-label="Lockfiles reviewed" \.value=include /u)
-  page._lockfileScope(on, { ...page._reviewDraft, adding: '', scope: { mode: 'include', paths: ['old/stasis.config.json', 'package-lock.json'] } }, false)
-    .values.find(value => typeof value === 'function')({ target: { value: 'exclude' } })
+  assert.match(text, /aria-label="Lockfiles reviewed" \.value=include /u)
+  use(page._lockfileScope(on, { ...page._reviewDraft, adding: '', scope: { mode: 'include', paths: ['old/stasis.config.json', 'package-lock.json'] } }, false),
+    { target: { value: 'exclude' } })
   assert.deepEqual(page._reviewDraft.scope, { mode: 'exclude', paths: ['package-lock.json'] })
 
   await page._saveDependencyReview(on, page._reviewSetting(true, 1, null, { mode: 'include', paths: ['apps/wallet/stasis.config.json', 'package-lock.json'] }))
@@ -228,20 +231,15 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
 })
 
 test('a team\'s change reads its repositories again, which teams count reviews for, and pull requests\' reviews read before', async (t) => {
-  const page = createPage(customElements.get('managed-admin-teams'))
+  const page = createPage(Teams)
   const mutate = t.mock.method(page.appState, 'mutate', work => work())
   t.mock.method(page, '_load', () => Promise.resolve())
-  const told = []
-  const changed = () => told.push('changed')
-  globalThis.addEventListener('dependency-review-changed', changed)
-  await page._do(() => Promise.resolve())
-  globalThis.removeEventListener('dependency-review-changed', changed)
+  assert.equal(await reviewsChanged(() => page._do(() => Promise.resolve())), 1)
   assert.ok(mutate.mock.calls[0].arguments[1].includes('repos'))
-  assert.deepEqual(told, ['changed'])
 })
 
 test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
-  const page = createPage(customElements.get('managed-admin-teams'))
+  const page = createPage(Teams)
   page._data = { repos: [{ repoId: 1, fullName: 'acme/app' }, { repoId: 2, fullName: 'acme/lib' }, { repoId: 3, fullName: 'acme/web' }] }
   const offered = team => templates(page._addRepoRow(team)).flatMap(template => template.values)
     .find(value => Array.isArray(value) && value.every(option => 'value' in option))?.map(option => option.label)
@@ -256,10 +254,7 @@ test('a team\'s repository picker leaves out the repositories it is granted whol
 
 test('late report preview success and failure cannot overwrite a newer request, even for the same report', async (t) => {
   const page = createPage(Reports)
-  const pending = []
-  // Ignore abort deliberately: request identity must also guard body reads
-  // and transports that finish after cancellation.
-  t.mock.method(globalThis, 'fetch', (_url, { signal }) => new Promise((resolve, reject) => { pending.push({ resolve, reject, signal }) }))
+  const pending = heldFetch(t)
   const a = page._togglePreview({ id: 'a' })
   const b = page._togglePreview({ id: 'b' })
   assert.equal(pending[0].signal.aborted, false, 'navigation keeps shared reads alive')
@@ -289,8 +284,6 @@ test('late report preview success and failure cannot overwrite a newer request, 
   assert.equal(page._previewText, '')
 })
 
-const adminSession = { id: 'me', login: 'admin', role: 'admin', csrfToken: 'current-token' }
-
 for (const [tag, field, path, payload] of [
   ['users', '_users', '/api/admin/users', { users: [{ id: 'me', login: 'admin' }] }],
   ['reports', '_data', '/api/admin/reports', { reports: [{ id: 'r' }], repos: [] }],
@@ -304,70 +297,58 @@ for (const [tag, field, path, payload] of [
     const Page = customElements.get(`managed-admin-${tag}`)
     const notices = []
     const appState = new ManagedAppState(message => notices.push(message))
-    const page = createPage(Page, appState)
-    page.session = adminSession
-    let complete
-    const network = t.mock.method(globalThis, 'fetch', (url) => {
+    const page = createPage(Page, { appState, session: adminSession })
+    const pending = heldFetch(t, url => {
       assert.notEqual(url, '/api/auth/session')
-      if (url.startsWith(path)) return new Promise(resolve => { complete = resolve })
-      return Promise.resolve(Response.json({ teams: [] }))
+      return url.startsWith(path) ? null : Response.json({ teams: [] })
     })
     const first = page._load()
     assert.equal(page._loading, true)
     assert.equal(page[field], null)
-    complete(Response.json(payload))
+    pending[0].resolve(Response.json(payload))
     await first
     const loaded = page[field]
     assert.ok(loaded)
     ManagedPage.prototype.disconnectedCallback.call(page)
-    const next = createPage(Page, appState)
-    next.session = adminSession
+    const next = createPage(Page, { appState, session: adminSession })
     const refresh = next._load()
     assert.equal(next._loading, true)
     assert.equal(next[field], loaded, 'loaded content remains mounted during revalidation')
-    complete(new Response('Unavailable', { status: 503 }))
+    pending[1].resolve(new Response('Unavailable', { status: 503 }))
     await refresh
     assert.equal(next[field], loaded, 'a failed refresh keeps the last successful result')
     assert.equal(next._error, null, 'background failures do not insert an error banner')
     assert.match(notices[0], /503/u)
     assert.equal(notices.length, 1)
     assert.equal(next._loading, false)
-    assert.ok(network.mock.callCount() >= 2)
+    assert.equal(pending.length, 2)
   })
 }
 
 test('navigation reuses an in-flight collection request without updating detached pages', async (t) => {
   const appState = new ManagedAppState()
-  const firstPage = createPage(Reports, appState)
-  let resolve
-  let signal
-  const fetch = t.mock.method(globalThis, 'fetch', (_url, options) => {
-    signal = options.signal
-    return new Promise(done => { resolve = done })
-  })
+  const firstPage = createPage(Reports, { appState })
+  const pending = heldFetch(t)
   const first = firstPage._load()
   firstPage.disconnectedCallback()
-  assert.equal(signal.aborted, false)
-  const secondPage = createPage(Reports, appState)
+  assert.equal(pending[0].signal.aborted, false)
+  const secondPage = createPage(Reports, { appState })
   const second = secondPage._load()
-  assert.equal(fetch.mock.callCount(), 1)
-  resolve(Response.json({ reports: [{ id: 'current' }] }))
+  assert.equal(pending.length, 1)
+  pending[0].resolve(Response.json({ reports: [{ id: 'current' }] }))
   await Promise.all([first, second])
   assert.equal(firstPage._data, null)
   assert.equal(secondPage._data.reports[0].id, 'current')
 })
 
 test('history requests server pages and filters, and an old response cannot replace a newer result', async (t) => {
-  const History = customElements.get('managed-admin-history')
-  const page = createPage(History)
-  page.session = adminSession
-  const pending = []
-  t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => { pending.push({ url: new URL(url, 'http://localhost'), signal, resolve }) }))
+  const page = createPage(History, { session: adminSession })
+  const pending = heldFetch(t)
   page._filter = 'access'
   page._query = 'alice & team'
   const older = page._load(2)
-  assert.equal(pending[0].url.pathname, '/api/admin/history')
-  assert.deepEqual(Object.fromEntries(pending[0].url.searchParams), { page: '2', limit: '100', kind: 'access', q: 'alice & team' })
+  assert.equal(pending[0].url.split('?')[0], '/api/admin/history')
+  assert.deepEqual(Object.fromEntries(pending[0].params), { page: '2', limit: '100', kind: 'access', q: 'alice & team' })
   page._filter = 'triage'
   const newer = page._load()
   assert.equal(pending[0].signal.aborted, false, 'shared reads can complete for future navigation')
@@ -393,12 +374,9 @@ test('history requests server pages and filters, and an old response cannot repl
 
 test('history search debounces, cancels stale work immediately, and actor navigation reloads the first page', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  globalThis.document = { removeEventListener() {} }
-  t.after(() => { delete globalThis.document })
-  const History = customElements.get('managed-admin-history')
+  setGlobal(t, 'document', { removeEventListener() {} })
   const page = createPage(History)
-  const pending = []
-  t.mock.method(globalThis, 'fetch', (url, { signal }) => new Promise(resolve => { pending.push({ url, signal, resolve }) }))
+  const pending = heldFetch(t)
   const initial = page._load(2)
   const consumer = page._loadRequest
   page._search('a')
@@ -418,7 +396,7 @@ test('history search debounces, cancels stale work immediately, and actor naviga
   page._actor = 'user:previous'
   page._onActorFilter({ detail: { actor: 'user:bob' } })
   assert.equal(pending[1].signal.aborted, false)
-  assert.deepEqual(Object.fromEntries(new URL(pending[2].url, 'http://test').searchParams), { page: '1', limit: '100', kind: 'all', q: '', actor: 'user:bob' })
+  assert.deepEqual(Object.fromEntries(pending[2].params), { page: '1', limit: '100', kind: 'all', q: '', actor: 'user:bob' })
   page._search('cancelled')
   page.disconnectedCallback()
   t.mock.timers.tick(1000)
@@ -430,7 +408,7 @@ test('refreshing reports preserves the open preview until that report is removed
   page._preview = 'r'
   page._previewText = 'Existing preview'
   let payload = { reports: [{ id: 'r' }] }
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json(payload)))
+  answerFetch(t, () => payload)
   await page._load()
   assert.equal(page._preview, 'r')
   assert.equal(page._previewText, 'Existing preview')
@@ -442,9 +420,7 @@ test('refreshing reports preserves the open preview until that report is removed
 test('successful creation opens the new bundle from the collection and repository entry points', t => {
   const bundle = { id: 'created-bundle', slug: 'created', integrity: 'created-hash', filename: 'created.stasis.code.br', repoId: 7 }
   for (const createRepoId of [null, 7]) {
-    const page = createPage(customElements.get('managed-admin-bundles'))
-    page.createRepoId = createRepoId
-    page._creating = true
+    const page = createPage(Bundles, { createRepoId, _creating: true })
     t.mock.method(page, '_load', async () => {})
     t.mock.method(page, '_showCreate', () => {})
     const events = []
@@ -463,20 +439,15 @@ test('successful creation opens the new bundle from the collection and repositor
 })
 
 test('bundle location editing retains the collection and directory on failure, then saves with the current token', async (t) => {
-  const Bundles = customElements.get('managed-admin-bundles')
-  const page = createPage(Bundles)
-  page.session = adminSession
   const bundle = { id: 'b', repoId: 7, repoDirectory: 'old' }
-  page._data = { bundles: [bundle], repos: [] }
+  const page = createPage(Bundles, { session: adminSession, _data: { bundles: [bundle], repos: [] } })
   let token = 'current-token'
   let status = 403
-  t.mock.method(globalThis, 'fetch', (_url, options) => {
-    if (options.method === 'POST') {
-      assert.equal(options.headers['x-csrf-token'], token)
-      assert.deepEqual(JSON.parse(options.body), { bundleId: 'b', repoId: 7, directory: '/foo/sub' })
-      return Promise.resolve(status === 403 ? Response.json({ error: 'repo-forbidden' }, { status }) : new Response('', { status }))
-    }
-    return Promise.resolve(Response.json({ bundles: [bundle], repos: [] }))
+  answerFetch(t, (_url, options) => {
+    if (options.method !== 'POST') return { bundles: [bundle], repos: [] }
+    assert.equal(options.headers['x-csrf-token'], token)
+    assert.deepEqual(JSON.parse(options.body), { bundleId: 'b', repoId: 7, directory: '/foo/sub' })
+    return status === 403 ? Response.json({ error: 'repo-forbidden' }, { status }) : new Response('', { status })
   })
   page._openLocation(bundle)
   assert.equal(page._locationDirectory, 'old')
@@ -494,15 +465,13 @@ test('bundle location editing retains the collection and directory on failure, t
   assert.equal(page._error, null, 'a successful retry clears the previous action error')
 })
 
+// No repository a bundle's metadata names has moved.
+const unmoved = url => url.startsWith('/api/admin/repositories/resolve?') ? Response.json({ location: null }) : null
+const metadata = origin => Response.json({ bundle: { repo: origin } })
+
 test('bundle origins load only for open Stasis editors and never replace the assignment', async t => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  const requests = []
-  t.mock.method(globalThis, 'fetch', (url, options) => {
-    if (url.startsWith('/api/admin/repositories/resolve?')) return Promise.resolve(Response.json({ location: null }))
-    const pending = Promise.withResolvers()
-    requests.push({ url, options, ...pending })
-    return pending.promise
-  })
+  const page = createPage(Bundles)
+  const requests = heldFetch(t, unmoved)
   const first = { id: 'origin-first', kind: 'stasis', repoId: null, repoDirectory: '' }
   const second = { id: 'origin-second', kind: 'stasis', repoId: 7, repoDirectory: 'assigned' }
   page._openLocation({ id: 'map', kind: 'sourcemap' })
@@ -514,12 +483,12 @@ test('bundle origins load only for open Stasis editors and never replace the ass
   assert.equal(page._locationOrigin, undefined)
   page._openLocation(second)
   page._locationDirectory = 'user edit'
-  requests[1].resolve(Response.json({ bundle: { repo: { github: 'source/repo', directory: 'original' } } }))
+  requests[1].resolve(metadata({ github: 'source/repo', directory: 'original' }))
   await setImmediate()
   assert.deepEqual(page._locationOrigin, { github: 'source/repo', directory: 'original' })
   assert.equal(page._locationRepo, 7)
   assert.equal(page._locationDirectory, 'user edit')
-  requests[0].resolve(Response.json({ bundle: { repo: { github: 'stale/repo', directory: 'old' } } }))
+  requests[0].resolve(metadata({ github: 'stale/repo', directory: 'old' }))
   await setImmediate()
   assert.equal(page._locationOrigin.github, 'source/repo', 'late metadata cannot replace the current row')
   page._closeLocation()
@@ -528,8 +497,7 @@ test('bundle origins load only for open Stasis editors and never replace the ass
 })
 
 test('bundle metadata shortcuts match supported GitHub origins and apply their declared location', () => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  page._data = { repos: [{ repoId: 7, fullName: 'Owner/Repo' }] }
+  const page = createPage(Bundles, { _data: { repos: [{ repoId: 7, fullName: 'Owner/Repo' }] } })
   for (const [github, available] of [
     ['owner/repo', true],
     ['https://github.com/owner/repo.git', true],
@@ -542,35 +510,26 @@ test('bundle metadata shortcuts match supported GitHub origins and apply their d
     page._locationRepo = null
     page._locationDirectory = 'user edit'
     page._locationOrigin = { github, directory: 'original' }
-    const view = templates(page._locationEditor({ id: 'origin' }))
-    const button = view.find(template => template.values.includes(`Use repository from metadata: ${github}`))
+    const button = inEditor(page, `Use repository from metadata: ${github}`)
     assert.equal(Boolean(button), available, github)
-    assert.ok(view.some(template => template.values.includes(github)), 'display the original metadata value')
-    if (button) button.values.find(value => typeof value === 'function')()
+    assert.ok(inEditor(page, github), 'display the original metadata value')
+    if (button) use(button)
     assert.equal(page._locationRepo, available ? 7 : null, github)
     assert.equal(page._locationDirectory, available ? 'original' : 'user edit', 'the repository shortcut also assigns its declared directory')
   }
   for (const directory of ['/', '', null]) {
     page._locationDirectory = 'user edit'
     page._locationOrigin = { github: 'owner/repo', directory }
-    const button = templates(page._locationEditor({ id: 'origin' }))
-      .find(template => template.values.includes('Use repository from metadata: owner/repo'))
-    button.values.find(value => typeof value === 'function')()
+    use(inEditor(page, 'Use repository from metadata: owner/repo'))
     assert.equal(page._locationDirectory, directory ?? 'user edit', 'explicit roots clear the old path; unspecified metadata preserves it')
   }
 })
 
 test('bundle origin errors are retryable and cancelled editors ignore late metadata', async t => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  const requests = []
+  const page = createPage(Bundles)
+  const requests = heldFetch(t, unmoved)
   const notices = []
   t.mock.method(managedAppState, 'notify', message => notices.push(message))
-  t.mock.method(globalThis, 'fetch', url => {
-    if (url.startsWith('/api/admin/repositories/resolve?')) return Promise.resolve(Response.json({ location: null }))
-    const pending = Promise.withResolvers()
-    requests.push(pending)
-    return pending.promise
-  })
   const bundle = { id: 'origin-retry', kind: 'stasis' }
   page._openLocation(bundle)
   requests[0].resolve(new Response('', { status: 503 }))
@@ -578,7 +537,7 @@ test('bundle origin errors are retryable and cancelled editors ignore late metad
   assert.match(page._locationOriginError, /Couldn't load/u)
   assert.deepEqual(notices, [], 'active editor errors are shown inline without a duplicate global notice')
   const retry = page._loadLocationOrigin(bundle)
-  requests[1].resolve(Response.json({ bundle: { repo: { github: 'source/root', root: true } } }))
+  requests[1].resolve(metadata({ github: 'source/root', root: true }))
   await retry
   assert.equal(page._locationOriginError, null)
   assert.deepEqual(page._locationOrigin, { github: 'source/root', directory: '/' })
@@ -589,23 +548,20 @@ test('bundle origin errors are retryable and cancelled editors ignore late metad
   assert.equal(page._locationOriginError, null)
   page._openLocation({ id: 'origin-cancelled', kind: 'stasis' })
   page.disconnectedCallback()
-  requests[3].resolve(Response.json({ bundle: { repo: { github: 'late/repo' } } }))
+  requests[3].resolve(metadata({ github: 'late/repo' }))
   await setImmediate()
   assert.equal(page._locationOrigin, null)
   assert.equal(page._locationId, null)
 })
 
 test('bundle metadata suggestions use current aliases without replacing the saved or edited location', async t => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  page._data = { repos: [] }
-  page._locationRepo = null
-  page._locationDirectory = 'user edit'
+  const page = createPage(Bundles, { _data: { repos: [] }, _locationRepo: null, _locationDirectory: 'user edit' })
   let target = { repoId: 8, github: 'org/mono', directory: 'projects/a', mapped: true }
-  t.mock.method(globalThis, 'fetch', (url, options) => {
-    if (url.endsWith('/metadata')) return Promise.resolve(Response.json({ bundle: { repo: { github: 'org/old', directory: 'a' } } }))
+  answerFetch(t, (url, options) => {
+    if (url.endsWith('/metadata')) return metadata({ github: 'org/old', directory: 'a' })
     assert.equal(url, '/api/admin/repositories/resolve?repo=org%2Fold&directory=a')
     assert.equal(options.cache, 'no-store')
-    return Promise.resolve(Response.json({ location: target }))
+    return { location: target }
   })
   await page._loadLocationOrigin({ id: 'origin' })
   assert.deepEqual(page._locationOrigin, { github: 'org/mono', directory: 'projects/a' })
@@ -615,104 +571,97 @@ test('bundle metadata suggestions use current aliases without replacing the save
   target = { ...target, directory: 'moved/a' }
   await page._loadLocationOrigin({ id: 'origin' })
   assert.equal(page._locationOrigin.directory, 'moved/a', 'opening again reads current aliases')
-  const shortcut = templates(page._locationEditor({ id: 'origin' })).find(template => template.values.includes('Use repository from metadata: org/mono'))
-  shortcut.values.find(value => typeof value === 'function')()
+  use(inEditor(page, 'Use repository from metadata: org/mono'))
   assert.equal(page._locationRepo, 8)
   assert.equal(page._locationDirectory, 'moved/a')
 })
 
-for (const abandon of ['close', 'switch', 'disconnect']) {
+for (const [abandon, leave] of Object.entries({
+  close: page => page._closeLocation(),
+  switch: page => page._openLocation({ id: 'another-bundle', kind: 'sourcemap' }),
+  disconnect: page => page.disconnectedCallback(),
+})) {
   test(`abandoned bundle origin failures stay silent after ${abandon}`, async t => {
-    const page = createPage(customElements.get('managed-admin-bundles'))
+    const page = createPage(Bundles)
     const notices = []
-    const pending = Promise.withResolvers()
-    let signal
     t.mock.method(managedAppState, 'notify', message => notices.push(message))
-    // Deliberately settle after cancellation, as a response may already be in flight.
-    t.mock.method(globalThis, 'fetch', (_url, options) => { signal = options.signal; return pending.promise })
+    const requests = heldFetch(t)
     page._openLocation({ id: `origin-abandon-${abandon}`, kind: 'stasis' })
-    if (abandon === 'close') page._closeLocation()
-    else if (abandon === 'switch') page._openLocation({ id: 'another-bundle', kind: 'sourcemap' })
-    else page.disconnectedCallback()
-    pending.resolve(new Response('', { status: 503 }))
+    leave(page)
+    requests[0].resolve(new Response('', { status: 503 }))
     await setImmediate()
     assert.deepEqual(notices, [], 'an abandoned editor must not emit a global failure notice')
-    assert.equal(signal.aborted, true, 'closing the editor also cancels its request')
+    assert.equal(requests[0].signal.aborted, true, 'closing the editor also cancels its request')
     assert.equal(page._locationOrigin, null)
     assert.equal(page._locationOriginError, null)
   })
 }
 
-test('upload batches preserve arrival order, use the current token without location overrides, and continue past failures', async t => {
-  for (const kind of ['report', 'bundle']) {
-    const page = createPage(customElements.get(`managed-admin-${kind}s`))
-    page.session = adminSession
+// What a server without sealed uploads tells an upload, which then sends it the file itself.
+const unsealed = url => url === '/api/config' ? { managed: {} }
+  : url === '/api/admin/uploads/key' ? Response.json({ error: 'not-found' }, { status: 404 }) : null
+
+for (const kind of ['report', 'bundle']) {
+  test(`upload batches preserve arrival order, use the current token without location overrides, and continue past failures: ${kind}s`, async t => {
+    const page = createPage(customElements.get(`managed-admin-${kind}s`), { session: adminSession })
     const first = Promise.withResolvers()
     const firstStarted = Promise.withResolvers()
     const requests = []
     let refreshes = 0
-    const fetch = t.mock.method(globalThis, 'fetch', (url, options) => {
-      if (url === '/api/config') return Promise.resolve(Response.json({ managed: {} }))
-      // A server without sealed uploads receives the file itself.
-      if (url === '/api/admin/uploads/key') return Promise.resolve(Response.json({ error: 'not-found' }, { status: 404 }))
+    let answer = name => {
+      firstStarted.resolve()
+      return requests.length === 1 ? first.promise : name === 'second.json' ? new Response('', { status: 500 }) : { ok: true }
+    }
+    answerFetch(t, (url, options) => {
+      const response = unsealed(url)
+      if (response) return response
       assert.equal(url, `/api/admin/${kind}s`)
       if (options.method !== 'POST') {
         refreshes++
-        return Promise.resolve(Response.json({ [`${kind}s`]: [], repos: [] }))
+        return { [`${kind}s`]: [], repos: [] }
       }
       requests.push({ name: options.body.name, headers: options.headers })
-      firstStarted.resolve()
-      if (requests.length === 1) return first.promise
-      return Promise.resolve(options.body.name === 'second.json' ? new Response('', { status: 500 }) : Response.json({ ok: true }))
+      return answer(options.body.name)
     })
-    try {
-      await page._upload([])
-      assert.equal(refreshes, 0, 'an empty selection must not reload the page')
-      const pending = page._upload([new File(['{}'], 'first.json'), new File(['{}'], 'second.json')])
-      await page._upload([new File(['{}'], 'dropped.json')])
-      await firstStarted.promise // report uploads may read and split Markdown before sending
-      assert.equal(page._busy, true)
-      assert.equal(requests.length, 1, 'only one upload runs at a time')
-      page.session = { ...adminSession, csrfToken: 'rotated' }
-      first.resolve(Response.json({ ok: true }))
-      await pending
-      assert.deepEqual(requests.map(request => request.name), ['first.json', 'second.json', 'dropped.json'], 'a failed file does not stop the batch')
-      for (const request of requests) {
-        assert.equal(request.headers['x-repo-id'], undefined)
-        assert.equal(request.headers['x-repo-directory'], undefined)
-      }
-      assert.equal(requests[2].headers['x-csrf-token'], 'rotated')
-      assert.deepEqual(page._queue, [])
-      assert.equal(page._busy, false)
-      assert.equal(page._error, 'Upload failed for 1 of 3 files: second.json: HTTP 500')
-      assert.equal(refreshes, 1, 'the batch refreshes once')
+    await page._upload([])
+    assert.equal(refreshes, 0, 'an empty selection must not reload the page')
+    const pending = page._upload([new File(['{}'], 'first.json'), new File(['{}'], 'second.json')])
+    await page._upload([new File(['{}'], 'dropped.json')])
+    await firstStarted.promise // report uploads may read and split Markdown before sending
+    assert.equal(page._busy, true)
+    assert.equal(requests.length, 1, 'only one upload runs at a time')
+    page.session = { ...adminSession, csrfToken: 'rotated' }
+    first.resolve({ ok: true })
+    await pending
+    assert.deepEqual(requests.map(request => request.name), ['first.json', 'second.json', 'dropped.json'], 'a failed file does not stop the batch')
+    for (const request of requests) {
+      assert.equal(request.headers['x-repo-id'], undefined)
+      assert.equal(request.headers['x-repo-directory'], undefined)
+    }
+    assert.equal(requests[2].headers['x-csrf-token'], 'rotated')
+    assert.deepEqual(page._queue, [])
+    assert.equal(page._busy, false)
+    assert.equal(page._error, 'Upload failed for 1 of 3 files: second.json: HTTP 500')
+    assert.equal(refreshes, 1, 'the batch refreshes once')
 
-      fetch.mock.mockImplementation((url, options) => {
-        if (url === '/api/config') return Promise.resolve(Response.json({ managed: {} }))
-        if (url === '/api/admin/uploads/key') return Promise.resolve(Response.json({ error: 'not-found' }, { status: 404 }))
-        if (options.method !== 'POST') return Promise.resolve(Response.json({ [`${kind}s`]: [], repos: [] }))
-        return Promise.resolve(options.body.name === 'ok.json' ? Response.json({ ok: true }) : new Response('', { status: 503 }))
-      })
-      await page._upload([new File(['{}'], 'one.json')])
-      assert.equal(page._error, 'Upload failed: one.json: HTTP 503')
-      await page._upload([new File(['{}'], 'ok.json')])
-      assert.equal(page._error, null, 'a successful batch clears the previous failure')
-      await page._upload([new File(['{}'], 'a.json'), new File(['{}'], 'ok.json'), new File(['{}'], 'b.json')])
-      assert.equal(page._error, 'Upload failed for 2 of 3 files: a.json: HTTP 503; b.json: HTTP 503')
-    } finally { fetch.mock.restore() }
-  }
-})
+    answer = name => name === 'ok.json' ? { ok: true } : new Response('', { status: 503 })
+    await page._upload([new File(['{}'], 'one.json')])
+    assert.equal(page._error, 'Upload failed: one.json: HTTP 503')
+    await page._upload([new File(['{}'], 'ok.json')])
+    assert.equal(page._error, null, 'a successful batch clears the previous failure')
+    await page._upload([new File(['{}'], 'a.json'), new File(['{}'], 'ok.json'), new File(['{}'], 'b.json')])
+    assert.equal(page._error, 'Upload failed for 2 of 3 files: a.json: HTTP 503; b.json: HTTP 503')
+  })
+}
 
 test('split Markdown imports upload every product and name the ones that failed', async t => {
-  const { genericMarkdown } = await import('./_generic-markdown.js')
-  const { uploadReport } = await import('../ui/managed/admin-api.js')
   const names = []
-  t.mock.method(globalThis, 'fetch', (url, options) => {
-    if (url === '/api/config') return Promise.resolve(Response.json({ managed: {} }))
-    if (url === '/api/admin/uploads/key') return Promise.resolve(Response.json({ error: 'not-found' }, { status: 404 }))
+  answerFetch(t, (url, options) => {
+    const response = unsealed(url)
+    if (response) return response
     const name = decodeURIComponent(options.headers['x-report-filename'])
     names.push(name)
-    return Promise.resolve(name.endsWith('Product A.generic-md') ? new Response('', { status: 500 }) : Response.json({ id: name }))
+    return name.endsWith('Product A.generic-md') ? new Response('', { status: 500 }) : { id: name }
   })
   await assert.rejects(uploadReport(new File([genericMarkdown], 'audit.md'), 'csrf'),
     { message: '1 of 2 products failed (audit: Product A.generic-md: HTTP 500)' })
@@ -723,15 +672,14 @@ test('cached repository details remain visible but cannot authorize removal afte
   const notices = []
   const appState = new ManagedAppState(message => notices.push(message))
   await appState.load('repo-impact:7', 'repository data', () => impact)
-  const page = createPage(Repositories, appState)
-  let complete
-  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { complete = resolve }))
+  const page = createPage(Repositories, { appState })
+  const pending = heldFetch(t)
   page._openDetail(repo)
   assert.equal(page._impact, impact)
   page._acknowledge = true
   page._confirmName = repo.fullName
   assert.equal(page._canRemove(repo), false)
-  complete(new Response('', { status: 503 }))
+  pending[0].resolve(new Response('', { status: 503 }))
   await setImmediate()
   assert.equal(page._impact, impact)
   assert.equal(page._impactLoading, false)
@@ -744,21 +692,18 @@ test('managed scan model controls reuse the cached catalogue and share a failing
   const appState = new ManagedAppState()
   const catalogue = { models: [{ id: 'test-model', efforts: ['high'] }], defaultModel: 'test-model' }
   await appState.load('models', 'models', () => catalogue)
-  const scan = createPage(customElements.get('managed-admin-scans'), appState)
-  let complete
-  const fetch = t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { complete = resolve }))
-  const Picker = customElements.get('scan-model-picker')
-  const Regimes = customElements.get('scan-regime-editor')
-  const picker = new Picker()
-  const regimes = new Regimes()
+  const scan = createPage(Scans, { appState })
+  const pending = heldFetch(t)
+  const picker = new (customElements.get('scan-model-picker'))()
+  const regimes = new (customElements.get('scan-regime-editor'))()
   picker.loadModels = regimes.loadModels = scan._loadModels
   const loads = [picker._load(), regimes._load()]
   assert.deepEqual(picker._models, catalogue.models)
   assert.equal(picker.value, 'test-model')
   assert.equal(regimes._loading, false)
   assert.equal(regimes._rows[0].model, 'test-model')
-  assert.equal(fetch.mock.callCount(), 1)
-  complete(new Response('', { status: 503 }))
+  assert.equal(pending.length, 1)
+  pending[0].resolve(new Response('', { status: 503 }))
   await Promise.all(loads)
   assert.equal(picker._error, null)
   assert.equal(regimes._error, null)
@@ -769,33 +714,28 @@ test('managed scan report inputs remain usable while cached sources refresh or f
   const appState = new ManagedAppState()
   const sources = { merge: { bundles: [{ id: 'b', filename: 'src.zip' }], results: [{ id: 'r', bundleId: 'b' }] }, link: { repositories: [], reports: [] } }
   await appState.load('scan-sources', 'report inputs', () => sources)
-  const scan = createPage(customElements.get('managed-admin-scans'), appState)
-  const Inputs = customElements.get('scan-report-inputs')
-  const inputs = new Inputs()
+  const scan = createPage(Scans, { appState })
+  const inputs = new (customElements.get('scan-report-inputs'))()
   inputs.mode = 'merge'
   inputs.loadSources = scan._loadReportSources
-  let complete
-  t.mock.method(globalThis, 'fetch', url => url === '/api/admin/reports'
-    ? new Promise(resolve => { complete = resolve }) : Promise.resolve(Response.json({})))
+  const pending = heldFetch(t, url => url === '/api/admin/reports' ? null : Response.json({}))
   const loading = inputs._load()
   assert.equal(inputs._loading, false)
   inputs._selectSource('b')
   assert.deepEqual(inputs.selection.inputs.map(input => input.id), ['r'])
-  complete(new Response('', { status: 503 }))
+  pending[0].resolve(new Response('', { status: 503 }))
   await loading
   assert.equal(inputs._error, null)
   assert.deepEqual(inputs.selection.inputs.map(input => input.id), ['r'])
 })
 
-
 test('history user and repository filters intersect, reset paging, and keep independent cached results', async t => {
-  const page = createPage(customElements.get('managed-admin-history'))
-  const requests = []
+  const page = createPage(History)
+  const requests = heldFetch(t)
   const filters = {
     repos: ['owner/one', 'owner/two'],
     users: [{ id: 'user:one', login: 'alice', detail: null }, { id: 'user:two', login: 'bob', detail: null }],
   }
-  t.mock.method(globalThis, 'fetch', url => new Promise(resolve => { requests.push({ params: new URL(url, 'http://test').searchParams, resolve }) }))
   const finish = (index, id) => requests[index].resolve(Response.json({ history: [{ id }], total: 201, page: Number(requests[index].params.get('page')), filters }))
   page._query = 'alice & bob'
   page._filter = 'triage'
@@ -843,31 +783,31 @@ test('history user and repository filters intersect, reset paging, and keep inde
 
 test('installed Show all defaults off, resets organization filtering, and ignores a late all-repos response', async (t) => {
   const page = createPage(Repositories)
-  const pending = []
-  t.mock.method(globalThis, 'fetch', (url) => new Promise(resolve => { pending.push({ url: new URL(url, 'http://localhost'), resolve }) }))
+  const pending = heldFetch(t)
+  const answer = (index, repositories) => pending[index].resolve(Response.json({ repositories, total: 1 }))
   page._open('installed')
   assert.equal(page._showAll, false)
-  assert.equal(pending[0].url.searchParams.get('showAll'), 'false')
-  pending[0].resolve(Response.json({ repositories: [repo], total: 1 }))
+  assert.equal(pending[0].params.get('showAll'), 'false')
+  answer(0, [repo])
   await setImmediate()
   page._organization = 'owner'
   page._setShowAll(true)
   assert.equal(page._organization, null)
   assert.equal(page._data, null)
-  assert.equal(pending[1].url.searchParams.get('showAll'), 'true')
+  assert.equal(pending[1].params.get('showAll'), 'true')
   page._setShowAll(false)
-  pending[2].resolve(Response.json({ repositories: [repo], total: 1 }))
+  answer(2, [repo])
   await setImmediate()
-  pending[1].resolve(Response.json({ repositories: [{ id: 999, fullName: 'other/private' }], total: 1 }))
+  answer(1, [{ id: 999, fullName: 'other/private' }])
   await setImmediate()
   assert.deepEqual(page._data.repositories, [repo])
   const refresh = page._load(true)
-  assert.equal(pending[3].url.searchParams.get('refresh'), 'true')
-  pending[3].resolve(Response.json({ repositories: [repo], total: 1 }))
+  assert.equal(pending[3].params.get('refresh'), 'true')
+  answer(3, [repo])
   await refresh
   page._open('installed')
   assert.equal(page._showAll, false)
-  pending[4].resolve(Response.json({ repositories: [repo], total: 1 }))
+  answer(4, [repo])
   await setImmediate()
 })
 
@@ -875,11 +815,11 @@ for (const scope of ['connected', 'installed', 'public']) {
   test(`${scope} loads every repository once and filters locally by organization and search`, async (t) => {
     const page = createPage(Repositories)
     const repositories = [...Array.from({ length: 35 }, (_, i) => ({ id: i, fullName: `acme/repo-${i}` })), { id: 50, fullName: 'other/only' }]
-    const network = t.mock.method(globalThis, 'fetch', (url) => {
+    const network = answerFetch(t, url => {
       const params = new URL(url, 'http://localhost').searchParams
       assert.equal(params.get('scope'), scope)
       for (const name of ['q', 'page', 'limit']) assert.equal(params.has(name), false)
-      return Promise.resolve(Response.json({ repositories, total: repositories.length }))
+      return { repositories, total: repositories.length }
     })
     page._open(scope)
     await setImmediate()
@@ -911,22 +851,19 @@ test('repository labels do not infer public visibility from the stored private f
 })
 
 test('public repository form submits with CSRF, retains failures and refreshes the connected catalogue on success', async t => {
-  const page = createPage(Repositories)
-  page.session = adminSession
-  page._publicRepoOpen = true
-  page._publicRepository = ' owner/repo '
+  const page = createPage(Repositories, { session: adminSession, _publicRepoOpen: true, _publicRepository: ' owner/repo ' })
   let status = 403
   let posts = 0
-  t.mock.method(globalThis, 'fetch', (url, options) => {
+  answerFetch(t, (url, options) => {
     if (options.method === 'POST') {
       posts++
       assert.equal(url, '/api/admin/repositories/add-public')
       assert.equal(options.headers['x-csrf-token'], adminSession.csrfToken)
       assert.deepEqual(JSON.parse(options.body), { repository: 'owner/repo' })
-      return Promise.resolve(Response.json({}, { status }))
+      return Response.json({}, { status })
     }
     assert.match(url, /scope=connected/u)
-    return Promise.resolve(Response.json({ repositories: [repo], canAddAnyPublicRepository: true }))
+    return { repositories: [repo], canAddAnyPublicRepository: true }
   })
   await page._addPublicRepository()
   assert.equal(page._publicRepoOpen, true)
@@ -945,27 +882,24 @@ test('public repository form submits with CSRF, retains failures and refreshes t
 })
 
 test('connecting the App submits only the repository ID with CSRF and refreshes list and detail', async t => {
-  const page = createPage(Repositories)
-  Object.defineProperty(page, 'isConnected', { value: true })
-  page.session = adminSession
-  page._detail = { ...repo, active: false }
-  let finish
+  const page = connected(createPage(Repositories, { session: adminSession, _detail: { ...repo, active: false } }))
+  const connecting = Promise.withResolvers()
   let posts = 0
-  t.mock.method(globalThis, 'fetch', (url, options) => {
+  answerFetch(t, (url, options) => {
     if (options.method === 'POST') {
       posts++
       assert.equal(url, '/api/admin/repositories/connect-app')
       assert.equal(options.headers['x-csrf-token'], adminSession.csrfToken)
       assert.deepEqual(JSON.parse(options.body), { repoId: repo.id })
-      return new Promise(resolve => { finish = resolve })
+      return connecting.promise
     }
-    return Promise.resolve(Response.json({ repositories: [{ ...repo, installed: true }] }))
+    return { repositories: [{ ...repo, installed: true }] }
   })
   const pending = page._connectApp(repo)
   await page._connectApp(repo)
   assert.equal(posts, 1)
   assert.equal(page._connectingApp, true)
-  finish(Response.json({ connected: true }))
+  connecting.resolve({ connected: true })
   await pending
   assert.deepEqual(page._detail, { ...repo, active: false, installed: true })
   assert.equal(page._data.repositories[0].installed, true)
@@ -974,48 +908,40 @@ test('connecting the App submits only the repository ID with CSRF and refreshes 
 })
 
 test('connecting the App redirects only for a valid installation response; failures remain retryable', async t => {
-  const page = createPage(Repositories)
-  Object.defineProperty(page, 'isConnected', { value: true })
-  page.session = adminSession
-  const oldLocation = Object.getOwnPropertyDescriptor(globalThis, 'location')
+  const page = connected(createPage(Repositories, { session: adminSession }))
   let destination
-  Object.defineProperty(globalThis, 'location', { configurable: true, value: { assign: url => { destination = url } } })
-  t.after(() => { if (oldLocation) Object.defineProperty(globalThis, 'location', oldLocation); else delete globalThis.location })
+  setGlobal(t, 'location', { assign: url => { destination = url } })
   let result = Response.json({ error: 'github-status-403' }, { status: 502 })
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(result))
+  answerFetch(t, () => result)
   await page._connectApp(repo)
   assert.match(page._actionError, /Could not connect/u)
   assert.equal(destination, undefined)
   assert.equal(page._busy, null)
-  result = Response.json({ connected: false, installUrl: 'https://evil.test/install' })
+  result = { connected: false, installUrl: 'https://evil.test/install' }
   await page._connectApp(repo)
   assert.equal(destination, undefined)
   assert.match(page._actionError, /Invalid GitHub/u)
-  result = Response.json({ connected: false, installUrl: 'https://github.com/apps/triage-test/installations/new' })
+  result = { connected: false, installUrl: 'https://github.com/apps/triage-test/installations/new' }
   await page._connectApp(repo)
   assert.equal(destination, 'https://github.com/apps/triage-test/installations/new')
   assert.equal(page._actionError, null)
 })
 
 test('bundle deletion warns of the reports that use the bundle, and deletes nothing without knowing them', async t => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  page.session = adminSession
+  const page = createPage(Bundles, { session: adminSession })
   page.appState.setSession(adminSession)
   const bundle = { id: 'bundle', filename: 'app.map', repoId: 7, visible: true }
   const named = count => Array.from({ length: count }, (_, i) => ({ id: `r${i}`, filename: `report-${i}.json`, linked: i % 2 === 0 }))
   let usage = new Response('', { status: 503 })
   const requests = []
-  t.mock.method(globalThis, 'fetch', (url, options = {}) => {
+  answerFetch(t, (url, options) => {
     requests.push({ url, method: options.method ?? 'GET', csrf: options.headers?.['x-csrf-token'] })
-    if (url === '/api/admin/bundles/bundle/usage') return Promise.resolve(usage)
-    if (options.method === 'DELETE') return Promise.resolve(Response.json({ ok: true }))
-    return Promise.resolve(Response.json({ bundles: [], repos: [] }))
+    if (url === '/api/admin/bundles/bundle/usage') return usage
+    return options.method === 'DELETE' ? { ok: true } : { bundles: [], repos: [] }
   })
   const messages = []
   let answer = false
-  const previous = Object.getOwnPropertyDescriptor(globalThis, 'confirm')
-  globalThis.confirm = message => { messages.push(message); return answer }
-  t.after(() => { if (previous) Object.defineProperty(globalThis, 'confirm', previous); else delete globalThis.confirm })
+  setGlobal(t, 'confirm', message => { messages.push(message); return answer })
   const deletes = () => requests.filter(request => request.method === 'DELETE')
 
   await page._delete(bundle)
@@ -1024,11 +950,11 @@ test('bundle deletion warns of the reports that use the bundle, and deletes noth
   assert.match(page._error, /Couldn't check which reports use “app\.map”/u)
   assert.equal(page._deleting, null)
 
-  usage = Response.json({ bundleId: 'other', reports: [], otherReports: 0 })
+  usage = { bundleId: 'other', reports: [], otherReports: 0 }
   await page._delete(bundle)
   assert.equal(messages.length, 0, 'nor with another bundle\'s')
 
-  usage = Response.json({ bundleId: 'bundle', reports: [{ id: 'g', filename: 'Audit%20notes: Product%20A.generic-md', linked: true }], otherReports: 1 })
+  usage = { bundleId: 'bundle', reports: [{ id: 'g', filename: 'Audit%20notes: Product%20A.generic-md', linked: true }], otherReports: 1 }
   await page._delete(bundle)
   assert.equal(page._error, null)
   assert.equal(messages.at(-1), [
@@ -1037,18 +963,18 @@ test('bundle deletion warns of the reports that use the bundle, and deletes noth
   ].join('\n'))
   assert.equal(deletes().length, 0, 'declining deletes nothing')
 
-  usage = Response.json({ bundleId: 'bundle', reports: named(7), otherReports: 2 })
+  usage = { bundleId: 'bundle', reports: named(7), otherReports: 2 }
   await page._delete(bundle)
   const lines = messages.at(-1).split('\n')
   assert.equal(lines[2], '9 reports use this bundle:')
   assert.deepEqual(lines.slice(3, 9), ['• report-0.json', '• report-1.json', '• report-2.json', '• report-3.json', '• report-4.json', '• 2 more, and 2 reports you can\'t access'])
 
-  usage = Response.json({ bundleId: 'bundle', reports: named(1), otherReports: 0 })
+  usage = { bundleId: 'bundle', reports: named(1), otherReports: 0 }
   await page._delete(bundle)
   assert.match(messages.at(-1), /\n1 report uses this bundle:\n• report-0\.json\n\nIts findings will show no code/u)
 
   answer = true
-  usage = Response.json({ bundleId: 'bundle', reports: [], otherReports: 0 })
+  usage = { bundleId: 'bundle', reports: [], otherReports: 0 }
   await page._delete(bundle)
   assert.equal(messages.at(-1), 'Delete “app.map”? No reports use it.')
   assert.deepEqual(deletes(), [{ url: '/api/admin/bundles/bundle', method: 'DELETE', csrf: 'current-token' }])
@@ -1057,17 +983,16 @@ test('bundle deletion warns of the reports that use the bundle, and deletes noth
 })
 
 test('bundle visibility changes use CSRF, refresh catalogs and retain state on failure', async t => {
-  const page = createPage(customElements.get('managed-admin-bundles'))
-  page.session = adminSession
+  const page = createPage(Bundles, { session: adminSession })
   page.appState.setSession(adminSession)
   const bundle = { id: 'bundle', filename: 'app.map', repoId: 7, visible: true }
   const requests = []
   const invalidated = t.mock.method(page.appState, 'invalidate')
   let fail = false
-  t.mock.method(globalThis, 'fetch', (url, options) => {
+  answerFetch(t, (url, options) => {
     requests.push({ url, options })
-    if (url.endsWith('/set-visible')) return Promise.resolve(fail ? new Response('', { status: 403 }) : Response.json({ ok: true }))
-    return Promise.resolve(Response.json({ bundles: [{ ...bundle }], repos: [] }))
+    if (url.endsWith('/set-visible')) return fail ? new Response('', { status: 403 }) : { ok: true }
+    return { bundles: [{ ...bundle }], repos: [] }
   })
   await page._setVisible(bundle, false)
   assert.equal(bundle.visible, false)
@@ -1085,18 +1010,11 @@ test('bundle visibility changes use CSRF, refresh catalogs and retain state on f
 })
 
 test('report location suggestions load per open editor, apply connected destinations and retry failures', async t => {
-  const page = createPage(Reports)
-  page._data = { reports: [], repos: [{ repoId: 7, fullName: 'org/repo' }] }
-  const requests = []
+  const page = createPage(Reports, { _data: { reports: [], repos: [{ repoId: 7, fullName: 'org/repo' }] } })
+  const requests = heldFetch(t)
   const notices = []
   t.mock.method(managedAppState, 'notify', message => notices.push(message))
-  t.mock.method(globalThis, 'fetch', url => {
-    const pending = Promise.withResolvers()
-    requests.push({ url, ...pending })
-    return pending.promise
-  })
-  const shortcut = (field, value) => templates(page._locationEditor({ id: 'second' }))
-    .find(template => template.values.includes(`Use ${field} from report: ${value}`))
+  const shortcut = repository => inEditor(page, `Use repository from report: ${repository}`, 'second')
   page._openLocation({ id: 'first', canChangeRepo: false })
   assert.equal(requests.length, 0)
   page._openLocation({ id: 'first', repoId: null, repoDirectory: '' })
@@ -1113,16 +1031,16 @@ test('report location suggestions load per open editor, apply connected destinat
   requests[0].resolve(Response.json({ location: { repoId: 7, github: 'org/repo', directory: 'stale' } }))
   await setImmediate()
   assert.equal(page._locationOrigin.github, 'org/new', 'late suggestions cannot replace the current row')
-  shortcut('repository', 'org/new').values.find(value => typeof value === 'function')()
+  use(shortcut('org/new'))
   assert.equal(page._locationRepo, 8)
   assert.equal(page._locationDirectory, '/', 'a resolved root clears the old path')
 
   page._locationDirectory = 'user edit'
   page._locationOrigin = { github: 'org/missing', repoId: null, directory: null }
-  assert.equal(shortcut('repository', 'org/missing'), undefined, 'unconnected repositories are shown without a shortcut')
-  assert.ok(templates(page._locationEditor({ id: 'second' })).some(template => template.values.includes('Directory not specified')))
+  assert.equal(shortcut('org/missing'), undefined, 'unconnected repositories are shown without a shortcut')
+  assert.ok(inEditor(page, 'Directory not specified', 'second'))
   page._locationOrigin = { github: 'org/repo', repoId: 7, directory: null }
-  shortcut('repository', 'org/repo').values.find(value => typeof value === 'function')()
+  use(shortcut('org/repo'))
   assert.deepEqual([page._locationRepo, page._locationDirectory], [7, 'user edit'], 'an unspecified directory keeps the edited path')
 
   page._openLocation({ id: 'retry' })
@@ -1144,9 +1062,8 @@ test('report location suggestions load per open editor, apply connected destinat
 })
 
 test('upload and location refusals name team access only when the server reports it', async t => {
-  const { setRepo, uploadBundle, uploadReport } = await import('../ui/managed/admin-api.js')
   let refusal
-  t.mock.method(globalThis, 'fetch', url => Promise.resolve(url === '/api/config' ? Response.json({ managed: {} }) : refusal()))
+  answerFetch(t, url => url === '/api/config' ? { managed: {} } : refusal())
   const calls = [
     () => uploadReport(new File(['{}'], 'report.json'), 'csrf'),
     () => uploadBundle(new File(['x'], 'bundle.br'), 'csrf'),
@@ -1166,9 +1083,7 @@ test('upload and location refusals name team access only when the server reports
 })
 
 test('Risk is an admin\'s Manage tab of its own, after Repositories, whose page keeps Aliases alone beneath its list', () => {
-  const page = createPage(Repositories)
-  page.session = adminSession
-  page._data = { repositories: [], connectedCount: 0 }
+  const page = createPage(Repositories, { session: adminSession, _data: { repositories: [], connectedCount: 0 } })
   const pages = templates(page.render()).find(template => template.strings.join('').includes('class="repository-pages"'))
   assert.match(pages.strings.join(''), />Aliases<\/button>\s*<\/div>$/u, 'Aliases alone')
   const tabs = (current, role) => adminNavigation(current, role).values[0].map(template => [template.values.at(-1), template.values[0] === 'page'])
@@ -1182,13 +1097,8 @@ test('Risk is an admin\'s Manage tab of its own, after Repositories, whose page 
 })
 
 test('history rows show who acted by the name they chose over their avatar, their login in its tooltip, and a legacy login alone', () => {
-  const page = createPage(customElements.get('managed-admin-history'))
-  // Template text, with a `keyed` directive's template spelled out too.
-  const text = value => Array.isArray(value) ? value.map(text).join('')
-    : value?.strings ? value.strings.map((part, i) => part + text(value.values[i])).join('')
-    : value?.['_$litDirective$'] ? text(value.values[1])
-    : typeof value === 'symbol' ? '' : String(value ?? '')
-  const row = entry => text(page._row({ id: 'h', kind: 'triage', action: 'updated triage', at: 1, ...entry }))
+  const page = createPage(History)
+  const row = entry => templateText(page._row({ id: 'h', kind: 'triage', action: 'updated triage', at: 1, ...entry }))
   const named = row({ actor: 'alice', actorId: 'u1', actorName: 'Alice Example' })
   assert.match(named, /<strong class="actor" data-tooltip=@alice on GitHub>Alice Example<\/strong>/u)
   assert.match(named, /class=avatar aria-hidden="true">\s*<span>A<\/span>\s*<img [^>]*src=\/api\/avatar\/u1/u, 'the user\'s avatar over their name\'s letter')
@@ -1205,7 +1115,7 @@ test('history rows show who acted by the name they chose over their avatar, thei
 })
 
 test('history type filter offers each kind by the chip its rows show, Access to admins alone', () => {
-  const page = createPage(customElements.get('managed-admin-history'))
+  const page = createPage(History)
   const options = role => {
     page.session = { role }
     return [...templateText(page._kindFilter()).matchAll(/<option value="?(\w+)"?[^>]*>(.*?)<\/option>/gu)].map(([, value, label]) => [value, label])

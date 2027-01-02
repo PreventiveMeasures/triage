@@ -1,32 +1,22 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { Readable } from 'node:stream'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { createSession } from '../server-managed/session.ts'
 import { MAX_COMMENT_TEXT } from '../common/managed/comments.ts'
+import { identity, signInAs } from './_managed-accounts.js'
+import { openDbFile } from './_managed-db-file.js'
+import { repo } from './_managed-repository.js'
+import { ask, connectRepo, openDb, routesOf } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
 
-const identity = (githubUserId, login) => ({ githubUserId, login, name: null, avatarUrl: null })
-const config = {
-  port: 8765, host: '127.0.0.1', dbPath: ':memory:', debug: false,
-  githubClientId: 'test', githubClientSecret: 'test', oauthCallbackUrl: 'http://127.0.0.1:8765/api/oauth/github/callback',
-  cookieSecure: false, sessionCookieName: 'comments-test', sessionTtlMs: 3_600_000,
-  maxReportBytes: 10_485_760, maxBundleBytes: 104_857_600,
-}
+// Activity of `kind` as an admin reads it, and when the user `id` was last active.
+const activity = (db, kind = 'triage') => db.listActivity({ page: 1, limit: 100, kind, query: '', contexts: null })
+const lastActive = async (db, id) => (await db.listUsers()).find(user => user.id === id).lastActivityAt
 
 test('legacy text migrates once without guessing authors; comments survive triage changes and restarts', async (t) => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-comments-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
+  const file = await openDbFile(t)
+  let { db } = file
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   await db.setTriage('f', { comment: 'Legacy note', color: 'red' }, alice, 'alice', 20)
-  await db.close()
-  db = openSqliteManagedDb(path)
+  db = await file.reopen()
   const [legacy] = await db.listComments(['f'])
   assert.equal(legacy.body, 'Legacy note')
   assert.equal(legacy.authorId, null, 'last triage writer is not proof of comment authorship')
@@ -38,25 +28,20 @@ test('legacy text migrates once without guessing authors; comments survive triag
   const added = await db.createComment({ findingId: 'f', body: 'New note', authorId: alice, authorLogin: 'alice' }, 30)
   await db.setTriage('f', null, alice, 'alice', 40)
   assert.equal((await db.listComments(['f'])).length, 2, 'clearing triage does not clear comments')
-  await db.close()
-  db = openSqliteManagedDb(path)
+  db = await file.reopen()
   assert.deepEqual((await db.listComments(['f'])).map(comment => comment.id), [legacy.id, added.id])
   await db.upsertUser(identity(1, 'renamed'), 50)
   assert.equal((await db.getComment(added.id)).authorLogin, 'renamed')
-  await db.close()
-  const sql = new DatabaseSync(path)
-  sql.exec('PRAGMA foreign_keys=ON')
-  sql.prepare('DELETE FROM managed_user WHERE id = ?').run(alice)
-  sql.close()
-  db = openSqliteManagedDb(path)
-  t.after(() => db.close())
+  db = await file.reopen(sql => {
+    sql.exec('PRAGMA foreign_keys=ON')
+    sql.prepare('DELETE FROM managed_user WHERE id = ?').run(alice)
+  })
   assert.equal((await db.getComment(added.id)).authorId, null)
   assert.equal((await db.getComment(added.id)).authorLogin, 'alice', 'deleted users retain a durable author label')
 })
 
 test('a comment tells its author by the name they chose, as it is now, beside their login', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const alice = await db.upsertUser({ ...identity(1, 'alice'), name: 'Alice Example' }, 10)
   const bob = await db.upsertUser(identity(2, 'bob'), 10)
   const named = await db.createComment({ findingId: 'f', body: 'Named', authorId: alice, authorLogin: 'alice' }, 20)
@@ -72,22 +57,14 @@ test('a comment tells its author by the name they chose, as it is now, beside th
 })
 
 test('migration preserves comments written by a legacy server after an earlier migration', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-comments-rollback-'))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  t.after(async () => { await db?.close(); await rm(dir, { recursive: true, force: true }) })
+  const file = await openDbFile(t)
+  let { db } = file
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const attributed = await db.createComment({ findingId: 'f', body: 'Attributed note', authorId: alice, authorLogin: 'alice' }, 20)
   await db.setTriage('f', { comment: 'Written after rollback', color: 'red' }, alice, 'alice', 30)
-  await db.close()
-  db = null
-  // Model a DB already migrated by the initial deterministic-ID migration.
-  const sql = new DatabaseSync(path)
-  sql.prepare(`INSERT INTO managed_finding_comment (id, finding_id, body, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?)`).run('legacy:f', 'f', 'Previously migrated note', 15, 15)
-  sql.close()
-
-  db = openSqliteManagedDb(path)
+  // A database already migrated by the first migration, its IDs deterministic.
+  db = await file.reopen(sql => sql.prepare(`INSERT INTO managed_finding_comment (id, finding_id, body, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)`).run('legacy:f', 'f', 'Previously migrated note', 15, 15))
   const first = await db.listComments(['f'])
   assert.deepEqual(first.map(comment => comment.body), ['Previously migrated note', 'Attributed note', 'Written after rollback'])
   assert.equal(first[0].id, 'legacy:f', 'preserve existing migrated records')
@@ -100,23 +77,18 @@ test('migration preserves comments written by a legacy server after an earlier m
 
   // Another old-server write can even reuse the timestamp of the prior one.
   await db.setTriage('f', { comment: 'Another rollback note' }, alice, 'alice', 30)
-  await db.close()
-  db = null
-  db = openSqliteManagedDb(path)
+  db = await file.reopen()
   const second = await db.listComments(['f'])
   assert.equal(second.length, 4)
   assert.equal(new Set(second.map(comment => comment.id)).size, 4)
   for (const comment of first) assert.deepEqual(await db.getComment(comment.id), comment)
   assert.ok(second.some(comment => comment.body === 'Another rollback note' && comment.authorId === null))
-  await db.close()
-  db = null
-  db = openSqliteManagedDb(path)
+  db = await file.reopen()
   assert.deepEqual(await db.listComments(['f']), second, 'restarts without legacy writes do not duplicate comments')
 })
 
 test('runtime imports can record their acting admin independently of comment authorship', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const imported = await db.createComment({ findingId: 'f', body: 'Imported discussion', authorId: null, authorLogin: null, actor: { id: alice, login: 'alice' } }, 20)
   assert.equal(imported.authorId, null)
@@ -124,55 +96,44 @@ test('runtime imports can record their acting admin independently of comment aut
   assert.equal(imported.body, 'Imported discussion')
   assert.deepEqual(await db.listComments(['f']), [imported])
   assert.deepEqual(await db.listTriage(['f']), [], 'unattributed creation does not require a legacy triage row')
-  const activity = await db.listActivity({ page: 1, limit: 100, kind: 'triage', query: '', contexts: null })
-  assert.equal(activity.history[0].actor, 'alice', 'audit the import action without attributing its text to the admin')
-  assert.equal((await db.listUsers()).find(user => user.id === alice).lastActivityAt, 20)
+  assert.equal((await activity(db)).history[0].actor, 'alice', 'audit the import action without attributing its text to the admin')
+  assert.equal(await lastActive(db, alice), 20)
   assert.equal(await db.editComment(imported.id, alice, 'alice', 'Claim imported text', 1, 'r', 30), 'forbidden')
   const authored = await db.createComment({ findingId: 'f', body: 'Alice follows up', authorId: alice, authorLogin: 'alice' }, 40)
   assert.deepEqual(await db.listComments(['f']), [imported, authored])
 })
 
 test('existing comment tables migrate to nullable dates without changing records or history', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-comment-dates-'))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  t.after(async () => { await db?.close(); await rm(dir, { recursive: true, force: true }) })
+  const file = await openDbFile(t)
+  let { db } = file
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const original = await db.createComment({ findingId: 'f', body: 'Existing note', authorId: alice, authorLogin: 'alice' }, 20)
-  await db.close()
-  db = null
-  const sql = new DatabaseSync(path)
-  sql.exec(`ALTER TABLE managed_finding_comment RENAME TO previous_comments;
+  db = await file.reopen(sql => sql.exec(`ALTER TABLE managed_finding_comment RENAME TO previous_comments;
     CREATE TABLE managed_finding_comment (
       id TEXT PRIMARY KEY, finding_id TEXT NOT NULL, body TEXT NOT NULL,
       author_id TEXT REFERENCES managed_user(id) ON DELETE SET NULL, author_login TEXT,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, version INTEGER NOT NULL DEFAULT 1
     ) STRICT;
     INSERT INTO managed_finding_comment SELECT * FROM previous_comments;
-    DROP TABLE previous_comments;`)
-  sql.close()
-  db = openSqliteManagedDb(path)
+    DROP TABLE previous_comments;`))
   assert.deepEqual(await db.getComment(original.id), original)
   const undated = await db.createComment({ findingId: 'f', body: 'Undated import', authorId: null, authorLogin: null, createdAt: null, actor: { id: alice, login: 'alice' } }, 30)
   assert.equal(undated.createdAt, null)
   assert.equal(undated.updatedAt, null)
-  assert.equal((await db.listUsers()).find(user => user.id === alice).lastActivityAt, 30, 'import action has a date even when its text does not')
+  assert.equal(await lastActive(db, alice), 30, 'import action has a date even when its text does not')
   const ownUndated = await db.createComment({ findingId: 'f', body: 'Owned import', authorId: alice, authorLogin: 'alice', createdAt: null, updatedAt: null }, 31)
   const edited = await db.editComment(ownUndated.id, alice, 'alice', 'Edited import', 1, 'r', 40)
   assert.equal(edited.createdAt, null)
   assert.equal(edited.updatedAt, 40)
-  await db.close()
-  db = null
-  db = openSqliteManagedDb(path)
+  db = await file.reopen()
   assert.deepEqual(await db.getComment(original.id), original)
   assert.deepEqual(await db.getComment(undated.id), undated)
   assert.deepEqual(await db.getComment(ownUndated.id), edited)
-  assert.equal((await db.listActivity({ page: 1, limit: 100, kind: 'all', query: '', contexts: null })).total, 4)
+  assert.equal((await activity(db, 'all')).total, 4)
 })
 
 test('own comment deletion checks versions and retains body-free history until annotation purge', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const comment = await db.createComment({ findingId: 'f', body: 'Delete this body', authorId: alice, authorLogin: 'alice' }, 20)
   assert.equal(await db.deleteComment(comment.id, 'other', 'other', 1, 'r', 21), 'forbidden')
@@ -183,20 +144,19 @@ test('own comment deletion checks versions and retains body-free history until a
   assert.equal(await db.deleteComment(comment.id, alice, 'alice', 2, 'r', 41), null)
   assert.equal(await db.getComment(comment.id), null)
   assert.deepEqual(await db.listComments(['f']), [])
-  const history = await db.listActivity({ page: 1, limit: 100, kind: 'triage', query: '', contexts: null })
+  const history = await activity(db)
   assert.equal(history.total, 3)
   assert.equal(history.history[0].action, 'deleted a comment')
   assert.doesNotMatch(JSON.stringify(history), /Delete this body|New body/u)
-  assert.equal((await db.listUsers()).find(user => user.id === alice).lastActivityAt, 40)
+  assert.equal(await lastActive(db, alice), 40)
   assert.deepEqual(await db.listCommentedFindingIds(['f', 'absent']), ['f'])
   assert.equal(await db.deleteTriage(['f']), 1, 'explicit purge includes a deleted comment’s retained history')
   assert.deepEqual(await db.listCommentedFindingIds(['f']), [])
-  assert.equal((await db.listActivity({ page: 1, limit: 100, kind: 'all', query: '', contexts: null })).total, 0)
+  assert.equal((await activity(db, 'all')).total, 0)
 })
 
 test('unattributed deletion checks current admin role and version and audits the acting user', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const admin = await db.upsertUser(identity(1, 'admin'), 10)
   const manager = await db.upsertUser(identity(2, 'manager'), 10)
   await db.setUserRole(admin, 'admin')
@@ -213,17 +173,16 @@ test('unattributed deletion checks current admin role and version and audits the
   await db.setUserRole(admin, 'admin')
   assert.equal(await db.deleteComment(anonymous.id, admin, 'admin', 1, 'r', 40), 'deleted')
   assert.deepEqual(await db.listComments(['f']), [authored])
-  const history = await db.listActivity({ page: 1, limit: 100, kind: 'triage', query: '', contexts: null })
+  const history = await activity(db)
   assert.equal(history.total, 3, 'failed deletions do not add audit events')
   assert.equal(history.history[0].action, 'deleted a comment')
   assert.equal(history.history[0].actor, 'admin')
   assert.doesNotMatch(JSON.stringify(history), /Imported body|Owned body/u)
-  assert.equal((await db.listUsers()).find(user => user.id === admin).lastActivityAt, 40)
+  assert.equal(await lastActive(db, admin), 40)
 })
 
 test('comments have independent IDs, ownership, conflict detection, and body-free activity', async (t) => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const bob = await db.upsertUser(identity(2, 'bob'), 10)
   const a = await db.createComment({ findingId: 'f', body: 'Private note A', authorId: alice, authorLogin: 'alice' }, 20)
@@ -240,20 +199,19 @@ test('comments have independent IDs, ownership, conflict detection, and body-fre
   assert.equal(conflict, 'conflict')
   assert.equal((await db.getComment(b.id)).body, 'Private note B')
   assert.deepEqual(await db.editComment(a.id, alice, 'alice', 'Edited A', 2, 'r', 40), updated, 'no-op edits do not restamp the record')
-  const history = await db.listActivity({ page: 1, limit: 100, kind: 'triage', query: '', contexts: null })
+  const history = await activity(db)
   assert.equal(history.total, 3)
   assert.equal(history.history[0].action, 'edited a comment')
   assert.doesNotMatch(JSON.stringify(history), /Private note|Edited A|Stale A/u)
-  assert.equal((await db.listUsers()).find(user => user.id === alice).lastActivityAt, 30)
-  assert.equal((await db.listUsers()).find(user => user.id === bob).lastActivityAt, 21)
+  assert.equal(await lastActive(db, alice), 30)
+  assert.equal(await lastActive(db, bob), 21)
   await db.deleteTriage(['f'])
   assert.deepEqual(await db.listComments(['f']), [])
-  assert.equal((await db.listActivity({ page: 1, limit: 100, kind: 'all', query: '', contexts: null })).total, 0)
+  assert.equal((await activity(db, 'all')).total, 0)
 })
 
 test('same-timestamp comment and triage activity uses numeric ordering across admin and manager pages', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const alice = await db.upsertUser(identity(1, 'alice'), 10)
   const imported = { findingId: 'f', authorId: null, authorLogin: null, actor: { id: alice, login: 'alice' } }
   for (let i = 1; i <= 12; i++) {
@@ -277,60 +235,38 @@ test('same-timestamp comment and triage activity uses numeric ordering across ad
 })
 
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const sessions = {}
-  for (const [index, [name, role]] of [['admin', 'admin'], ['alice', 'triage'], ['bob', 'manage'], ['reader', 'view'], ['outside', 'triage']].entries()) {
-    const session = await createSession(config, db, identity(index + 1, name), Date.now())
-    await db.setUserRole(session.userId, role)
-    sessions[name] = session
-  }
-  await db.selectRepo({ repoId: 1, fullName: 'o/r', private: false, installationId: null, defaultBranch: 'main', htmlUrl: 'https://github.com/o/r', addedBy: sessions.admin.userId }, 10)
-  await db.createTeam('team', 'Team', 10)
-  await db.setTeamRepo('team', 1, 'src')
+  const db = openDb(t)
+  const sessions = await signInAs(db, { admin: 'admin', alice: 'triage', bob: 'manage', reader: 'view', outside: 'triage' })
+  await connectRepo(db, { repo: { ...repo, fullName: 'o/r', addedBy: sessions.admin.userId }, path: 'src' })
   for (const name of ['alice', 'bob', 'reader']) await db.setTeamMember('team', sessions[name].userId, { dependencies: false, security: false })
-  const reportStore = new Map()
-  for (const [id, directory] of [['r', 'src'], ['rescan', 'src'], ['outside', 'private']]) {
-    const bytes = Buffer.from(JSON.stringify({ findings: [{ id: 'own', file: 'a.js' }, { id: 'dep', file: 'node_modules/pkg/a.js' }, { id: 'secret', file: 'secret.js', security: true }] }))
-    reportStore.set(id, bytes)
-    await db.insertReport({ id, filename: `${id}.json`, repoId: 1, repoDirectory: directory, contentType: 'application/json', byteSize: bytes.length, sha256: id, uploadedBy: sessions.admin.userId, bundleId: null, bundleIntegrity: null, visible: true }, 10)
+  const bytes = Buffer.from(JSON.stringify({ findings: [{ id: 'own', file: 'a.js' }, { id: 'dep', file: 'node_modules/pkg/a.js' }, { id: 'secret', file: 'secret.js', security: true }] }))
+  const directories = { r: 'src', rescan: 'src', outside: 'private' }
+  for (const [id, repoDirectory] of Object.entries(directories)) {
+    await insertReport(db, id, bytes, { filename: `${id}.json`, repoId: 1, repoDirectory, sha256: id, uploadedBy: sessions.admin.userId, visible: true })
   }
-  let pending
-  const blobs = { get: id => Promise.resolve(reportStore.get(id) ?? null) }
-  const handler = createManagedRequestHandler({
-    config, db, reportStore: blobs, bundleStore: {}, avatarStore: {},
-    originGate: { trustProxy: false, isOriginAllowed: () => true }, isShuttingDown: () => false, track: promise => { pending = promise },
-  })
+  const blobs = { get: id => Promise.resolve(Object.hasOwn(directories, id) ? bytes : null) }
+  const handler = routesOf(db, { reportStore: blobs, bundleStore: {}, avatarStore: {} })
+  // What `name`, or no one, is answered, its fields beside its status.
   async function request(method, path, name, body, csrf = true) {
     const session = sessions[name]
-    const req = new Readable({ read() {} })
-    req.method = method; req.url = ['alice', 'reader', 'outside'].includes(name) ? `${path}?team=team` : path
-    req.headers = { 'content-type': 'application/json' }
-    if (session) req.headers.cookie = session.setCookie.split(';', 1)[0]
-    if (session && csrf) req.headers['x-csrf-token'] = session.csrfToken
-    const res = { statusCode: 0, body: '', headersSent: false,
-      writeHead(status) { this.statusCode = status },
-      end(data) { this.body = data?.toString() ?? ''; this.headersSent = true },
-    }
-    handler(req, res)
-    if (body !== undefined) req.push(JSON.stringify(body))
-    req.push(null)
-    await pending
-    return { status: res.statusCode, ...(res.body ? JSON.parse(res.body) : {}) }
+    const answer = await ask(handler, ['alice', 'reader', 'outside'].includes(name) ? `${path}?team=team` : path,
+      { method, session, csrf: csrf ? session?.csrfToken : null, body, headers: { 'content-type': 'application/json' } })
+    return { status: answer.status, ...answer.body }
   }
-  return { db, sessions, request, blobs }
+  const status = async (...asked) => (await request(...asked)).status
+  return { db, sessions, request, status, blobs }
 }
 
 test('comment API enforces author identity, team paths, visibility, CSRF, versions and read-only roles', async (t) => {
-  const { db, sessions, request } = await fixture(t)
+  const { db, sessions, request, status } = await fixture(t)
   const path = '/api/reports/r/comments'
   const payload = { findingId: 'own', body: '  Alice note  ', authorId: sessions.bob.userId, authorLogin: 'spoofed', authorName: 'Spoofed', createdAt: null, updatedAt: null }
-  assert.equal((await request('POST', path, null, payload)).status, 401)
-  assert.equal((await request('POST', path, 'alice', payload, false)).status, 403)
-  for (const user of ['reader', 'outside']) assert.equal((await request('POST', path, user, payload)).status, 404)
-  for (const body of ['', '  ', 123, 'a'.repeat(MAX_COMMENT_TEXT + 1)]) assert.equal((await request('POST', path, 'alice', { ...payload, body })).status, 400)
-  for (const findingId of ['dep', 'secret', 'absent']) assert.equal((await request('POST', path, 'alice', { ...payload, findingId })).status, 404)
-  assert.equal((await request('POST', '/api/reports/outside/comments', 'bob', payload)).status, 404, 'manager still obeys team paths')
+  assert.equal(await status('POST', path, null, payload), 401)
+  assert.equal(await status('POST', path, 'alice', payload, false), 403)
+  for (const user of ['reader', 'outside']) assert.equal(await status('POST', path, user, payload), 404)
+  for (const body of ['', '  ', 123, 'a'.repeat(MAX_COMMENT_TEXT + 1)]) assert.equal(await status('POST', path, 'alice', { ...payload, body }), 400)
+  for (const findingId of ['dep', 'secret', 'absent']) assert.equal(await status('POST', path, 'alice', { ...payload, findingId }), 404)
+  assert.equal(await status('POST', '/api/reports/outside/comments', 'bob', payload), 404, 'manager still obeys team paths')
   const first = await request('POST', path, 'alice', payload)
   assert.equal(first.status, 201)
   assert.equal(first.comment.body, 'Alice note')
@@ -352,47 +288,47 @@ test('comment API enforces author identity, team paths, visibility, CSRF, versio
   assert.equal((await request('GET', path, 'admin')).comments.length, 4)
   assert.equal((await request('GET', '/api/reports/rescan/comments', 'alice')).comments.length, 3, 'same finding shares its discussion across reports')
   const edit = `${path}/${first.comment.id}`
-  for (const user of ['bob', 'admin']) assert.equal((await request('PATCH', edit, user, { body: 'Overwrite Alice', version: 1 })).status, 403)
-  assert.equal((await request('PATCH', `${path}/${hidden.comment.id}`, 'alice', { body: 'Hidden', version: 1 })).status, 404)
-  assert.equal((await request('PATCH', edit, 'alice', { body: 'Edited', version: 1 }, false)).status, 403)
-  assert.equal((await request('PATCH', edit, 'alice', { body: 'Edited' })).status, 400)
+  for (const user of ['bob', 'admin']) assert.equal(await status('PATCH', edit, user, { body: 'Overwrite Alice', version: 1 }), 403)
+  assert.equal(await status('PATCH', `${path}/${hidden.comment.id}`, 'alice', { body: 'Hidden', version: 1 }), 404)
+  assert.equal(await status('PATCH', edit, 'alice', { body: 'Edited', version: 1 }, false), 403)
+  assert.equal(await status('PATCH', edit, 'alice', { body: 'Edited' }), 400)
   const updated = await request('PATCH', edit, 'alice', { body: 'Edited', version: 1 })
   assert.equal(updated.status, 200)
   assert.equal(updated.comment.version, 2)
-  assert.equal((await request('PATCH', edit, 'alice', { body: 'Stale', version: 1 })).status, 409)
-  assert.equal((await request('PATCH', edit, 'alice', { body: '', version: 2 })).status, 400)
+  assert.equal(await status('PATCH', edit, 'alice', { body: 'Stale', version: 1 }), 409)
+  assert.equal(await status('PATCH', edit, 'alice', { body: '', version: 2 }), 400)
   const legacy = read.comments.find(comment => comment.authorId === null)
-  assert.equal((await request('PATCH', `${path}/${legacy.id}`, 'admin', { body: 'Claim legacy', version: 1 })).status, 403)
-  assert.equal((await request('POST', '/api/reports/r/triage', 'alice', { entries: { own: { comment: 'Shared overwrite' } } })).status, 400)
-  assert.equal((await request('POST', '/api/reports/r/triage', 'alice', { entries: { own: null } })).status, 200)
+  assert.equal(await status('PATCH', `${path}/${legacy.id}`, 'admin', { body: 'Claim legacy', version: 1 }), 403)
+  assert.equal(await status('POST', '/api/reports/r/triage', 'alice', { entries: { own: { comment: 'Shared overwrite' } } }), 400)
+  assert.equal(await status('POST', '/api/reports/r/triage', 'alice', { entries: { own: null } }), 200)
   assert.equal((await request('GET', path, 'alice')).comments.length, 3)
   const managerHistory = await request('GET', '/api/admin/history?kind=triage', 'bob')
   assert.ok(managerHistory.history.some(event => event.action === 'edited a comment'))
   assert.equal(managerHistory.history.some(event => event.finding === 'dep'), true, 'managers oversee all finding types inside their team content')
   await db.removeTeamRepo('team', 1)
-  assert.equal((await request('GET', path, 'alice')).status, 404)
-  assert.equal((await request('PATCH', edit, 'alice', { body: 'After revocation', version: 2 })).status, 404)
+  assert.equal(await status('GET', path, 'alice'), 404)
+  assert.equal(await status('PATCH', edit, 'alice', { body: 'After revocation', version: 2 }), 404)
   assert.equal((await request('GET', '/api/admin/history?kind=triage', 'bob')).history.length, 0)
 })
 
 test('comment DELETE requires current ownership, access, CSRF and version', async t => {
-  const { db, sessions, request } = await fixture(t)
+  const { db, sessions, request, status } = await fixture(t)
   const path = '/api/reports/r/comments'
   const first = await request('POST', path, 'alice', { findingId: 'own', body: 'Alice note' })
   const second = await request('POST', path, 'bob', { findingId: 'own', body: 'Bob note' })
   const url = `${path}/${first.comment.id}`
-  assert.equal((await request('DELETE', url, null, { version: 1 })).status, 401)
-  assert.equal((await request('DELETE', url, 'alice', { version: 1 }, false)).status, 403)
-  for (const user of ['bob', 'admin']) assert.equal((await request('DELETE', url, user, { version: 1 })).status, 403)
-  for (const user of ['reader', 'outside']) assert.equal((await request('DELETE', url, user, { version: 1 })).status, 404)
-  assert.equal((await request('DELETE', url, 'alice', {})).status, 400)
-  assert.equal((await request('DELETE', url, 'alice', { version: 2 })).status, 409)
+  assert.equal(await status('DELETE', url, null, { version: 1 }), 401)
+  assert.equal(await status('DELETE', url, 'alice', { version: 1 }, false), 403)
+  for (const user of ['bob', 'admin']) assert.equal(await status('DELETE', url, user, { version: 1 }), 403)
+  for (const user of ['reader', 'outside']) assert.equal(await status('DELETE', url, user, { version: 1 }), 404)
+  assert.equal(await status('DELETE', url, 'alice', {}), 400)
+  assert.equal(await status('DELETE', url, 'alice', { version: 2 }), 409)
   const anonymous = await db.createComment({ findingId: 'own', body: 'Undated anonymous', authorId: null, authorLogin: null, createdAt: null }, 20)
-  assert.equal((await request('DELETE', `${path}/${anonymous.id}`, 'bob', { version: 1 })).status, 403)
+  assert.equal(await status('DELETE', `${path}/${anonymous.id}`, 'bob', { version: 1 }), 403)
   const hidden = await db.createComment({ findingId: 'secret', body: 'Hidden note', authorId: sessions.alice.userId, authorLogin: 'alice' }, 20)
-  assert.equal((await request('DELETE', `${path}/${hidden.id}`, 'alice', { version: 1 })).status, 404)
-  assert.equal((await request('DELETE', url, 'alice', { version: 1 })).status, 204)
-  assert.equal((await request('DELETE', url, 'alice', { version: 1 })).status, 404)
+  assert.equal(await status('DELETE', `${path}/${hidden.id}`, 'alice', { version: 1 }), 404)
+  assert.equal(await status('DELETE', url, 'alice', { version: 1 }), 204)
+  assert.equal(await status('DELETE', url, 'alice', { version: 1 }), 404)
   const remaining = (await request('GET', path, 'reader')).comments
   assert.deepEqual(new Set(remaining.map(comment => comment.id)), new Set([second.comment.id, anonymous.id]))
   assert.equal(remaining.find(comment => comment.id === anonymous.id).createdAt, null)
@@ -400,21 +336,21 @@ test('comment DELETE requires current ownership, access, CSRF and version', asyn
 })
 
 test('admins can DELETE unattributed comments with CSRF, finding access and a current version', async t => {
-  const { db, sessions, request } = await fixture(t)
+  const { db, sessions, request, status } = await fixture(t)
   const comment = await db.createComment({ findingId: 'own', body: 'Imported note', authorId: null, authorLogin: null, createdAt: null }, 20)
   const path = `/api/reports/r/comments/${comment.id}`
-  assert.equal((await request('DELETE', path, null, { version: 1 })).status, 401)
-  assert.equal((await request('DELETE', path, 'admin', { version: 1 }, false)).status, 403)
-  for (const user of ['alice', 'bob']) assert.equal((await request('DELETE', path, user, { version: 1 })).status, 403)
-  for (const user of ['reader', 'outside']) assert.equal((await request('DELETE', path, user, { version: 1 })).status, 404)
-  assert.equal((await request('DELETE', path, 'admin', {})).status, 400)
-  assert.equal((await request('DELETE', path, 'admin', { version: 2 })).status, 409)
-  assert.equal((await request('PATCH', path, 'admin', { body: 'Claim note', version: 1 })).status, 403)
+  assert.equal(await status('DELETE', path, null, { version: 1 }), 401)
+  assert.equal(await status('DELETE', path, 'admin', { version: 1 }, false), 403)
+  for (const user of ['alice', 'bob']) assert.equal(await status('DELETE', path, user, { version: 1 }), 403)
+  for (const user of ['reader', 'outside']) assert.equal(await status('DELETE', path, user, { version: 1 }), 404)
+  assert.equal(await status('DELETE', path, 'admin', {}), 400)
+  assert.equal(await status('DELETE', path, 'admin', { version: 2 }), 409)
+  assert.equal(await status('PATCH', path, 'admin', { body: 'Claim note', version: 1 }), 403)
   assert.deepEqual(await db.getComment(comment.id), comment)
   const unrelated = await db.createComment({ findingId: 'not-in-report', body: 'Unrelated note', authorId: null, authorLogin: null }, 20)
-  assert.equal((await request('DELETE', `/api/reports/r/comments/${unrelated.id}`, 'admin', { version: 1 })).status, 404)
-  assert.equal((await request('DELETE', path, 'admin', { version: 1 })).status, 204)
-  assert.equal((await request('DELETE', path, 'admin', { version: 1 })).status, 404)
+  assert.equal(await status('DELETE', `/api/reports/r/comments/${unrelated.id}`, 'admin', { version: 1 }), 404)
+  assert.equal(await status('DELETE', path, 'admin', { version: 1 }), 204)
+  assert.equal(await status('DELETE', path, 'admin', { version: 1 }), 404)
   assert.equal(await db.getComment(comment.id), null)
   const history = await request('GET', '/api/admin/history?kind=triage', 'admin')
   assert.equal(history.history[0].action, 'deleted a comment')
@@ -422,15 +358,20 @@ test('admins can DELETE unattributed comments with CSRF, finding access and a cu
   const former = await db.createComment({ findingId: 'own', body: 'Former user note', authorId: null, authorLogin: 'former-user' }, 20)
   const formerPath = `/api/reports/r/comments/${former.id}`
   await db.setUserRole(sessions.admin.userId, 'none')
-  assert.equal((await request('DELETE', formerPath, 'admin', { version: 1 })).status, 403)
+  assert.equal(await status('DELETE', formerPath, 'admin', { version: 1 }), 403)
   assert.deepEqual(await db.getComment(former.id), former)
   await db.setUserRole(sessions.admin.userId, 'admin')
-  assert.equal((await request('DELETE', formerPath, 'admin', { version: 1 })).status, 204)
+  assert.equal(await status('DELETE', formerPath, 'admin', { version: 1 }), 204)
 })
 
+const revocations = {
+  team: db => db.removeTeamRepo('team', 1),
+  role: (db, userId) => db.setUserRole(userId, 'none'),
+  security: (db, userId) => db.setTeamMember('team', userId, { dependencies: false, security: false }),
+}
 for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
-  for (const revoke of ['team', 'role', 'security']) {
-    test(`comments ${method} rechecks ${revoke} access after a cold report read`, async t => {
+  for (const [kind, revoke] of Object.entries(revocations)) {
+    test(`comments ${method} rechecks ${kind} access after a cold report read`, async t => {
       const { db, sessions, request, blobs } = await fixture(t)
       const userId = sessions.alice.userId
       await db.setTeamMember('team', userId, { dependencies: false, security: true })
@@ -445,12 +386,9 @@ for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
       const path = `/api/reports/r/comments${method === 'PATCH' || method === 'DELETE' ? `/${comment.id}` : ''}`
       const pending = request(method, path, 'alice', method === 'GET' ? undefined : { findingId: 'secret', body: 'Changed', version: 1 })
       await started.promise
-      if (revoke === 'team') await db.removeTeamRepo('team', 1)
-      if (revoke === 'role') await db.setUserRole(userId, 'none')
-      if (revoke === 'security') await db.setTeamMember('team', userId, { dependencies: false, security: false })
+      await revoke(db, userId)
       gate.resolve()
-      const result = await pending
-      assert.equal(result.status, 404)
+      assert.equal((await pending).status, 404)
       assert.deepEqual(await db.listComments(['secret']), [comment], 'revoked access cannot modify or add comments')
     })
   }

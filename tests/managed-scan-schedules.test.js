@@ -3,14 +3,16 @@
 // them and find the stasis.lock.json files they build.
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { isScheduleLockfile, lockfileDirectory, nextScheduleRun, parseScheduleInput, parseScheduleScans, parseScheduleTargets } from '../common/managed/scan-schedule.ts'
 import { checkScanSchedules, checkScheduledRuns, github, head, scheduleInput, scheduleScan, scheduleUsers } from './_managed-scan-schedules.js'
 import { routes } from './_managed-mutation-safety.js'
+import { userTokens } from './_managed-repository.js'
+import { cookieOf, openDb } from './_managed-server.js'
 
 const at = iso => Date.parse(iso)
 const opus = { model: DEFAULT_MANAGED_SCAN_MODEL, effort: 'max' }
+const ROOT = [{ repoId: 1, path: 'stasis.lock.json' }]
 
 describe('Scan schedule model', () => {
   test('the next run is the first slot of its cadence after a time, in UTC, never at it', () => {
@@ -58,7 +60,7 @@ describe('Scan schedule model', () => {
   })
 
   test('a schedule is told wrong by its first wrong part', () => {
-    const good = scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }])
+    const good = scheduleInput(ROOT)
     assert.deepEqual(parseScheduleInput({ ...good, name: '  Nightly  ' }, MANAGED_SCAN_MODELS), { ok: true, schedule: good })
     assert.deepEqual(parseScheduleInput({ ...good, cadence: { every: 'week', weekday: 0, hour: 23, more: 1 } }, MANAGED_SCAN_MODELS).schedule.cadence,
       { every: 'week', weekday: 0, hour: 23 })
@@ -74,33 +76,28 @@ describe('Scan schedule model', () => {
 })
 
 test('SQLite scan schedules: each its owner\'s, its targets held to grants as they are now', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkScanSchedules(db)
+  await checkScanSchedules(openDb(t))
 })
 
 test('SQLite queues each due run once, and has one runner at a time take each of its lockfiles', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkScheduledRuns(db)
+  await checkScheduledRuns(openDb(t))
 })
 
 // The app's routes, as `users[who]` asks them, a mutation with its CSRF token unless `csrf` is false.
 async function api(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const users = await scheduleUsers(db)
-  for (const user of Object.values(users)) await db.setUserTokens(user.userId, { accessToken: `token-${user.userId}`, refreshToken: null, expiresAt: null })
+  for (const user of Object.values(users)) await db.setUserTokens(user.userId, { ...userTokens, accessToken: `token-${user.userId}` })
   const send = routes(db)
   const ask = (method, url, { who = 'admin', body, csrf = true } = {}) =>
-    send(method, url, { cookie: users[who].setCookie.split(';')[0], csrf: csrf && method !== 'GET' ? users[who].csrfToken : undefined, body })
+    send(method, url, { cookie: cookieOf(users[who]), csrf: csrf && method !== 'GET' ? users[who].csrfToken : undefined, body })
   return { db, users, ask }
 }
 
 test('schedules are kept through their endpoints: created, listed, paused, replaced and deleted, held to their owners and the models Scans offers', async t => {
   const { ask } = await api(t)
   const path = '/api/admin/scan-schedules'
-  const created = await ask('POST', path, { body: scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]) })
+  const created = await ask('POST', path, { body: scheduleInput(ROOT) })
   assert.equal(created.status, 201)
   const { id } = created.json()
   assert.match(id, /^[a-f\d-]{36}$/u)
@@ -112,15 +109,15 @@ test('schedules are kept through their endpoints: created, listed, paused, repla
   assert.deepEqual((await ask('GET', path, { who: 'manager' })).json().schedules.map(schedule => schedule.name), ['Apps'])
   assert.equal((await ask('GET', path, { who: 'triager' })).status, 403)
 
-  for (const [body, error] of [[{ ...scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), name: '' }, 'bad-name'],
-    [scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }], { scans: [{ ...scheduleScan, model: 'acme/unknown' }] }), 'bad-scans'],
+  for (const [body, error] of [[{ ...scheduleInput(ROOT), name: '' }, 'bad-name'],
+    [scheduleInput(ROOT, { scans: [{ ...scheduleScan, model: 'acme/unknown' }] }), 'bad-scans'],
     [scheduleInput([{ repoId: 1, path: 'package.json' }]), 'bad-targets'], [[], 'bad-schedule']]) {
     const refused = await ask('POST', path, { body })
     assert.deepEqual([refused.status, refused.json().error], [400, error])
   }
   assert.deepEqual((await ask('POST', path, { who: 'manager', body: scheduleInput([{ repoId: 2, path: 'stasis.lock.json' }]) })).json(), { error: 'no-repository' })
-  assert.deepEqual((await ask('POST', path, { who: 'manager', body: scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]) })).json(), { error: 'target-scope' })
-  assert.equal((await ask('POST', path, { body: scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), csrf: false })).status, 403, 'a mutation takes its CSRF token')
+  assert.deepEqual((await ask('POST', path, { who: 'manager', body: scheduleInput(ROOT) })).json(), { error: 'target-scope' })
+  assert.equal((await ask('POST', path, { body: scheduleInput(ROOT), csrf: false })).status, 403, 'a mutation takes its CSRF token')
   assert.equal((await ask('PUT', `${path}/${id}`)).status, 405)
   assert.equal((await ask('POST', `${path}/${id}`)).status, 405)
 
@@ -130,7 +127,7 @@ test('schedules are kept through their endpoints: created, listed, paused, repla
   const replaced = await ask('PATCH', `${path}/${id}`, { body: scheduleInput([{ repoId: 2, path: 'web/stasis.lock.json' }], { name: 'Weekly', cadence: { every: 'week', weekday: 1, hour: 2 } }) })
   assert.deepEqual([replaced.status, replaced.json().name, replaced.json().targets.map(target => target.fullName)], [200, 'Weekly', ['org/repo2']])
   const theirs = managers.json().id
-  assert.equal((await ask('PATCH', `${path}/${theirs}`, { body: scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]) })).json().error, 'not-owner', 'an admin replaces none of another\'s')
+  assert.equal((await ask('PATCH', `${path}/${theirs}`, { body: scheduleInput(ROOT) })).json().error, 'not-owner', 'an admin replaces none of another\'s')
   assert.equal((await ask('PATCH', `${path}/${theirs}`, { body: { enabled: false } })).status, 200, 'but pauses it')
   assert.equal((await ask('DELETE', `${path}/${id}`, { who: 'manager' })).status, 404, 'nor may a manager see an admin\'s')
   assert.equal((await ask('DELETE', `${path}/${theirs}`)).status, 200)

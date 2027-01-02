@@ -39,27 +39,29 @@ beforeEach(t => {
   })
 })
 function dialog() { return Object.assign(new Dialog(), { reportId: 'report', file: 'main.js', line: '80-85' }) }
+async function opened() {
+  const view = dialog()
+  await view._load()
+  return view
+}
 
 test('the source popup uses the recorded format after resolving a report path alias', async t => {
   t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ integrity: 'bundle',
     files: [['bin/example', 'const example = 1']], paths: [['main.js', 'bin/example']], formats: [['bin/example', 'commonjs']] })))
-  const view = dialog()
-  await view._load()
+  const view = await opened()
   assert.equal(view._path, 'bin/example')
   assert.deepEqual(highlightCalls, [{ content: 'const example = 1', lang: 'javascript' }])
   view._finish(null)
 })
 
 test('the popup resolves the full file and reuses report source memory across opens', async () => {
-  const first = dialog()
-  await first._load()
+  const first = await opened()
   assert.equal(first._path, 'src/main.js')
   assert.equal(first._content, content, 'keep every line, including those outside the citation')
   assert.equal(first._loading, false)
   first._finish(null)
   assert.equal(first._content, null)
-  const second = dialog()
-  await second._load()
+  const second = await opened()
   assert.equal(second._content, content)
   assert.equal(calls, 1)
   second._finish(null)
@@ -104,21 +106,19 @@ test('a reset during loading discards the stale response and closes the popup', 
   assert.equal(view._content, null)
 })
 
-test('missing sources and cached failures keep the unavailable popup open without refetching', async t => {
-  for (const status of [204, 503]) {
-    clearReportSources()
+for (const [name, status] of [['missing sources', 204], ['cached failures', 503]]) {
+  test(`${name} keep the unavailable popup open without refetching`, async t => {
     const fetch = t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(null, { status })))
     for (let open = 0; open < 2; open++) {
-      const view = dialog()
-      await view._load()
+      const view = await opened()
       assert.equal(view._content, null)
       assert.equal(view._loading, false)
       assert.ok(!view._settled, 'Source unavailable must stay visible on every open')
       view._finish(null)
     }
     assert.equal(fetch.mock.callCount(), 1)
-  }
-})
+  })
+}
 
 for (const [name, reset] of [
   ['logout', () => managedAppState.setSession(null)],
@@ -128,10 +128,8 @@ for (const [name, reset] of [
 ]) {
   test(`${name} closes both a newly failed popup and one opened from a cached failure`, async t => {
     t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(null, { status: 503 })))
-    const first = dialog()
-    await first._load()
-    const cached = dialog()
-    await cached._load()
+    const first = await opened()
+    const cached = await opened()
     assert.ok(!first._settled && !cached._settled)
     reset()
     assert.equal(first._settled, true)

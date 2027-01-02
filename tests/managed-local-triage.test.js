@@ -5,22 +5,27 @@ import { loadRepoUrlFor, propagateRepoUrlChangesFromStorage, saveRepoUrlFor, sta
 import { drainWriteChain } from '../client/secure-storage.js'
 import { reloadTriageFromStorage, saveTriage, setManagedTriageChangeNotifier, setTriageChangeNotifier } from '../client/triage.js'
 
-test('managed edits never persist over local triage and do not replace its sync notifier', async (t) => {
-  const original = { mode: state.serverMode, local: state.localMode, triage: new Map(state.triage) }
+// Starts in E2E mode without triage; the state is as it was once the test ends.
+function startInE2e(t) {
+  const { currentFile, localMode, repoEditing, repoUrl, serverMode } = state, triage = new Map(state.triage)
   t.after(() => {
-    state.serverMode = original.mode
-    state.localMode = original.local
+    Object.assign(state, { currentFile, localMode, repoEditing, repoUrl, serverMode })
     state.triage.clear()
-    for (const [id, entry] of original.triage) state.triage.set(id, entry)
+    for (const [id, entry] of triage) state.triage.set(id, entry)
+  })
+  Object.assign(state, { serverMode: 'e2e', localMode: false })
+  state.triage.clear()
+}
+
+test('managed edits never persist over local triage and do not replace its sync notifier', async (t) => {
+  startInE2e(t)
+  t.after(() => {
     setManagedTriageChangeNotifier(null)
     setTriageChangeNotifier(null)
   })
   let localSaves = 0, managedSaves = 0
   setTriageChangeNotifier(() => { localSaves++ })
   setManagedTriageChangeNotifier(() => { managedSaves++ })
-  state.serverMode = 'e2e'
-  state.localMode = false
-  state.triage.clear()
   state.triage.set('local-only', { comment: 'Keep this annotation' })
   await saveTriage()
   const writes = t.mock.method(localStorage, 'setItem')
@@ -43,18 +48,8 @@ test('managed edits never persist over local triage and do not replace its sync 
 })
 
 test('local triage waits for a local consumer and cannot hydrate a managed surface', async (t) => {
-  const previousLocal = state.localMode, previousMode = state.serverMode
-  const previousTriage = new Map(state.triage)
-  t.after(() => {
-    state.serverMode = previousMode
-    state.localMode = previousLocal
-    state.triage.clear()
-    for (const [id, entry] of previousTriage) state.triage.set(id, entry)
-    localStorage.removeItem('deepview.triage.pending')
-  })
-  state.serverMode = 'e2e' // the unconfirmed default on a cold first visit
-  state.localMode = false
-  state.triage.clear()
+  startInE2e(t) // the unconfirmed default on a cold first visit
+  t.after(() => localStorage.removeItem('deepview.triage.pending'))
   localStorage.setItem('deepview.triage.pending', JSON.stringify({ 'local-only': { color: 'red' } }))
   const reads = []
   const getItem = localStorage.getItem.bind(localStorage)
@@ -84,10 +79,7 @@ test('local triage waits for a local consumer and cannot hydrate a managed surfa
 })
 
 test('managed repository edits stay in memory and preserve a same-name local report', async (t) => {
-  const previous = { serverMode: state.serverMode, localMode: state.localMode, currentFile: state.currentFile, repoUrl: state.repoUrl, repoEditing: state.repoEditing }
-  t.after(() => Object.assign(state, previous))
-  state.serverMode = 'e2e'
-  state.localMode = false
+  startInE2e(t)
   const filename = 'managed-isolation-report.json'
   saveRepoUrlFor(filename, 'local/keep-me')
   await drainWriteChain()

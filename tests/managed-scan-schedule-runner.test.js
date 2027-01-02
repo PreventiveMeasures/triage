@@ -4,7 +4,6 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { mock, test } from 'node:test'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
 import * as builder from '../server-managed/bundle-build.ts'
 import { BUNDLE_BUILD_TIMEOUT_MS } from '../server-managed/bundle-build-leases.ts'
 import { bundleIntegrity } from '../server-managed/bundle.ts'
@@ -16,6 +15,7 @@ const { scheduledTargetRunner } = await import('../server-managed/http.ts')
 const { scanScheduleRunner } = await import('../server-managed/scan-schedule-runner.ts')
 const { config, memoryStore } = await import('./_managed-mutation-safety.js')
 const { github, head, scheduleInput, scheduleUsers } = await import('./_managed-scan-schedules.js')
+const { openDb } = await import('./_managed-server.js')
 
 const due = Date.parse('2026-12-06T06:00:00Z')
 const DAY = 86_400_000
@@ -53,8 +53,7 @@ function repository(url) {
 // Each user with a GitHub token; a runner whose clock is `clock.now`, its builds
 // `builds` (built of each request's directory, unless `build` is replaced).
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
+  const db = openDb(t)
   const users = await scheduleUsers(db)
   for (const user of Object.values(users)) await db.setUserTokens(user.userId, { accessToken: `token-${user.userId}`, refreshToken: null, expiresAt: null })
   github(t, repository)
@@ -68,19 +67,20 @@ async function fixture(t) {
   build = (_db, request) => { builds.push(request); return Promise.resolve(built(request)) }
   const clock = { now: due }
   const runner = scanScheduleRunner({ db, runTarget: scheduledTargetRunner(deps), signal: new AbortController().signal, now: () => clock.now })
-  const results = async (who, id) => Object.fromEntries((await db.listScanSchedules(users[who].sid)).find(schedule => schedule.id === id).targets
+  // `who`'s schedule of repo1's lockfiles at `paths`, first due at `due` unless saved later.
+  const schedule = (who, paths, { id = null, at = due - 1, ...more } = {}) =>
+    db.saveScanSchedule(users[who].sid, id, scheduleInput(paths.map(path => ({ repoId: 1, path })), more), at)
+  const results = async (who, id) => Object.fromEntries((await db.listScanSchedules(users[who].sid)).find(saved => saved.id === id).targets
     .map(({ path, result }) => [path, result && [result.state, result.error ?? result.scanStatus]]))
-  return { db, users, blobs: bundleStore.blobs, builds, built, clock, runner, results }
+  return { db, users, blobs: bundleStore.blobs, builds, built, clock, runner, schedule, results }
 }
 
 const counts = (more = {}) => ({ queued: 0, more: false, built: 0, unchanged: 0, skipped: 0, failed: 0, ...more })
 
 test('a due schedule\'s lockfiles are built at their default branch head behind no request, kept as their owner\'s bundles, their scans not sent', async t => {
   const f = await fixture(t)
-  const before = due - 3600_000
-  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }, { repoId: 1, path: 'apps/cli/stasis.lock.json' },
-    { repoId: 1, path: 'libs/stasis.lock.json' }]), before)
-  const theirs = await f.db.saveScanSchedule(f.users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name: 'Apps' }), before)
+  const mine = await f.schedule('admin', ['stasis.lock.json', 'apps/cli/stasis.lock.json', 'libs/stasis.lock.json'])
+  const theirs = await f.schedule('manager', ['apps/web/stasis.lock.json'], { name: 'Apps' })
   f.clock.now = due - 1
   assert.deepEqual(await f.runner.run(), counts(), 'none due yet')
   f.clock.now = due
@@ -108,7 +108,7 @@ test('a due schedule\'s lockfiles are built at their default branch head behind 
   assert.equal(f.builds.length, 2)
   assert.deepEqual((await f.results('manager', theirs.id))['apps/web/stasis.lock.json'], ['unchanged', null])
   // Otherwise built again, its identical bytes keeping their bundle.
-  await f.db.saveScanSchedule(f.users.manager.sid, theirs.id, scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name: 'Apps', onlyChanged: false }), due + DAY)
+  await f.schedule('manager', ['apps/web/stasis.lock.json'], { id: theirs.id, at: due + DAY, name: 'Apps', onlyChanged: false })
   f.clock.now = due + 2 * DAY
   assert.deepEqual(await f.runner.run(), counts({ queued: 2, built: 1, unchanged: 1, skipped: 2 }))
   assert.deepEqual([f.builds.length, f.blobs.size, (await f.db.listBundles()).length], [3, 2, 2])
@@ -116,7 +116,7 @@ test('a due schedule\'s lockfiles are built at their default branch head behind 
 
 test('the owner\'s access is checked again before a lockfile is built and before its bundle is kept', async t => {
   const f = await fixture(t)
-  const theirs = await f.db.saveScanSchedule(f.users.manager.sid, null, scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name: 'Apps' }), due - 1)
+  const theirs = await f.schedule('manager', ['apps/web/stasis.lock.json'], { name: 'Apps' })
   const run = async () => {
     f.clock.now += DAY
     await f.runner.run()
@@ -151,7 +151,7 @@ test('the owner\'s access is checked again before a lockfile is built and before
 
 test('a lockfile whose build slot is another\'s waits for the next runner, its try not counted; one that fails is told why', async t => {
   const f = await fixture(t)
-  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'stasis.lock.json' }]), due - 1)
+  const mine = await f.schedule('admin', ['stasis.lock.json'])
   build = () => Promise.reject(new builder.BundleBuildError(429, 'build-busy'))
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, more: true }))
   assert.deepEqual(await f.results('admin', mine.id), { 'stasis.lock.json': ['queued', null] })
@@ -181,8 +181,7 @@ test('a lockfile whose build slot is another\'s waits for the next runner, its t
 
 test('a config whose entries a build can\'t take whole fails, none of it built', async t => {
   const f = await fixture(t)
-  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, scheduleInput([{ repoId: 1, path: 'big/stasis.lock.json' },
-    { repoId: 1, path: 'globbed/stasis.lock.json' }, { repoId: 1, path: 'crowded/stasis.lock.json' }]), due - 1)
+  const mine = await f.schedule('admin', ['big/stasis.lock.json', 'globbed/stasis.lock.json', 'crowded/stasis.lock.json'])
   assert.deepEqual(await f.runner.run(), counts({ queued: 1, failed: 3 }))
   assert.deepEqual(await f.results('admin', mine.id), { 'big/stasis.lock.json': ['failed', 'too-many-entries'],
     'globbed/stasis.lock.json': ['failed', 'config-patterns'], 'crowded/stasis.lock.json': ['failed', 'directory-too-large'] })
@@ -194,9 +193,8 @@ test('an identical bundle its owner can\'t read is not theirs for being built ag
   const integrity = bundleIntegrity(Buffer.from('bundle of /apps/web'))
   await f.db.insertBundle({ id: 'unassigned', integrity, filename: 'web.stasis.code.br', kind: 'stasis', byteSize: 1,
     uploadedBy: f.users.admin.userId, uploadedByLogin: 'admin', repoId: null }, 1)
-  const input = name => scheduleInput([{ repoId: 1, path: 'apps/web/stasis.lock.json' }], { name })
-  const theirs = await f.db.saveScanSchedule(f.users.manager.sid, null, input('Apps'), due - 1)
-  const mine = await f.db.saveScanSchedule(f.users.admin.sid, null, input('Mine'), due - 1)
+  const theirs = await f.schedule('manager', ['apps/web/stasis.lock.json'], { name: 'Apps' })
+  const mine = await f.schedule('admin', ['apps/web/stasis.lock.json'], { name: 'Mine' })
   assert.deepEqual(await f.runner.run(), counts({ queued: 2, built: 1, skipped: 1 }))
   assert.deepEqual(await f.results('manager', theirs.id), { 'apps/web/stasis.lock.json': ['skipped', 'bundle-conflict'] })
   assert.deepEqual(await f.results('admin', mine.id), { 'apps/web/stasis.lock.json': ['built', 'unsupported'] }, 'an admin reads every bundle')

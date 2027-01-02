@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, mock, test } from 'node:test'
-import { templates } from './_lit.js'
+import { templateText, templates } from './_lit.js'
 
 const state = { serverMode: 'managed', localMode: false, managedSession: { id: 'alice', role: 'triage' },
   managedReports: [{ id: 'report' }], reports: [], managedComments: new Map() }
@@ -50,18 +50,20 @@ async function open(t) {
   t.after(() => { if (dialog.isConnected) dialog._finish() })
   return dialog
 }
+// The report's comments, read again as the server has them: `comments`.
+function refresh(comments) {
+  serverComments = comments
+  return loadManagedReportComments('report')
+}
 
 test('an open discussion receives remote comment additions, edits and deletions without Refresh', async t => {
   const dialog = await open(t)
   const added = { ...original, id: 'second', body: 'Added elsewhere' }
-  serverComments = [original, added]
-  await loadManagedReportComments('report')
-  assert.deepEqual(dialog._comments, serverComments)
-  serverComments = [{ ...original, body: 'Edited elsewhere', version: 2 }, added]
-  await loadManagedReportComments('report')
-  assert.deepEqual(dialog._comments, serverComments)
-  serverComments = []
-  await loadManagedReportComments('report')
+  for (const comments of [[original, added], [{ ...original, body: 'Edited elsewhere', version: 2 }, added]]) {
+    await refresh(comments)
+    assert.deepEqual(dialog._comments, comments)
+  }
+  await refresh([])
   assert.deepEqual(dialog._comments, [])
 })
 
@@ -71,8 +73,7 @@ test('live updates preserve drafts, original edit versions, busy state and error
   dialog._value = 'Unsent draft'
   dialog._busy = true
   dialog._error = 'Existing error'
-  serverComments = [{ ...original, body: 'Remote edit', version: 2 }]
-  await loadManagedReportComments('report')
+  await refresh([{ ...original, body: 'Remote edit', version: 2 }])
   assert.equal(dialog._comments[0].body, 'Remote edit')
   assert.equal(dialog._value, 'Unsent draft')
   assert.equal(dialog._editing.version, 1, 'keep optimistic concurrency protection for the draft')
@@ -83,13 +84,11 @@ test('live updates preserve drafts, original edit versions, busy state and error
 test('live discussion scrolling follows the bottom but preserves a reader browsing older comments', async t => {
   const dialog = await open(t)
   dialog.thread.scrollTop = 800
-  serverComments = [original, { ...original, id: 'new' }]
-  await loadManagedReportComments('report')
+  await refresh([original, { ...original, id: 'new' }])
   await settle()
   assert.equal(dialog.thread.scrollTop, 1000)
   dialog.thread.scrollTop = 100
-  serverComments = []
-  await loadManagedReportComments('report')
+  await refresh([])
   await settle()
   assert.equal(dialog.thread.scrollTop, 100)
 })
@@ -152,12 +151,10 @@ test('the textarea is disabled while a comment is saved or deleted, not for the 
 test('the composer replies as the signed-in user by the name they chose, else by their login', async t => {
   const session = state.managedSession
   t.after(() => { state.managedSession = session })
-  const text = value => Array.isArray(value) ? value.map(text).join('') : value?.strings ? value.strings.map((part, i) => part + text(value.values[i])).join('')
-    : value == null || typeof value === 'symbol' ? '' : String(value)
   const dialog = await open(t)
   for (const [name, shown] of [['Alice Example', 'Alice Example'], [null, 'alice'], ['  ', 'alice']]) {
     state.managedSession = { ...session, login: 'alice', name }
-    assert.match(text(dialog.render()), new RegExp(`Reply as <strong>${shown}</strong>`, 'u'))
+    assert.match(templateText(dialog.render()), new RegExp(`Reply as <strong>${shown}</strong>`, 'u'))
   }
 })
 
@@ -165,8 +162,7 @@ test('disconnect removes the live subscription and reopening reads the latest co
   const dialog = await open(t)
   dialog._finish()
   const before = dialog._comments
-  serverComments = [{ ...original, body: 'After closing' }]
-  await loadManagedReportComments('report')
+  await refresh([{ ...original, body: 'After closing' }])
   assert.equal(dialog._comments, before)
   const reopened = await open(t)
   assert.equal(reopened._comments[0].body, 'After closing')
@@ -176,8 +172,7 @@ test('a dialog from the previous view closes instead of adopting another report 
   const dialog = await open(t)
   const before = dialog._comments
   state.reports = [{ _managedReportId: 'report', groups: [[finding]] }]
-  serverComments = [{ ...original, body: 'Next view' }]
-  await loadManagedReportComments('report')
+  await refresh([{ ...original, body: 'Next view' }])
   assert.equal(dialog._settled, true)
   assert.equal(dialog._comments, before)
 })

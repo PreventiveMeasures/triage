@@ -26,11 +26,15 @@ function fixture(kind, files, workspaces = [], stored = []) {
   }
   const api = { send: (path, body, headers) => {
     assert.equal(path, `/api/admin/${kind}s`, 'no team, triage, location or publication endpoints')
+    if (body) f.refuse(body.name)
     requests.push({ path, body, headers })
     return body ? { id: 'uploaded' } : { [`${kind}s`]: stored }
   } }
-  return { source, deps, api, signal, reads, requests }
+  // `refuse`, told an upload's name, throws to fail it; `uploaded` names those taken.
+  const f = { source, deps, api, signal, reads, requests, refuse() {}, uploaded: () => requests.filter(request => request.body).map(request => request.body.name) }
+  return f
 }
+const reportFiles = names => new Map(names.map(name => [`${name}.json`, new File([report(name)], `${name}.json`)]))
 
 test('bundle preview groups all local files by workspace, shares selections and disables stored content', async () => {
   const files = new Map(['shared', 'present', 'local', 'loose'].map(name => [integrity(name), new File([name], `${name}.bundle`)]))
@@ -74,40 +78,35 @@ test('report duplicates use content and analyzer, preserve embedded locations, a
   for (const upload of uploads) assert.deepEqual(Object.keys(upload.headers), ['x-report-filename'])
 })
 
-test('execution refreshes existing content and rejects changed preview bytes before sending', async () => {
-  for (const kind of ['report', 'bundle']) {
-    const before = kind === 'report' ? report('before') : 'before'
-    const value = kind === 'report' ? 'report.json' : integrity(before)
-    const files = new Map([[value, new File([before], value)]])
-    const stored = []
+for (const [kind, value, before, after, kept] of [
+  ['report', 'report.json', report('before'), report('after'), { sha256: hash(report('before')), analyzer: 'test' }],
+  ['bundle', integrity('before'), 'before', 'after', { integrity: integrity('before') }],
+]) {
+  test(`execution refreshes existing content and rejects changed preview bytes before sending (${kind})`, async () => {
+    const files = new Map([[value, new File([before], value)]]), stored = []
     const f = fixture(kind, files, [], stored)
     const plan = await prepareLocalContentImport(kind, f)
-    files.set(value, new File([kind === 'report' ? report('after') : 'after'], value))
+    files.set(value, new File([after], value))
     await assert.rejects(runLocalContentImport(plan, [value], f), /changed/u)
-    assert.equal(f.requests.some(request => request.body), false)
-    stored.push(kind === 'report' ? { sha256: hash(before), analyzer: 'test' } : { integrity: value })
+    assert.deepEqual(f.uploaded(), [])
+    stored.push(kept)
     assert.equal(await runLocalContentImport(plan, [value], f), 0)
     assert.equal(plan.items[0].present, true)
-  }
-})
+  })
+}
 
 test('selection excludes unchecked and unreadable reports; successful partial uploads are not retried', async () => {
-  const files = new Map(['one', 'two', 'invalid'].map(name => [`${name}.json`, new File([name === 'invalid' ? 'not a report' : report(name)], `${name}.json`)]))
+  const files = reportFiles(['one', 'two']).set('invalid.json', new File(['not a report'], 'invalid.json'))
   const f = fixture('report', files)
   const plan = await prepareLocalContentImport('report', f)
   assert.ok(plan.items[2].error)
-  const send = f.api.send
-  let fail = true
-  f.api.send = (path, body, headers) => {
-    if (fail && body?.name === 'two.json') throw new Error('temporary failure')
-    return send(path, body, headers)
-  }
+  f.refuse = name => { if (name === 'two.json') throw new Error('temporary failure') }
   const imported = new Set()
   await assert.rejects(runLocalContentImport(plan, [...files.keys()], { ...f, imported }), /temporary failure/u)
   assert.deepEqual([...imported], ['one.json'])
-  fail = false
+  f.refuse = () => {}
   assert.equal(await runLocalContentImport(plan, ['two.json', 'invalid.json'], { ...f, imported }), 2)
-  assert.deepEqual(f.requests.filter(request => request.body).map(request => request.body.name), ['one.json', 'two.json'])
+  assert.deepEqual(f.uploaded(), ['one.json', 'two.json'])
 })
 
 test('last-known cloud status requires matching report bytes and supports immutable bundle identities', () => {
@@ -124,40 +123,33 @@ test('last-known cloud status requires matching report bytes and supports immuta
   } finally { localStorage.removeItem(key) }
 })
 
-const forbidden = () => Object.assign(new Error('Import request failed (HTTP 403: csrf-mismatch). You can retry the remaining steps.'),
-  { detail: 'Import request failed (HTTP 403: csrf-mismatch).' })
-
 test('a failed report does not stop the rest, every failure is named, and importing again retries only failures', async () => {
-  const files = new Map(['one', 'two', 'three', 'four'].map(name => [`${name}.json`, new File([report(name)], `${name}.json`)]))
+  const files = reportFiles(['one', 'two', 'three', 'four'])
   const f = fixture('report', files)
   const plan = await prepareLocalContentImport('report', f)
-  const send = f.api.send
-  let fail = true
-  f.api.send = (path, body, headers) => {
-    if (fail && body?.name === 'two.json') throw forbidden()
-    if (fail && body?.name === 'four.json') throw new Error('temporary failure')
-    return send(path, body, headers)
+  const detail = 'Import request failed (HTTP 403: csrf-mismatch).'
+  f.refuse = name => {
+    if (name === 'two.json') throw Object.assign(new Error(`${detail} You can retry the remaining steps.`), { detail })
+    if (name === 'four.json') throw new Error('temporary failure')
   }
   const imported = new Set()
   await assert.rejects(runLocalContentImport(plan, [...files.keys()], { ...f, imported }), {
     message: 'Imported 2 of 4 reports. Could not import two.json: Import request failed (HTTP 403: csrf-mismatch); four.json: temporary failure. Import again to retry them.',
   })
   assert.deepEqual([...imported], ['one.json', 'three.json'])
-  fail = false
+  f.refuse = () => {}
   assert.equal(await runLocalContentImport(plan, [...files.keys()], { ...f, imported }), 4)
-  assert.deepEqual(f.requests.filter(request => request.body).map(request => request.body.name), ['one.json', 'three.json', 'two.json', 'four.json'])
+  assert.deepEqual(f.uploaded(), ['one.json', 'three.json', 'two.json', 'four.json'])
 })
 
 test('cancellation still ends a local import', async () => {
-  const files = new Map(['one', 'two', 'three'].map(name => [`${name}.json`, new File([report(name)], `${name}.json`)]))
+  const files = reportFiles(['one', 'two', 'three'])
   const f = fixture('report', files)
   const plan = await prepareLocalContentImport('report', f)
   const controller = new AbortController()
-  const send = f.api.send
-  f.api.send = (path, body, headers) => {
-    if (body?.name === 'two.json') { controller.abort(); throw new DOMException('Managed session changed', 'AbortError') }
-    return send(path, body, headers)
+  f.refuse = name => {
+    if (name === 'two.json') { controller.abort(); throw new DOMException('Managed session changed', 'AbortError') }
   }
   await assert.rejects(runLocalContentImport(plan, [...files.keys()], { ...f, signal: controller.signal }), { name: 'AbortError' })
-  assert.deepEqual(f.requests.filter(request => request.body).map(request => request.body.name), ['one.json'])
+  assert.deepEqual(f.uploaded(), ['one.json'])
 })

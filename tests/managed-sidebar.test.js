@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { filterManagedTeams, keptTeamTab, managedListedReports, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
+import { ManagedTeamSections, filterManagedTeams, keptTeamTab, managedListedReports, managedReportBundle, managedTeamCollapses, managedTeamCounts, managedTeamFindings, managedTeamRepositories, managedTeamTabShown, sortManagedTeams } from '../ui/view/managed-sidebar.js'
 
 const shared = Object.freeze({ id: 'shared', filename: 'Web-App.map' })
 const teams = Object.freeze([
@@ -138,8 +138,7 @@ test('a team lists no dependencies report showing its reader no findings, nor co
   assert.equal(filterManagedTeams([team])[0].team, team, 'clicks still open the whole team')
 })
 
-test('App team sections match workspace navigation, search and manual collapse behavior', async () => {
-  const { ManagedTeamSections } = await import('../ui/view/managed-sidebar.js')
+test('App team sections match workspace navigation, search and manual collapse behavior', () => {
   const sections = new ManagedTeamSections()
   const state = { managedSession: { id: 'user', role: 'manage' }, managedTeams: teams,
     currentManagedTeam: 'a', currentManagedReport: null, currentView: 'findings' }

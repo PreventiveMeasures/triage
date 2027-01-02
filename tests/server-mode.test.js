@@ -1,14 +1,17 @@
-import { test } from 'node:test'
+import { afterEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import './_polyfills.js'
 
 import { SERVER_MODE_KEY, hasStandaloneProbeHint, mergeSyncServerInfo, parseServerInfo, probeServerInfo, readCachedServerInfo, rememberStandaloneProbe, waitForServerInfo, writeCachedServerInfo } from '../client/sync/server-mode.ts'
 import { clientModeLabel, configureClientMode, isManagedUiMode, state, toggleClientMode } from '../client/state.ts'
 
-test('mode labels distinguish standalone, e2e, and both managed surfaces', (t) => {
-  const oldMode = state.serverMode
-  const oldLocal = state.localMode
-  t.after(() => { state.serverMode = oldMode; state.localMode = oldLocal })
+const { localMode, serverMode, serverModeConfig, serverModeSelection } = state
+afterEach(() => {
+  Object.assign(state, { localMode, serverMode, serverModeConfig, serverModeSelection })
+  localStorage.removeItem(SERVER_MODE_KEY)
+})
+
+test('mode labels distinguish standalone, e2e, and both managed surfaces', () => {
   for (const local of [false, true]) {
     state.localMode = local
     state.serverMode = 'standalone'
@@ -21,7 +24,6 @@ test('mode labels distinguish standalone, e2e, and both managed surfaces', (t) =
 })
 
 test('standalone paint hints never bind a protocol or suppress future detection', () => {
-  localStorage.removeItem(SERVER_MODE_KEY)
   rememberStandaloneProbe()
   assert.equal(hasStandaloneProbeHint(), true)
   assert.equal(readCachedServerInfo(), null)
@@ -29,24 +31,18 @@ test('standalone paint hints never bind a protocol or suppress future detection'
   writeCachedServerInfo(info)
   assert.deepEqual(readCachedServerInfo(), info)
   assert.equal(hasStandaloneProbeHint(), false, 'a detected backend clears the paint hint')
-  localStorage.removeItem(SERVER_MODE_KEY)
 })
 
 test('parseServerInfo: valid e2e (managed absent or null both normalize to null)', () => {
   assert.deepEqual(parseServerInfo({ mode: 'e2e' }), { mode: 'e2e', managed: null })
   assert.deepEqual(parseServerInfo({ mode: 'e2e', managed: null }), { mode: 'e2e', managed: null })
-  // The `server-info` frame carries a `type` discriminant — ignored.
-  assert.deepEqual(
-    parseServerInfo({ type: 'server-info', mode: 'e2e', managed: null }),
-    { mode: 'e2e', managed: null },
-  )
+  // As in the `server-info` frame.
+  assert.deepEqual(parseServerInfo({ type: 'server-info', mode: 'e2e', managed: null }), { mode: 'e2e', managed: null })
 })
 
 test('parseServerInfo: valid managed with login entry points', () => {
-  assert.deepEqual(
-    parseServerInfo({ mode: 'managed', managed: { loginPath: '/api/auth/github/login', cookieName: '__Host-dvsid' } }),
-    { mode: 'managed', managed: { loginPath: '/api/auth/github/login', cookieName: '__Host-dvsid' } },
-  )
+  const info = { mode: 'managed', managed: { loginPath: '/api/auth/github/login', cookieName: '__Host-dvsid' } }
+  assert.deepEqual(parseServerInfo(info), info)
 })
 
 test('combined advertisements preserve order, managed login, and e2e scan discovery', () => {
@@ -60,9 +56,7 @@ test('combined advertisements preserve order, managed login, and e2e scan discov
   for (const mode of ['managed+local', 'e2e+e2e', 'managed+e2e+managed']) assert.equal(parseServerInfo({ mode }), null)
 })
 
-test('combined clicks stay in memory through revalidation and reload into the advertised default', async (t) => {
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
-  t.after(() => { Object.assign(state, previous); localStorage.removeItem(SERVER_MODE_KEY) })
+test('combined clicks stay in memory through revalidation and reload into the advertised default', async () => {
   for (const [mode, initial, alternate] of [['managed+e2e', 'managed', 'e2e'], ['e2e+managed', 'e2e', 'managed']]) {
     state.serverModeSelection = null
     configureClientMode(mode)
@@ -85,9 +79,7 @@ test('combined clicks stay in memory through revalidation and reload into the ad
   }
 })
 
-test('single managed deployments retain their local switch and e2e stays unswitchable', (t) => {
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
-  t.after(() => Object.assign(state, previous))
+test('single managed deployments retain their local switch and e2e stays unswitchable', () => {
   state.serverModeSelection = null
   state.localMode = false
   configureClientMode('managed')
@@ -102,9 +94,7 @@ test('single managed deployments retain their local switch and e2e stays unswitc
   assert.equal(clientModeLabel(), 'e2e')
 })
 
-test('the managed surface of either combined deployment blocks lazy e2e sync', async (t) => {
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
-  t.after(() => { Object.assign(state, previous); localStorage.removeItem(SERVER_MODE_KEY) })
+test('the managed surface of either combined deployment blocks lazy e2e sync', async () => {
   const sync = await import('../ui/view/client-sync.js')
   for (const mode of ['managed+e2e', 'e2e+managed']) {
     state.serverModeSelection = null
@@ -140,29 +130,23 @@ test('scan discovery is validated, ignored for managed mode, and never persisted
     assert.deepEqual(parseServerInfo({ mode: 'e2e', deepviewScanServer: value }), { mode: 'e2e', managed: null })
   }
   assert.deepEqual(parseServerInfo({ mode: 'managed', deepviewScanServer: 'https://scan.example' }), { mode: 'managed', managed: null })
-  localStorage.removeItem(SERVER_MODE_KEY)
 })
 
 test('a session sent with the configuration is never persisted', () => {
   writeCachedServerInfo({ mode: 'managed', managed: null, session: { user: { login: 'me' }, csrfToken: 'csrf' } })
   assert.equal(localStorage.getItem(SERVER_MODE_KEY), JSON.stringify({ mode: 'managed', managed: null }))
-  localStorage.removeItem(SERVER_MODE_KEY)
 })
 
 test('parseServerInfo: managed object with a malformed shape degrades to managed:null', () => {
-  assert.deepEqual(parseServerInfo({ mode: 'managed', managed: { loginPath: 5 } }), { mode: 'managed', managed: null })
-  assert.deepEqual(parseServerInfo({ mode: 'managed', managed: { loginPath: '/x' } }), { mode: 'managed', managed: null })
-  assert.deepEqual(parseServerInfo({ mode: 'managed', managed: 'nope' }), { mode: 'managed', managed: null })
+  for (const managed of [{ loginPath: 5 }, { loginPath: '/x' }, 'nope']) {
+    assert.deepEqual(parseServerInfo({ mode: 'managed', managed }), { mode: 'managed', managed: null }, JSON.stringify(managed))
+  }
 })
 
 test('parseServerInfo: rejects non-objects and unknown modes', () => {
-  assert.equal(parseServerInfo(null), null)
-  assert.equal(parseServerInfo(undefined), null)
-  assert.equal(parseServerInfo('e2e'), null)
-  assert.equal(parseServerInfo(42), null)
-  assert.equal(parseServerInfo({}), null)
-  assert.equal(parseServerInfo({ mode: 'other' }), null)
-  assert.equal(parseServerInfo({ mode: '' }), null)
+  for (const info of [null, undefined, 'e2e', 42, {}, { mode: 'other' }, { mode: '' }]) {
+    assert.equal(parseServerInfo(info), null, JSON.stringify(info))
+  }
 })
 
 test('mode probing distinguishes confirmed protocols and standalone from inconclusive failures', async (t) => {
@@ -213,9 +197,7 @@ test('startup uses prompt server answers and treats probe failures as a local fa
   assert.equal(await waitForServerInfo(Promise.reject(new Error('unavailable'))), null)
 })
 
-test('new deployment advertisements replace cached modes in both directions', (t) => {
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
-  t.after(() => { Object.assign(state, previous); localStorage.removeItem(SERVER_MODE_KEY) })
+test('new deployment advertisements replace cached modes in both directions', () => {
   for (const [before, after] of [['managed', 'e2e'], ['e2e', 'managed']]) {
     state.serverModeSelection = null
     state.localMode = false
@@ -232,9 +214,7 @@ test('new deployment advertisements replace cached modes in both directions', (t
   }
 })
 
-test('managed URL prefixes select managed only when the deployment offers it', (t) => {
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
-  t.after(() => Object.assign(state, previous))
+test('managed URL prefixes select managed only when the deployment offers it', () => {
   for (const mode of ['managed', 'managed+e2e', 'e2e+managed', 'e2e']) {
     for (const path of ['/team', '/team/team/report/report/finding/issue', '/manage', '/manage/report', '/manage/unknown',
       '/npm', '/npm/axios', '/npm/@scope/pkg@1.0.0/compare/0.9.0/diff', '/my', '/my/reviews', '/my/unknown', '/repo', `/repo/7/${'a'.repeat(40)}/commits`]) {
@@ -255,12 +235,9 @@ test('managed URL prefixes select managed only when the deployment offers it', (
 
 test('cached combined mode selects managed before startup and fresh discovery can correct a stale e2e cache', async (t) => {
   const previousLocation = globalThis.location
-  const previous = { serverMode: state.serverMode, serverModeConfig: state.serverModeConfig, serverModeSelection: state.serverModeSelection, localMode: state.localMode }
   t.after(() => {
-    Object.assign(state, previous)
     if (previousLocation === undefined) delete globalThis.location
     else globalThis.location = previousLocation
-    localStorage.removeItem(SERVER_MODE_KEY)
   })
   for (const path of ['/team/example/finding/issue', '/manage/report', '/npm/axios', '/my/reviews', '/repo/7']) {
     globalThis.location = new URL(path, 'https://triage.test')

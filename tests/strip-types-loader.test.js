@@ -1,20 +1,16 @@
-// The loader the servers ship their TypeScript through (strip-types-loader.js),
-// run as a consumer runs it, `node --import`, over files written for it: each
-// that is UTF-8 and erasable runs as Node would run it, and one that is not
-// is refused, rather than run otherwise than written.
+// The loader the servers ship their TypeScript through (strip-types-loader.js), run as a consumer runs it, with `node --import`.
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { tempDir } from './_temp-dir.js'
 
 const LOADER = fileURLToPath(new URL('../strip-types-loader.js', import.meta.url))
 
-test('the loader runs TypeScript that is UTF-8 and erasable, a byte order mark first or not, and refuses what is not', t => {
-  const dir = mkdtempSync(join(tmpdir(), 'strip-types-loader-'))
-  t.after(() => rmSync(dir, { recursive: true, force: true }))
+test('the loader runs TypeScript that is UTF-8 and erasable, a byte order mark first or not, and refuses what is not', async t => {
+  const dir = await tempDir(t)
   // A file of `bytes` run through the loader: its output, or why it failed.
   const run = (name, bytes) => {
     const path = join(dir, name)

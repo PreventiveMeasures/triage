@@ -79,7 +79,6 @@ test('a failed mode does not skip or outlive the other cleanup', async t => {
   assert.equal(res.status, 500)
 })
 
-
 test('explicit e2e cleanup coalesces, reports errors, and drains with automatic sweeps disabled', async t => {
   t.mock.method(console, 'warn', () => {})
   let calls = 0, pending = Promise.withResolvers()

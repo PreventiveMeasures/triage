@@ -1,13 +1,13 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createHash, randomUUID } from 'node:crypto'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
+import { randomUUID } from 'node:crypto'
 import { managedReportConfirmedDefaultOffered, managedTeamView } from '../common/managed/team-app.js'
 import { confirmedCoverage, tabKey } from '../common/finding-filters.js'
-import { config, harness, memoryStore, setup } from './_managed-mutation-safety.js'
+import { config, harness, joinTeam, memoryStore, setup } from './_managed-mutation-safety.js'
 import { checkReportOpenings } from './_managed-report-opening.js'
+import { openDb, signIn } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
 
 const { state } = await import('../client/state.ts')
 const { defaultConfidenceFloor, defaultRevalidateFilter, shouldLockConfirmed } = await import('../ui/view/filters.js')
@@ -27,6 +27,11 @@ const belowFloor = severity => ({ findings: [
   ...Array.from({ length: 26 }, (_, i) => [app(`B${i}`), source(`BS${i}`, { revalidate: 'confirmed' })]),
   source('BM', { severity, confidence: 6 }),
 ] })
+// What one report holds of `data` without its pass: alone no App view, and
+// adding nothing to `data` beside it.
+const withoutPass = data => ({ findings: data.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) })
+// `uncovered`, written as if the server had told of each row that it opens as an App view.
+const stamped = { findings: uncovered().findings.map(group => Array.isArray(group) ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) }
 const report = (id, data, confirmedDefault) => ({ id, filename: `${id}.json`, data, ...confirmedDefault ? { confirmedDefault: true } : {} })
 
 // A team's App classification, without what one not App counts beside it.
@@ -47,8 +52,7 @@ test('the switch is offered only for a report with Confirmed findings that is no
   assert.equal(managedReportConfirmedDefaultOffered('conflict.json', { findings: [[app('A'), source('S', { revalidate: 'confirmed' })], [app('B'), source('S', { revalidate: 'partial' })], source('U')] }), false,
     'contradicting verdicts open with no App layer')
   assert.equal(managedReportConfirmedDefaultOffered('links.json', { source: 'links', findings: [], links: [['A', 'B']] }), false)
-  assert.equal(managedReportConfirmedDefaultOffered('stamped.json', { findings: uncovered().findings.map(group => Array.isArray(group)
-    ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) }), true, 'its content cannot switch itself')
+  assert.equal(managedReportConfirmedDefaultOffered('stamped.json', structuredClone(stamped)), true, 'its content cannot switch itself')
 })
 
 test('a finding counts as covered where any copy of it is of a report that opens as an App view on its own', () => {
@@ -75,9 +79,7 @@ test('a team whose only uncovered findings are in switched reports is an App tea
   assert.deepEqual(teamApp([report('m', belowFloor('medium'))]), { appMode: false })
   assert.deepEqual(teamApp([report('m', belowFloor('medium'), true)]), { appMode: true, appFindings: 26 },
     'nor does one it opens on Confirmed without, once switched')
-  assert.deepEqual(teamApp([report('r', { findings: uncovered().findings.map(group => Array.isArray(group)
-    ? group.map(f => ({ ...f, _opensAsApp: true })) : { ...group, _opensAsApp: true }) })]), { appMode: false },
-  'a stamp a report wrote itself counts for nothing')
+  assert.deepEqual(teamApp([report('r', structuredClone(stamped))]), { appMode: false }, 'a stamp a report wrote itself counts for nothing')
 })
 
 // An App row the pass wrote with no score takes the range off a set: its
@@ -88,9 +90,8 @@ test('a team of reports that each open as App views is an App team, whatever flo
   for (const data of [belowFloor('low'), unscored]) assert.deepEqual(teamApp([report('x', structuredClone(data))]).appMode, true)
   assert.deepEqual(teamApp([report('x', belowFloor('low')), report('p', unscored)]), { appMode: true, appFindings: 27 },
     'the LOW finding below its own floor stays hidden, though the range is off beside the other')
-  // A holds what B does, without its pass: alone not App, adding nothing to B.
   const B = belowFloor('low')
-  const A = { findings: B.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) }
+  const A = withoutPass(B)
   assert.deepEqual(teamApp([report('a', structuredClone(A))]).appMode, false)
   for (const others of [[], [report('p', unscored)]]) {
     assert.deepEqual(teamApp([report('a', structuredClone(A)), report('b', structuredClone(B)), ...others]).appMode, true)
@@ -133,11 +134,10 @@ test('a team board of reports that each open as App views opens locked on Confir
     return [defaultRevalidateFilter(groups, defaultConfidenceFloor(groups)), shouldLockConfirmed(groups)]
   }
   const B = belowFloor('low')
-  const A = { findings: B.findings.map(group => Array.isArray(group) ? group.filter(f => !f.isApp).map(f => source(f.id, { confidence: 8 })) : group) }
   try {
     assert.deepEqual(opens([loaded('x', B, false), loaded('p', unscored, false)]), ['', false], 'told nothing, the range off beside the other holds it off')
     assert.deepEqual(opens([loaded('x', B, true), loaded('p', unscored, true)]), ['confirmed', true])
-    assert.deepEqual(opens([loaded('a', A, false), loaded('b', B, true), loaded('p', unscored, true)]), ['confirmed', true], 'A adds nothing to B')
+    assert.deepEqual(opens([loaded('a', withoutPass(B), false), loaded('b', B, true), loaded('p', unscored, true)]), ['confirmed', true], 'A adds nothing to B')
   } finally {
     Object.assign(state, { reports: [], currentWorkspace: null, viewMode: 'list' })
     clearMergedGroups()
@@ -146,13 +146,8 @@ test('a team board of reports that each open as App views opens locked on Confir
 
 // Uploads, the reports page, the switch and a team reading it, over HTTP.
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const reports = memoryStore(), send = harness(db, reports)
-  const session = await setup(db)
-  await db.createTeam('team', 'Team', 1)
-  await db.setTeamRepo('team', 1, '')
-  await db.setTeamMember('team', session.userId, { dependencies: true, security: true })
+  const db = openDb(t), reports = memoryStore(), send = harness(db, reports), session = await setup(db)
+  await joinTeam(db, session)
   const upload = async (name, data) => {
     const res = await send('/api/admin/reports', { session, body: Buffer.from(JSON.stringify({ repo: { github: 'org/repo1' }, ...data })),
       headers: { 'x-report-filename': `${name}.json`, 'content-type': 'application/json' } })
@@ -210,8 +205,7 @@ test('a report uploaded before the switch existed is read for it as the reports 
   const legacy = async (name, data) => {
     const bytes = Buffer.from(JSON.stringify(data)), id = randomUUID()
     await h.reports.put(id, bytes)
-    await h.db.insertReport({ id, filename: `${name}.json`, contentType: 'application/json', byteSize: bytes.length,
-      sha256: createHash('sha256').update(bytes).digest('base64url'), uploadedBy: h.session.userId, repoId: 1, visible: false }, Date.now())
+    await insertReport(h.db, id, bytes, { filename: `${name}.json`, uploadedBy: h.session.userId, repoId: 1, visible: false })
     return id
   }
   const listedLater = await legacy('listed', uncovered())
@@ -228,8 +222,7 @@ test('a report uploaded before the switch existed is read for it as the reports 
 test('a manager cannot switch a report outside their access', async t => {
   const h = await fixture(t)
   const id = await h.upload('uncovered', uncovered())
-  const other = await createSession(config, h.db, { githubUserId: 9, login: 'other', name: null, avatarUrl: null }, Date.now())
-  await h.db.setUserRole(other.userId, 'manage')
+  const other = await signIn(h.db, 'other', { role: 'manage', githubUserId: 9, config })
   assert.equal((await h.switchTo(id, true, other)).status, 404)
   await h.db.setUserRole(other.userId, 'triage')
   assert.equal((await h.switchTo(id, true, other)).status, 403)
@@ -237,7 +230,5 @@ test('a manager cannot switch a report outside their access', async t => {
 })
 
 test('SQLite reads reports for their opening in one write and carries a switched report to its team and public link', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkReportOpenings(db)
+  await checkReportOpenings(openDb(t))
 })

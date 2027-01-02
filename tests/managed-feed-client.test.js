@@ -9,6 +9,13 @@ mock.module('../client/managed/request.js', { namedExports: {
 } })
 const { watchTeamFeed } = await import('../client/managed/team-feed.js')
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(resolve => { setImmediate(resolve) }) }
+const tick = ms => { mock.timers.tick(ms); return settle() }
+// `teamId` watched till it is stopped, or `done`: what `on` has no handler for is ignored.
+function watch(teamId, on) {
+  const controller = new AbortController(), { signal } = controller
+  const done = watchTeamFeed(teamId, { signal, onUpdate() {}, onClose() {}, ...on })
+  return { signal, done, stop() { controller.abort(); return done } }
+}
 const encoder = new TextEncoder()
 function response(signal, chunks, { hold = false } = {}) {
   return new Response(new ReadableStream({
@@ -29,7 +36,7 @@ beforeEach(() => {
 test('feed parses split SSE frames, uses a same-origin GET, and handles terminal close', async () => {
   fetchResponse = signal => response(signal, ['event: tri', 'age\r', '\ndata: {}\r\n\r\n: beat\n\nevent: close\ndata: {}\n\n'])
   let closed = 0, updates = 0
-  await watchTeamFeed('a/b', { signal: new AbortController().signal, onUpdate: () => { updates++ }, onClose: () => { closed++ } })
+  await watch('a/b', { onUpdate: () => { updates++ }, onClose: () => { closed++ } }).done
   assert.equal(updates, 1)
   assert.equal(closed, 1)
   assert.equal(calls[0].url, '/api/teams/a%2Fb/feed')
@@ -40,15 +47,14 @@ test('feed parses split SSE frames, uses a same-origin GET, and handles terminal
 
 test('bounded stream EOF reconnects and refreshes again, then navigation cancels it', async () => {
   fetchResponse = signal => response(signal, ['event: triage\ndata: {}\n\n'], { hold: calls.length > 1 })
-  const controller = new AbortController()
   let updates = 0
-  const done = watchTeamFeed('team', { signal: controller.signal, onUpdate: () => { updates++ }, onClose() {} })
+  const { stop } = watch('team', { onUpdate: () => { updates++ } })
   await settle()
   assert.equal(updates, 1)
-  mock.timers.tick(1000); await settle()
+  await tick(1000)
   assert.equal(updates, 2)
-  controller.abort(); await done
-  mock.timers.tick(100000); await settle()
+  await stop()
+  await tick(100000)
   assert.equal(calls.length, 2)
   assert.ok(calls.every(call => call.signal.aborted))
 })
@@ -58,8 +64,8 @@ deniedStatuses.forEach(status => {
   test(`HTTP ${status} terminates the subscription without retrying`, async () => {
     fetchResponse = () => Promise.resolve(new Response('', { status }))
     let closed = 0
-    await watchTeamFeed('team', { signal: new AbortController().signal, onUpdate() { assert.fail() }, onClose() { closed++ } })
-    mock.timers.tick(100000); await settle()
+    await watch('team', { onUpdate() { assert.fail() }, onClose() { closed++ } }).done
+    await tick(100000)
     assert.equal(closed, 1)
     assert.equal(calls.length, 1)
   })
@@ -67,46 +73,40 @@ deniedStatuses.forEach(status => {
 
 test('proxy failures and missed heartbeats retry with bounded backoff', async () => {
   fetchResponse = signal => calls.length === 1 ? Promise.resolve(new Response('', { status: 503 })) : response(signal, [], { hold: true })
-  const controller = new AbortController()
-  const done = watchTeamFeed('team', { signal: controller.signal, onUpdate() {}, onClose() {} })
+  const { stop } = watch('team')
   await settle()
-  mock.timers.tick(1000); await settle()
+  await tick(1000)
   assert.equal(calls.length, 2)
-  mock.timers.tick(45000); await settle()
+  await tick(45000)
   assert.equal(calls[1].signal.aborted, true)
-  mock.timers.tick(2000); await settle()
+  await tick(2000)
   assert.equal(calls.length, 3)
-  controller.abort(); await done
+  await stop()
 })
 
 test('failed annotation refreshes are retried, and preview never opens a real feed', async () => {
   fetchResponse = signal => response(signal, ['event: triage\ndata: {}\n\n'], { hold: true })
-  const controller = new AbortController()
   let updates = 0
-  const done = watchTeamFeed('team', { signal: controller.signal, onUpdate() { updates++; return false }, onClose() {} })
+  const { stop } = watch('team', { onUpdate() { updates++; return false } })
   await settle()
-  mock.timers.tick(1000); await settle()
+  await tick(1000)
   assert.equal(updates, 2)
-  controller.abort(); await done
+  await stop()
   preview = 'admin'
-  await watchTeamFeed('team', { signal: new AbortController().signal, onUpdate() { assert.fail() }, onClose() {} })
+  await watch('team', { onUpdate() { assert.fail() } }).done
   assert.equal(calls.length, 2)
 })
 
-
 test('catalog-only subscriptions dispatch teams before triage and retry failed catalog refreshes', async () => {
   fetchResponse = signal => response(signal, ['event: teams\ndata: {}\n\nevent: triage\ndata: {}\n\n'], { hold: true })
-  const controller = new AbortController(), events = []
-  const done = watchTeamFeed(null, { signal: controller.signal,
-    onTeams: () => { events.push('teams'); return events.length > 1 },
-    onUpdate: () => { events.push('triage') }, onClose() {},
-  })
+  const events = []
+  const { stop } = watch(null, { onTeams: () => { events.push('teams'); return events.length > 1 }, onUpdate: () => { events.push('triage') } })
   await settle()
   assert.equal(calls[0].url, '/api/teams/feed')
   assert.deepEqual(events, ['teams'], 'failed catalog refresh does not consume the next event')
-  mock.timers.tick(1000); await settle()
+  await tick(1000)
   assert.deepEqual(events, ['teams', 'teams', 'triage'])
-  controller.abort(); await done
+  await stop()
 })
 
 test('catalog events pass their opaque revisions through split frames; legacy and malformed data invalidate normally', async () => {
@@ -116,10 +116,10 @@ test('catalog events pass their opaque revisions through split frames; legacy an
     'event: close\ndata: {}\n\n',
   ])
   const revisions = []
-  await watchTeamFeed(null, { signal: new AbortController().signal,
+  await watch(null, {
     onTeams(signal, revision) { assert.equal(signal, calls[0].signal); revisions.push(revision) },
-    onUpdate() { assert.fail() }, onClose() {},
-  })
+    onUpdate() { assert.fail() },
+  }).done
   assert.deepEqual(revisions, ['first', 'next', null, null, null])
 })
 
@@ -127,8 +127,8 @@ const stalledEvents = ['teams', 'triage']
 stalledEvents.forEach(stalled => {
   test(`the watchdog cancels a stalled ${stalled} refresh and reconnects without navigation`, async t => {
     fetchResponse = signal => response(signal, ['event: teams\ndata: {}\n\nevent: triage\ndata: {}\n\n'], { hold: true })
-    const controller = new AbortController(), events = [], signals = []
-    const refresh = (event, signal = controller.signal) => {
+    const events = [], signals = []
+    const refresh = (event, signal) => {
       events.push(`${calls.length}:${event}`)
       signals.push(signal)
       if (calls.length > 1 || event !== stalled) return true
@@ -136,19 +136,19 @@ stalledEvents.forEach(stalled => {
       // buffered events from the timed-out connection to continue processing.
       return new Promise(resolve => { signal.addEventListener('abort', () => resolve(true), { once: true }) })
     }
-    const done = watchTeamFeed('team', { signal: controller.signal,
+    const view = watch('team', {
       onTeams: signal => refresh('teams', signal), onUpdate: signal => refresh('triage', signal),
       onClose() { assert.fail('a watchdog timeout must reconnect, not revoke access') },
     })
-    t.after(async () => { controller.abort(); await done })
+    t.after(view.stop)
     await settle()
     const initial = stalled === 'teams' ? ['1:teams'] : ['1:teams', '1:triage']
     assert.deepEqual(events, initial)
-    mock.timers.tick(45000); await settle()
+    await tick(45000)
     assert.equal(signals[0].aborted, true, 'watchdog cancellation reaches the refresh')
-    assert.equal(controller.signal.aborted, false, 'the view remains subscribed')
+    assert.equal(view.signal.aborted, false, 'the view remains subscribed')
     assert.deepEqual(events, initial, 'do not process buffered frames after the timeout')
-    mock.timers.tick(1000); await settle()
+    await tick(1000)
     assert.equal(calls.length, 2)
     assert.deepEqual(events, [...initial, '2:teams', '2:triage'])
     assert.equal(signals.at(-1), calls[1].signal)
@@ -159,19 +159,17 @@ stalledEvents.forEach(stalled => {
 test('each connection that ends is told before another is made, a denied or closing one included', async () => {
   const told = []
   fetchResponse = signal => response(signal, ['event: teams\ndata: {}\n\n'], { hold: calls.length > 1 })
-  const controller = new AbortController()
-  const done = watchTeamFeed('team', { signal: controller.signal, onUpdate() {}, onTeams: () => { told.push(`teams ${calls.length}`) },
-    onClose() {}, onDrop: () => { told.push(`drop ${calls.length}`) } })
+  const { stop } = watch('team', { onTeams: () => { told.push(`teams ${calls.length}`) }, onDrop: () => { told.push(`drop ${calls.length}`) } })
   await settle()
   assert.deepEqual(told, ['teams 1', 'drop 1'], 'the first ended at its EOF, before the reconnect')
-  mock.timers.tick(1000); await settle()
+  await tick(1000)
   assert.deepEqual(told, ['teams 1', 'drop 1', 'teams 2'], 'the second still open')
-  controller.abort(); await done
+  await stop()
   assert.equal(told.at(-1), 'drop 2')
   for (const close of [() => Promise.resolve(new Response('', { status: 401 })), signal => response(signal, ['event: close\ndata: {}\n\n'])]) {
     fetchResponse = close
     const ended = []
-    await watchTeamFeed('team', { signal: new AbortController().signal, onUpdate() {}, onClose: () => { ended.push('close') }, onDrop: () => { ended.push('drop') } })
+    await watch('team', { onClose: () => { ended.push('close') }, onDrop: () => { ended.push('drop') } }).done
     assert.deepEqual(ended, ['close', 'drop'])
   }
 })

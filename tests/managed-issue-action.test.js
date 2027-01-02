@@ -11,12 +11,17 @@ const { state } = await import('../client/state.ts')
 const { findingCardInnerTemplate } = await import('../ui/view/render-finding.js')
 const { cardLinkFor } = await import('../ui/view/managed-issues.js')
 
-function cardTemplates(t, overrides = {}, findingOverrides = {}) {
+// The managed mode's state, with `overrides`, until the test ends.
+function viewing(t, overrides) {
   const next = { serverMode: 'managed', localMode: false, currentManagedTeam: 'team',
     managedSession: { id: 'user', login: 'author', role: 'view', csrfToken: 'csrf' }, ...overrides }
   const previous = Object.fromEntries(Object.keys(next).map(key => [key, state[key]]))
   Object.assign(state, next)
   t.after(() => Object.assign(state, previous))
+}
+
+function cardTemplates(t, overrides = {}, findingOverrides = {}) {
+  viewing(t, overrides)
   const finding = { id: 'finding', severity: 'high', title: 'Finding title', description: 'Finding description',
     file: 'src/file.js', repo: { github: 'https://github.com/o/r' }, _managedReportId: 'report', ...findingOverrides }
   return templates(findingCardInnerTemplate([finding]))
@@ -24,6 +29,15 @@ function cardTemplates(t, overrides = {}, findingOverrides = {}) {
 
 function issueAction(t, overrides, findingOverrides) {
   return cardTemplates(t, overrides, findingOverrides).find(template => template.strings[0].includes('class="mark-issue"'))
+}
+// The prefilled form the action opens.
+const issueForm = (...card) => new URL(issueAction(...card).values[0])
+
+// A package with `file` in a local bundle, from `repo`.
+function indexPackage(t, file, repo) {
+  const index = getPackagesIndex(), key = 'issue-action-test'
+  index.set(key, { files: new Set([file]), repos: new Set([repo]) })
+  t.after(() => index.delete(key))
 }
 
 test('managed issue action has no native creation URL for modified clicks or Open Link in New Tab', t => {
@@ -40,9 +54,9 @@ test('managed issue action has no native creation URL for modified clicks or Ope
 })
 
 test('the prefilled issue body links each evidence row as it links File:', t => {
-  const action = issueAction(t, { serverMode: 'standalone' }, { line: '3', repo: { github: 'o/r' },
+  const form = issueForm(t, { serverMode: 'standalone' }, { line: '3', repo: { github: 'o/r' },
     evidence: [{ file: 'src/file.js', line: '3' }, { file: 'src/sink.js', line: '9-12', text: 'The sink (line 10).' }] })
-  const lines = new URL(action.values[0]).searchParams.get('body').split('\n')
+  const lines = form.searchParams.get('body').split('\n')
   const blob = 'https://github.com/o/r/blob/HEAD/src'
   assert.ok(lines.includes(`File: [src/file.js:3](${blob}/file.js#L3)`))
   assert.ok(lines.includes(`1. [src/file.js:3](${blob}/file.js#L3)`))
@@ -57,7 +71,7 @@ test('the prefilled issue body is the managed dialog\'s, every section in', t =>
   const commit = 'a'.repeat(40)
   const finding = { line: '3', repo: undefined, _repoFallback: 'o/r', _repoCommit: commit, isSecurity: true,
     impact: 'Data leaks.', reproduction: 'Run it.', recommendation: 'Check it.', evidence: [{ file: 'src/sink.js', line: '9-12' }] }
-  const body = new URL(issueAction(t, { serverMode: 'standalone' }, finding).values[0]).searchParams.get('body')
+  const body = issueForm(t, { serverMode: 'standalone' }, finding).searchParams.get('body')
   // The source at that commit opens the issue as GitHub's snippet of it;
   // the Evidence rows stay labelled links.
   assert.equal(body, [
@@ -84,42 +98,33 @@ for (const [mode, overrides] of [
   })
 }
 
-
 test('managed issue targets use finding/report metadata rather than unrelated local package inference', t => {
-  const index = getPackagesIndex(), key = 'issue-target-test'
-  const previous = index.get(key)
-  index.set(key, { files: new Set(['node_modules/pkg/a.js']), repos: new Set(['o/local-only']) })
-  t.after(() => { if (previous) index.set(key, previous); else index.delete(key) })
+  indexPackage(t, 'node_modules/pkg/a.js', 'o/local-only')
   const finding = { file: 'node_modules/pkg/a.js', _repoFallback: 'o/assigned' }
-  const upstream = issueAction(t, {}, { ...finding, repo: { github: 'https://github.com/o/upstream.git/tree/main' } })
-  assert.equal(new URL(upstream.values[0]).pathname, '/o/upstream/issues/new')
-  const assigned = issueAction(t, {}, { ...finding, repo: undefined })
-  assert.equal(new URL(assigned.values[0]).pathname, '/o/assigned/issues/new')
+  const upstream = issueForm(t, {}, { ...finding, repo: { github: 'https://github.com/o/upstream.git/tree/main' } })
+  assert.equal(upstream.pathname, '/o/upstream/issues/new')
+  const assigned = issueForm(t, {}, { ...finding, repo: undefined })
+  assert.equal(assigned.pathname, '/o/assigned/issues/new')
   assert.equal(issueAction(t, { repoUrl: 'o/global' }, { ...finding, repo: undefined, _repoFallback: null }), undefined)
 })
-
 
 // A finding on an advisory naming the advised package's repository as its own
 // `repo`: its issue goes to the report's repository, in managed mode as in
 // standalone, whatever its file is (common/finding-repo.js), and opens on the
 // advisory rather than its source.
 test('a finding naming the advised package\'s repository is filed in the report\'s, opening on the advisory', t => {
-  const index = getPackagesIndex(), key = 'advisory-issue-test'
-  const previous = index.get(key)
-  index.set(key, { files: new Set(['node_modules/body-parser/a.js']), repos: new Set(['expressjs/body-parser']) })
-  t.after(() => { if (previous) index.set(key, previous); else index.delete(key) })
+  indexPackage(t, 'node_modules/body-parser/a.js', 'expressjs/body-parser')
   const url = 'https://github.com/advisories/GHSA-aaaa-bbbb-cccc'
   const finding = { file: 'node_modules/body-parser/a.js', _repoFallback: 'o/assigned', repo: { github: 'expressjs/body-parser' },
     package: { npm: { name: 'express', version: '4.18.0' } }, advisory: { package: 'body-parser', url } }
   for (const overrides of [{}, { serverMode: 'standalone' }]) {
-    const action = new URL(issueAction(t, overrides, finding).values[0])
-    assert.equal(action.pathname, '/o/assigned/issues/new', JSON.stringify(overrides))
+    assert.equal(issueForm(t, overrides, finding).pathname, '/o/assigned/issues/new', JSON.stringify(overrides))
   }
-  const body = new URL(issueAction(t, { serverMode: 'standalone' }, finding).values[0]).searchParams.get('body')
+  const body = issueForm(t, { serverMode: 'standalone' }, finding).searchParams.get('body')
   assert.equal(body.split('\n\n')[0], `Advisory: ${url}`)
   // A repository by another name than the advised package's stays its own.
   const other = { ...finding, advisory: { package: 'other', url } }
-  assert.equal(new URL(issueAction(t, {}, other).values[0]).pathname, '/expressjs/body-parser/issues/new')
+  assert.equal(issueForm(t, {}, other).pathname, '/expressjs/body-parser/issues/new')
 })
 
 const linkBlock = (label, url) => `<span class="fix-label">${label}:</span> <managed-fix-link .url=${url}></managed-fix-link>`
@@ -139,11 +144,7 @@ for (const manual of ['', 'https://github.com/o/r/pull/2', 'https://github.com/o
 
 test('kanban cards link the manual Fix, else the issue\'s pull request, else the issue it duplicates, else the issue', t => {
   const autoFix = 'https://github.com/o/r/pull/3', duplicateOf = 'https://github.com/o/r/issues/9', finding = { id: 'finding' }, url = 'https://github.com/o/r/issues/1'
-  const previous = { serverMode: state.serverMode, localMode: state.localMode, currentManagedTeam: state.currentManagedTeam,
-    managedSession: state.managedSession, managedIssues: state.managedIssues }
-  t.after(() => Object.assign(state, previous))
-  Object.assign(state, { serverMode: 'managed', localMode: false, currentManagedTeam: 'team',
-    managedSession: { id: 'user', role: 'view', csrfToken: 'csrf' }, managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf: null }]]) })
+  viewing(t, { managedIssues: new Map([['finding', { url, autoFix: null, duplicateOf: null }]]) })
   assert.equal(cardLinkFor(finding, null), url)
   assert.equal(cardLinkFor(finding, { fix: '' }), url)
   assert.equal(cardLinkFor(finding, { fix: 'https://github.com/o/r/pull/2' }), 'https://github.com/o/r/pull/2')

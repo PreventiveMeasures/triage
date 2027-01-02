@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { tempDir } from './_temp-dir.js'
 
 const loader = fileURLToPath(new URL('./_resource-loader.js', import.meta.url))
 const probe = `
@@ -24,9 +24,8 @@ const probe = `
 `
 
 for (const mode of ['default', 'configured', 'disabled', 'coverage']) {
-  test(`resource loader shares the compile cache across processes (${mode})`, t => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-compile-cache-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+  test(`resource loader shares the compile cache across processes (${mode})`, async t => {
+    const dir = await tempDir(t)
     const env = { ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir }
     delete env.NODE_COMPILE_CACHE
     delete env.NODE_DISABLE_COMPILE_CACHE
@@ -64,9 +63,8 @@ const coverageModes = [
   ['--experimental-test-coverage --no-experimental-test-coverage', false],
 ]
 for (const [mode, coverage] of coverageModes) {
-  test(`resource loader respects coverage options in workers and servers (${mode})`, t => {
-    const dir = mkdtempSync(join(tmpdir(), 'triage-coverage-cache-'))
-    t.after(() => rmSync(dir, { recursive: true, force: true }))
+  test(`resource loader respects coverage options in workers and servers (${mode})`, async t => {
+    const dir = await tempDir(t)
     const env = { ...process.env, NODE_COMPILE_CACHE: join(dir, 'cache') }
     delete env.NODE_DISABLE_COMPILE_CACHE
     delete env.NODE_V8_COVERAGE

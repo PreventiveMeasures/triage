@@ -1,14 +1,17 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Readable, Writable } from 'node:stream'
 import { reportEntries } from '@preventive/report'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
-import { hashToken } from '../server-managed/crypto.ts'
-import { createManagedRequestHandler } from '../server-managed/http.ts'
-import { loadTeamReports } from '../server-managed/team-reports.ts'
+import { probeTeams } from '../client/managed/session.js'
 import { managedTeamView } from '../common/managed/team-app.js'
+import { hashToken } from '../server-managed/crypto.ts'
+import { loadTeamReports } from '../server-managed/team-reports.ts'
+import { answerFetch } from './_fetch.js'
+import { signInAs } from './_managed-accounts.js'
+import { config, repo } from './_managed-repository.js'
+import { sidOf } from './_managed-reviewers.js'
+import { ask, openDb, routesOf } from './_managed-server.js'
+import { insertReport } from './_managed-storage-db.js'
 
 const app = id => ({ id, severity: 'high', confidence: 9, file: 'app.js', revalidate: 'revalidation', isApp: true })
 const source = id => ({ id, severity: 'high', confidence: 9, file: 'app.js', isApp: false })
@@ -76,30 +79,22 @@ test('a team whose security restriction leaves only other analyzers\' findings s
   assert.deepEqual(await classify(false), { app: { appMode: true, appFindings: 1 }, ids: ['import'] })
 })
 
-const config = { sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3_600_000, allowShare: true }
-
 // Teams in one repository: `app` holds an App report, `mixed` adds a source
 // report the App does not cover, `code` holds only a source report, `empty`
 // publishes nothing.
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const sessions = {}
-  for (const [i, login] of ['admin', 'reader', 'peer'].entries()) {
-    sessions[login] = await createSession(config, db, { githubUserId: i + 1, login, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(sessions[login].userId, login === 'admin' ? 'admin' : 'view')
-  }
-  await db.selectRepo({ repoId: 1, fullName: 'org/repo', private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: sessions.admin.userId }, Date.now())
+  const db = openDb(t)
+  const sessions = await signInAs(db, { admin: 'admin', reader: 'view', peer: 'view' })
+  await db.selectRepo({ ...repo, private: true }, Date.now())
   const blobs = new Map(), reads = []
   const store = { failing: false, get(id) {
     reads.push(id)
     return Promise.resolve(store.failing ? null : blobs.get(id) ?? null)
   } }
-  async function seed(id, directory, body, visible = true, bundleId = null) {
+  async function seed(id, directory, body, { visible = true, bundleId = null } = {}) {
     const bytes = Buffer.from(JSON.stringify(body))
     blobs.set(id, bytes)
-    await db.insertReport({ id, filename: `${id}.json`, analyzer: null, contentType: 'application/json', repoId: 1, repoDirectory: directory, visible,
-      byteSize: bytes.length, sha256: bytes.toString('base64'), uploadedBy: sessions.admin.userId, bundleId, bundleIntegrity: bundleId }, Date.now())
+    await insertReport(db, id, bytes, { filename: `${id}.json`, repoId: 1, repoDirectory: directory, visible, uploadedBy: sessions.admin.userId, bundleId, bundleIntegrity: bundleId })
   }
   for (const team of ['app', 'mixed', 'code', 'empty']) {
     await db.createTeam(team, team, Date.now())
@@ -112,17 +107,8 @@ async function fixture(t) {
   await seed('code-source', 'code', { findings: [source('T')] })
   // An instance serving over `managed`, what it keeps in memory its own.
   function serve(managed) {
-    const handler = createManagedRequestHandler({ config, db: managed, reportStore: store, originGate: { isOriginAllowed: () => true },
-      isShuttingDown: () => false, track() {} })
-    async function request(path, { login = 'reader', headers = {} } = {}) {
-      const req = Readable.from([])
-      Object.assign(req, { url: path, method: 'GET', headers: { cookie: sessions[login]?.setCookie.split(';', 1)[0], ...headers } })
-      const chunks = []
-      const res = new Writable({ write(chunk, _encoding, callback) { chunks.push(chunk); callback() } })
-      res.writeHead = (status, values) => { res.status = status; res.headers = values }
-      await handler(req, res)
-      return { status: res.status, body: JSON.parse(Buffer.concat(chunks).toString()) }
-    }
+    const routes = routesOf(managed, { config: { ...config, allowShare: true }, reportStore: store })
+    const request = (path, { login = 'reader', headers } = {}) => ask(routes, path, { session: sessions[login], headers })
     const catalog = async (login) => {
       const response = await request('/api/teams', { login })
       assert.equal(response.status, 200)
@@ -133,6 +119,15 @@ async function fixture(t) {
   // Another instance over the same database, or over `managed` reading it.
   const instance = (managed = new Proxy(db, {})) => serve(managed)
   return { db, sessions, store, reads, seed, instance, ...serve(db) }
+}
+// The reports the catalog lists in team `app`.
+const appReports = async (server, login) => (await server.request('/api/teams', { login })).body.teams.find(team => team.id === 'app').reports
+const idsOf = reports => reports.map(entry => entry.id).toSorted()
+// What a public link to team `app` answers, where it grants `sees`.
+async function openLink(h, sees) {
+  const token = 'A'.repeat(43)
+  assert.equal(await h.db.createWorkspaceShare(sidOf(h.sessions.admin), Date.now(), 'app', hashToken(token), sees), true)
+  return h.request('/api/teams/app/shared', { login: null, headers: { 'x-deepview-share': token } })
 }
 
 test('the team catalog says which teams open as App teams before any team is opened', async t => {
@@ -181,17 +176,16 @@ test('a classification read across a change of access is kept for neither catalo
       return db.getTeamReportAccessSnapshot(...args)
     }
   } }))
-  const listed = async server => (await server.request('/api/teams')).body.teams.find(team => team.id === 'app').reports.map(entry => entry.id).toSorted()
-  assert.deepEqual(await listed(racer), ['app-report'], 'answered as the catalog it reloads')
+  assert.deepEqual(idsOf(await appReports(racer)), ['app-report'], 'answered as the catalog it reloads')
   await grant(true)
-  assert.deepEqual(await listed(h.instance()), ['app-report', 'secret'], 'what the change read is not kept for the access before it')
+  assert.deepEqual(idsOf(await appReports(h.instance())), ['app-report', 'secret'], 'what the change read is not kept for the access before it')
 })
 
 test('catalog changes reclassify teams under a new revision', async t => {
   const h = await fixture(t)
   const first = await h.catalog('reader')
   // Drafts are not part of the team's published workspace.
-  await h.seed('draft', 'app', { findings: [source('D')] }, false)
+  await h.seed('draft', 'app', { findings: [source('D')] }, { visible: false })
   const drafted = await h.catalog('reader')
   assert.deepEqual(drafted.apps.app, { appMode: true, appFindings: 2 })
   await h.db.setReportVisible('draft', true)
@@ -212,10 +206,7 @@ test('restricted readers do not see reports their permissions leave empty; unres
   await h.seed('blank', 'app', { findings: [] })
   await h.seed('dependency', 'app', { findings: [{ id: 'dependency', severity: 'high', file: 'node_modules/third/index.js' }] })
   await h.seed('secret-links', 'app', { source: 'links', findings: [], links: [['secret', 'A']] })
-  const listed = async login => {
-    const response = await h.request('/api/teams', { login })
-    return response.body.teams.find(team => team.id === 'app').reports.map(entry => entry.id).toSorted()
-  }
+  const listed = async login => idsOf(await appReports(h, login))
   const all = ['app-report', 'blank', 'dependency', 'secret', 'secret-links']
   assert.deepEqual(await listed('reader'), all, 'with both permissions every report stays, empty or not')
   await h.db.setTeamMember('app', h.sessions.reader.userId, { dependencies: true, security: false })
@@ -223,10 +214,8 @@ test('restricted readers do not see reports their permissions leave empty; unres
   await h.db.setTeamMember('app', h.sessions.reader.userId, { dependencies: false, security: true })
   assert.deepEqual(await listed('reader'), ['app-report', 'secret', 'secret-links'])
   assert.deepEqual(await listed('peer'), all, 'another reader\'s grants are their own')
-  const adminSession = hashToken(h.sessions.admin.setCookie.split(';', 1)[0].split('=')[1]), token = 'B'.repeat(43)
-  assert.equal(await h.db.createWorkspaceShare(adminSession, Date.now(), 'app', hashToken(token), { dependencies: true, security: false }), true)
-  const shared = await h.request('/api/teams/app/shared', { login: null, headers: { 'x-deepview-share': token } })
-  assert.deepEqual(shared.body.team.reports.map(entry => entry.id).toSorted(), ['app-report', 'dependency'], 'a restricted public link lists the same')
+  const shared = await openLink(h, { dependencies: true, security: false })
+  assert.deepEqual(idsOf(shared.body.team.reports), ['app-report', 'dependency'], 'a restricted public link lists the same')
 })
 
 test('the team catalog names each published report\'s own type, as stored for every instance', async t => {
@@ -235,7 +224,7 @@ test('the team catalog names each published report\'s own type, as stored for ev
   await h.seed('advised', 'app', { source: 'deepview', type: 'dependencies', findings: [],
     dependencies: [{ advisory: minimist, reachable: false, triggerable: false, significant: false, verdict: 'Nothing imports it.' }] })
   await h.seed('reached', 'app', { source: 'deepview', type: 'dependencies', findings: [{ id: 'reached', severity: 'high', file: 'node_modules/minimist/index.js', advisory: minimist }] })
-  const listed = async server => (await server.request('/api/teams')).body.teams.find(team => team.id === 'app').reports
+  const listed = async server => (await appReports(server))
     .map(entry => [entry.id, entry.type, entry.findings]).toSorted(([a], [b]) => a.localeCompare(b))
   const expected = [['advised', 'dependencies', 0], ['app-report', undefined, 2], ['reached', 'dependencies', 1]]
   assert.deepEqual(await listed(h), expected, 'a dependencies report with no findings stays in the catalog, its rows Risk\'s')
@@ -255,21 +244,16 @@ test('unavailable reports leave a team unclassified until a later catalog read s
 
 test('public links carry their workspace classification', async t => {
   const h = await fixture(t)
-  const adminSession = hashToken(h.sessions.admin.setCookie.split(';', 1)[0].split('=')[1]), token = 'A'.repeat(43)
-  assert.equal(await h.db.createWorkspaceShare(adminSession, Date.now(), 'app', hashToken(token), { dependencies: true, security: true }), true)
-  const shared = await h.request('/api/teams/app/shared', { login: null, headers: { 'x-deepview-share': token } })
+  const shared = await openLink(h, { dependencies: true, security: true })
   assert.equal(shared.status, 200)
   assert.deepEqual(shared.body.team.app, { appMode: true, appFindings: 2 })
 })
 
 test('the client keeps only well-formed App classifications from the catalog', async t => {
-  const { probeTeams } = await import('../client/managed/session.js')
   const sent = [{ appMode: true, appFindings: 3 }, { appMode: false, appFindings: 9 }, { appMode: false, appReports: 0, findings: 4 }, { appMode: false, appReports: 2 },
     { appMode: false, appReports: -1, findings: -4 }, { appMode: false, appReports: 0.5, findings: '4' },
     { appMode: true }, { appMode: true, appFindings: -1 }, { appMode: true, appFindings: 1.5 }, { appMode: 'true', appFindings: 1 }, null, undefined]
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({
-    teams: sent.map((value, i) => ({ id: `team-${i}`, name: `Team ${i}`, reports: [], bundles: [], app: value })),
-  })))
+  answerFetch(t, () => ({ teams: sent.map((value, i) => ({ id: `team-${i}`, name: `Team ${i}`, reports: [], bundles: [], app: value })) }))
   const kept = (await probeTeams()).map(team => team.app)
   assert.deepEqual(kept.slice(0, 6), [{ appMode: true, appFindings: 3 }, { appMode: false }, { appMode: false, appReports: 0, findings: 4 }, { appMode: false, appReports: 2 },
     { appMode: false }, { appMode: false }], 'malformed counts are dropped, leaving the team expanded')
@@ -277,11 +261,8 @@ test('the client keeps only well-formed App classifications from the catalog', a
 })
 
 test('the client keeps a catalog report\'s type only where it is a string', async t => {
-  const { probeTeams } = await import('../client/managed/session.js')
   const sent = ['dependencies', 'security', 7, null, undefined]
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({
-    teams: [{ id: 'team', name: 'Team', bundles: [], reports: sent.map((type, i) => ({ id: `report-${i}`, filename: `${i}.json`, findings: 0, type })) }],
-  })))
+  answerFetch(t, () => ({ teams: [{ id: 'team', name: 'Team', bundles: [], reports: sent.map((type, i) => ({ id: `report-${i}`, filename: `${i}.json`, findings: 0, type })) }] }))
   const [team] = await probeTeams()
   assert.deepEqual(team.reports.map(entry => entry.type), ['dependencies', 'security', undefined, undefined, undefined])
   assert.ok(team.reports.every(entry => entry.findings === 0))
@@ -292,9 +273,9 @@ test('the team catalog counts each published report\'s findings, and names its b
   for (const [id, directory] of [['code-bundle', 'code'], ['app-bundle', 'app']]) {
     await h.db.insertBundle({ id, integrity: id, filename: `${id}.stasis`, kind: 'stasis', byteSize: 12, repoId: 1, repoDirectory: directory, uploadedBy: null }, Date.now())
   }
-  await h.seed('code-linked', 'code', { findings: [source('U'), source('V'), source('W')] }, true, 'code-bundle')
-  await h.seed('code-foreign', 'code', { findings: [] }, true, 'app-bundle')
-  await h.seed('code-hidden', 'code', { findings: [source('X')] }, false)
+  await h.seed('code-linked', 'code', { findings: [source('U'), source('V'), source('W')] }, { bundleId: 'code-bundle' })
+  await h.seed('code-foreign', 'code', { findings: [] }, { bundleId: 'app-bundle' })
+  await h.seed('code-hidden', 'code', { findings: [source('X')] }, { visible: false })
   // An admin in the team, who sees its hidden reports too.
   await h.db.setTeamMember('code', h.sessions.admin.userId, { dependencies: true, security: true })
   const { status, body } = await h.request('/api/teams', { login: 'admin' })
@@ -303,6 +284,5 @@ test('the team catalog counts each published report\'s findings, and names its b
   assert.deepEqual(reports, {
     'code-source': [1, undefined], 'code-linked': [3, 'code-bundle'], 'code-foreign': [0, undefined], 'code-hidden': [undefined, undefined],
   }, "a bundle another team's names none; a report not published counts none")
-  const { body: reader } = await h.request('/api/teams')
-  assert.deepEqual(reader.teams.find(team => team.id === 'app').reports.map(entry => [entry.id, entry.findings]), [['app-report', 2]])
+  assert.deepEqual((await appReports(h)).map(entry => [entry.id, entry.findings]), [['app-report', 2]])
 })

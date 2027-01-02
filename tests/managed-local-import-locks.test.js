@@ -5,43 +5,26 @@ import { setImmediate } from 'node:timers/promises'
 import { createManagedLocalImportSource } from '../client/managed/local-import.js'
 import * as storage from '../client/storage.js'
 import * as vault from '../client/passkey-vault.js'
+import { installFiles } from './_opfs-files.js'
 
 // Independent module registries, as in a sibling tab, sharing only persisted
 // bytes and origin-wide Web Locks. No focus/blur/storage event is dispatched.
 const sibling = await import('../client/storage.js?background-tab')
-const files = new Map()
-const missing = () => new DOMException('Missing', 'NotFoundError')
 let heldRead, heldWrite
-const dir = {
-  *entries() { for (const name of files.keys()) yield [name, { kind: 'file' }] },
-  getFileHandle(name, { create = false } = {}) {
-    if (!files.has(name)) { if (!create) throw missing(); files.set(name, new Uint8Array()) }
-    return {
-      getFile() {
-        const snapshot = files.get(name).slice()
-        return { size: snapshot.length, async arrayBuffer() {
-          if (heldRead?.name === name) { heldRead.started.resolve(); await heldRead.resume.promise }
-          return snapshot.buffer
-        } }
-      },
-      createWritable() {
-        let pending
-        return { write(bytes) { pending = bytes.slice() }, async close() {
-          if (heldWrite?.name === name) { heldWrite.started.resolve(); await heldWrite.resume.promise }
-          files.set(name, pending)
-        }, abort() {} }
-      },
-    }
-  },
-  removeEntry(name) { if (!files.delete(name)) throw missing() },
-}
-navigator.storage = { getDirectory: () => ({ getDirectoryHandle: () => dir }) }
+const waitFor = (held, name) => { if (held?.name === name) { held.started.resolve(); return held.resume.promise } }
+const files = installFiles({ reading: name => waitFor(heldRead, name), writing: name => waitFor(heldWrite, name) })
 const key = value => value.replaceAll('/', '_')
 const hold = name => ({ name, started: Promise.withResolvers(), resume: Promise.withResolvers() })
 beforeEach(() => { files.clear(); localStorage.clear(); vault.__test__.reset(); heldRead = heldWrite = null })
 
-const operations = ['saveFile', 'saveFileBytes', 'deleteFile', 'saveBundle', 'deleteBundle']
-operations.forEach(operation => {
+const operations = {
+  saveFile: value => sibling.saveFile(value, 'replacement bytes'),
+  saveFileBytes: value => sibling.saveFileBytes(value, new TextEncoder().encode('replacement bytes')),
+  deleteFile: sibling.deleteFile,
+  saveBundle: () => sibling.saveBundle('renamed.stasis', 'original bytes'),
+  deleteBundle: sibling.deleteBundle,
+}
+Object.entries(operations).forEach(([operation, mutate]) => {
   test(`a sibling ${operation} cannot change an import snapshot before handoff`, async () => {
     const kind = operation.endsWith('Bundle') ? 'bundle' : 'report'
     const value = kind === 'report' ? 'selected.json' : (await storage.saveBundle('selected.stasis', 'original bytes')).integrity
@@ -57,11 +40,7 @@ operations.forEach(operation => {
     })
     await heldRead.started.promise
     let changed = false
-    const mutation = operation === 'saveFile' ? sibling.saveFile(value, 'replacement bytes')
-      : operation === 'saveFileBytes' ? sibling.saveFileBytes(value, new TextEncoder().encode('replacement bytes'))
-      : operation === 'saveBundle' ? sibling.saveBundle('renamed.stasis', 'original bytes')
-      : sibling[operation](value)
-    const writing = mutation.then(() => { changed = true; return changed })
+    const writing = mutate(value).then(() => { changed = true; return changed })
     try {
       // An unrelated item completes while the selected item's writer waits.
       await sibling.saveFile('unrelated.json', 'unrelated bytes')

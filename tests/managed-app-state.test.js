@@ -2,17 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { ManagedAppState } from '../ui/managed/state.js'
 
-function pending() {
-  let reject, resolve
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no })
-  return { promise, resolve, reject }
-}
-
 test('cached data paints synchronously while a shared refresh updates it in the background', async () => {
   const state = new ManagedAppState()
   const original = { repos: ['first'] }
   await state.load('repos:connected', 'repositories', () => original)
-  const refresh = pending()
+  const refresh = Promise.withResolvers()
   const seen = []
   const first = state.load('repos:connected', 'repositories', () => refresh.promise, { apply: value => seen.push(value) })
   assert.deepEqual(seen, [original])
@@ -27,7 +21,7 @@ test('failed shared refresh retains cached empty collections and emits one toast
   const notices = []
   const state = new ManagedAppState(message => notices.push(message))
   await state.load('reports', 'reports', () => [])
-  const refresh = pending()
+  const refresh = Promise.withResolvers()
   const first = state.load('reports', 'reports', () => refresh.promise)
   const second = state.load('reports', 'reports', () => assert.fail('duplicate request'))
   refresh.reject(new Error('HTTP 503'))
@@ -54,7 +48,7 @@ test('identity and role changes clear cached data and reject late responses, tok
   state.setSession({ ...admin, csrfToken: 'rotated' })
   assert.deepEqual(state.read('users'), ['private'])
   for (const session of [{ id: 'a', role: 'manage' }, { id: 'b', role: 'manage' }, null]) {
-    const request = pending()
+    const request = Promise.withResolvers()
     let signal
     const loading = state.load('reports', 'reports', requestSignal => { signal = requestSignal; return request.promise }, { apply: () => assert.fail('late response') })
     state.setSession(session)
@@ -71,7 +65,7 @@ test('mutations invalidate only related resources and prevent older reads from r
   const state = new ManagedAppState()
   await state.load('teams', 'teams', () => ['keep'])
   await state.load('reports', 'reports', () => ['old'])
-  const request = pending()
+  const request = Promise.withResolvers()
   const oldRead = state.load('reports', 'reports', () => request.promise)
   await state.mutate(() => {}, ['reports', 'report-preview'])
   assert.deepEqual(state.read('teams'), ['keep'])
@@ -90,7 +84,7 @@ test('a failed mutation keeps the cache, while a mutation from a previous sessio
   await assert.rejects(state.mutate(() => { throw new Error('HTTP 403') }, ['teams']), /403/u)
   assert.deepEqual(state.read('teams'), ['old'])
   assert.equal(notices.length, 1)
-  const request = pending()
+  const request = Promise.withResolvers()
   const mutation = state.mutate(() => request.promise, ['teams'])
   state.setSession({ id: 'b', role: 'admin' })
   await state.load('teams', 'teams', () => ['new'])

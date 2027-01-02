@@ -7,6 +7,15 @@ import { SCAN_REPOSITORY_FIXTURES, cloneScanFixtures } from './_scan-fixtures.js
 import { storedScanSource } from '../ui/scan/bundle-source.js'
 
 const Scans = customElements.get('deepview-scan-page')
+const fixtures = () => ({ bundles: cloneScanFixtures(), repositories: SCAN_REPOSITORY_FIXTURES })
+// `properties` set as the host sets them, up to what an update computes of them.
+function set(page, properties) {
+  Object.assign(page, properties)
+  page.willUpdate(new Map(Object.keys(properties).map(name => [name, null])))
+  return page
+}
+const createPage = () => set(new Scans(), { source: fixtures() })
+
 test('the host can block scan actions while disconnected even with selected files', () => {
   const page = createPage()
   page.canRun = false
@@ -20,51 +29,35 @@ test('shared scan page has no built-in managed data', () => {
   assert.equal(page._reportInput, null)
   assert.deepEqual(page._scans, [])
 })
-function createPage() {
-  const page = new Scans()
-  page.source = { bundles: cloneScanFixtures(), repositories: SCAN_REPOSITORY_FIXTURES }
-  page.willUpdate(new Map([['source', null]]))
-  return page
-}
 
 test('bundle navigation waits for the catalogue and selects the bundle and its repository together', () => {
   for (const bundleId of ['bundle-worker', 'bundle-unattached']) {
-    const page = new Scans()
-    page.selection = { bundleId }
-    page.willUpdate(new Map([['selection', null]]))
+    const page = set(new Scans(), { selection: { bundleId } })
     assert.equal(page._bundle, undefined)
-    page.source = { bundles: cloneScanFixtures(), repositories: SCAN_REPOSITORY_FIXTURES }
-    page.willUpdate(new Map([['source', null]]))
+    set(page, { source: fixtures() })
     const requested = page.source.bundles.find(bundle => bundle.id === bundleId)
     assert.equal(page._bundle, requested)
     assert.equal(page._selectedRepoId, requested.repoId)
     page._selectRepoById('repo-checkout')
-    page.willUpdate(new Map([['source', page.source]]))
+    set(page, { source: page.source })
     assert.equal(page._selectedRepoId, 'repo-checkout', 'later source refresh does not reapply initial navigation')
   }
 })
 
 test('bundle navigation can preselect Dependency alerts, before and after the catalogue loads', () => {
-  const page = new Scans()
-  page.selection = { bundleId: 'bundle-worker', mode: 'dependencies' }
-  page.willUpdate(new Map([['selection', null]]))
+  const page = set(new Scans(), { selection: { bundleId: 'bundle-worker', mode: 'dependencies' } })
   assert.equal(page._mode, 'dependencies')
-  page.source = { bundles: cloneScanFixtures(), repositories: SCAN_REPOSITORY_FIXTURES }
-  page.willUpdate(new Map([['source', null]]))
+  set(page, { source: fixtures() })
   assert.equal(page._bundle.id, 'bundle-worker')
   assert.equal(page._mode, 'dependencies')
-  page.selection = { bundleId: 'bundle-worker' }
-  page.willUpdate(new Map([['selection', null]]))
+  set(page, { selection: { bundleId: 'bundle-worker' } })
   assert.equal(page._mode, 'code', 'plain bundle navigation keeps opening Code')
 })
 
 test('a shared bundle keeps the clicked workspace through metadata loading and scan restart', async () => {
-  const page = new Scans()
-  page.source = storedScanSource([{ integrity: 'shared', name: 'shared.map' }], [
+  const page = set(new Scans(), { selection: { bundleId: 'shared', repoId: 'second' }, source: storedScanSource([{ integrity: 'shared', name: 'shared.map' }], [
     { id: 'first', name: 'First', bundles: ['shared'] }, { id: 'second', name: 'Second', bundles: ['shared'] },
-  ])
-  page.selection = { bundleId: 'shared', repoId: 'second' }
-  page.willUpdate(new Map([['source', null], ['selection', null]]))
+  ]) })
   assert.equal(page._selectedRepoId, 'second')
   assert.equal(page._bundle.repo, 'Second')
   page.loadBundle = bundle => Promise.resolve({ ...bundle, files: [{ path: 'main.js', bytes: 10, module: '__own__' }], reasons: [{ id: 'all', label: 'All' }] })
@@ -82,9 +75,7 @@ test('a shared bundle keeps the clicked workspace through metadata loading and s
 
 test('missing requested bundles or workspace memberships never scan a different input', () => {
   for (const selection of [{ bundleId: 'missing' }, { bundleId: 'bundle-worker', repoId: 'wrong-workspace' }]) {
-    const page = createPage()
-    page.selection = selection
-    page.willUpdate(new Map([['selection', null]]))
+    const page = set(createPage(), { selection })
     assert.equal(page._bundle, undefined)
     assert.match(page._notice, /no longer available/u)
     page._runScan()
@@ -181,7 +172,7 @@ customElements.define('undrawn-scan-page', UndrawnScans)
 const update = page => { while (page.isUpdatePending) page.performUpdate() }
 
 const unloaded = () => cloneScanFixtures().map(bundle => ({ ...bundle, files: null, reasons: [] }))
-const listed = (bundles = unloaded()) => ({ bundles, repositories: SCAN_REPOSITORY_FIXTURES })
+const listed = (bundles = unloaded()) => ({ ...fixtures(), bundles })
 // The element upgrades once its lazy bundle loads: after the source or before.
 const ORDERS = ['source before the first update', 'source after the first update']
 function openPage(order, source, properties = {}) {
@@ -256,12 +247,7 @@ test('Reports modes request no bundle and show no bundle error, in either order'
 
 test('what the URL asks for and what the person picks win in either order, and survive source reloads', () => {
   const reload = page => {
-    page.source = listed()
-    update(page)
-    page.source = null
-    update(page)
-    page.source = listed()
-    update(page)
+    for (const source of [listed(), null, listed()]) { page.source = source; update(page) }
   }
   for (const order of ORDERS) {
     const asked = openPage(order, listed(), { selection: { bundleId: 'bundle-worker', mode: 'dependencies' } })

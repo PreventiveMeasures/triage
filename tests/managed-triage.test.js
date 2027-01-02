@@ -54,7 +54,7 @@ mock.module('../ui/view/managed-pull-requests.js', { namedExports: { refreshMana
   invalidateManagedFixes: teamId => { invalidations.push(teamId) } } })
 mock.module('../ui/view/render.js', { namedExports: { render: () => { renders++ } } })
 mock.method(console, 'warn', () => {})
-const { createManagedAnnotationRead, hydrateManagedReportTriage, initManagedTriagePush, readPreviewAnnotations, resetManagedTriage } = await import('../ui/view/managed-triage.js')
+const { createManagedAnnotationRead, hydrateManagedReportTriage, initManagedTriagePush, readPreviewAnnotations, refreshManagedReportTriage, resetManagedTriage } = await import('../ui/view/managed-triage.js')
 const { saveTriage } = await import('../client/index.js')
 
 mock.timers.enable({ apis: ['setTimeout'] })
@@ -72,10 +72,30 @@ async function open(id, findingIds) {
   load(id, findingIds)
   await hydrateManagedReportTriage(id)
 }
-async function edit(id, patch) {
-  patchEntry(state.triage, id, patch)
+// A team's reports loaded together, by id; each finding a row of its own.
+function loadTeam(findingIds) {
+  state.managedReports = Object.keys(findingIds).map(id => ({ id }))
+  state.reports = Object.entries(findingIds).map(([id, ids]) => ({ _managedReportId: id, groups: ids.map(f => [{ id: f }]) }))
+}
+// B, with the finding y, hydrating: its GET waits for `answer`.
+async function hydrateSlowly() {
+  const response = Promise.withResolvers()
+  serverEntries = () => response.promise
+  load('B', ['y'])
+  const hydrating = hydrateManagedReportTriage('B')
+  await settle()
+  return { answer: response.resolve, hydrating }
+}
+// One finding's edit, or the same edit of many.
+async function edit(ids, patch) {
+  for (const id of [ids].flat()) patchEntry(state.triage, id, patch)
   await saveTriage()
 }
+async function editAndDrain(ids, patch) {
+  await edit(ids, patch)
+  await drain()
+}
+const manyIds = (length, prefix = 'f') => Array.from({ length }, (_, i) => `${prefix}${i}`)
 const push = (id, entries) => ({ id, entries, csrfToken: 'tok' })
 
 beforeEach(async () => {
@@ -98,8 +118,7 @@ test('a local entry the server has never seen is carried up on open; edits push;
   await drain()
   assert.deepEqual(pushes(), [push('B', { x: { triage: 'fixed' } })], 'the server learns the local triage of x')
   assert.equal(saves, 0, 'nothing adopted, nothing persisted')
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   assert.deepEqual(pushes().at(-1), push('B', { y: { color: 'red' } }))
   // A save that changes nothing pushes nothing; a re-open of a report whose
   // server copy matches pushes nothing either.
@@ -126,23 +145,20 @@ test('server entries win per id on hydrate — a tombstone clears — persist, a
   assert.equal(renders, 0, 'painted by the caller, once every report has hydrated')
   await drain()
   assert.deepEqual(pushes(), [], 'the adopted entries are the baseline, not edits')
-  await edit('x', { fix: 'mine' })
-  await drain()
+  await editAndDrain('x', { fix: 'mine' })
   assert.deepEqual(pushes(), [push('B', { x: { triage: 'invalid', fix: 'mine' } })])
 })
 
 test('the same id across reports: what landed from one report is not re-sent from the next', async () => {
   await open('A', ['x'])
-  await edit('x', { triage: 'fixed' })
-  await drain()
+  await editAndDrain('x', { triage: 'fixed' })
   assert.deepEqual(pushes(), [push('A', { x: { triage: 'fixed' } })])
   // The re-scan carries x (the server has it now) and a new finding.
   serverEntries = { B: { x: { triage: 'fixed' } } }
   await open('B', ['x', 'n'])
   await drain()
   assert.equal(pushes().length, 1, 'x is where the server already has it')
-  await edit('n', { color: 'red' })
-  await drain()
+  await editAndDrain('n', { color: 'red' })
   assert.deepEqual(pushes().at(-1), push('B', { n: { color: 'red' } }))
 })
 
@@ -150,11 +166,9 @@ test('managed triage never hydrates or pushes the legacy shared comment field', 
   serverEntries = { A: { x: { color: 'blue', comment: 'old shared text' } } }
   await open('A', ['x'])
   assert.deepEqual(state.triage.get('x'), { color: 'blue' })
-  await edit('x', { comment: 'a local projection must not be sent' })
-  await drain()
+  await editAndDrain('x', { comment: 'a local projection must not be sent' })
   assert.deepEqual(pushes(), [])
-  await edit('x', { color: 'red' })
-  await drain()
+  await editAndDrain('x', { color: 'red' })
   assert.deepEqual(pushes(), [push('A', { x: { color: 'red' } })])
 })
 
@@ -191,19 +205,13 @@ test('edits in two reports flush as separate batches, each to its own report', a
   await open('C', ['q'])
   await settle()
   assert.deepEqual(calls, [{ fetch: 'B' }, push('B', { y: { color: 'red' } }), { fetch: 'C' }])
-  await edit('q', { fix: '#1' })
-  await drain()
+  await editAndDrain('q', { fix: '#1' })
   assert.deepEqual(pushes().at(-1), push('C', { q: { fix: '#1' } }))
 })
 
 test('pushes wait for the report\'s GET; an edit made meanwhile goes up once it has been read', async () => {
-  let answer
-  serverEntries = () => new Promise((resolve) => { answer = resolve })
-  load('B', ['y'])
-  const hydrating = hydrateManagedReportTriage('B')
-  await settle()
-  await edit('y', { color: 'red' })
-  await drain()
+  const { answer, hydrating } = await hydrateSlowly()
+  await editAndDrain('y', { color: 'red' })
   assert.deepEqual(pushes(), [], 'nothing goes up before the server copy is known')
   answer({})
   await hydrating
@@ -212,11 +220,7 @@ test('pushes wait for the report\'s GET; an edit made meanwhile goes up once it 
 })
 
 test('merged team hydration can defer painting and routes edits to each report', async () => {
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [
-    { _managedReportId: 'A', groups: [[{ id: 'x' }]] },
-    { _managedReportId: 'B', groups: [[{ id: 'y' }]] },
-  ]
+  loadTeam({ A: ['x'], B: ['y'] })
   serverEntries = { A: { x: { triage: 'fixed' } }, B: { y: { color: 'red' } } }
   await hydrateManagedReportTriage('A')
   await hydrateManagedReportTriage('B')
@@ -226,8 +230,7 @@ test('merged team hydration can defer painting and routes edits to each report',
   await drain()
   assert.deepEqual(pushes(), [], 'adopted entries are not echoed back')
   await edit('x', { fix: 'first report' })
-  await edit('y', { fix: 'second report' })
-  await drain()
+  await editAndDrain('y', { fix: 'second report' })
   assert.deepEqual(pushes(), [
     push('A', { x: { triage: 'fixed', fix: 'first report' } }),
     push('B', { y: { color: 'red', fix: 'second report' } }),
@@ -237,20 +240,15 @@ test('merged team hydration can defer painting and routes edits to each report',
 const hydrationCases = [false, true]
 hydrationCases.forEach((changed) => {
   test(`a delayed team report queues edits after hydration (${changed ? 'changed' : 'unchanged'} server entries)`, async () => {
-    state.managedReports = [{ id: 'A' }, { id: 'B' }]
-    state.reports = [
-      { _managedReportId: 'A', groups: [[{ id: 'x' }]] },
-      { _managedReportId: 'B', groups: [[{ id: 'y' }, { id: 'z' }]] },
-    ]
+    loadTeam({ A: ['x'], B: ['y', 'z'] })
     await hydrateManagedReportTriage('A')
-    let answer
-    serverEntries = () => new Promise((resolve) => { answer = resolve })
+    const response = Promise.withResolvers()
+    serverEntries = () => response.promise
     const hydrating = hydrateManagedReportTriage('B')
     await settle()
-    await edit('y', { color: 'red' })
-    await drain()
+    await editAndDrain('y', { color: 'red' })
     assert.deepEqual(pushes(), [], 'the second report waits for its own GET')
-    answer(changed ? { z: { triage: 'fixed' } } : {})
+    response.resolve(changed ? { z: { triage: 'fixed' } } : {})
     await hydrating
     await drain()
     assert.deepEqual(pushes(), [push('B', { y: { color: 'red' } })], 'no extra save is needed')
@@ -259,16 +257,11 @@ hydrationCases.forEach((changed) => {
 })
 
 test('a failed team hydration reports failure and a retry enables its edits', async () => {
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [
-    { _managedReportId: 'A', groups: [[{ id: 'x' }]] },
-    { _managedReportId: 'B', groups: [[{ id: 'y' }]] },
-  ]
+  loadTeam({ A: ['x'], B: ['y'] })
   assert.equal(await hydrateManagedReportTriage('A'), true)
   serverEntries = null
   assert.equal(await hydrateManagedReportTriage('B'), false)
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   assert.deepEqual(pushes(), [])
   assert.equal(renders, 0)
   serverEntries = {}
@@ -277,31 +270,22 @@ test('a failed team hydration reports failure and a retry enables its edits', as
   assert.deepEqual(pushes(), [push('B', { y: { color: 'red' } })])
 })
 
-test('a delayed triage response cannot hydrate a later visit to the same report', async () => {
-  let answer
-  serverEntries = () => new Promise((resolve) => { answer = resolve })
-  load('B', ['y'])
-  const hydrating = hydrateManagedReportTriage('B')
-  await settle()
-  resetManagedTriage()
-  load('B', ['y'])
-  answer({ y: { color: 'red' } })
-  assert.equal(await hydrating, false)
-  assert.equal(state.triage.size, 0)
-  assert.equal(renders, 0)
-})
-
-test('a triage response arriving in local mode is rejected', async () => {
-  let answer
-  serverEntries = () => new Promise((resolve) => { answer = resolve })
-  load('B', ['y'])
-  const hydrating = hydrateManagedReportTriage('B')
-  await settle()
-  state.localMode = true
-  answer({ y: { color: 'red' } })
-  assert.equal(await hydrating, false)
-  assert.equal(state.triage.size, 0)
-  assert.equal(renders, 0)
+const lateResponses = [
+  ['a delayed triage response cannot hydrate a later visit to the same report', () => { resetManagedTriage(); load('B', ['y']) }],
+  ['a triage response arriving in local mode is rejected', () => { state.localMode = true }],
+  ['initial hydration rejects a response after the session id changes', () => { state.managedSession = { ...state.managedSession, id: 'other' } }],
+  ['initial hydration rejects a response after the session role changes', () => { state.managedSession = { ...state.managedSession, role: 'view' } }],
+]
+lateResponses.forEach(([name, change]) => {
+  test(name, async () => {
+    const { answer, hydrating } = await hydrateSlowly()
+    change()
+    answer({ y: { color: 'red', fix: 'private' } })
+    assert.equal(await hydrating, false)
+    assert.equal(state.triage.size, 0)
+    assert.equal(saves, 0)
+    assert.equal(renders, 0)
+  })
 })
 
 test('initial hydration passes view cancellation to HTTP and rejects a late response even when reports are reused', async () => {
@@ -324,55 +308,32 @@ test('initial hydration passes view cancellation to HTTP and rejects a late resp
   assert.equal(renders, 0)
 })
 
-const hydrationSessionFields = ['id', 'role']
-hydrationSessionFields.forEach(field => {
-  test(`initial hydration rejects a response after the session ${field} changes`, async () => {
-    const pending = Promise.withResolvers()
-    load('B', ['y'])
-    serverEntries = () => pending.promise
-    const hydrating = hydrateManagedReportTriage('B')
-    await settle()
-    state.managedSession = { ...state.managedSession, [field]: field === 'role' ? 'view' : 'other' }
-    pending.resolve({ y: { fix: 'private' } })
-    assert.equal(await hydrating, false)
-    assert.equal(state.triage.size, 0)
-    assert.equal(saves, 0)
-  })
-})
-
 test('a transient failure is retried with the next flush; a landed batch is not re-sent', async () => {
   await open('B', ['y', 'w'])
   pushStatus = 0
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   assert.equal(pushes().length, 1)
   pushStatus = 200
-  await edit('w', { color: 'blue' })
-  await drain()
+  await editAndDrain('w', { color: 'blue' })
   assert.deepEqual(pushes().at(-1), push('B', { y: { color: 'red' }, w: { color: 'blue' } }))
-  await edit('w', { color: undefined })
-  await drain()
+  await editAndDrain('w', { color: undefined })
   assert.deepEqual(pushes().at(-1), push('B', { w: null }), 'clearing pushes a clear; y already landed')
 })
 
 test('a batch the server refuses as sent does not wedge later pushes; an over-cap entry stays local', async () => {
   await open('B', ['y', 'w', 'v'])
   pushStatus = 400
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   assert.equal(pushes().length, 1)
   pushStatus = 200
-  await edit('w', { color: 'blue' })
-  await drain()
+  await editAndDrain('w', { color: 'blue' })
   assert.deepEqual(pushes().at(-1), push('B', { w: { color: 'blue' } }), 'the refused entry is not sent again as is')
-  await edit('y', { color: 'green' })
-  await drain()
+  await editAndDrain('y', { color: 'green' })
   assert.deepEqual(pushes().at(-1), push('B', { y: { color: 'green' } }), 'until it changes')
   // An entry over the server's caps never goes out (it would be refused), and
   // does not hold the others back.
   await edit('v', { fix: 'x'.repeat(MAX_TRIAGE_TEXT + 1) })
-  await edit('w', { fix: '#2' })
-  await drain()
+  await editAndDrain('w', { fix: '#2' })
   assert.deepEqual(pushes().at(-1), push('B', { w: { color: 'blue', fix: '#2' } }))
   assert.equal(state.triage.get('v').fix.length, MAX_TRIAGE_TEXT + 1, 'kept locally')
 })
@@ -383,8 +344,7 @@ test('an admin viewing as another user gets the server entries back in place of 
   await open('B', ['y', 'w'])
   pushStatus = 403
   await edit('y', { color: 'red' })
-  await edit('w', { flagged: true })
-  await drain()
+  await editAndDrain('w', { flagged: true })
   await settle()
   assert.deepEqual(pushes(), [push('B', { y: { color: 'red' }, w: { flagged: true } })])
   assert.deepEqual(calls.filter(call => call.fetch === 'B').length, 2, 'the refusal re-reads the report')
@@ -395,19 +355,15 @@ test('an admin viewing as another user gets the server entries back in place of 
 })
 
 test('a push is split by entry count and by body size', async () => {
-  const ids = Array.from({ length: 230 }, (_, i) => `f${i}`)
+  const ids = manyIds(230)
   await open('B', ids)
-  for (const id of ids) patchEntry(state.triage, id, { color: 'red' })
-  await saveTriage()
-  await drain()
+  await editAndDrain(ids, { color: 'red' })
   assert.deepEqual(pushes().map((p) => Object.keys(p.entries).length), [200, 30])
   assert.deepEqual(invalidations, [], 'bulk color changes do not refresh Fix metadata')
   calls = []
-  const big = Array.from({ length: 40 }, (_, i) => `g${i}`)
+  const big = manyIds(40, 'g')
   state.reports = [{ groups: big.map((f) => [{ id: f }]) }]
-  for (const id of big) patchEntry(state.triage, id, { fix: 'é'.repeat(MAX_TRIAGE_TEXT) })
-  await saveTriage()
-  await drain()
+  await editAndDrain(big, { fix: 'é'.repeat(MAX_TRIAGE_TEXT) })
   const sizes = pushes().map((p) => new TextEncoder().encode(JSON.stringify({ entries: p.entries })).length)
   assert.ok(sizes.length > 1, 'more than one request')
   assert.ok(sizes.every((n) => n <= MAX_TRIAGE_BODY_BYTES), `each within the body cap: ${sizes}`)
@@ -420,8 +376,7 @@ test('a role below triage hydrates but never pushes; a failed GET keeps the loca
   serverEntries = { B: { x: { triage: 'fixed' } } }
   await open('B', ['x', 'y'])
   assert.equal(bucketOf(state.triage.get('x')), 'fixed')
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   assert.deepEqual(pushes(), [])
   state.managedSession = { role: 'triage', csrfToken: 'tok' }
   serverEntries = null
@@ -430,8 +385,7 @@ test('a role below triage hydrates but never pushes; a failed GET keeps the loca
   await open('B', ['x', 'y'])
   assert.equal(state.triage.get('y').color, 'green')
   assert.equal(saves, before, 'a failed GET adopts nothing')
-  await edit('y', { color: 'blue' })
-  await drain()
+  await editAndDrain('y', { color: 'blue' })
   assert.deepEqual(pushes(), [], 'and nothing goes up blind')
   serverEntries = { B: { x: { triage: 'fixed' } } }
   await open('B', ['x', 'y'])
@@ -450,7 +404,6 @@ test('pending triage keeps its original team authorization when the same report 
   assert.equal(pushes()[0].entries.x.color, 'red')
 })
 
-
 test('saved triage invalidates Fix metadata for the captured workspace only after the save lands', async () => {
   state.currentManagedTeam = 'first'
   await open('B', ['y'])
@@ -461,20 +414,16 @@ test('saved triage invalidates Fix metadata for the captured workspace only afte
   assert.deepEqual(invalidations, ['first'])
   await open('C', ['z'])
   pushStatus = 400
-  await edit('z', { fix: 'https://github.com/org/repo/pull/2' })
-  await drain()
+  await editAndDrain('z', { fix: 'https://github.com/org/repo/pull/2' })
   assert.deepEqual(invalidations, ['first'], 'a refused save does not change the server Fix source')
 })
 
-
 test('bulk color, flag and triage edits leave the Fix cache intact when URLs are unchanged', async () => {
-  const ids = Array.from({ length: 230 }, (_, i) => `f${i}`)
+  const ids = manyIds(230)
   const fix = 'https://github.com/org/repo/issues/1'
   serverEntries = { B: Object.fromEntries(ids.map(id => [id, { fix }])) }
   await open('B', ids)
-  for (const id of ids) patchEntry(state.triage, id, { color: 'red', flagged: true, triage: 'fixed' })
-  await saveTriage()
-  await drain()
+  await editAndDrain(ids, { color: 'red', flagged: true, triage: 'fixed' })
   assert.equal(pushes().length, 2)
   assert.ok(pushes().every(batch => Object.values(batch.entries).every(entry => entry.fix === fix)))
   assert.deepEqual(invalidations, [])
@@ -482,20 +431,14 @@ test('bulk color, flag and triage edits leave the Fix cache intact when URLs are
 
 test('Fix changes across reports and request batches invalidate once after the entire flush lands', async () => {
   state.currentManagedTeam = 'team'
-  const ids = Array.from({ length: 230 }, (_, i) => `f${i}`)
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [
-    { _managedReportId: 'A', groups: ids.map(id => [{ id }]) },
-    { _managedReportId: 'B', groups: [[{ id: 'last' }]] },
-  ]
+  const ids = manyIds(230)
+  loadTeam({ A: ids, B: ['last'] })
   await hydrateManagedReportTriage('A')
   await hydrateManagedReportTriage('B')
-  for (const id of [...ids, 'last']) patchEntry(state.triage, id, { fix: 'https://github.com/org/repo/pull/1' })
   const finalBatch = Promise.withResolvers()
   let count = 0
   pushStatus = () => ++count === 3 ? finalBatch.promise : 200
-  await saveTriage()
-  await drain()
+  await editAndDrain([...ids, 'last'], { fix: 'https://github.com/org/repo/pull/1' })
   const before = [...invalidations]
   finalBatch.resolve(200)
   await settle()
@@ -508,17 +451,15 @@ const partialFailures = [503, 'throw']
 partialFailures.forEach(failure => {
   test(`a partially landed Fix flush invalidates once even when a later batch fails (${failure})`, async () => {
     state.currentManagedTeam = 'team'
-    const ids = Array.from({ length: 450 }, (_, i) => `f${i}`)
+    const ids = manyIds(450)
     await open('B', ids)
-    for (const id of ids) patchEntry(state.triage, id, { fix: 'https://github.com/org/repo/issues/1' })
     let count = 0
     pushStatus = () => {
       if (++count <= 2) return 200
       if (failure === 'throw') throw new Error('network')
       return failure
     }
-    await saveTriage()
-    await drain()
+    await editAndDrain(ids, { fix: 'https://github.com/org/repo/issues/1' })
     assert.equal(count, 3)
     assert.deepEqual(invalidations, ['team'], 'the successful batches changed persisted Fix values')
   })
@@ -529,22 +470,17 @@ test('a rejected Fix edit does not hide a later successful change carried by a c
   serverEntries = { B: { x: { fix: 'https://github.com/org/repo/pull/1' } } }
   await open('B', ['x'])
   pushStatus = 400
-  await edit('x', { fix: 'https://github.com/org/repo/issues/2' })
-  await drain()
+  await editAndDrain('x', { fix: 'https://github.com/org/repo/issues/2' })
   assert.deepEqual(invalidations, [])
   pushStatus = 200
-  await edit('x', { color: 'red' })
-  await drain()
+  await editAndDrain('x', { color: 'red' })
   assert.deepEqual(invalidations, ['team'], 'compare with the last server-confirmed Fix, not the refused wire entry')
-  await edit('x', { fix: '' })
-  await drain()
+  await editAndDrain('x', { fix: '' })
   assert.deepEqual(invalidations, ['team', 'team'], 'clearing a saved Fix also invalidates')
-  await edit('x', { flagged: true })
-  await drain()
+  await editAndDrain('x', { flagged: true })
   assert.deepEqual(invalidations, ['team', 'team'], 'later non-Fix changes do not invalidate')
 })
 
-const { refreshManagedReportTriage } = await import('../ui/view/managed-triage.js')
 test('feed refresh adopts remote changes and purges, preserves ignored reports, and does not echo POSTs', async () => {
   state.currentManagedTeam = 'team'
   serverEntries = { B: { x: { color: 'red' }, y: { triage: 'fixed' } } }
@@ -566,8 +502,7 @@ test('feed refresh preserves edits made or posted while its GET is pending', asy
   serverEntries = () => response.promise
   const refresh = refreshManagedReportTriage('B')
   await settle()
-  await edit('x', { color: 'red' })
-  await drain()
+  await editAndDrain('x', { color: 'red' })
   response.resolve({ x: { color: 'blue' } })
   assert.equal(await refresh, true)
   assert.equal(state.triage.get('x').color, 'red')
@@ -596,8 +531,7 @@ test('the feed watchdog escapes a stalled triage POST without cancelling or repl
   await open('B', ['x', 'y'])
   const upload = Promise.withResolvers()
   pushStatus = () => upload.promise
-  await edit('x', { color: 'red' })
-  await drain()
+  await editAndDrain('x', { color: 'red' })
   const connections = [], controller = new AbortController()
   let catalogs = 0
   t.mock.method(globalThis, 'fetch', (_url, { signal }) => {
@@ -634,18 +568,13 @@ test('the feed watchdog escapes a stalled triage POST without cancelling or repl
   assert.equal(calls.filter(call => call.fetch).length, 2, 'only the current connection reads after the POST lands')
   assert.equal(state.triage.get('x').color, 'red')
   assert.equal(state.triage.get('y').color, 'green', 'the reconnected feed resumes triage updates')
-  await edit('x', { color: 'blue' })
-  await drain()
+  await editAndDrain('x', { color: 'blue' })
   assert.deepEqual(pushes(), [push('B', { x: { color: 'red' } }), push('B', { x: { color: 'blue' } })])
 })
 
 test('team hydration and refresh share one snapshot and preserve edits during the batch', async () => {
   state.currentManagedTeam = 'team'
-  state.managedReports = [{ id: 'A' }, { id: 'B' }]
-  state.reports = [
-    { _managedReportId: 'A', groups: [[{ id: 'x' }]] },
-    { _managedReportId: 'B', groups: [[{ id: 'y' }]] },
-  ]
+  loadTeam({ A: ['x'], B: ['y'] })
   annotationResult = { A: { entries: { x: { color: 'blue' } }, comments: [] }, B: { entries: {}, comments: [] } }
   let readAnnotations = createManagedAnnotationRead('team')
   assert.deepEqual(await Promise.all(['A', 'B'].map(id => hydrateManagedReportTriage(id, { readAnnotations }))), [true, true])
@@ -657,8 +586,7 @@ test('team hydration and refresh share one snapshot and preserve edits during th
   readAnnotations = createManagedAnnotationRead('team')
   const refreshes = ['A', 'B'].map(id => refreshManagedReportTriage(id, { readAnnotations }))
   await settle()
-  await edit('y', { color: 'red' })
-  await drain()
+  await editAndDrain('y', { color: 'red' })
   response.resolve({ A: { entries: { x: { color: 'green' } }, comments: [] }, B: { entries: { y: { color: 'blue' } }, comments: [] } })
   assert.deepEqual(await Promise.all(refreshes), [true, true])
   assert.equal(annotationCalls.length, 2, 'each refresh gets a new snapshot')
@@ -668,14 +596,12 @@ test('team hydration and refresh share one snapshot and preserve edits during th
 
 test('a team\'s whole reports hydrated from the snapshot its board\'s copy was leave the findings that copy held as they are, an edit since among them', async () => {
   state.currentManagedTeam = 'team'
-  state.managedReports = [{ id: 'A' }]
-  state.reports = [{ _managedReportId: 'A', groups: [[{ id: 'x' }]] }]
+  loadTeam({ A: ['x'] })
   annotationResult = { A: { entries: { x: { color: 'blue' }, u: { color: 'green' } }, comments: [] } }
   const readAnnotations = createManagedAnnotationRead('team')
   assert.equal(await hydrateManagedReportTriage('A', { readAnnotations }), true)
   assert.equal(state.triage.has('u'), false, 'one the copy left out takes nothing')
-  await edit('x', { color: 'red' })
-  await drain()
+  await editAndDrain('x', { color: 'red' })
   // The whole report: the row beneath x's, which the copy left out, with it.
   state.reports = [{ _managedReportId: 'A', groups: [[{ id: 'x' }, { id: 'u' }]] }]
   assert.equal(await hydrateManagedReportTriage('A', { readAnnotations, except: new Set(['x']) }), true)
@@ -709,11 +635,9 @@ test('team annotation reads wait for pending writes and respect cancellation', a
   assert.equal(annotationCalls.length, 0)
 })
 
-
 test('managed shared ignored persists and hydrates without losing dependency report scopes', async () => {
   await open('A', ['x'])
-  await edit('x', { triage: 'ignored', ignoredReports: ['dependency.json'] })
-  await drain()
+  await editAndDrain('x', { triage: 'ignored', ignoredReports: ['dependency.json'] })
   assert.deepEqual(pushes(), [push('A', { x: { triage: 'ignored' } })])
   serverEntries = { B: { x: { triage: 'ignored' } } }
   await open('B', ['x'])
@@ -722,11 +646,9 @@ test('managed shared ignored persists and hydrates without losing dependency rep
   assert.equal(pushes().length, 1)
 })
 
-
 test('issue hydration and live updates stay separate from manual triage and never push automatic fixes', async () => {
   state.currentManagedTeam = 'team'
-  state.managedReports = [{ id: 'A' }]
-  state.reports = [{ _managedReportId: 'A', groups: [[{ id: 'x' }]] }]
+  loadTeam({ A: ['x'] })
   const url = 'https://github.com/o/r/issues/1'
   annotationResult = { A: { entries: { x: { fix: 'manual override' } }, issues: { x: { url, autoFix: 'https://github.com/o/r/pull/2', duplicateOf: null } } } }
   assert.equal(await hydrateManagedReportTriage('A', { readAnnotations: createManagedAnnotationRead('team') }), true)
@@ -778,8 +700,7 @@ test('a preview\'s read keeps an entry edited on its card while the read was pen
 
 test('an annotation read cannot erase an issue created while it was in flight', async () => {
   state.currentManagedTeam = 'team'
-  state.managedReports = [{ id: 'A' }]
-  state.reports = [{ _managedReportId: 'A', groups: [[{ id: 'x' }]] }]
+  loadTeam({ A: ['x'] })
   const response = Promise.withResolvers()
   annotationResult = () => response.promise
   const hydrated = hydrateManagedReportTriage('A', { readAnnotations: createManagedAnnotationRead('team') })

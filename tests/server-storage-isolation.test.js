@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { buffer } from 'node:stream/consumers'
 import { test } from 'node:test'
 import { commitRevision, headFor, openDb } from '../server-e2e/db.ts'
 import { openVercelBlobBackend } from '../server-e2e/objstore/blob-vercel.ts'
@@ -15,28 +14,12 @@ import { openPostgresManagedDb } from '../server-managed/db-neon.ts'
 import { openManagedStorage } from '../server-managed/storage.ts'
 import { freshNeonDb, freshNeonObjstore } from './_neon-pglite.js'
 import { sdkFixture } from './_managed-vercel.js'
-
-async function directory(t) {
-  const dir = await mkdtemp(join(tmpdir(), 'triage-storage-isolation-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  return dir
-}
-
-function postgresManaged(pg) {
-  // Tests use operations sequentially; PGlite has one connection.
-  return openPostgresManagedDb(() => Promise.resolve({
-    async query(sql, params) {
-      if (!params && sql.includes(';')) { await pg.exec(sql); return { rows: [] } }
-      const result = await pg.query(sql, params)
-      return { ...result, rowCount: result.affectedRows }
-    },
-    release: () => Promise.resolve(),
-  }))
-}
+import { leases } from './_pglite.js'
+import { tempDir } from './_temp-dir.js'
 
 for (const backend of ['sqlite', 'postgres']) {
   test(`${backend}: e2e and managed schemas coexist without crossing reads or deletes`, async t => {
-    const dir = await directory(t)
+    const dir = await tempDir(t)
     let managed, objects, revisions
     if (backend === 'sqlite') {
       const path = join(dir, 'shared.db')
@@ -51,7 +34,7 @@ for (const backend of ['sqlite', 'postgres']) {
       revisions = revisionFixture.handle
       objects = objectFixture.handle
       t.after(objectFixture.cleanup)
-      managed = await postgresManaged(revisionFixture.pg)
+      managed = await openPostgresManagedDb(leases(revisionFixture.pg))
     }
     t.after(async () => { await managed.close(); await revisions.close() })
     const hash = 'a'.repeat(43), id = randomUUID(), incarnation = 'b'.repeat(22)
@@ -80,7 +63,7 @@ for (const backend of ['sqlite', 'postgres']) {
 }
 
 test('local storage: colocated SQLite files keep managed bytes outside e2e cleanup', async t => {
-  const dir = await directory(t)
+  const dir = await tempDir(t)
   const revisions = openDb(join(dir, 'e2e.db'))
   const e2e = openObjstore(revisions.db, join(dir, 'objstore'))
   const managed = await openManagedStorage({ dbPath: join(dir, 'managed.db'), triageHistoryLimit: 0 })
@@ -116,7 +99,7 @@ test('shared private Blob: e2e GC and managed deletes/reaping stay in their own 
   const { sdk, objects } = sharedBlobFixture()
   const revisions = openDb(':memory:')
   t.after(() => revisions.close())
-  const dir = await directory(t)
+  const dir = await tempDir(t)
   const e2e = openObjstore(revisions.db, dir)
   e2e.blob = await openVercelBlobBackend({ token: 'same-token', sdk })
   const managed = await vercelStores(t, 'same-token', sdk)
@@ -150,8 +133,6 @@ test('shared private Blob: e2e GC and managed deletes/reaping stay in their own 
   assert.deepEqual([...objects.keys()].toSorted(), [livePath, `.managed/avatars/${id}`].toSorted())
   const live = await e2e.blob.openLiveReader(tag, liveHash)
   assert.equal(live.ok, true)
-  const chunks = []
-  for await (const chunk of live.reader.stream) chunks.push(chunk)
-  assert.deepEqual(Buffer.concat(chunks), bytes)
+  assert.deepEqual(await buffer(live.reader.stream), bytes)
   await live.reader.close()
 })

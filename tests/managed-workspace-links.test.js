@@ -1,6 +1,6 @@
 import './_polyfills.js'
 import assert from 'node:assert/strict'
-import { afterEach, test } from 'node:test'
+import { afterEach, beforeEach, test } from 'node:test'
 import { state } from '../client/state.ts'
 import { clearManagedWorkspace, setManagedWorkspace } from '../client/managed/workspace.js'
 import { duplicatesOf, ensureLinkedFindingsIndexed, linkFiles } from '../client/linked-findings-index.js'
@@ -12,12 +12,10 @@ const records = [
   { id: 'report', filename: 'scan.json', repo, data: { findings: [{ id: 'a', title: 'Visible', isSecurity: true, isApp: true }, { id: 'b', title: 'Other' }] } },
   { id: 'links', filename: 'links.json', repo, data: { source: 'links', findings: [], links: [['a', 'b']] } },
 ]
+beforeEach(() => Object.assign(state, { serverMode: 'managed', localMode: false, managedSession: { id: 'viewer', role: 'view' }, currentManagedTeam: 'one' }))
 afterEach(() => { clearManagedWorkspace(); state.serverMode = null; state.currentManagedTeam = null; state.managedSession = null })
+
 test('managed links and report rows stay in the active team, with no local index read', async () => {
-  state.serverMode = 'managed'
-  state.localMode = false
-  state.managedSession = { id: 'viewer', role: 'view' }
-  state.currentManagedTeam = 'one'
   setManagedWorkspace('one', records)
   await ensureLinkedFindingsIndexed()
   assert.deepEqual(duplicatesOf('a'), ['b'])
@@ -42,11 +40,7 @@ test('managed links and report rows stay in the active team, with no local index
 // naming none (common/finding-repo.js): measured against the repo the team
 // links the report to.
 test('managed findings read without the advised package\'s repository', () => {
-  state.serverMode = 'managed'
-  state.localMode = false
-  state.managedSession = { id: 'viewer', role: 'view' }
-  state.currentManagedTeam = 'one'
-  setManagedWorkspace('one', [{ id: 'report', filename: 'scan.json', repo: { github: 'org/app', directory: '' }, data: { findings: [
+  setManagedWorkspace('one', [{ id: 'report', filename: 'scan.json', repo, data: { findings: [
     { id: 'a', title: 'A', parent: 'p', repo: { github: 'expressjs/body-parser' }, advisory: { package: 'body-parser' } },
     { id: 'b', title: 'B', repo: { github: 'Org/App' }, advisory: { package: 'app' } },
   ] } }])
@@ -60,10 +54,6 @@ test('managed findings read without the advised package\'s repository', () => {
 // team links the report to is that one; another repo, or a report naming
 // no commit, links at HEAD.
 test('managed findings carry the report\'s commit only for the repo it names', () => {
-  state.serverMode = 'managed'
-  state.localMode = false
-  state.managedSession = { id: 'viewer', role: 'view' }
-  state.currentManagedTeam = 'one'
   const commit = 'b'.repeat(40)
   const report = (assigned, embedded) => ({ id: 'report', filename: 'scan.json', repo: { github: assigned, directory: '' },
     data: { repo: embedded, findings: [{ id: 'a', title: 'A' }] } })
@@ -79,10 +69,6 @@ test('managed findings carry the report\'s commit only for the repo it names', (
 })
 
 test('global response links drive finding duplicates without introducing team link files', () => {
-  state.serverMode = 'managed'
-  state.localMode = false
-  state.managedSession = { id: 'viewer', role: 'view' }
-  state.currentManagedTeam = 'one'
   const reports = [records[0]]
   Object.defineProperty(reports, 'links', { value: [['a', 'b']] })
   setManagedWorkspace('one', reports)

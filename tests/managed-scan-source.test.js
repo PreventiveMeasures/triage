@@ -5,6 +5,8 @@ import '../ui/client-managed.js'
 import './_scan-bundle.js'
 import { ManagedAppState } from '../ui/managed/state.js'
 import { managedScanSource } from '../ui/managed/scan-source.js'
+import { answerFetch } from './_fetch.js'
+import { heldFetch } from './_held-fetch.js'
 
 const Scans = customElements.get('managed-admin-scans')
 const Bundles = customElements.get('managed-admin-bundles')
@@ -18,11 +20,7 @@ const catalogue = {
   ],
 }
 
-function createPage(Page, appState) {
-  const page = new Page()
-  page.appState = appState
-  return page
-}
+const createPage = (Page, appState) => Object.assign(new Page(), { appState })
 
 test('scan choices use managed identities, assignments, sizes, and empty repositories', () => {
   const source = managedScanSource(catalogue)
@@ -44,20 +42,20 @@ test('scan choices use managed identities, assignments, sizes, and empty reposit
 test('Scans immediately reuses the Bundles cache and shares its background refresh', async (t) => {
   const appState = new ManagedAppState()
   const library = createPage(Bundles, appState)
-  let response = () => Promise.resolve(Response.json(catalogue))
-  const network = t.mock.method(globalThis, 'fetch', (url) => {
+  const refresh = Promise.withResolvers()
+  let response = catalogue
+  const network = answerFetch(t, url => {
     assert.equal(url, '/api/admin/bundles', 'managers do not need the admin-only repository endpoint')
-    return response()
+    return response
   })
   await library._load()
-  let complete
-  response = () => new Promise(resolve => { complete = resolve })
+  response = refresh.promise
   const scan = createPage(Scans, appState)
   const loads = [scan._load(), library._load()]
   assert.deepEqual(scan._source, managedScanSource(catalogue), 'cached choices are available before the refresh finishes')
   assert.equal(network.mock.callCount(), 2, 'both pages share one refresh after the original catalogue load')
   const updated = { repos: catalogue.repos, bundles: [catalogue.bundles[1]] }
-  complete(Response.json(updated))
+  refresh.resolve(updated)
   await Promise.all(loads)
   assert.deepEqual(scan._source, managedScanSource(updated))
   assert.deepEqual(library._data, updated)
@@ -68,11 +66,11 @@ test('failed refresh keeps scan choices, while an initial failure can be retried
   const appState = new ManagedAppState(message => notices.push(message))
   const scan = createPage(Scans, appState)
   let response = new Response('', { status: 503 })
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(response))
+  answerFetch(t, () => response)
   await scan._load()
   assert.equal(scan._source, null)
   assert.match(scan._error, /503/u)
-  response = Response.json(catalogue)
+  response = catalogue
   await scan._load()
   assert.equal(scan._error, null)
   response = new Response('', { status: 503 })
@@ -86,7 +84,7 @@ test('bundle reassignment refreshes the shared scan catalogue without retaining 
   const appState = new ManagedAppState()
   await appState.load('bundles', 'bundles', () => catalogue)
   const moved = { repos: catalogue.repos, bundles: [{ ...catalogue.bundles[0], repoId: 8, repoFullName: 'owner/empty' }] }
-  t.mock.method(globalThis, 'fetch', (_url, options) => Promise.resolve(Response.json(options.method === 'POST' ? {} : moved)))
+  answerFetch(t, (_url, options) => options.method === 'POST' ? {} : moved)
   const page = createPage(Bundles, appState)
   page._openLocation(catalogue.bundles[0])
   page._locationRepo = 8
@@ -100,11 +98,10 @@ test('bundle reassignment refreshes the shared scan catalogue without retaining 
 test('a scan page that navigates away cannot apply a late catalogue response', async (t) => {
   const appState = new ManagedAppState()
   const scan = createPage(Scans, appState)
-  let complete
-  t.mock.method(globalThis, 'fetch', () => new Promise(resolve => { complete = resolve }))
+  const requests = heldFetch(t)
   const loading = scan._load()
   scan.disconnectedCallback()
-  complete(Response.json(catalogue))
+  requests[0].resolve(Response.json(catalogue))
   await loading
   assert.equal(scan._source, null)
   assert.deepEqual(appState.read('bundles'), catalogue, 'the shared result is still ready for the next visit')

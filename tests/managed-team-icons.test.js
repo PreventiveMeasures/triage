@@ -3,44 +3,38 @@
 // none, the default icon; the team's members, and admins, are served it.
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
+import { answerFetch } from './_fetch.js'
+import { signInAs } from './_managed-accounts.js'
+import { openDbFile } from './_managed-db-file.js'
+import { avatarStore, routes } from './_managed-mutation-safety.js'
+import { repo } from './_managed-repository.js'
+import { cookieOf, openDb } from './_managed-server.js'
 import { checkTeamIcons } from './_managed-team-icons.js'
-import { avatarStore, config, routes } from './_managed-mutation-safety.js'
 
 const ACME = 3_000_000_001
 // Kept as the GitHub account it is (avatar-store.ts githubAvatarKey).
 const ACME_KEY = '00000000-0000-0000-0001-003000000001'
-const identity = (id, login) => ({ githubUserId: id, login, name: null, avatarUrl: null })
-const cookieOf = session => session.setCookie.split(';', 1)[0]
 
 // GitHub as the icon reads it: each repository's owner, a failure for
 // broken/repo, and the organizations' avatars; `asked` the URLs, in order.
-function github(asked) {
+function github(t, asked) {
   const repos = {
     'acme/app': { id: 1, full_name: 'acme/app', owner: { id: ACME, login: 'Acme', type: 'Organization' } },
     'acme/lib': { id: 2, full_name: 'acme/lib', owner: { id: ACME, login: 'Acme', type: 'Organization' } },
     'mona/dotfiles': { id: 3, full_name: 'mona/dotfiles', owner: { id: 42, login: 'mona', type: 'User' } },
     'other/tool': { id: 5, full_name: 'other/tool', owner: { id: 77, login: 'other', type: 'Organization' } },
   }
-  return (url) => {
-    const u = String(url)
-    asked.push(u)
-    const repo = /^https:\/\/api\.github\.com\/repos\/(.+)$/u.exec(u)?.[1]
-    if (repo && repos[repo]) return Promise.resolve(Response.json(repos[repo]))
-    if (repo === 'broken/repo') return Promise.resolve(Response.json({ message: 'Server Error' }, { status: 500 }))
+  answerFetch(t, url => {
+    asked.push(url)
+    const name = /^https:\/\/api\.github\.com\/repos\/(.+)$/u.exec(url)?.[1]
+    if (repos[name]) return repos[name]
+    if (name === 'broken/repo') return Response.json({ message: 'Server Error' }, { status: 500 })
     // Transferred since it was connected: GitHub sends the old name to it by its id.
-    if (repo === 'old/moved') return Promise.resolve(new Response(null, { status: 301, headers: { location: 'https://api.github.com/repositories/6' } }))
-    if (u === 'https://api.github.com/repositories/6') {
-      return Promise.resolve(Response.json({ id: 6, full_name: 'neworg/moved', owner: { id: 88, login: 'NewOrg', type: 'Organization' } }))
-    }
-    if (u === `https://avatars.githubusercontent.com/u/${ACME}`) return Promise.resolve(new Response('acme-avatar', { headers: { 'content-type': 'image/png' } }))
-    return Promise.resolve(Response.json({ message: 'Not Found' }, { status: 404 }))
-  }
+    if (name === 'old/moved') return new Response(null, { status: 301, headers: { location: 'https://api.github.com/repositories/6' } })
+    if (url === 'https://api.github.com/repositories/6') return { id: 6, full_name: 'neworg/moved', owner: { id: 88, login: 'NewOrg', type: 'Organization' } }
+    if (url === `https://avatars.githubusercontent.com/u/${ACME}`) return new Response('acme-avatar', { headers: { 'content-type': 'image/png' } })
+    return Response.json({ message: 'Not Found' }, { status: 404 })
+  })
 }
 
 // The routes as `session` (cookie and CSRF token) sends them, `csrf` replacing its token.
@@ -50,23 +44,18 @@ function sender(db, avatars) {
 }
 
 async function setup(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const now = Date.now()
-  const [admin, member, outsider] = await Promise.all([identity(1, 'admin'), identity(2, 'member'), identity(3, 'outsider')]
-    .map(user => createSession(config, db, user, now)))
-  await db.setUserRole(admin.userId, 'admin')
-  for (const user of [member, outsider]) await db.setUserRole(user.userId, 'view')
+  const db = openDb(t), now = Date.now()
+  const { admin, member, outsider } = await signInAs(db, { admin: 'admin', member: 'view', outsider: 'view' })
   const repos = ['acme/app', 'acme/lib', 'mona/dotfiles', 'broken/repo', 'other/tool', 'old/moved']
   for (const [index, fullName] of repos.entries()) {
-    await db.selectRepo({ repoId: index + 1, fullName, private: false, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: admin.userId }, now)
+    await db.selectRepo({ ...repo, repoId: index + 1, fullName }, now)
   }
   await db.createTeam('team', 'Team', now)
   for (const repoId of [1, 2, 3, 4]) await db.setTeamRepo('team', repoId, repoId === 2 ? 'src' : null)
   await db.setTeamMember('team', member.userId, { dependencies: false, security: false })
   await db.createTeam('empty', 'Empty', now)
   const asked = []
-  t.mock.method(globalThis, 'fetch', github(asked))
+  github(t, asked)
   // broken/repo's failure, told the operator.
   t.mock.method(console, 'warn', () => {})
   const avatars = avatarStore()
@@ -76,23 +65,13 @@ async function setup(t) {
 const access = async db => (await db.listActivity({ page: 1, limit: 100, kind: 'access', query: '', contexts: null })).history.map(entry => entry.action)
 
 test('team icons: SQLite semantics', async t => {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  await checkTeamIcons(db)
+  await checkTeamIcons(openDb(t))
 })
 
 test('SQLite adds team icons to existing teams as none chosen', async t => {
-  const dir = await mkdtemp(join(tmpdir(), 'managed-team-icons-'))
-  t.after(() => rm(dir, { recursive: true, force: true }))
-  const path = join(dir, 'managed.sqlite')
-  let db = openSqliteManagedDb(path)
-  await db.createTeam('team', 'Team', 1)
-  await db.close()
-  const legacy = new DatabaseSync(path)
-  legacy.exec('ALTER TABLE managed_team DROP COLUMN icon_github_id; ALTER TABLE managed_team DROP COLUMN icon_login;')
-  legacy.close()
-  db = openSqliteManagedDb(path)
-  t.after(() => db.close())
+  const file = await openDbFile(t)
+  await file.db.createTeam('team', 'Team', 1)
+  const db = await file.reopen(legacy => legacy.exec('ALTER TABLE managed_team DROP COLUMN icon_github_id; ALTER TABLE managed_team DROP COLUMN icon_login;'))
   assert.deepEqual(await db.getTeam('team'), { id: 'team', slug: 'team', name: 'Team', hidden: false })
   assert.equal(await db.setTeamIcon('team', { id: 9, login: 'org' }, 2), true)
   assert.deepEqual((await db.getTeam('team')).icon, { id: 9, login: 'org' })

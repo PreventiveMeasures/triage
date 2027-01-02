@@ -33,9 +33,9 @@ mock.module('../ui/view/prism-highlight.js', { namedExports: { langForPath, high
 const { attachedBundle, bundleDependencyRepo, bundleSource, findingSourcePath, focusCodeHistory, focusCodeLinkPosition, focusCodePosition, getFocusCode, loadBundleDependencyRepos } = await import('../ui/view/focus-code.js')
 const finding = { _managedReportId: 'report/id', _bundleHashes: ['bundle'], file: 'main.js', line: 1, evidence: [{ file: 'evidence.js' }] }
 const payload = { integrity: 'bundle', files: [['src/main.js', 'main source'], ['src/evidence.js', 'proof source']], paths: [['main.js', 'src/main.js'], ['evidence.js', 'src/evidence.js']] }
-let calls, gate
+let calls, gate, respond
 beforeEach(t => {
-  managed = true; fullBundleLoads = 0; calls = []; gate = null
+  managed = true; fullBundleLoads = 0; calls = []; gate = null; respond = () => Response.json(payload)
   localIntegrity = 'bundle'
   localFile = 'src/main.js'
   localDetails = { kind: 'sourcemap', json: { sources: ['src/main.js'], sourcesContent: ['local source'] } }
@@ -45,9 +45,27 @@ beforeEach(t => {
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     calls.push({ url, options })
     if (gate) await gate.promise
-    return Response.json(payload)
+    return respond()
   })
 })
+// A local finding in `file`, in a stasis bundle of `contents`.
+function localFinding(integrity, contents, file = 'src/main.js') {
+  managed = false; localIntegrity = integrity; localFile = file
+  state.bundles = [{ integrity, name: 'local.stasis' }]
+  localDetails = { kind: 'stasis', bundle: new Bundle(contents) }
+  return { file, fileHash: 'hash', _bundleHashes: [integrity], line: 1 }
+}
+// The finding's focused code once highlighted, a local one's bundle loaded before.
+async function shownCode(shown) {
+  for (let turns = managed ? 1 : 2; turns > 0; turns--) { getFocusCode([shown]); await setImmediate() }
+  return getFocusCode([shown])
+}
+const linkedFiles = code => [...code.highlighted.matchAll(/data-bundle-source-link="([^"]*)"/gu)].map(match => match[1])
+function navigate(shown, position) {
+  const next = pushed(focusCodeHistory([shown]), position)
+  state.focusCodeStack = next.stack; state.focusCodeAt = next.at
+}
+function step(by) { state.focusCodeAt = stepped(state.focusCodeStack, state.focusCodeAt, by) }
 
 test('rendering source controls is lazy; focused/fullscreen panels share one report request', async () => {
   assert.ok(attachedBundle(finding), 'findings need no file hash or bundle metadata in managed mode')
@@ -80,15 +98,14 @@ test('managed navigation waits for the actual bundle and resolved paths, then re
   const base = focusCodeHistory([multiple]).base
   assert.equal(base.file, 'src/main.js', 'resolve the source path before seeding history, too')
   const evidence = { integrity: bundle.integrity, file: findingSourcePath(bundle, 'evidence.js'), range: { start: 2, end: 2 } }
-  const next = pushed(focusCodeHistory([multiple]), evidence)
-  state.focusCodeStack = next.stack; state.focusCodeAt = next.at
+  navigate(multiple, evidence)
   assert.deepEqual(focusCodePosition(multiple), evidence)
   assert.equal(getFocusCode([multiple]).content, 'proof source')
   assert.equal(focusCodeHistory([multiple]).stack.length, 2)
-  state.focusCodeAt = stepped(state.focusCodeStack, state.focusCodeAt, -1)
+  step(-1)
   assert.deepEqual(focusCodePosition(multiple), base)
   assert.equal(getFocusCode([multiple]).content, 'main source')
-  state.focusCodeAt = stepped(state.focusCodeStack, state.focusCodeAt, 1)
+  step(1)
   assert.equal(getFocusCode([multiple]).content, 'proof source')
   assert.equal(calls.length, 1)
 })
@@ -112,10 +129,10 @@ test('a missing primary location can still show evidence, using its own line ran
   assert.deepEqual(code.range, { start: 2, end: 2 })
 })
 
-test('no declared bundle does nothing; an unavailable linked bundle quietly drops source controls', async t => {
+test('no declared bundle does nothing; an unavailable linked bundle quietly drops source controls', async () => {
   assert.equal(getFocusCode([{ ...finding, _bundleHashes: [] }]), null)
   assert.equal(calls.length, 0)
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(null, { status: 204 })))
+  respond = () => new Response(null, { status: 204 })
   assert.deepEqual(getFocusCode([finding]), { loading: true })
   await setImmediate()
   assert.equal(attachedBundle(finding), null)
@@ -148,16 +165,16 @@ for (const [name, reset] of [
   test(`${name} clears memory and discards a stale source response`, () => checkReset(reset))
 }
 
-test('failed requests do not retry on every render; reloading allows retry', async t => {
-  const network = t.mock.method(globalThis, 'fetch', () => Promise.resolve(new Response(null, { status: 503 })))
+test('failed requests do not retry on every render; reloading allows retry', async () => {
+  respond = () => new Response(null, { status: 503 })
   assert.deepEqual(getFocusCode([finding]), { loading: true })
   await setImmediate()
   assert.equal(getFocusCode([finding]), null)
-  assert.equal(network.mock.callCount(), 1)
+  assert.equal(calls.length, 1)
   clearReportSources()
   assert.deepEqual(getFocusCode([finding]), { loading: true })
   await setImmediate()
-  assert.equal(network.mock.callCount(), 2)
+  assert.equal(calls.length, 2)
 })
 
 test('local/e2e findings keep their existing full-bundle path', async () => {
@@ -170,41 +187,34 @@ test('local/e2e findings keep their existing full-bundle path', async () => {
   assert.equal(fullBundleLoads, 1); assert.equal(calls.length, 0)
 })
 
-test('managed panels highlight only available relative paths and unambiguous recorded imports, with history', async t => {
+test('managed panels highlight only available relative paths and unambiguous recorded imports, with history', async () => {
   const data = {
     ...payload,
     files: [['src/main.js', "const a = './evidence.js'; const b = 'proof'; const c = 'platform'; const d = '../hidden.js';"], ...payload.files.slice(1)],
     imports: [['src/main.js', [['proof', 'src/evidence.js'], ['platform', null], ['../hidden.js', null]]]],
   }
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json(data)))
+  respond = () => Response.json(data)
   await fetchReportSources(finding._managedReportId)
-  getFocusCode([finding])
-  await setImmediate()
-  const code = getFocusCode([finding])
-  assert.equal((code.highlighted.match(/data-bundle-source-link="src\/evidence.js"/gu) ?? []).length, 2)
-  assert.equal((code.highlighted.match(/data-bundle-source-link=/gu) ?? []).length, 2)
+  assert.deepEqual(linkedFiles(await shownCode(finding)), ['src/evidence.js', 'src/evidence.js'])
   state.bundleDetails = { integrity: 'unrelated-bundle' }
   const pos = focusCodeLinkPosition([finding], 'bundle', 'src/main.js', 'src/evidence.js')
   assert.deepEqual(pos, { integrity: 'bundle', file: 'src/evidence.js', range: null })
   assert.equal(focusCodeLinkPosition([finding], 'unrelated-bundle', 'src/main.js', 'src/evidence.js'), null)
   assert.equal(focusCodeLinkPosition([finding], 'bundle', 'stale.js', 'src/evidence.js'), null)
   assert.equal(focusCodeLinkPosition([finding], 'bundle', 'src/main.js', 'hidden.js'), null)
-  const next = pushed(focusCodeHistory([finding]), pos)
-  state.focusCodeStack = next.stack; state.focusCodeAt = next.at
+  navigate(finding, pos)
   assert.equal(getFocusCode([finding]).file, 'src/evidence.js')
   assert.equal(getFocusCode([finding]).range, null)
-  state.focusCodeAt = stepped(state.focusCodeStack, state.focusCodeAt, -1)
+  step(-1)
   assert.equal(getFocusCode([finding]).file, 'src/main.js')
   assert.deepEqual(getFocusCode([finding]).range, { start: 1, end: 1 })
-  state.focusCodeAt = stepped(state.focusCodeStack, state.focusCodeAt, 1)
+  step(1)
   assert.equal(getFocusCode([finding]).file, 'src/evidence.js')
   assert.equal(fullBundleLoads, 0)
 })
 
 test('local Stasis focus/fullscreen sources retain imports across chained navigation', async () => {
-  managed = false; localIntegrity = 'source-links-local'
-  state.bundles = [{ integrity: localIntegrity, name: 'links.stasis' }]
-  localDetails = { kind: 'stasis', bundle: new Bundle({
+  const local = localFinding('source-links-local', {
     modules: new Map([['.', { name: 'app', version: '1', files: {
       'src/main.js': "import x from 'pkg'; const relative = './other.js'; const conflict = 'conflict';",
       'src/other.js': "export { x } from 'pkg';",
@@ -214,27 +224,19 @@ test('local Stasis focus/fullscreen sources retain imports across chained naviga
       ['node', new Map([['src/main.js', new Map([['pkg', 'node_modules/pkg/index.js'], ['conflict', 'src/other.js']])], ['src/other.js', new Map([['pkg', 'node_modules/pkg/index.js']])]])],
       ['browser', new Map([['src/main.js', new Map([['pkg', 'node_modules/pkg/index.js'], ['conflict', 'src/main.js']])]])],
     ]),
-  }) }
-  const local = { file: 'src/main.js', fileHash: 'hash', _bundleHashes: [localIntegrity], line: 1 }
-  getFocusCode([local]); await setImmediate()
-  getFocusCode([local]); await setImmediate()
-  const code = getFocusCode([local])
-  assert.match(code.highlighted, /data-bundle-source-link="node_modules\/pkg\/index.js"/u)
-  assert.match(code.highlighted, /data-bundle-source-link="src\/other.js"/u)
-  assert.equal((code.highlighted.match(/data-bundle-source-link=/gu) ?? []).length, 2)
+  })
+  const code = await shownCode(local)
+  assert.deepEqual(linkedFiles(code), ['node_modules/pkg/index.js', 'src/other.js'])
   const pos = focusCodeLinkPosition([local], localIntegrity, code.file, 'node_modules/pkg/index.js')
-  const next = pushed(focusCodeHistory([local]), pos)
-  state.focusCodeStack = next.stack; state.focusCodeAt = next.at
+  navigate(local, pos)
   await setImmediate()
-  assert.match(getFocusCode([local]).highlighted, /data-bundle-source-link="src\/other.js"/u)
+  assert.deepEqual(linkedFiles(getFocusCode([local])), ['src/other.js'])
   assert.equal(focusCodeLinkPosition([local], localIntegrity, pos.file, 'src/other.js').file, 'src/other.js')
   assert.equal(fullBundleLoads, 1); assert.equal(calls.length, 0)
 })
 
 test('local focus and fullscreen previews link package imports using a manifest captured as a resource', async () => {
-  managed = false; localIntegrity = 'package-import-links-local'
-  state.bundles = [{ integrity: localIntegrity, name: 'aliases.stasis' }]
-  localDetails = { kind: 'stasis', bundle: new Bundle({
+  const local = localFinding('package-import-links-local', {
     modules: new Map([['.', { name: 'app', version: '1', files: {
       'package.json': JSON.stringify({ imports: { '#local/*': './_local/*' } }),
       'src/main.js': "import { linking } from '#local/linking';",
@@ -242,19 +244,16 @@ test('local focus and fullscreen previews link package imports using a manifest 
     } }]]),
     formats: new Map([['package.json', 'resource']]),
     imports: new Map([['node', new Map([['src/main.js', new Map([['./_local/linking', '_local/linking/index.js']])]])]]),
-  }) }
-  const local = { file: 'src/main.js', fileHash: 'hash', _bundleHashes: [localIntegrity], line: 1 }
-  getFocusCode([local]); await setImmediate()
-  getFocusCode([local]); await setImmediate()
-  assert.match(getFocusCode([local]).highlighted, /data-bundle-source-link="_local\/linking\/index.js"/u)
-  assert.match(bundleSource(localIntegrity, 'src/main.js').highlighted, /data-bundle-source-link="_local\/linking\/index.js"/u)
+  })
+  assert.deepEqual(linkedFiles(await shownCode(local)), ['_local/linking/index.js'])
+  assert.deepEqual(linkedFiles(bundleSource(localIntegrity, 'src/main.js')), ['_local/linking/index.js'])
   assert.deepEqual(focusCodeLinkPosition([local], localIntegrity, 'src/main.js', '_local/linking/index.js'), {
     integrity: localIntegrity, file: '_local/linking/index.js', range: null,
   })
   assert.equal(fullBundleLoads, 1)
 })
 
-test('managed focus and fullscreen previews link aliases without receiving the owning manifest', async t => {
+test('managed focus and fullscreen previews link aliases without receiving the owning manifest', async () => {
   const file = 'packages/app/src/main.js', target = 'packages/app/_local/linking/index.js'
   const details = { kind: 'stasis', bundle: new Bundle({
     modules: new Map([['packages/app', { files: {
@@ -266,22 +265,21 @@ test('managed focus and fullscreen previews link aliases without receiving the o
   }) }
   const sources = bundleSourcesAsMap(details)
   assert.equal(sources.has('packages/app/package.json'), false)
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({
+  respond = () => Response.json({
     integrity: 'managed-alias-bundle', files: [...sources], paths: [[file, file]],
     imports: [...bundleSourceLinkImports(details, sources)].map(([parent, targets]) => [parent, [...targets]]),
     packageDirs: [...bundlePackageDirs(details)].filter(([path]) => sources.has(path)),
-  })))
+  })
   const scopedFinding = { ...finding, file, evidence: [], _managedReportId: 'managed-alias-report', _bundleHashes: ['managed-alias-bundle'] }
   await fetchReportSources(scopedFinding._managedReportId)
-  getFocusCode([scopedFinding]); await setImmediate()
-  const code = getFocusCode([scopedFinding])
-  assert.match(code.highlighted, /data-bundle-source-link="packages\/app\/_local\/linking\/index.js"/u)
+  const code = await shownCode(scopedFinding)
+  assert.deepEqual(linkedFiles(code), [target])
   assert.equal(bundleSource('managed-alias-bundle', file, { reportId: scopedFinding._managedReportId }).highlighted, code.highlighted)
   assert.deepEqual(focusCodeLinkPosition([scopedFinding], 'managed-alias-bundle', file, target), { integrity: 'managed-alias-bundle', file: target, range: null })
   assert.equal(fullBundleLoads, 0)
 })
 
-async function checkWorkspacePreviews(t, mode, ownManifest) {
+async function checkWorkspacePreviews(mode, ownManifest) {
   const file = 'packages/app/src/main.js', target = 'packages/app/local.js'
   const rootFiles = { 'package.json': JSON.stringify({ imports: { '#local': './shared.js' } }), 'shared.js': '' }
   const workspaceFiles = { 'src/main.js': "import x from '#local'; import y from '#direct';", 'local.js': '' }
@@ -292,26 +290,20 @@ async function checkWorkspacePreviews(t, mode, ownManifest) {
   if (mode === 'managed') {
     scopedFinding._managedReportId = reportId
     const files = [...Object.entries(rootFiles), ...Object.entries(workspaceFiles).map(([path, content]) => [`packages/app/${path}`, content])]
-    t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({
+    respond = () => Response.json({
       integrity, files, paths: [[file, file]], imports,
       packageDirs: files.map(([path]) => [path, path.startsWith('packages/app/') ? 'packages/app' : '.']),
-    })))
+    })
     await fetchReportSources(reportId)
   } else {
-    managed = false; localIntegrity = integrity; localFile = file
-    state.bundles = [{ integrity, name: 'workspace.stasis' }]
-    localDetails = { kind: 'stasis', bundle: new Bundle({
+    localFinding(integrity, {
       modules: new Map([['.', { files: rootFiles }], ['packages/app', { files: workspaceFiles }]]),
       formats: new Map([['package.json', 'resource'], ...(ownManifest ? [['packages/app/package.json', 'resource']] : [])]),
       imports: new Map([['node', new Map(imports.map(([parent, edges]) => [parent, new Map(edges)]))]]),
-    }) }
+    }, file)
   }
-  getFocusCode([scopedFinding]); await setImmediate()
-  getFocusCode([scopedFinding]); await setImmediate()
-  const code = getFocusCode([scopedFinding])
-  assert.match(code.highlighted, /data-bundle-source-link="shared\.js"/u)
-  assert.equal(code.highlighted.includes(`data-bundle-source-link="${target}"`), ownManifest)
-  assert.equal((code.highlighted.match(/data-bundle-source-link=/gu) ?? []).length, ownManifest ? 2 : 1)
+  const code = await shownCode(scopedFinding)
+  assert.deepEqual(linkedFiles(code), ownManifest ? [target, 'shared.js'] : ['shared.js'])
   const fullscreen = bundleSource(integrity, file, { reportId: mode === 'managed' ? reportId : null })
   assert.equal(fullscreen.highlighted, code.highlighted)
   assert.equal(fullBundleLoads, mode === 'local' ? 1 : 0)
@@ -319,24 +311,19 @@ async function checkWorkspacePreviews(t, mode, ownManifest) {
 
 for (const mode of ['local', 'managed']) {
   for (const ownManifest of [false, true]) {
-    test(`${mode} focus and fullscreen previews respect workspace boundaries (own manifest: ${ownManifest})`, t => checkWorkspacePreviews(t, mode, ownManifest))
+    test(`${mode} focus and fullscreen previews respect workspace boundaries (own manifest: ${ownManifest})`, () => checkWorkspacePreviews(mode, ownManifest))
   }
 }
 
-test('local and managed finding previews retain the format for an extensionless source', async t => {
+test('local and managed finding previews retain the format for an extensionless source', async () => {
   const content = 'const example = require("pkg")', path = 'bin/example'
-  t.mock.method(globalThis, 'fetch', () => Promise.resolve(Response.json({ integrity: 'format-managed',
-    files: [[path, content]], paths: [['example', path]], formats: [[path, 'commonjs']] })))
+  respond = () => Response.json({ integrity: 'format-managed', files: [[path, content]], paths: [['example', path]], formats: [[path, 'commonjs']] })
   await fetchReportSources('format-report')
   bundleSource('format-managed', 'example', { reportId: 'format-report' })
   await setImmediate()
   assert.match(bundleSource('format-managed', path, { reportId: 'format-report' }).highlighted, /class="token keyword">const/u)
 
-  managed = false; localIntegrity = 'format-local'
-  state.bundles = [{ integrity: localIntegrity, name: 'formats.stasis' }]
-  localDetails = { kind: 'stasis', bundle: new Bundle({
-    modules: new Map([['.', { files: { [path]: content } }]]), formats: new Map([[path, 'commonjs']]),
-  }) }
+  localFinding('format-local', { modules: new Map([['.', { files: { [path]: content } }]]), formats: new Map([[path, 'commonjs']]) })
   bundleSource(localIntegrity, path)
   await setImmediate()
   bundleSource(localIntegrity, path)
@@ -350,31 +337,24 @@ const sourceCatalog = (bundles = []) => [
 ]
 const sourceBundle = { id: 'bundle', filename: 'source.stasis', repoFullName: 'org/repo' }
 
-for (const status of [204, 404]) {
-  test(`a bundle upload clears a cached ${status} and fetches newly linked report sources`, async t => {
-    let available = false, reads = 0
-    t.mock.method(globalThis, 'fetch', () => {
-      reads++
-      return Promise.resolve(available ? Response.json(payload) : new Response(null, { status }))
-    })
+const missing = [204, 404]
+missing.forEach(status => {
+  test(`a bundle upload clears a cached ${status} and fetches newly linked report sources`, async () => {
+    respond = () => new Response(null, { status })
     managedAppState.setReportCatalog(sourceCatalog())
     assert.equal(await fetchReportSources('report/id', 'team'), null)
-    available = true
+    respond = () => Response.json(payload)
     managedAppState.setReportCatalog(sourceCatalog([sourceBundle]))
     assert.equal(readReportSources('report/id', 'team'), undefined)
     assert.equal((await fetchReportSources('report/id', 'team')).sources.get('src/main.js'), 'main source')
-    assert.equal(reads, 2)
+    assert.equal(calls.length, 2)
   })
 
-  test(`a repaired report link clears cached ${status} sources with an unchanged bundle catalog`, async t => {
-    let available = false, reads = 0
-    t.mock.method(globalThis, 'fetch', () => {
-      reads++
-      return Promise.resolve(available ? Response.json(payload) : new Response(null, { status }))
-    })
+  test(`a repaired report link clears cached ${status} sources with an unchanged bundle catalog`, async () => {
+    respond = () => new Response(null, { status })
     managedAppState.setReportCatalog(sourceCatalog([sourceBundle]))
     for (const team of ['team', undefined]) assert.equal(await fetchReportSources('report/id', team), null)
-    available = true
+    respond = () => Response.json(payload)
     const repaired = sourceCatalog([sourceBundle])
     repaired[0].reports[0].cacheKey = 'linked'
     const changed = managedAppState.setReportCatalog(repaired)
@@ -385,9 +365,9 @@ for (const status of [204, 404]) {
       assert.equal(readReportSources('report/id', team), undefined)
       assert.equal((await fetchReportSources('report/id', team)).sources.get('src/main.js'), 'main source')
     }
-    assert.equal(reads, 4)
+    assert.equal(calls.length, 4)
   })
-}
+})
 
 test('bundle removal evicts scoped and privileged source caches and cancels stale reads', async () => {
   managedAppState.setReportCatalog(sourceCatalog([sourceBundle]))
@@ -427,23 +407,19 @@ test('bundlePackageRepos: what each package records, with a full commit, never t
   assert.deepEqual(bundlePackageRepos({ kind: 'sourcemap', json: {} }), new Map())
 })
 
-test('managed dependency evidence: read from the report\'s sources, asked for only by the dialog', async t => {
-  const fetched = []
-  t.mock.method(globalThis, 'fetch', (url) => {
-    fetched.push(url)
-    return Promise.resolve(Response.json({
-      integrity: 'dep-bundle', files: [['src/main.js', 'main'], ['node_modules/axios/lib/http.js', 'http']],
-      paths: [['main.js', 'src/main.js'], ['node_modules/axios/lib/http.js', 'node_modules/axios/lib/http.js']],
-      packageDirs: [['src/main.js', '.'], ['node_modules/axios/lib/http.js', 'node_modules/axios']],
-      packageRepos: [['node_modules/axios', { github: 'axios/axios', commit: DEP_COMMIT }]],
-    }))
+test('managed dependency evidence: read from the report\'s sources, asked for only by the dialog', async () => {
+  respond = () => Response.json({
+    integrity: 'dep-bundle', files: [['src/main.js', 'main'], ['node_modules/axios/lib/http.js', 'http']],
+    paths: [['main.js', 'src/main.js'], ['node_modules/axios/lib/http.js', 'node_modules/axios/lib/http.js']],
+    packageDirs: [['src/main.js', '.'], ['node_modules/axios/lib/http.js', 'node_modules/axios']],
+    packageRepos: [['node_modules/axios', { github: 'axios/axios', commit: DEP_COMMIT }]],
   })
   const cited = { ...finding, _managedReportId: 'dep-report', _bundleHashes: ['dep-bundle'] }
   const row = { file: 'node_modules/axios/lib/http.js', line: '9' }
   assert.equal(bundleDependencyRepo(cited, row), null)
-  assert.deepEqual(fetched, [], 'a card asks the server for nothing')
+  assert.deepEqual(calls, [], 'a card asks the server for nothing')
   await loadBundleDependencyRepos(cited)
-  assert.equal(fetched.length, 1)
+  assert.equal(calls.length, 1)
   assert.deepEqual(bundleDependencyRepo(cited, row), { file: 'lib/http.js', repo: { github: 'axios/axios', commit: DEP_COMMIT } })
   assert.equal(bundleDependencyRepo(cited, { file: 'main.js' }), null, 'own source records no package repository')
   assert.equal(bundleDependencyRepo(cited, { file: 'node_modules/qs/index.js' }), null, 'nor does a file the sources lack')

@@ -1,58 +1,46 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Readable, Writable } from 'node:stream'
-import { openSqliteManagedDb } from '../server-managed/db.ts'
-import { createSession } from '../server-managed/session.ts'
+import { Readable } from 'node:stream'
 import { hashToken } from '../server-managed/crypto.ts'
 import { createManagedRequestHandler } from '../server-managed/http.ts'
 import { withReap } from '../server-common/reap.ts'
 import { createHttpServer } from '../server-e2e/http.ts'
+import { signInAs } from './_managed-accounts.js'
 import { OSV, osvNone } from './_managed-npm.js'
+import { repo, config as sessionConfig, userTokens } from './_managed-repository.js'
+import { ask, openDb } from './_managed-server.js'
 import { readTeamResponse } from './_team-response.js'
 
 async function fixture(t) {
-  const db = openSqliteManagedDb(':memory:')
-  t.after(() => db.close())
-  const config = { allowShare: true, sessionCookieName: 'sid', cookieSecure: false, sessionTtlMs: 3600000 }
-  const blobs = new Map(), reads = [], sessions = {}
-  for (const [i, role] of ['admin', 'manage', 'triage', 'view', 'none', 'outsider'].entries()) {
-    const session = await createSession(config, db, { githubUserId: i + 1, login: role, name: null, avatarUrl: null }, Date.now())
-    await db.setUserRole(session.userId, role === 'outsider' ? 'manage' : role)
-    sessions[role] = session
-  }
-  for (const repoId of [1, 2]) await db.selectRepo({ repoId, fullName: `org/repo${repoId}`, private: true, installationId: null, defaultBranch: 'main', htmlUrl: '', addedBy: sessions.admin.userId }, Date.now())
+  const blobs = new Map(), config = { ...sessionConfig, allowShare: true }, db = openDb(t), reads = []
+  const sessions = await signInAs(db, { admin: 'admin', manage: 'manage', triage: 'triage', view: 'view', none: 'none', outsider: 'manage' })
+  for (const repoId of [1, 2]) await db.selectRepo({ ...repo, repoId, fullName: `org/repo${repoId}`, private: true, addedBy: sessions.admin.userId }, Date.now())
   for (const [team, repoId, path] of [['team', 1, 'app'], ['other', 2, ''], ['whole', 1, '']]) {
     await db.createTeam(team, team, Date.now())
     await db.setTeamRepo(team, repoId, path)
     for (const [role, session] of Object.entries(sessions)) if (role !== 'outsider') await db.setTeamMember(team, session.userId, { dependencies: true, security: true })
   }
   async function seed(id, { repoId = 1, directory = 'app', visible = true, analyzer = null, findings = [{ id: `${id}-finding`, file: 'src/a.js' }] } = {}) {
-    const body = Buffer.from(JSON.stringify({ findings }))
+    const body = json({ findings })
     blobs.set(id, body)
     await db.insertReport({ id, filename: `${id}.json`, analyzer, contentType: 'application/json', repoId, repoDirectory: directory, visible,
       byteSize: body.length, sha256: body.toString('base64'), uploadedBy: sessions.manage.userId, bundleId: 'bundle', bundleIntegrity: null }, Date.now())
   }
-  for (const [id, repoId] of [['bundle', 1], ['foreign-bundle', 2]]) await db.insertBundle({ id, integrity: id, filename: `${id}.map`, kind: 'sourcemap', byteSize: 2, uploadedBy: sessions.manage.userId, uploadedByLogin: 'manage', repoId }, Date.now())
+  const addBundle = (id, filename, kind, repoId = 1) => db.insertBundle({ id, integrity: id, filename, kind, byteSize: 2, uploadedBy: sessions.manage.userId, uploadedByLogin: 'manage', repoId }, Date.now())
+  await addBundle('bundle', 'bundle.map', 'sourcemap'); await addBundle('foreign-bundle', 'foreign-bundle.map', 'sourcemap', 2)
   await seed('visible'); await seed('child', { directory: 'app/child' })
   await seed('draft', { visible: false }); await seed('sibling', { directory: 'application' }); await seed('foreign', { repoId: 2 })
   const store = { async get(id) { reads.push(id); await store.afterRead?.(); return blobs.get(id) } }
   const deps = { config, db, reportStore: store, originGate: { isOriginAllowed: () => true }, isShuttingDown: () => false, track() {},
     next() { throw new Error('Share escaped to the combined server') },
-    bundleStore: { open() { reads.push('bundle'); return Promise.resolve({ stream: Readable.from(['{}']), size: 2 }) } },
+    bundleStore: { open() { reads.push('bundle'); return Promise.resolve(opened()) } },
   }
-  const request = async (path, { role, token, method = 'GET', headers = {}, body } = {}) => {
+  const request = async (path, { role, token, method, headers = {}, body } = {}) => {
     const session = sessions[role]
-    const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))])
-    Object.assign(req, { url: path, method, headers: { cookie: session?.setCookie.split(';')[0], 'x-csrf-token': session?.csrfToken,
-      ...(token === undefined ? {} : { 'x-deepview-share': token }), ...headers } })
-    const chunks = []
-    const res = new Writable({ write(chunk, _encoding, callback) { chunks.push(chunk); callback() } })
-    res.writeHead = (status, values) => { res.status = status; res.headers = values }
-    await withReap(createManagedRequestHandler(deps), { managed: () => Promise.reject(new Error('Share reached reap')) }, { secret: 'cron' })(req, res)
-    const text = Buffer.concat(chunks).toString()
+    const handler = withReap(createManagedRequestHandler(deps), { managed: () => Promise.reject(new Error('Share reached reap')) }, { secret: 'cron' })
+    const answer = await ask(handler, path, { method, session, csrf: session?.csrfToken, body, headers: { ...token === undefined ? {} : { 'x-deepview-share': token }, ...headers } })
     // A team's reports read as its reader reads them.
-    const read = text ? JSON.parse(text) : null
-    return { status: res.status, headers: res.headers, body: /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? readTeamResponse(read) : read }
+    return /^\/api\/teams\/[^/]+\/reports(?:\?|$)/u.test(path) ? { ...answer, body: readTeamResponse(answer.body) } : answer
   }
   const mint = async (team = 'team', permissions) => {
     const response = await request(`/api/teams/${team}/share`, { role: 'manage', method: 'POST', body: permissions })
@@ -62,8 +50,13 @@ async function fixture(t) {
     assert.equal(new URL(response.body.path, 'https://triage.test').hash, `#public=${hashToken(token).slice(0, 8)}.${token}`)
     return token
   }
-  return { db, config, sessions, reads, store, deps, request, mint, seed }
+  // A link's permissions set by the team's manager, or asked to be.
+  const permit = (token, permissions, team = 'team') => request(`/api/teams/${team}/share/${hashToken(token)}`, { role: 'manage', method: 'PATCH', body: permissions })
+  return { db, config, sessions, blobs, reads, store, deps, request, mint, permit, seed, addBundle }
 }
+const json = value => Buffer.from(JSON.stringify(value))
+// What a store or a cache opens, its contents of no matter.
+const opened = () => ({ stream: Readable.from(['{}']), size: 2 })
 
 test('public workspace catalogs preserve analyzer metadata without loading report content', async t => {
   const h = await fixture(t)
@@ -81,8 +74,7 @@ test('public workspace catalogs preserve analyzer metadata without loading repor
 test('a public workspace\'s reports tell their trees apart, its trees asked for under the share alone', async t => {
   const h = await fixture(t), token = await h.mint()
   const tree = { 'src/a.js': { imports: ['node_modules/x/index.js'] }, 'node_modules/x/index.js': {} }
-  const get = h.store.get
-  h.store.get = id => id === 'visible' ? Promise.resolve(Buffer.from(JSON.stringify({ findings: [{ id: 'visible-finding', file: 'src/a.js' }], tree }))) : get(id)
+  h.blobs.set('visible', json({ findings: [{ id: 'visible-finding', file: 'src/a.js' }], tree }))
   const visible = (await h.request('/api/teams/team/reports', { token })).body.reports.find(report => report.id === 'visible').data
   assert.deepEqual([visible.tree, visible.treeFiles, visible.treeDependencies], [undefined, 2, 'node_modules'])
   assert.deepEqual((await h.request('/api/teams/team/trees', { token })).body, { trees: { visible: tree } })
@@ -92,8 +84,7 @@ test('a public workspace\'s reports tell their trees apart, its trees asked for 
 
 test('a public workspace\'s board reports come without their findings\' detail', async t => {
   const h = await fixture(t), token = await h.mint()
-  const get = h.store.get
-  h.store.get = id => id === 'visible' ? Promise.resolve(Buffer.from(JSON.stringify({ findings: [{ id: 'visible-finding', file: 'src/a.js', title: 'T', description: 'Body', evidence: [] }] }))) : get(id)
+  h.blobs.set('visible', json({ findings: [{ id: 'visible-finding', file: 'src/a.js', title: 'T', description: 'Body', evidence: [] }] }))
   const finding = async path => (await h.request(path, { token })).body.reports.find(report => report.id === 'visible').data.findings[0]
   assert.deepEqual(await finding('/api/teams/team/reports?lite=1'), { id: 'visible-finding', file: 'src/a.js', title: 'T', isSecurity: false })
   assert.equal((await finding('/api/teams/team/reports')).description, 'Body')
@@ -239,8 +230,8 @@ test('an anonymous token sees one published workspace, its annotations and no gl
     '/api/bundles/bundle/download', '/api/bundles/foreign-bundle/metadata', '/api/reap', '/', '/api/teams/team/share']
   for (const path of denied) {
     for (const role of [undefined, 'admin']) {
-    const result = await h.request(path, { token, role, headers: { authorization: 'Bearer cron' } })
-    assert.ok([401, 403, 404].includes(result.status), `${path}: ${result.status}`)
+      const result = await h.request(path, { token, role, headers: { authorization: 'Bearer cron' } })
+      assert.ok([401, 403, 404].includes(result.status), `${path}: ${result.status}`)
     }
   }
   assert.deepEqual(h.reads, [], 'reject before blob access or fallback routing')
@@ -255,29 +246,28 @@ test('whole-repository bundles stay scoped and directory shares expose only cite
   h.deps.reportSourcesCache = { open(report, bundle, permissions, paths) {
     assert.equal(report.id, 'visible'); assert.equal(bundle.id, 'bundle')
     assert.deepEqual([...paths], ['src/a.js'])
-    return Promise.resolve({ stream: Readable.from(['{}']), size: 2, repo: { github: 'org/repo1' } })
+    return Promise.resolve({ ...opened(), repo: { github: 'org/repo1' } })
   } }
   assert.equal((await h.request('/api/reports/visible/sources', { token })).status, 200)
   h.deps.bundleStore.open = async () => {
     await h.db.setBundleRepo('bundle', 2)
-    return { stream: Readable.from(['{}']), size: 2 }
+    return opened()
   }
   assert.equal((await h.request('/api/bundles/bundle/download', { token: whole })).status, 404)
 })
 
 test('revocation and live role, membership, publication and scope changes invalidate public reads', async t => {
-  for (const change of ['revoke', 'role', 'membership', 'publication', 'scope', 'delete', 'flag']) {
+  for (const [change, apply] of Object.entries({
+    revoke: async h => assert.equal((await h.request('/api/teams/team/share', { role: 'manage', method: 'DELETE' })).status, 200),
+    role: h => h.db.setUserRole(h.sessions.manage.userId, 'view'),
+    membership: h => h.db.removeTeamMember('team', h.sessions.manage.userId),
+    publication: h => h.db.setReportVisible('visible', false),
+    scope: h => h.db.removeTeamRepo('team', 1),
+    delete: h => h.db.deleteTeam('team'),
+    flag: h => { h.config.allowShare = false },
+  })) {
     const h = await fixture(t), token = await h.mint()
-    h.store.afterRead = async () => {
-      h.store.afterRead = null
-      if (change === 'revoke') assert.equal((await h.request('/api/teams/team/share', { role: 'manage', method: 'DELETE' })).status, 200)
-      if (change === 'role') await h.db.setUserRole(h.sessions.manage.userId, 'view')
-      if (change === 'membership') await h.db.removeTeamMember('team', h.sessions.manage.userId)
-      if (change === 'publication') await h.db.setReportVisible('visible', false)
-      if (change === 'scope') await h.db.removeTeamRepo('team', 1)
-      if (change === 'delete') await h.db.deleteTeam('team')
-      if (change === 'flag') h.config.allowShare = false
-    }
+    h.store.afterRead = () => { h.store.afterRead = null; return apply(h) }
     const result = await h.request('/api/teams/team/reports', { token })
     assert.equal(result.status, 404, change)
     assert.equal(result.body.reports, undefined, change)
@@ -322,14 +312,13 @@ test('link permissions are independent opt-ins and edits filter cached findings,
     await h.db.setTriage(finding.id, { color: 'red' }, null, 'manager', Date.now())
     await h.db.createComment({ findingId: finding.id, body: finding.id, authorId: h.sessions.manage.userId, authorLogin: 'manage', reportId: 'mixed' }, Date.now())
   }
-  const token = await h.mint()
-  const id = hashToken(token), separate = await h.mint()
+  const separate = await h.mint(), token = await h.mint()
   const cacheKeys = new Set()
   for (const [security, dependencies, expected] of [
     [false, false, ['own']], [true, false, ['own', 'secure']], [false, true, ['own', 'dep']],
     [true, true, ['own', 'secure', 'dep', 'secure-dep']], [false, false, ['own']],
   ]) {
-    assert.equal((await h.request(`/api/teams/team/share/${id}`, { role: 'manage', method: 'PATCH', body: { security, dependencies } })).status, 200)
+    assert.equal((await h.permit(token, { security, dependencies })).status, 200)
     const bootstrap = await h.request('/api/teams/team/shared', { token })
     assert.deepEqual(bootstrap.body.team.permissions, { security, dependencies })
     cacheKeys.add(bootstrap.body.team.reports.find(report => report.id === 'mixed').cacheKey)
@@ -341,7 +330,7 @@ test('link permissions are independent opt-ins and edits filter cached findings,
     h.deps.reportSourcesCache = { open(_report, _bundle, permissions, paths) {
       assert.deepEqual(permissions, { security, dependencies })
       assert.deepEqual([...paths].toSorted(), findings.filter(finding => expected.includes(finding.id)).map(finding => finding.file).toSorted())
-      return Promise.resolve({ stream: Readable.from(['{}']), size: 2, repo: { github: 'org/repo1' } })
+      return Promise.resolve({ ...opened(), repo: { github: 'org/repo1' } })
     } }
     assert.equal((await h.request('/api/reports/mixed/sources', { token })).status, 200)
     assert.deepEqual((await h.db.getWorkspaceShare(hashToken(separate))).permissions, { dependencies: false, security: false })
@@ -385,35 +374,33 @@ test('link listings include creators, scope managers to their teams, and let adm
 
 test('public security advisories require security opt-in and permission changes invalidate slow reads', async t => {
   const h = await fixture(t), token = await h.mint('whole')
-  const id = hashToken(token)
   let inventories = 0
   h.deps.bundleCache = { advisoryInventory() { inventories++; return Promise.resolve({ packages: [], skipped: [] }) } }
-  await h.db.insertBundle({ id: 'stasis', integrity: 'stasis', filename: 'sources.stasis', kind: 'stasis', byteSize: 2, uploadedBy: h.sessions.manage.userId, uploadedByLogin: 'manage', repoId: 1 }, Date.now())
+  await h.addBundle('stasis', 'sources.stasis', 'stasis')
   assert.equal((await h.request('/api/bundles/stasis/advisories', { token })).status, 403)
   assert.equal(inventories, 0)
-  assert.equal((await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: true } })).status, 200)
+  assert.equal((await h.permit(token, { security: true }, 'whole')).status, 200)
   assert.equal((await h.request('/api/bundles/stasis/advisories', { token })).status, 200, 'security is independent of dependency access')
   h.store.afterRead = async () => {
     h.store.afterRead = null
-    await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: false } })
+    await h.permit(token, { security: false }, 'whole')
   }
   assert.equal((await h.request('/api/teams/whole/reports', { token })).status, 404)
   h.deps.bundleCache.advisoryInventory = async () => {
-    await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: false } })
+    await h.permit(token, { security: false }, 'whole')
     return { packages: [], skipped: [] }
   }
-  await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: true } })
+  await h.permit(token, { security: true }, 'whole')
   assert.equal((await h.request('/api/bundles/stasis/advisories', { token })).status, 404)
 })
 
 test('public repository rechecks retain skipped dependencies and enforce security after repository lookups', async t => {
   const h = await fixture(t), token = await h.mint('whole')
-  await h.db.setUserTokens(h.sessions.manage.userId, { accessToken: 'share-owner-token', refreshToken: null, expiresAt: null })
-  const id = hashToken(token)
+  await h.db.setUserTokens(h.sessions.manage.userId, { ...userTokens, accessToken: 'share-owner-token' })
   const skipped = [{ ecosystem: 'cargo-git', name: 'private-crate', version: '1.0.0', because: 'Git crate.' }]
   h.deps.bundleCache = { advisoryInventory: () => Promise.resolve({ packages: [{ ecosystem: 'npm', name: 'dep', versions: ['1.0.0'] }], skipped }) }
-  await h.db.insertBundle({ id: 'stasis', integrity: 'stasis', filename: 'sources.stasis', kind: 'stasis', byteSize: 2, uploadedBy: h.sessions.manage.userId, uploadedByLogin: 'manage', repoId: 1 }, Date.now())
-  await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: true } })
+  await h.addBundle('stasis', 'sources.stasis', 'stasis')
+  await h.permit(token, { security: true }, 'whole')
   let calls = 0, revoke = false
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     calls++
@@ -421,7 +408,7 @@ test('public repository rechecks retain skipped dependencies and enforce securit
     if (url.endsWith('/advisories/bulk')) return Response.json({})
     if (url === OSV) return osvNone(init)
     // Revoke mid-audit, as the package's repository is looked up.
-    if (revoke) await h.request(`/api/teams/whole/share/${id}`, { role: 'manage', method: 'PATCH', body: { security: false } })
+    if (revoke) await h.permit(token, { security: false }, 'whole')
     if (url.endsWith('/dep/1.0.0')) return Response.json({ name: 'dep', version: '1.0.0', repository: 'https://github.com/org/dep' })
     assert.match(url, /\/repos\/org\/dep\/security-advisories/u)
     return Response.json([{ ghsa_id: 'GHSA-2345-6789-cfgh', state: 'published', summary: 'Maintainer vulnerability', description: '# Impact\n\nFull advisory text.',

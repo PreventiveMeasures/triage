@@ -5,12 +5,26 @@ import { MANAGED_PAGES, managedRoutePath, parseManagedRoute } from '../common/ma
 import { createManagedHistory } from '../ui/view/managed-history.js'
 import { browserAt } from './_managed-browser.js'
 
+const parse = path => parseManagedRoute(new URL(path, 'https://triage.test'))
+const PUBLIC = `#public=link0001.${'A'.repeat(43)}`
+
+// A document opened in `browser`, a reload where it isn't the first: its
+// navigation, and the `routes` it asked `restore` to show.
+async function start(browser, restore = () => true) {
+  const nav = createManagedHistory(browser), routes = []
+  await nav.start((route, current) => { routes.push(route); return restore(route, current) })
+  return { nav, routes }
+}
+async function openAt(path, restore) {
+  const opened = browserAt(path)
+  return { ...opened, ...await start(opened.browser, restore) }
+}
+const paths = entries => entries.map(({ url }) => url.pathname + url.search)
+
 for (const id of ['link0001', 'legacy-team-id']) {
   test(`public capability ${id} stays in the fragment across navigation, history and reload`, async () => {
     const hash = `#public=${id}.${'A'.repeat(43)}`
-    const { browser, entries } = browserAt(`/team/team${hash}`)
-    let nav = createManagedHistory(browser)
-    await nav.start(() => true)
+    const { browser, entries, nav } = await openAt(`/team/team${hash}`)
     await nav.navigate({ view: 'files', teamSlug: 'team' })
     await nav.navigate({ view: 'files', teamSlug: 'team' })
     assert.equal(entries.length, 2)
@@ -18,9 +32,8 @@ for (const id of ['link0001', 'legacy-team-id']) {
     assert.equal(browser.location.search, '')
     await browser.move(-1)
     assert.equal(browser.location.hash, hash)
-    nav = createManagedHistory(browser)
-    await nav.start(() => true)
-    await nav.navigate({ view: 'bundles', teamSlug: 'team', bundleSlug: 'bundle', bundleTab: 'code' })
+    const reloaded = await start(browser)
+    await reloaded.nav.navigate({ view: 'bundles', teamSlug: 'team', bundleSlug: 'bundle', bundleTab: 'code' })
     assert.equal(browser.location.hash, hash)
     assert.equal(browser.location.pathname, '/team/team/bundle/bundle/code')
   })
@@ -28,17 +41,15 @@ for (const id of ['link0001', 'legacy-team-id']) {
 
 test('pasting a new public fragment cannot restore the previous credential before reload', async () => {
   for (const initial of ['', `#public=legacy-team.${'A'.repeat(43)}`]) {
-    const { browser, writes } = browserAt(`/team/team${initial}`)
-    const nav = createManagedHistory(browser), pending = Promise.withResolvers()
-    let restores = 0
-    await nav.start(route => { restores++; return route.view === 'files' ? pending.promise : true })
+    const pending = Promise.withResolvers()
+    const { browser, writes, nav, routes } = await openAt(`/team/team${initial}`, route => route.view === 'files' ? pending.promise : true)
     const load = nav.navigate({ view: 'files', teamSlug: 'team' })
     const hash = `#public=link0002.${'B'.repeat(43)}`
     const count = writes.length
     await browser.hash(hash)
     pending.resolve(true)
     assert.equal(await load, false)
-    assert.equal(restores, 2, 'popstate must not restore the old workspace')
+    assert.equal(routes.length, 2, 'popstate must not restore the old workspace')
     assert.equal(browser.location.hash, hash)
     assert.equal(writes.length, count)
     assert.equal(await nav.navigate({ view: 'home' }), false)
@@ -55,23 +66,22 @@ test('all managed pages and team/report Files routes round-trip', () => {
     { view: 'manage-history', actor: 'user name & repo' }, { view: 'manage-scans', bundleId: 'bundle-id' }, { view: 'manage-scans', bundleId: 'bundle-id', scanMode: 'dependencies' }, { view: 'manage-scans', scanMode: 'link' }, { view: 'manage-bundles', createRepoId: 106 },
     { view: 'manage-repo-risk', riskScope: 'team', riskTarget: 'team-id' }, { view: 'manage-repo-risk', riskScope: 'repo', riskTarget: 106 }, { view: 'manage-repo-risk', riskScope: 'repo' }, { view: 'manage-repo-risk', riskScope: 'all' }]
   for (const view of ['findings', 'files']) for (const reportSlug of [null, 'report-id']) routes.push({ view, teamSlug: 'team-id', reportSlug })
-  for (const route of routes) assert.deepEqual(parseManagedRoute(new URL(managedRoutePath(route), 'https://triage.test')), route)
+  for (const route of routes) assert.deepEqual(parse(managedRoutePath(route)), route)
   for (const path of ['/bundles', '/bundles/%2f', '/bundles/../api/config', '/api/config', '/api/admin/users', '/manage/missing', '/teams/a/reports', '/teams/%2f', '/teams/%00', '/teams/%ff',
     '/team/a/bundle/b/graph/3', '/team/a/bundle/b/code/0', '/team/a/bundle/b/code/03', '/team/a/bundle/b/code/9007199254740992', '/team/a/bundle/b/code/src', '/team/a/bundle/b/code/src%2Findex.js', '/manage/bundle/b/code/1/2']) {
-    assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null, path)
+    assert.equal(parse(path), null, path)
   }
   assert.equal(managedRoutePath({ view: 'files', teamSlug: '../api' }), null)
   assert.equal(managedRoutePath({ view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'graph', file: 3 }), '/team/t/bundle/b/graph', 'only Code names a file')
   assert.equal(managedRoutePath({ view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 0 }), '/team/t/bundle/b/code')
   // Lines go in the fragment, only with a file: reversed ranges read in order,
   // and a fragment that is not a line link marks none.
-  const code = path => parseManagedRoute(new URL(path, 'https://triage.test'))
-  assert.deepEqual(code('/team/t/bundle/b/code/3#L69-L42'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3, line: 42, endLine: 69 })
-  assert.deepEqual(code('/team/t/bundle/b/code/3#L7-L7'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3, line: 7 })
+  assert.deepEqual(parse('/team/t/bundle/b/code/3#L69-L42'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3, line: 42, endLine: 69 })
+  assert.deepEqual(parse('/team/t/bundle/b/code/3#L7-L7'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3, line: 7 })
   for (const hash of ['#L0', '#L4-', '#L-4', '#l4', '#L4-L0', '#L9007199254740992', '#finding=x', '#L4&L5']) {
-    assert.deepEqual(code(`/team/t/bundle/b/code/3${hash}`), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3 }, hash)
+    assert.deepEqual(parse(`/team/t/bundle/b/code/3${hash}`), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', file: 3 }, hash)
   }
-  assert.deepEqual(code('/team/t/bundle/b/code#L4'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code' }, 'lines need a file')
+  assert.deepEqual(parse('/team/t/bundle/b/code#L4'), { view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code' }, 'lines need a file')
   assert.equal(managedRoutePath({ view: 'bundles', teamSlug: 't', bundleSlug: 'b', bundleTab: 'code', line: 4 }), '/team/t/bundle/b/code')
 })
 
@@ -88,14 +98,14 @@ test('npm viewer routes round-trip, a scoped name in two components', () => {
     { view: 'npm', packageName: '@a/b', packageSpec: '2.0.0', bundleTab: 'compare', compareSpec: '1.0.0' },
     { view: 'npm', packageName: '@a/b', packageSpec: '2.0.0', bundleTab: 'compare', compareSpec: 'next', compareMode: 'code' },
     { view: 'npm', packageName: '@a/b', packageSpec: '2.0.0', bundleTab: 'compare', compareSpec: '1.0.0', compareMode: 'code' }]
-  for (const route of routes) assert.deepEqual(parseManagedRoute(new URL(managedRoutePath(route), 'https://triage.test')), route)
-  assert.deepEqual(parseManagedRoute(new URL('/npm/@a/b@2.0.0/compare/1.0.0/diff', 'https://triage.test')), routes.at(-1), 'an older /diff link opens Code')
+  for (const route of routes) assert.deepEqual(parse(managedRoutePath(route)), route)
+  assert.deepEqual(parse('/npm/@a/b@2.0.0/compare/1.0.0/diff'), routes.at(-1), 'an older /diff link opens Code')
   assert.equal(managedRoutePath(routes[4]), '/npm/@babel/core@7.24.0/code/12')
   assert.equal(managedRoutePath(routes[7]), '/npm/@babel/core@7.24.0/search')
   for (const path of ['/npm/@babel', '/npm/_private', '/npm/.hidden', '/npm/a/b/c', '/npm/lodash@^4', '/npm/lodash/graph', '/npm/lodash/code/0',
     '/npm/lodash/code/src', '/npm/lodash@1.0.0/code/1/2', '/npm/@a/b@1@2', '/npm/a@1.0.0/compare/^1', '/npm/a@1.0.0/compare/1.0.0/graph',
     '/npm/a@1.0.0/treemap/3', '/npm/a@1.0.0/search/3', '/npm/a@1.0.0/code/3/code', '/npm/a@1.0.0/compare/1.0.0/split', '/npm/a@1.0.0/code/3/diff']) {
-    assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null, path)
+    assert.equal(parse(path), null, path)
   }
   for (const route of [{ view: 'npm', packageName: '../api' }, { view: 'npm', packageName: 'a', packageSpec: '^1' }, { view: 'npm', packageName: 'a', bundleTab: 'graph' }]) {
     assert.equal(managedRoutePath(route), null, JSON.stringify(route))
@@ -105,9 +115,7 @@ test('npm viewer routes round-trip, a scoped name in two components', () => {
 
 test('an npm package\'s Code tab replaces its file in place, for the version shown alone', async () => {
   const code = { view: 'npm', packageName: '@scope/pkg', packageSpec: '1.0.0', bundleTab: 'code' }
-  const { browser, entries } = browserAt('/npm')
-  const nav = createManagedHistory(browser)
-  await nav.start(() => true)
+  const { browser, entries, nav } = await openAt('/npm')
   await nav.navigate(code)
   for (const file of [3, 5]) nav.replaceCodeRoute({ ...code, file, line: 2 })
   assert.equal(`${browser.location.pathname}${browser.location.hash}`, '/npm/@scope/pkg@1.0.0/code/5#L2')
@@ -119,7 +127,7 @@ test('an npm package\'s Code tab replaces its file in place, for the version sho
 
 test('managed deduplication details round-trip through history', () => {
   const route = { view: 'manage-deduplication', linkId: 'a-link-report' }
-  assert.deepEqual(parseManagedRoute(new URL(managedRoutePath(route), 'https://triage.test')), route)
+  assert.deepEqual(parse(managedRoutePath(route)), route)
 })
 
 test('E2E creates no history entries or navigation listeners', async () => {
@@ -138,81 +146,66 @@ test('finding paths round-trip encoded IDs only under a team or report', () => {
       const route = { view: 'findings', teamSlug: 'team', reportSlug, finding: { id } }
       const path = managedRoutePath(route)
       assert.equal(path, `/team/team${reportSlug ? '/report/report' : ''}/finding/${encodeURIComponent(id)}`)
-      assert.deepEqual(parseManagedRoute(new URL(path, 'https://triage.test')), route)
+      assert.deepEqual(parse(path), route)
     }
   }
   for (const suffix of ['', '42', '%00issue', '%ff', '%', 'a/b', encodeURIComponent('x'.repeat(513))]) {
-    assert.equal(parseManagedRoute(new URL(`/team/t/finding/${suffix}`, 'https://triage.test')), null, suffix)
+    assert.equal(parse(`/team/t/finding/${suffix}`), null, suffix)
   }
   for (const id of ['', '42', '.', '..', '\nissue', 'x'.repeat(513), '\uD800']) {
     assert.equal(managedRoutePath({ view: 'findings', teamSlug: 't', finding: { id } }), null)
   }
   for (const path of ['/finding/issue', '/report/r/finding/issue', '/team/t/files/finding/issue', '/team/t/bundle/b/finding/issue', '/manage/finding/issue']) {
-    assert.equal(parseManagedRoute(new URL(path, 'https://triage.test')), null, path)
+    assert.equal(parse(path), null, path)
   }
 })
 
 test('obsolete managed URLs use the same home fallback as unknown pages', async () => {
   for (const path of ['/teams/a', '/teams/a/reports/b#finding=issue-id', '/teams/a/bundles/c/code', '/team/a/reports/b', '/team/a/bundles/c', '/manage/teams', '/manage/reports', '/manage/bundles/c', '/unknown']) {
-    const { browser } = browserAt(path)
-    let restored
-    const nav = createManagedHistory(browser)
-    await nav.start(route => { restored = route; return true })
-    assert.deepEqual(restored, { view: 'home' }, path)
+    const { browser, routes } = await openAt(path)
+    assert.deepEqual(routes, [{ view: 'home' }], path)
     assert.equal(browser.location.href, 'https://triage.test/')
     assert.equal(await browser.click(path), false, 'unknown comment links are not intercepted')
   }
 })
 
 test('public finding navigation preserves the capability fragment on boot, clicks and reload', async () => {
-  const hash = `#public=link0001.${'A'.repeat(43)}`
-  const { browser } = browserAt(`/team/a/finding/issue-id${hash}`)
-  let restored
-  let nav = createManagedHistory(browser)
-  const restore = route => { restored = route; return true }
-  await nav.start(restore)
-  assert.equal(restored.finding.id, 'issue-id')
-  assert.equal(browser.location.hash, hash)
+  const { browser, routes } = await openAt(`/team/a/finding/issue-id${PUBLIC}`)
+  assert.equal(routes.at(-1).finding.id, 'issue-id')
+  assert.equal(browser.location.hash, PUBLIC)
   await browser.click('/team/a/report/b/finding/another-id')
-  assert.equal(restored.finding.id, 'another-id')
-  assert.equal(browser.location.hash, hash)
-  nav = createManagedHistory(browser)
-  await nav.start(restore)
+  assert.equal(routes.at(-1).finding.id, 'another-id')
+  assert.equal(browser.location.hash, PUBLIC)
+  const [restored] = (await start(browser)).routes
   assert.equal(restored.reportSlug, 'b')
   assert.equal(restored.finding.id, 'another-id')
-  assert.equal(browser.location.hash, hash)
+  assert.equal(browser.location.hash, PUBLIC)
 })
 
 test('E2E hints survive OAuth before resolving to a managed destination', async () => {
   const { browser } = browserAt('/#finding=issue-id&v=abcdefgh')
   createManagedHistory(browser).rememberFinding()
   browser.history.replaceState(null, '', '/')
-  let restored
-  await createManagedHistory(browser).start(route => { restored = route; return true })
-  assert.deepEqual(restored, { view: 'home', finding: { id: 'issue-id', report: 'abcd', workspace: 'efgh' } })
+  const { routes } = await start(browser)
+  assert.deepEqual(routes, [{ view: 'home', finding: { id: 'issue-id', report: 'abcd', workspace: 'efgh' } }])
 })
 
 test('deep-link boot replaces; user navigation pushes; Back/Forward and reload restore pages', async () => {
-  const { browser, entries, writes } = browserAt('/manage/report')
-  let shown
-  const restore = route => { shown = route; return true }
-  let nav = createManagedHistory(browser)
-  await nav.start(restore)
-  assert.equal(shown.view, 'manage-reports')
+  const { browser, entries, writes, nav, routes } = await openAt('/manage/report')
+  assert.equal(routes.at(-1).view, 'manage-reports')
   assert.deepEqual(writes, ['replace'])
   await nav.navigate({ view: 'manage-scans' })
   await nav.navigate({ view: 'manage-scans' })
   assert.equal(entries.length, 2, 'the same destination is not duplicated')
   await nav.navigate({ view: 'findings', teamSlug: 'a', reportSlug: 'b' })
   await browser.move(-1)
-  assert.equal(shown.view, 'manage-scans')
+  assert.equal(routes.at(-1).view, 'manage-scans')
   await browser.move(1)
-  assert.equal(shown.reportSlug, 'b')
+  assert.equal(routes.at(-1).reportSlug, 'b')
   assert.equal(entries.length, 3, 'popstate never pushes')
-  nav = createManagedHistory(browser) // new document, same browser history
-  await nav.start(restore)
+  const reloaded = await start(browser)
   await browser.move(-1)
-  assert.equal(shown.view, 'manage-scans', 'earlier entries work after reload')
+  assert.equal(reloaded.routes.at(-1).view, 'manage-scans', 'earlier entries work after reload')
 })
 
 test('mode reset invalidates old entries and prevents stale page loads or PWA launches', async () => {
@@ -245,11 +238,9 @@ test('mode reset invalidates old entries and prevents stale page loads or PWA la
 })
 
 test('latest navigation wins; inaccessible deep links fall back to Home', async () => {
-  const { browser } = browserAt('/team/missing')
-  const nav = createManagedHistory(browser)
   const pending = Promise.withResolvers()
   let shown
-  await nav.start(async (route, current) => {
+  const { browser, nav } = await openAt('/team/missing', async (route, current) => {
     if (route.teamSlug === 'missing') return false
     if (route.view === 'manage-reports') await pending.promise
     if (current()) shown = route.view
@@ -269,18 +260,13 @@ test('latest navigation wins; inaccessible deep links fall back to Home', async 
 })
 
 test('a Files fallback records the actual findings page', async () => {
-  const { browser } = browserAt('/team/a/files')
-  const nav = createManagedHistory(browser)
-  await nav.start(route => ({ ...route, view: 'findings' }))
+  const { browser } = await openAt('/team/a/files', route => ({ ...route, view: 'findings' }))
   assert.equal(browser.location.pathname, '/team/a')
 })
 
 test('managed finding links and E2E hints survive boot and resolve to the actual report route', async () => {
   for (const path of ['/team/a/report/b/finding/issue-id', '/#finding=issue-id&v=abcdefgh']) {
-    const { browser } = browserAt(path)
-    const nav = createManagedHistory(browser)
-    let restored
-    await nav.start(route => { restored = route; return { view: 'findings', teamSlug: 'a', reportSlug: 'b', finding: { id: route.finding.id } } })
+    const { browser, routes: [restored] } = await openAt(path, route => ({ view: 'findings', teamSlug: 'a', reportSlug: 'b', finding: { id: route.finding.id } }))
     assert.equal(restored.finding.id, 'issue-id')
     if (path.startsWith('/#')) assert.deepEqual(restored.finding, { id: 'issue-id', report: 'abcd', workspace: 'efgh' })
     else assert.equal(restored.reportSlug, 'b')
@@ -289,48 +275,34 @@ test('managed finding links and E2E hints survive boot and resolve to the actual
 })
 
 test('E2E finding hash navigation is handled once and repeat comment clicks still reveal it', async () => {
-  const { browser } = browserAt('/')
-  const nav = createManagedHistory(browser)
-  const findings = []
-  await nav.start(route => {
-    if (!route.finding) return true
-    findings.push(route.finding.id)
-    return { view: 'findings', teamSlug: 'a', reportSlug: null, finding: { id: route.finding.id } }
-  })
+  const { browser, routes } = await openAt('/', route => route.finding ? { view: 'findings', teamSlug: 'a', reportSlug: null, finding: { id: route.finding.id } } : true)
   await browser.hash('#finding=issue-id')
   assert.equal(await browser.click('/#finding=issue-id'), true)
-  assert.deepEqual(findings, ['issue-id', 'issue-id'])
+  assert.deepEqual(routes.map(route => route.finding?.id), [undefined, 'issue-id', 'issue-id'])
   assert.ok(browser.history.state.deepviewManagedNavigation)
   assert.equal(browser.location.hash, '')
 })
 
 test('comment finding links navigate in the same document and retain Back/Forward history', async () => {
-  const { browser, entries, writes } = browserAt('/team/a/report/first')
-  const nav = createManagedHistory(browser)
-  let restored
-  await nav.start(route => { restored = route; return true })
+  const { browser, entries, writes, routes } = await openAt('/team/a/report/first')
   const href = '/team/b/report/second/finding/issue-id'
   assert.equal(await browser.click(href), true, 'cancel native document navigation')
-  assert.deepEqual(restored, { view: 'findings', teamSlug: 'b', reportSlug: 'second', finding: { id: 'issue-id' } })
+  assert.deepEqual(routes.at(-1), { view: 'findings', teamSlug: 'b', reportSlug: 'second', finding: { id: 'issue-id' } })
   assert.equal(browser.location.pathname, '/team/b/report/second/finding/issue-id')
   assert.equal(browser.location.hash, '')
   assert.deepEqual(writes, ['replace', 'push'])
   assert.equal(await browser.click(href), true)
   assert.equal(entries.length, 2, 'repeat clicks reveal the finding without duplicating history')
   await browser.move(-1)
-  assert.equal(restored.reportSlug, 'first')
+  assert.equal(routes.at(-1).reportSlug, 'first')
   await browser.move(1)
-  assert.equal(restored.reportSlug, 'second')
-  assert.equal(restored.finding.id, 'issue-id')
-  await createManagedHistory(browser).start(route => { restored = route; return true })
-  assert.equal(restored.finding.id, 'issue-id', 'reload reveals the same finding')
+  assert.equal(routes.at(-1).reportSlug, 'second')
+  assert.equal(routes.at(-1).finding.id, 'issue-id')
+  assert.equal((await start(browser)).routes[0].finding.id, 'issue-id', 'reload reveals the same finding')
 })
 
 test('comment routing preserves native link actions and stops intercepting in E2E mode', async () => {
-  const { browser, writes } = browserAt('/team/a')
-  const nav = createManagedHistory(browser)
-  let restores = 0
-  await nav.start(() => { restores++; return true })
+  const { browser, writes, nav, routes } = await openAt('/team/a')
   const href = '/team/b/finding/issue-id'
   for (const options of [{ button: 1 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { target: '_blank' }, { download: true }, { self: false }]) {
     assert.equal(await browser.click(href, options), false)
@@ -338,11 +310,11 @@ test('comment routing preserves native link actions and stops intercepting in E2
   await browser.click(href, { defaultPrevented: true })
   assert.equal(await browser.click('https://elsewhere.test/team/b/finding/issue-id'), false)
   assert.equal(await browser.click('/team/b'), false)
-  assert.equal(restores, 1)
+  assert.equal(routes.length, 1)
   assert.deepEqual(writes, ['replace'])
   nav.reset()
   assert.equal(await browser.click(href), false)
-  assert.equal(restores, 1)
+  assert.equal(routes.length, 1)
 })
 
 test('a finding destination survives the OAuth round trip and is consumed once', async () => {
@@ -356,46 +328,38 @@ test('a finding destination survives the OAuth round trip and is consumed once',
   assert.equal(restored.finding.id, 'issue-id')
   assert.equal(restored.reportSlug, 'b')
   browser.history.replaceState(null, '', '/')
-  await createManagedHistory(browser).start(route => { restored = route; return true })
-  assert.deepEqual(restored, { view: 'home' })
+  assert.deepEqual((await start(browser)).routes, [{ view: 'home' }])
 })
 
 test('PWA launches navigate only to same-origin managed pages', async () => {
-  const { browser } = browserAt('/')
-  let shown
-  const nav = createManagedHistory(browser)
-  await nav.start(route => { shown = route.view; return true })
+  const { browser, routes } = await openAt('/')
   browser.launchQueue.consume({ targetURL: 'https://triage.test/manage/bundle' })
   await setImmediate()
-  assert.equal(shown, 'manage-bundles')
+  assert.deepEqual(routes.map(route => route.view), ['home', 'manage-bundles'])
   browser.launchQueue.consume({ targetURL: 'https://elsewhere.test/manage/users' })
   browser.launchQueue.consume({ targetURL: 'https://triage.test/api/admin/users' })
   await setImmediate()
-  assert.equal(shown, 'manage-bundles')
+  assert.deepEqual(routes.map(route => route.view), ['home', 'manage-bundles'])
 })
 
 test('finding selection replaces the current entry through open, navigation and close', async () => {
   for (const reportSlug of [null, 'report']) {
     const base = { view: 'findings', teamSlug: 'team', reportSlug }
     const path = managedRoutePath(base)
-    const hash = `#public=link0001.${'A'.repeat(43)}`
-    const { browser, entries, writes } = browserAt(path + hash)
-    const nav = createManagedHistory(browser)
-    let restores = 0
-    await nav.start(() => { restores++; return true })
+    const { browser, entries, writes, nav, routes } = await openAt(path + PUBLIC)
     for (const id of ['first-id', 'another /?# é']) {
       const selected = { ...base, finding: { id } }
       nav.replaceFindingRoute(selected)
       assert.equal(browser.location.pathname, managedRoutePath(selected))
-      assert.equal(browser.location.hash, hash)
+      assert.equal(browser.location.hash, PUBLIC)
       const count = writes.length
       nav.replaceFindingRoute(selected)
       assert.equal(writes.length, count, 'repainting the same selection does not write history')
     }
     nav.replaceFindingRoute(base)
     assert.equal(browser.location.pathname, path, 'closing details or entering a list clears the suffix')
-    assert.equal(browser.location.hash, hash)
-    assert.equal(restores, 1, 'selection must not reload the report')
+    assert.equal(browser.location.hash, PUBLIC)
+    assert.equal(routes.length, 1, 'selection must not reload the report')
     assert.equal(entries.length, 1, 'individual selections do not fill Back history')
     nav.replaceFindingRoute({ ...base, teamSlug: 'other', finding: { id: 'stale-id' } })
     assert.equal(browser.location.pathname, path, 'late paints cannot switch teams')
@@ -472,9 +436,7 @@ test('failed or superseded navigation cannot publish a pending finding selection
 test('the Code tab replaces its file in place, so Back leaves the bundle rather than stepping through files', async () => {
   const report = { view: 'findings', teamSlug: 'team', reportSlug: 'report' }
   const code = { view: 'bundles', teamSlug: 'team', bundleSlug: 'bundle', bundleTab: 'code' }
-  const { browser, entries } = browserAt(managedRoutePath(report))
-  const nav = createManagedHistory(browser)
-  await nav.start(() => true)
+  const { browser, entries, nav } = await openAt(managedRoutePath(report))
   await nav.navigate(code)
   for (const file of [3, 5, 1]) {
     nav.replaceCodeRoute({ ...code, file })
@@ -511,22 +473,16 @@ test('a Code link commits the file the tab shows once it opens, without touching
 })
 
 test('a public share keeps the capability as the only fragment, dropping line links', async () => {
-  const hash = `#public=link0001.${'A'.repeat(43)}`
-  const { browser } = browserAt(`/team/team/bundle/bundle/code/2${hash}`)
-  const nav = createManagedHistory(browser)
-  await nav.start(() => true)
+  const { browser, nav } = await openAt(`/team/team/bundle/bundle/code/2${PUBLIC}`)
   nav.replaceCodeRoute({ view: 'bundles', teamSlug: 'team', bundleSlug: 'bundle', bundleTab: 'code', file: 2, line: 5 })
   assert.equal(browser.location.pathname, '/team/team/bundle/bundle/code/2')
-  assert.equal(browser.location.hash, hash)
+  assert.equal(browser.location.hash, PUBLIC)
 })
 
 test('marked lines replace the entry, and a pasted line link to the open file keeps the page', async () => {
   const report = { view: 'findings', teamSlug: 'team', reportSlug: 'report' }
   const code = { view: 'bundles', teamSlug: 'team', bundleSlug: 'bundle', bundleTab: 'code', file: 3 }
-  const { browser, entries } = browserAt(managedRoutePath(report))
-  const nav = createManagedHistory(browser)
-  let restores = 0
-  await nav.start(() => { restores++; return true })
+  const { browser, entries, nav, routes } = await openAt(managedRoutePath(report))
   await nav.navigate(code)
   for (const lines of [{ line: 4 }, { line: 4, endLine: 9 }, {}]) {
     nav.replaceCodeRoute({ ...code, ...lines })
@@ -534,31 +490,28 @@ test('marked lines replace the entry, and a pasted line link to the open file ke
   }
   assert.equal(entries.length, 2, 'marking lines adds no Back entries')
   await browser.fragment('#L12-L20')
-  assert.equal(restores, 2, 'the bundle is not reopened')
+  assert.equal(routes.length, 2, 'the bundle is not reopened')
   assert.equal(browser.location.pathname + browser.location.hash, `${managedRoutePath(code)}#L12-L20`)
   assert.ok(browser.history.state, 'the entry is adopted')
   await browser.fragment('#something-else')
-  assert.equal(restores, 2, 'any fragment over the open file keeps the page')
+  assert.equal(routes.length, 2, 'any fragment over the open file keeps the page')
   assert.equal(browser.location.pathname + browser.location.hash, managedRoutePath(code), 'and marks no lines')
 })
 
 test('switching a bundle\'s tab adds an entry, so Back returns to the tab before it', async () => {
   const list = { view: 'workspace-bundles', teamSlug: 'team' }
   const bundle = slug => ({ view: 'bundles', teamSlug: 'team', bundleSlug: slug, bundleTab: 'overview' })
-  const { browser, entries } = browserAt(managedRoutePath(list))
-  const nav = createManagedHistory(browser)
-  const shown = []
-  await nav.start(route => { shown.push(managedRoutePath(route)); return true })
+  const { browser, entries, nav, routes } = await openAt(managedRoutePath(list))
   await nav.navigate(bundle('a'))
   await nav.navigate(bundle('b'))
   nav.pushRoute({ ...bundle('b'), bundleTab: 'code' })
   nav.replaceCodeRoute({ ...bundle('b'), bundleTab: 'code', file: 3 })
-  assert.deepEqual(entries.map(entry => entry.url.pathname), ['/team/team/bundles', '/team/team/bundle/a', '/team/team/bundle/b', '/team/team/bundle/b/code/3'])
+  assert.deepEqual(paths(entries), ['/team/team/bundles', '/team/team/bundle/a', '/team/team/bundle/b', '/team/team/bundle/b/code/3'])
   nav.pushRoute({ ...bundle('b'), bundleTab: 'code', file: 3 })
   assert.equal(entries.length, 4, 'the tab shown adds nothing')
   await browser.move(-1)
   assert.equal(browser.location.pathname, '/team/team/bundle/b')
-  assert.equal(shown.at(-1), '/team/team/bundle/b')
+  assert.equal(managedRoutePath(routes.at(-1)), '/team/team/bundle/b')
   await browser.move(-1)
   assert.equal(browser.location.pathname, '/team/team/bundle/a')
   await browser.move(2)
@@ -578,7 +531,7 @@ test('a write while a navigation loads cannot take the entry it leaves, and a ta
   assert.equal(browser.location.pathname, '/team/team/bundle/a', 'the departing entry keeps its page')
   pending.resolve()
   assert.equal(await navigation, true)
-  assert.deepEqual(entries.map(entry => entry.url.pathname), ['/team/team/bundle/a', '/team/team/bundle/b'], 'and the new page still gets its own')
+  assert.deepEqual(paths(entries), ['/team/team/bundle/a', '/team/team/bundle/b'], 'and the new page still gets its own')
   await browser.move(-1)
   pending = Promise.withResolvers()
   navigation = nav.navigate(b)
@@ -587,11 +540,10 @@ test('a write while a navigation loads cannot take the entry it leaves, and a ta
   assert.equal(cancels, 1, 'its owner hears of the cancellation at once, before the load settles')
   pending.resolve()
   assert.equal(await navigation, false, 'the tab clicked on the page shown wins')
-  assert.deepEqual(entries.map(entry => entry.url.pathname), ['/team/team/bundle/a', '/team/team/bundle/a/code'])
+  assert.deepEqual(paths(entries), ['/team/team/bundle/a', '/team/team/bundle/a/code'])
   nav.pushRoute({ ...a, bundleTab: 'graph' })
   assert.equal(cancels, 1, 'a tab switch with nothing loading cancels nothing')
 })
-
 
 test('a page showing itself while it loads takes its address then, the one it ends on replacing it', async () => {
   const { browser, entries, writes } = browserAt('/team/t/repositories')
@@ -611,10 +563,10 @@ test('a page showing itself while it loads takes its address then, the one it en
   result = at
   const navigation = nav.navigate(opened)
   await setImmediate()
-  assert.deepEqual(entries.map(entry => entry.url.pathname + entry.url.search), ['/team/t/repositories', '/repo/7?path=services/worker'], 'its own entry, once, while it loads')
+  assert.deepEqual(paths(entries), ['/team/t/repositories', '/repo/7?path=services/worker'], 'its own entry, once, while it loads')
   release()
   assert.equal(await navigation, true)
-  assert.deepEqual(entries.map(entry => entry.url.pathname + entry.url.search), ['/team/t/repositories', `/repo/7/${commit}?path=services/worker`], 'the commit it opened replaces it')
+  assert.deepEqual(paths(entries), ['/team/t/repositories', `/repo/7/${commit}?path=services/worker`], 'the commit it opened replaces it')
   assert.deepEqual(writes.slice(-2), ['push', 'replace'])
   await browser.move(-1)
   assert.equal(browser.location.pathname, '/team/t/repositories')
@@ -634,7 +586,7 @@ test('a page showing itself while it loads takes its address then, the one it en
   await setImmediate()
   release()
   assert.equal(await failed, false)
-  assert.deepEqual(entries.map(entry => entry.url.pathname), ['/team/t/repositories', '/'])
+  assert.deepEqual(paths(entries), ['/team/t/repositories', '/'])
   // A page of a navigation since given up on shows nothing.
   const first = nav.navigate(opened)
   await setImmediate()

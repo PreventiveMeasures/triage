@@ -1,30 +1,18 @@
-// Browsers without native `DecompressionStream('br')` decode stasis
-// bundles with the bundled foliojs decoder, which is synchronous and
-// spends seconds on a multi-MB bundle — on the main thread that is
-// seconds of frozen tab. `ui/view/brotli-decompress.js` runs it in a
-// dedicated worker instead; this covers the dispatch contract around
-// that worker: one worker for the session, decoder errors surfaced
-// rather than retried, and a dead worker handing the payload back to
-// the main thread.
-//
-// The cases run in order: the "worker died" case latches the module's
-// give-up flag for the rest of the file, so it has to come last.
+// Where the browser has no `DecompressionStream('br')`, `ui/view/brotli-decompress.js` runs the bundled decoder, which takes seconds on
+// a bundle of several MB, in a worker: one for the session, its decoder's errors passed on rather than retried, and the main thread
+// taking over if it dies. That last is for good, so its test comes last.
 
 import assert from 'node:assert/strict'
 import { it } from 'node:test'
 
-// Force the fallback path. Node has no brotli on DecompressionStream
-// either, but pin the failure so this can't start testing the native
-// branch on a runtime that grows one. Detection runs once, eagerly,
-// at module load — hence before the import below.
+// Always refused, lest a Node that supports brotli takes the native path instead. It is looked for once, as the module loads, so
+// before the import below.
 globalThis.DecompressionStream = class {
   constructor(format) { throw new TypeError(`unsupported format: ${format}`) }
 }
 
 const spawned = []
-// Per-test worker behaviour: given the posted job, returns the message
-// to answer with, or 'die' to fail the worker the way a chunk that
-// won't load or run does.
+// Each test's own: given the posted job, the message to answer with, or 'die' to fail as a chunk that won't load or run does.
 let answer = null
 
 globalThis.Worker = class FakeWorker {
@@ -79,13 +67,10 @@ it('decodes in a worker, and keeps using the same one', async () => {
   assert.deepEqual(await brotliDecompress(bytes), new TextEncoder().encode('decoded:5'))
   assert.equal(spawned.length, 1)
   const worker = spawned[0]
-  // The chunk sits beside the bundle that loaded it, and is a module
-  // (esbuild writes ESM for every entry point — see build.js).
+  // Beside the bundle that loaded it, and a module, as build.js writes every entry point.
   assert.match(worker.url, /\/brotli-fallback\.js$/u)
   assert.deepEqual(worker.options, { type: 'module' })
-  // The compressed bytes are handed over by copy: bundle-load.js still
-  // reports `bytes.byteLength` as the bundle's size once this resolves,
-  // so transferring the buffer would leave it reading a detached zero.
+  // Copied, not transferred: bundle-load.js still reads their length, as the bundle's size, once this resolves.
   assert.equal(bytes.byteLength, 5)
   assert.equal(worker.posted[0].bytes, bytes)
 
@@ -97,8 +82,7 @@ it('decodes in a worker, and keeps using the same one', async () => {
 it('surfaces a decode failure instead of repeating it on the main thread', async () => {
   answer = (job) => ({ id: job.id, error: 'brotli: invalid symbols' })
   await assert.rejects(brotliDecompress(payload()), /brotli: invalid symbols/u)
-  // A corrupt payload says nothing about the worker, which stays up
-  // for the next bundle.
+  // A corrupt payload says nothing about the worker, which stays up for the next bundle.
   assert.equal(spawned.length, 1)
   assert.equal(spawned[0].terminated, false)
   answer = decoded
@@ -112,10 +96,8 @@ it('falls back to the main thread when the worker dies', async () => {
   await assert.rejects(brotliDecompress(payload(), () => current), { name: 'AbortError' })
   assert.equal(spawned[0].terminated, true, 'a cancelled worker failure does not start the main-thread fallback')
   answer = () => 'die'
-  // In-flight work is re-run by the main-thread decoder, which imports
-  // the chunk as a sibling of the page bundle — a path that only
-  // exists in a built deploy, so reaching this error is what proves
-  // the in-page decoder, not the worker, was asked to finish the job.
+  // The main thread imports the decoder from beside the page's bundle, where it is only once built, so this error is what proves that
+  // the main thread, not the worker, was asked to finish the job.
   await assert.rejects(brotliDecompress(payload()), (err) => {
     assert.equal(err.code, 'ERR_MODULE_NOT_FOUND')
     assert.match(err.message, /brotli-fallback\.js/u)
