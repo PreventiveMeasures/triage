@@ -12,7 +12,7 @@ import { fetchPrettyBundleChanges, fetchPrettyBundleFile, fetchPrettyNpmChanges,
 import { npmFileReadabilityRead } from './file-readability.js'
 import { keep, remembered, trimKept } from './kept-entries.js'
 import { fileHash, renameDiffable } from './rename-diff.js'
-import { aborted, droppedAborted, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
+import { droppedAborted, failureOf, limiter, retrier, retryable, teller, touch } from './server-asks.js'
 import { weakNotify } from './weak-notify.js'
 
 // The pretty-print toggles' icon, for the Code tab's bar and Compare's.
@@ -59,15 +59,13 @@ const received = (own, line) => own ? ready(line)
   : typeof line.text === 'string' ? { status: 'error', message: MISMATCH, retry: true }
   : { status: 'error', message: line.message, retry: retryable(line.status) }
 
-// Bundle copies by integrity and path: loading, ready or `{ status: 'error', message, retry }`,
-// `retry` where asking again may succeed.
+// Bundle copies by integrity and path, each `{ copy, notify }`: `copy` loading, ready or
+// `{ status: 'error', message, retry }`, `retry` where asking again may succeed; `notify` the
+// view that last asked for it.
 const copies = new Map()
 // Copies come or failed so far, for a view to tell its own work stale by.
 let settled = 0
 export const prettySettled = () => settled
-// The view that last asked for each copy.
-const notifiers = new Map()
-const copyKey = (details, path) => `${details.integrity}\0${path}`
 // npm versions' copies by integrity; `rest` the error of files their request brought none of.
 const versions = new Map()
 // Compare's copies by both sides' integrity, asked whether or not the toggle is on, as Compare
@@ -131,9 +129,9 @@ export function prettyPrintable(details, entry, path, content) {
 // KEPT_COPIES with those still coming, so a view showing more never drops and re-asks one.
 let asking = false, wanted = new Set(), wantedBefore = new Set()
 
-function keepCopy(key, copy) {
+function keepCopy(key, held) {
   copies.delete(key)
-  copies.set(key, copy)
+  copies.set(key, held)
   if (!asking) {
     asking = true
     wantedBefore = wanted
@@ -146,36 +144,27 @@ function keepCopy(key, copy) {
 
 // Past KEPT_COPIES, drops the least recent no view waits for.
 function evictCopies() {
-  trimKept(copies, KEPT_COPIES, (kept, old) => wanted.has(old) || wantedBefore.has(old) || kept.status === 'loading', old => {
-    copies.delete(old)
-    notifiers.delete(old)
-  })
+  trimKept(copies, KEPT_COPIES, ({ copy }, old) => wanted.has(old) || wantedBefore.has(old) || copy.status === 'loading')
 }
 
-async function load(key, copy, entry, path, content, known) {
+async function load(key, held, entry, path, content, known) {
   let next
   try {
     const hash = known ?? await computeFileHash(content)
     const line = await inTurn(() => (entry.npm ? fetchPrettyNpmFile(entry.npm.name, entry.npm.version, path, hash) : fetchPrettyBundleFile(entry.managedId, path, hash)))
     next = line.source === hash && typeof line.text === 'string' ? await ready(line) : { status: 'error', message: MISMATCH, retry: true }
   } catch (err) {
-    if (aborted(err)) {
-      if (copies.get(key) === copy) {
-        copies.delete(key)
-        notifiers.delete(key)
-      }
-      return
-    }
+    if (droppedAborted(err, copies, key, held)) return
     next = failureOf(err)
   }
-  if (copies.get(key) !== copy) return
-  copies.set(key, next)
+  if (copies.get(key) !== held) return
+  held.copy = next
   settled++
-  const notify = notifiers.get(key)
+  const { notify } = held
   // One to be asked again keeps the view that last asked, to be told then.
   const retry = next.status === 'error' && next.retry
-  if (!retry) notifiers.delete(key)
-  retried(`file ${key}`, retry, () => copies.get(key) === next && copies.delete(key), () => notifiers.get(key))
+  if (!retry) held.notify = null
+  retried(`file ${key}`, retry, () => copies.get(key) === held && copies.delete(key), () => held.notify)
   notify?.()
   evictCopies()
 }
@@ -238,13 +227,13 @@ export function prettyCopy(details, entry, path, content, notify) {
 // A file's copy asked for alone by its path and hash: a managed bundle's, or an npm version's
 // that Compare's request brought none of.
 function fileCopy(details, path, content, notify, entry = details) {
-  const key = copyKey(details, path)
+  const key = `${details.integrity}\0${path}`
   const asked = copies.get(key)
-  const copy = asked ?? { status: 'loading' }
-  keepCopy(key, copy)
-  if (copy.status === 'loading' || copy.retry) notifiers.set(key, notify)
-  if (!asked) load(key, copy, entry, path, content, details.fileHashes?.get(path))
-  return copy
+  const held = asked ?? { copy: { status: 'loading' }, notify: null }
+  keepCopy(key, held)
+  if (held.copy.status === 'loading' || held.copy.retry) held.notify = notify
+  if (!asked) load(key, held, entry, path, content, details.fileHashes?.get(path))
+  return held.copy
 }
 
 // Both sides of every file that changed between a comparison's sides, in one request, each
@@ -323,7 +312,7 @@ export function setPrettySource(value) {
   state.bundleSourcePretty = value
   if (!value || was) return
   const failed = copy => copy.status === 'error' && copy.retry
-  for (const [key, copy] of copies) if (failed(copy)) copies.delete(key)
+  for (const [key, { copy }] of copies) if (failed(copy)) copies.delete(key)
   for (const [key, version] of versions) if (version.rest && (failed(version.rest) || [...version.copies.values()].some(failed))) versions.delete(key)
   for (const [key, comparison] of comparisons) if (comparison.ended && (comparison.rest ? failed(comparison.rest) : [...comparison.copies.values()].some(failed))) comparisons.delete(key)
 }
