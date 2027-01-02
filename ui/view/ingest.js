@@ -768,7 +768,7 @@ export async function deleteCurrent({ triage = 'keep', deleteFromRemoteWorkspace
   if (triage === 'wipe') await pruneOrphans()
   if (!isStaleLoad(gen)) clearActiveView()
   // A workspace opened meanwhile may have loaded the deleted report.
-  else if (holders.includes(state.currentWorkspace) && state.currentView === 'findings') return switchToWorkspace(state.currentWorkspace)
+  else if (holders.includes(state.currentWorkspace) && ['findings', 'files'].includes(state.currentView)) return switchToWorkspace(state.currentWorkspace)
   await renderSidebar()
 }
 

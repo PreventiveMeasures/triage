@@ -7,7 +7,7 @@ import { templateText } from './_lit.js'
 // Lit's own `render` needs a browser: here it only keeps the template each slot is handed.
 mock.module('lit', { namedExports: { ...lit, render: (value, slot) => { slot.value = value } } })
 let whileDeleting
-const deleteRemotely = (id) => { whileDeleting(id); return Promise.resolve({ ok: true }) }
+const deleteRemotely = async (id) => { await whileDeleting(id); return { ok: true } }
 mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), deleteFromRemote: deleteRemotely, deleteBundleFromRemote: deleteRemotely } })
 
 class Slot extends EventTarget {
@@ -106,12 +106,13 @@ test('a delete goes through in every workspace when another view is opened meanw
   const { id: one } = await createWorkspace('One')
   const { id: two } = await createWorkspace('Two')
   const holders = [one, two]
-  const deleteWhile = async (remove, navigate) => {
+  const deleteWhile = async (remove, navigate, { opened = false } = {}) => {
     const asked = []
     let navigated
     whileDeleting = (id) => {
       asked.push(id)
       navigated ??= navigate()
+      return opened ? navigated : undefined
     }
     await remove({ deleteFromRemoteWorkspaceIds: holders })
     await navigated
@@ -132,10 +133,13 @@ test('a delete goes through in every workspace when another view is opened meanw
   assert.equal((await listFiles()).includes('gone.json'), false)
   assert.deepEqual(holders.map(id => workspaceById(id).reports), [['kept.json'], []])
 
-  await gone()
-  await deleteWhile(deleteCurrent, () => switchToWorkspace(one))
-  assert.equal(state.currentWorkspace, one)
-  assert.deepEqual(state.reports.map(r => r.fileName), ['kept.json'], 'without its findings')
+  // Still opening, or open by then, on its findings or its files.
+  for (const [opened, currentView] of [[false, 'findings'], [true, 'findings'], [true, 'files']]) {
+    await gone()
+    await deleteWhile(deleteCurrent, async () => { await switchToWorkspace(one); Object.assign(state, { currentView }) }, { opened })
+    assert.equal(state.currentWorkspace, one)
+    assert.deepEqual(state.reports.map(r => r.fileName), ['kept.json'], `without its findings, from ${currentView}`)
+  }
 
   // Opened again, it may be another report imported under its name.
   await gone()
