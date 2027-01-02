@@ -30,8 +30,12 @@ function compileSearchRegex(pattern, caseSensitive) {
   }
 }
 
+// Only `İ` becomes two units in lower case, which would shift the offset of every later match.
+export const foldCase = (text) => text.replaceAll('İ', 'i').toLowerCase()
+
 // `.ranges(line)` gives the [start, end) spans matching. Zero-width regex matches
-// are skipped, so `^`, `$` or `a*` can't spin.
+// are skipped, so `^`, `$` or `a*` can't spin. The skip is a whole code point, as a
+// unicode search from inside a surrogate pair steps back to its start.
 export function buildSearchMatcher(query, useRegex, caseSensitive) {
   if (useRegex) {
     const compiled = compileSearchRegex(query, caseSensitive)
@@ -43,7 +47,7 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
         const out = []
         let m
         while ((m = re.exec(line)) !== null) {
-          if (m[0].length === 0) { re.lastIndex++; continue }
+          if (m[0].length === 0) { re.lastIndex += re.unicode && line.codePointAt(re.lastIndex) > 0xFFFF ? 2 : 1; continue }
           out.push([m.index, m.index + m[0].length])
           if (out.length >= SEARCH_MAX_MARKS_PER_LINE) break
         }
@@ -51,11 +55,11 @@ export function buildSearchMatcher(query, useRegex, caseSensitive) {
       },
     }
   }
-  const needle = caseSensitive ? query : query.toLowerCase()
+  const needle = caseSensitive ? query : foldCase(query)
   const len = needle.length
   return {
     ranges(line) {
-      const hay = caseSensitive ? line : line.toLowerCase()
+      const hay = caseSensitive ? line : foldCase(line)
       const out = []
       let from = 0
       let idx
@@ -136,7 +140,7 @@ export function runBundleSearch(tag, sources, query, useRegex, caseSensitive, or
   }
   // Substrings matching case-insensitively are the same search folded;
   // patterns compare verbatim, as `i` doesn't fold pattern text (`\W`).
-  const fold = useRegex || caseSensitive ? (q) => q : (q) => q.toLowerCase()
+  const fold = useRegex || caseSensitive ? (q) => q : foldCase
   const key = fold(query)
   let base = null
   let baseLen = -1

@@ -20,7 +20,7 @@ import { LONG_LINE, sourceText } from './source-text.js'
 import { controlMarkup } from './control-chars.js'
 import { EXPAND_STEP, alignedBlock, changedRanges, copiesRuns, diffRows, diffSize, fileLineCounts, hidesWhitespace, lineDiff, markHighlighted, markSegments, markedCounts, textLines, typeFolds, whitespaceHidden, whitespaceInsensitive, withSharedBlankLines } from './bundle-compare-code-model.js'
 import { blocksHold, changeBlocks, indentHiddenBlocks, isLargeDiff } from '../../common/line-diff.js'
-import { RAIL_MAX_FILES, buildSearchMatcher } from './bundle-search-scan.js'
+import { RAIL_MAX_FILES, buildSearchMatcher, foldCase } from './bundle-search-scan.js'
 import { searchCompareFiles } from './bundle-compare-search.js'
 import { railEmpty, railHitText, railModes, railResults } from './search-marks.js'
 import { PRETTY_ICON, comparedCopy, comparedListingRefusal, comparedPrintable, layoutCopies, prettyFolded, prettySettled, prettyTooltip, setPrettySource, togglePrettySource } from './pretty-source.js'
@@ -170,7 +170,8 @@ export const modelKey = (path, pretty, settings = prefs) => `${path}\0${settings
 // so those of comparisons left are let go.
 const KEPT_HIGHLIGHT_SIDES = 6
 const highlightCache = new Map()
-const highlightPending = new Set()
+// Each file being colored, by its side → the views to repaint once it is done.
+const highlightPending = new Map()
 // Each line's drawn code, by its side's lines array and line, so a redraw
 // marks no long line again.
 const drawnCode = new WeakMap()
@@ -361,7 +362,7 @@ export class BundleCompareCode extends LitElement {
       const { path, line, query } = this.seek
       const entry = this._entries?.get(path)
       const after = entry ? fileContents(this.base, this.other, path, entry).after : null
-      const at = typeof after === 'string' ? textLines(after)[line]?.toLowerCase().indexOf(query.toLowerCase()) ?? -1 : -1
+      const at = typeof after === 'string' ? foldCase(textLines(after)[line] ?? '').indexOf(foldCase(query)) : -1
       this._sought = { path, side: 'b', line, at: Math.max(at, 0), query }
       this._soughtRow = null
       this._soughtSettling = false
@@ -370,8 +371,9 @@ export class BundleCompareCode extends LitElement {
 
   updated() {
     // A newly shown file starts at its top, with its tree row in view.
-    if (this._current !== this._shownPath) {
+    if (this._current !== this._shownPath || this._pair !== this._shownPair) {
       this._shownPath = this._current
+      this._shownPair = this._pair
       const body = this.querySelector('.bundle-compare-diff')
       if (body) body.scrollTop = 0
       this.querySelector('.bundle-compare-code-tree .bundle-code-tree-link.current')?.scrollIntoView({ block: 'nearest' })
@@ -541,7 +543,7 @@ export class BundleCompareCode extends LitElement {
     const rail = this._railState()
     const current = this._entries.has(this.path) ? this.path : rail.order[0] ?? null
     // A file picked elsewhere shows in the tree.
-    if (current && current !== this._current) openAncestors(this._open, current, rail.prefix)
+    if (current && current !== this._current && current === this.path) openAncestors(this._open, current, rail.prefix)
     this._current = current
     this._order = this.extensions?.filterContent === false ? rail.allOrder : rail.order
     // The file before the rail, so its search knows how its diff drew (_noteRowless).
@@ -596,7 +598,9 @@ export class BundleCompareCode extends LitElement {
   // render's budget, the rest unsigned till a later render.
   _searchResults(order) {
     const drawn = rowlessSettings()
-    const key = `${this._query}\0${this._forced.size}\0${drawn}\0${prefs.layout}\0${state.bundleSourcePretty}\0${prettySettled()}\0${this._rowlessCount}\0${order.join('\0')}`
+    // What hiding type-only changes draws depends on the proofs arrived so far.
+    const types = prefs.ignoreTypes ? this._arrived : ''
+    const key = `${this._query}\0${this._forced.size}\0${drawn}\0${types}\0${prefs.layout}\0${state.bundleSourcePretty}\0${prettySettled()}\0${this._rowlessCount}\0${order.join('\0')}`
     if (this._found?.key === key && this._found.entries === this._entries) return this._found.result
     // Counted from the first diff, not the scan, so each render finds one.
     let until = null
@@ -627,6 +631,7 @@ export class BundleCompareCode extends LitElement {
       const entry = this._entries.get(path)
       if (!this._searchable(entry)) return []
       const contents = fileContents(this.base, this.other, path, entry)
+      if (this._typesHidden(path, entry, contents)) return []
       const { before, after } = contents
       if (this._prettyShown(path, entry, contents)) {
         // Blanks alone are what the printer respaces: a match of them
@@ -663,6 +668,13 @@ export class BundleCompareCode extends LitElement {
   // Whether a file's text shows here, to be searched: its diff, or its source.
   _searchable(entry) {
     return entry.modified !== false || readsAsSource(entry)
+  }
+
+  // Whether a file shows no change here, as only its types changed and they are set aside.
+  _typesHidden(path, entry, contents) {
+    const proof = prefs.ignoreTypes ? typeProof(this.base, this.other, path, entry, contents, this._repaint, this.scope) : null
+    if (!proof || proof === true || !state.bundleSourcePretty) return proof === true
+    return this._byPrinted(path, entry, contents, foldsOf(proof, contents), this._printing(path, entry, contents))?.folds === false
   }
 
   // Whether a file's diff here is of its pretty-printed copies: not where a
@@ -714,7 +726,7 @@ export class BundleCompareCode extends LitElement {
     const solid = text => text.replaceAll(/\s+/gu, '')
     const raw = textLines(fileContents(this.base, this.other, path, entry)[side === 'a' ? 'before' : 'after'] ?? '')
     const offset = raw.slice(0, line).reduce((sum, text) => sum + solid(text).length, 0) + solid(raw[line]?.slice(0, at) ?? '').length
-    const needle = solid(query).toLowerCase()
+    const needle = foldCase(solid(query))
     // Read a piece at a time (a line, or SEEK_CHUNK of a minified one), keeping only
     // what a match may still start in, so nothing is read or folded past it.
     const first = (lines, found) => {
@@ -722,7 +734,7 @@ export class BundleCompareCode extends LitElement {
       let from = 0, index = 0, past = 0, text = ''
       for (const read of lines) {
         for (let piece = 0; piece < read.length; piece += SEEK_CHUNK) {
-          text += solid(read.slice(piece, piece + SEEK_CHUNK)).toLowerCase()
+          text += foldCase(solid(read.slice(piece, piece + SEEK_CHUNK)))
           for (let i = text.indexOf(needle, from); i !== -1; i = text.indexOf(needle, from), index++) {
             if (found(index, past + i)) return { index, start: past + i }
             from = i + needle.length
@@ -802,7 +814,8 @@ export class BundleCompareCode extends LitElement {
       const content = html`<li class="bundle-code-tree-dir">
         <details .open=${live(open)} @toggle=${event => {
           const expanded = event.currentTarget.open
-          if (this._open.get(child.path) === expanded) return
+          // The filter opens every folder, which fires this too.
+          if (this._pathQuery() || this._open.get(child.path) === expanded) return
           this._open.set(child.path, expanded)
           if (this.extensions?.treePageSize) this.requestUpdate()
         }}>
@@ -1308,8 +1321,11 @@ export class BundleCompareCode extends LitElement {
     const file = `${path}${copy ? `\0${copy}` : ''}`, key = `${details.integrity}\0${file}`
     const kept = readKept(highlightCache, details.integrity)?.get(file)
     if (kept?.text === text) return kept.lines
-    if (!highlightPending.has(key)) {
-      highlightPending.add(key)
+    const waiting = highlightPending.get(key)
+    if (waiting) waiting.add(this)
+    else {
+      const views = new Set([this])
+      highlightPending.set(key, views)
       void (async () => {
         const markup = await highlight(text, lang)
         const lines = typeof markup === 'string' ? splitHighlightedLines(markup) : null
@@ -1317,7 +1333,7 @@ export class BundleCompareCode extends LitElement {
         side.set(file, { text, lines: lines?.length === text.split('\n').length ? lines : null })
         trimKept(highlightCache, KEPT_HIGHLIGHT_SIDES)
         highlightPending.delete(key)
-        if (this.isConnected) this.requestUpdate()
+        for (const view of views) if (view.isConnected) view.requestUpdate()
       })()
     }
     return null

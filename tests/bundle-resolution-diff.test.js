@@ -64,6 +64,18 @@ test('the comparison tells resolutions one side records alone of an importer it 
   assert.equal(resolutions.totalChanges, 4)
 })
 
+test('the comparison tells no added resolutions of a file one side added, an exact copy of another or not', () => {
+  const importing = parents => [['node, import', parents.map(parent => [parent, [['dep', 'a.js']]])]]
+  const code = `import "dep"\n${Array.from({ length: 20 }, (_, i) => `export const curve${i} = ${i}\n`).join('')}`
+  const base = details(importing(['curve.js']), { files: { 'curve.js': code, 'a.js': 'a' } })
+  const other = details(importing(['curve.js', 'curve.v1.js', 'new.js']), { files: { 'curve.js': `${code}export const more = 2\n`, 'curve.v1.js': code, 'new.js': 'import "dep"', 'a.js': 'a' } })
+  const { files, resolutions } = prepareComparison(base, other)
+  assert.deepEqual(files.changed.filter(row => row.copiedFrom).map(row => [row.copiedFrom, row.path, row.modified]), [['curve.js', 'curve.v1.js', false]])
+  assert.deepEqual(files.onlyOther.map(row => row.path), ['new.js'])
+  assert.deepEqual(resolutions.onlyOther, [])
+  assert.equal(resolutions.totalChanges, 0)
+})
+
 test('preserves importer, condition, and import-attribute identities', () => {
   const base = details([
     ['node, import', [['app.js', [['dep', 'a.js']]], ['a.js', [['dep', 'a.js']]]]],
