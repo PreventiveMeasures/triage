@@ -993,4 +993,9 @@ html.kanban-opening::view-transition-old(kanban-detail-modal) {
     grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   }
   .focus-splitter { display: none; }
+  /* Overrides the grid cell that fullscreen sets for this pane (above). */
+  .kanban-detail-modal.fullscreen .kanban-detail-body .focus-pane-code {
+    grid-area: 2 / 1;
+    border-top: 1px solid var(--border);
+  }
 }

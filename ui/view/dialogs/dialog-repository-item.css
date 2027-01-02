@@ -138,3 +138,6 @@ span.repo-item-row:hover { background: none; }
 }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .repo-item-body:focus { outline: none; }
+
+/* W95 (dialog-base.css): the state colors hardly show on its navy title bar. */
+:host-context(body.theme-w95) h3 .repo-item-state { color: #fff; }

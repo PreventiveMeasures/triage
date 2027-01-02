@@ -188,6 +188,8 @@ body.theme-paper {
     box-shadow: none;
   }
 
+  & .npm-review-primary { border-color: #000; }
+
   & .toolbar,
   & .bundles-slide-body,
   & .drop-import-icon {
@@ -239,6 +241,11 @@ body.theme-paper {
     outline: 0;
     border-bottom-color: transparent;
   }
+
+  /* A chosen text button has no fill or color here, so it is underlined. */
+  & :is(.triage-state-btn, .source-chip, .severity-mode-chip, .files-toggle-btn).active,
+  & :is(.bundles-overview-sort, .history-modes, .bundle-compare-modes, .bundle-treemap-kind, .npm-review-filters)
+    button:is([aria-pressed='true'], [aria-selected='true']) { text-decoration: underline; }
 
   & .bundle-search-bar-row { padding: 0 0 .6rem; }
   & .bundle-search-main,
@@ -614,10 +621,10 @@ a { color: var(--accent); text-decoration: none; cursor: default; }
   }
 
   /* No title bar above the viewport, so no top divider. Its own stacking
-     context lifts the report above the body::after halo. */
+     context lifts the report above the body::after halo. z-index is enough on
+     a flex item; if positioned, hidden text in its lists would lengthen it. */
   #main-content {
     border-top: 0;
-    position: relative;
     z-index: 1;
   }
 

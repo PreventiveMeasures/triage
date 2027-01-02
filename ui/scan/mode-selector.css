@@ -28,7 +28,9 @@ header > span {
   color: var(--muted);
   font-size: .73rem;
 }
+/* Positioned, so its hidden legend can't make the page itself scroll. */
 fieldset {
+  position: relative;
   min-width: 0;
   margin: 0;
   padding: 0;
