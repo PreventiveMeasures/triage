@@ -147,6 +147,7 @@ export {
   migrateOpfsBundlesEncrypt,
   migrateOpfsFilesDecrypt,
   migrateOpfsFilesEncrypt,
+  onBundleMutated,
   onFileMutated,
   readBundle,
   readBundleIndex,
