@@ -58,7 +58,7 @@ import { createViewRenderer } from './render-transition.js'
 import { loadManagedTrees } from './managed-trees.js'
 import { managedDetailsFolded, managedDetailsLens, managedDetailsReplacing, managedDetailsWaiting } from './managed-details.js'
 import { withCompare } from './compare-load.js'
-import { memoized } from './kept-entries.js'
+import { keep, memoized } from './kept-entries.js'
 import { NEXT_ICON, PREV_ICON, commentIcon, fixIcon, flagIcon, lineIcon } from './lit-icons.js'
 
 // The graph's raw inputs, or null with no tree (ui/graph.js builds it lazily,
@@ -75,14 +75,13 @@ function buildGraph2Data() {
   const severitySets = new Map()
   const colorSets = new Map()
   const fileFindings = new Map()
-  const at = (map, file, make) => map.get(file) ?? map.set(file, make()).get(file)
   for (const g of visibleGroups) {
     for (const f of g) {
       const severity = displayedSeverity(f, state.severityMode)
       const color = triageEntry(f)?.color ?? 'none'
-      at(severitySets, f.file, () => new Set()).add(severity)
-      at(colorSets, f.file, () => new Set()).add(color)
-      at(fileFindings, f.file, () => []).push({ severity, color })
+      keep(severitySets, f.file, () => new Set()).add(severity)
+      keep(colorSets, f.file, () => new Set()).add(color)
+      keep(fileFindings, f.file, () => []).push({ severity, color })
     }
   }
   let files = Object.keys(treeData)
