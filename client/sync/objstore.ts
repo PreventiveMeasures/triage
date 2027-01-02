@@ -604,6 +604,8 @@ export function createObjstoreClient(deps: ObjstoreClientDeps): ObjstoreClient {
     if (wsFetches < MAX_WS_FETCHES) wsFetches++
     else await new Promise<void>((resolve) => { wsFetchQueue.push(resolve) })
     try {
+      // A lost connection frees every slot at once, so those queued wait for the next one.
+      await state.connectedPromise
       if (state.closed) throw new Error('objstore: session closed')
       return await wsFetchTokenNow(state, resourceTag)
     } finally {

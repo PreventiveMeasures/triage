@@ -491,6 +491,37 @@ describe('client/objstore session', { concurrency: true }, () => {
     client.close()
   })
 
+  it('fetches queued when the connection is lost wait for the next one', async () => {
+    const { keys } = await makeKeys()
+    let consumer
+    let nonce = 'nonce-1'
+    const sentFrames = []
+    const transport = {
+      addConsumer(added) { consumer = added; return { remove() {} } },
+      acquire: () => ({ release() {} }),
+      getNonce: () => nonce,
+      isSse: () => false,
+      send(frame) { sentFrames.push(frame); return true },
+    }
+    const client = createObjstoreClient({ serverUrl: '', httpOrigin, transport })
+    const session = await client.openWorkspace(keys, { workspaceId: keys.workspaceTag, workspaceTag: keys.workspaceTag, resources: Promise.resolve([]) })
+    const atOnce = 16
+    const fetches = Promise.allSettled(Array.from({ length: atOnce + 4 }, (_, i) => session.fetch(`${i}.json`)))
+    const sent = async (count) => {
+      for (let i = 0; i < 400 && sentFrames.length < count; i++) await new Promise((resolve) => { setTimeout(resolve, 5) })
+      return sentFrames.splice(0)
+    }
+    await sent(atOnce)
+    nonce = null
+    consumer.onDisconnected('socket closed')
+    await new Promise((resolve) => { setImmediate(resolve) })
+    nonce = 'nonce-2'
+    consumer.onConnected()
+    for (const { workspaceTag, resourceTag } of await sent(4)) consumer.onMessage({ type: 'objstore-fetch-not-found', workspaceTag, resourceTag })
+    assert.deepEqual(Object.entries(Object.groupBy(await fetches, ({ status }) => status)).map(([status, all]) => [status, all.length]), [['rejected', atOnce], ['fulfilled', 4]])
+    client.close()
+  })
+
   it('operations after close() reject cleanly (no hang)', async () => {
     const { keys } = await makeKeys()
     const session = await createObjstoreSession({ serverUrl, httpOrigin, keys })
