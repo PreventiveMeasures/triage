@@ -212,7 +212,7 @@ function periodSince(weeks, now) {
 
 // Whether a year's statistics are counted whole from `since` on: all of
 // it, or read as far back.
-const wholeSince = (stats, since) => stats.from == null || stats.from < since
+const wholeSince = (stats, since) => stats.from == null || stats.from <= since
 
 // A period as the year another answer holds (`year`) shows it, with its own
 // answer's pull requests and issues where read (`own`).
@@ -675,6 +675,7 @@ class RepositoryPulse extends Shown {
   // The arrow keys read the column before or after, Home and End the first
   // and the latest; Enter, or Space, picks it; Escape leaves it.
   readColumns(event, columns) {
+    if (event.target !== event.currentTarget) return
     const shown = columns.flatMap((column, at) => column.future ? [] : [at])
     if (shown.length === 0) return
     const picked = columns.findIndex(column => column.from === this._picked)

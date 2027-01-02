@@ -12,12 +12,14 @@ import { COMMIT_FRAGMENT, type GraphCommit, type HistoryCommit, commitActors, co
 export interface SquashedPull { merge: string; number: number; head: string; commits: HistoryCommit[]; more: boolean }
 // One that may have been rebased instead, too few of the commits below `merge` listed yet to tell:
 // apart from one squashed, as an older server takes any with `commits` for one.
-interface Undecided { undecided: SquashedPull }
+interface Undecided { undecided: SquashedPull; empty: string[] }
 export type KeptSquash = SquashedPull | Undecided | null
 const undecided = (pull: KeptSquash): pull is Undecided => pull !== null && 'undecided' in pull
 // The pull requests squashed into commits, kept by each commit (a merged pull
 // request's commits never change); null for a commit none was.
 export type Squashes = KeptMany<KeptSquash>
+// Bump when squashedPulls' answer for a commit changes, so that kept ones are looked up again.
+export const SQUASHES_READ = 1
 
 // Merges another read found (http.ts pulseMerges): pull request numbers by merge
 // commit (null where unknown), complete from `from` till `to`, so a commit within
@@ -25,6 +27,9 @@ export type Squashes = KeptMany<KeptSquash>
 export interface KnownMerges { numbers: ReadonlyMap<string, number | null>; from: number; to: number }
 // Allows for clock skew between a merge and its commit.
 const KNOWN_SKEW_MS = 5 * 60_000
+// A merge queue creates a merge commit before its checks run, each for up to six hours
+// by GitHub's settings, so one created this close to `to` may have merged after it.
+const KNOWN_QUEUE_MS = 12 * 60 * 60_000
 
 const MAX_SQUASHED = 100
 // Unkept commits looked up per answer, newest first; then query batch sizes
@@ -39,22 +44,22 @@ const mergedPullsQuery = (count: number) => commitsQuery(count, 'c', 'associated
 // Each pull request's head when merged and its latest commits, `p<n>` the `n`th's.
 const squashedQuery = (count: number) => `query($owner: String!, $name: String!, ${variablesOf('n', count, 'Int!')}) {
   repository(owner: $owner, name: $name) {
-    ${Array.from({ length: count }, (_, at) => `p${at}: pullRequest(number: $n${at}) { headRefOid commits(last: ${MAX_SQUASHED}) { totalCount nodes { commit { ...historyCommit } } } }`).join('\n    ')}
+    ${Array.from({ length: count }, (_, at) => `p${at}: pullRequest(number: $n${at}) { headRefOid commits(last: ${MAX_SQUASHED}) { totalCount nodes { commit { ...historyCommit changedFilesIfAvailable } } } }`).join('\n    ')}
   }
 }
 ${COMMIT_FRAGMENT}`
 
 type MergedPulls = Record<string, { associatedPullRequests?: { nodes?: ({ number?: unknown; mergeCommit?: { oid?: unknown } | null } | null)[] } } | null>
-type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: GraphCommit | null } | null)[] } } | null>
+type SquashedPage = Record<string, { headRefOid?: unknown; commits?: { totalCount?: unknown; nodes?: ({ commit?: (GraphCommit & { changedFilesIfAvailable?: unknown }) | null } | null)[] } } | null>
 
 // `pull`, merged as `merge`; null where it was rebased, its commits copied onto the branch (matched by
-// subject along first parents), told once as many are listed as it has.
-function squashOf(pull: SquashedPull, merge: HistoryCommit, listed: Map<string, HistoryCommit>): KeptSquash {
-  const own = pull.commits
+// subject along first parents), told once as many are listed as it has. A rebase copies no merge or empty commit.
+function squashOf(pull: SquashedPull, empty: string[], merge: HistoryCommit, listed: Map<string, HistoryCommit>): KeptSquash {
+  const own = pull.commits.filter(commit => commit.parents.length < 2 && !empty.includes(commit.sha))
   const below = [merge]
   for (let next = listed.get(merge.parents[0] ?? ''); next && below.length < own.length; next = listed.get(next.parents[0] ?? '')) below.push(next)
   if (own.length < 2 || !own.toReversed().slice(0, below.length).every((item, step) => below[step]!.subject === item.subject)) return pull
-  return below.length < own.length ? { undecided: pull } : null
+  return below.length < own.length ? { undecided: pull, empty } : null
 }
 
 // One lookup per repository at a time: callers meanwhile wait on it, then look
@@ -83,7 +88,7 @@ export async function squashedPulls(fullName: string, token: string, commits: Hi
   const take = async () => {
     const decided: [string, KeptSquash][] = []
     for (const [sha, kept] of await squashes.read(unknown.map(commit => commit.sha))) {
-      const pull = undecided(kept) ? squashOf(kept.undecided, listed.get(sha)!, listed) : kept
+      const pull = undecided(kept) ? squashOf(kept.undecided, kept.empty, listed.get(sha)!, listed) : kept
       found.set(sha, pull)
       if (undecided(kept) && !undecided(pull)) decided.push([sha, pull])
     }
@@ -122,11 +127,11 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
   const asked: HistoryCommit[] = []
   const none: [string, null][] = []
   for (const commit of unknown) {
-    const told = known !== null && commit.committedAt !== null && commit.committedAt >= known.from + KNOWN_SKEW_MS && commit.committedAt <= known.to - KNOWN_SKEW_MS
-    const number = told ? known.numbers.get(commit.sha) : null
-    if (number === null) asked.push(commit)
-    else if (number === undefined) none.push([commit.sha, null])
-    else merged.push({ commit, number })
+    const settled = known !== null && commit.committedAt !== null && commit.committedAt >= known.from + KNOWN_SKEW_MS && commit.committedAt <= known.to - KNOWN_QUEUE_MS
+    const number = known?.numbers.get(commit.sha) ?? null
+    if (number !== null) merged.push({ commit, number })
+    else if (settled && !known.numbers.has(commit.sha)) none.push([commit.sha, null])
+    else asked.push(commit)
   }
   await squashes.writeMany(none)
   await inBatches(asked, SQUASH_COMMITS, SQUASH_PARALLEL, async batch => {
@@ -150,12 +155,14 @@ async function lookUpSquashes(fullName: string, token: string, unknown: HistoryC
     for (const [at, { commit, number }] of batch.entries()) {
       const node = repository?.[`p${at}`]
       if (!node) continue
-      const own = (node.commits?.nodes ?? []).flatMap(item => graphCommit(item?.commit) ?? [])
+      const nodes = node.commits?.nodes ?? []
+      const own = nodes.flatMap(item => graphCommit(item?.commit) ?? [])
       const head = isSha(node.headRefOid) ? node.headRefOid : own.at(-1)?.sha
       // Fast-forwarded: its last commit the merge's own.
       const forwarded = head === commit.sha || own.some(item => item.sha === commit.sha)
+      const empty = nodes.flatMap(item => isSha(item?.commit?.oid) && item.commit.changedFilesIfAvailable === 0 ? [item.commit.oid] : [])
       told.push([commit.sha, head === undefined || own.length === 0 || forwarded ? null
-        : squashOf({ merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length }, commit, listed)])
+        : squashOf({ merge: commit.sha, number, head, commits: own, more: Number(node.commits?.totalCount) > own.length }, empty, commit, listed)])
     }
     await squashes.writeMany(told)
   })

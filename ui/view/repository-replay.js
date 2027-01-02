@@ -3,6 +3,7 @@
 // changes is read ahead of where it plays, as a video buffers.
 import { LitElement, html, nothing, svg } from 'lit'
 import { keyed } from 'lit/directives/keyed.js'
+import { live } from 'lit/directives/live.js'
 import { fetchRepositoryChanges, fetchRepositoryTree } from './client-managed.js'
 import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtabs } from './repository-activity.js'
 import { githubOf, rereadHistory, revisionHistory, subjectLinks, unwatchHistories, watchHistories } from './repository-history.js'
@@ -736,6 +737,7 @@ class RepositoryReplay extends Shown {
     return nothing
   }
 
+  // `live` puts the thumb back when it is dragged past what has been read.
   renderControls(replay, total, buffered) {
     const name = replay.ended ? 'Play again' : replay.playing ? 'Pause' : 'Play'
     const ready = buffered > 0 && Boolean(replay.commits && startOf(replay))
@@ -746,7 +748,7 @@ class RepositoryReplay extends Shown {
           aria-hidden="true">${replay.ended ? AGAIN_ICON : replay.playing ? PAUSE_ICON : PLAY_ICON}</svg>
       </button>
       <div class="replay-track" style=${styleMap({ '--buffered': share(buffered), '--played': share(replay.next) })}>
-        <input type="range" min="0" max=${total} step="1" .value=${String(replay.next)} aria-label="Commits played" ?disabled=${!ready}
+        <input type="range" min="0" max=${total} step="1" .value=${live(String(replay.next))} aria-label="Commits played" ?disabled=${!ready}
           aria-valuetext=${`${grouped(replay.next)} of ${grouped(total)} commits`} @input=${event => this.seek(Number(event.target.value))}>
       </div>
       ${modeButtons('Speed', SPEEDS.map(speed => [speed, speedName(speed)]), shownSpeed, speed => () => { shownSpeed = speed; repaint() })}
