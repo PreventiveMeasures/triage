@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { mock, test } from 'node:test'
+import { templateText } from './_lit.js'
 
 // Keep the real modal completion logic; only stub its document-level imports.
 mock.module('../ui/view/dom.js', { namedExports: { makeStackedModalError: cause => new Error('Modal conflict', { cause }) } })
 mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListener() {} } })
-for (const name of ['delete-report', 'local-content-import', 'triage-comparison']) {
+for (const name of ['delete-report', 'leave-workspace', 'local-content-import', 'triage-comparison']) {
   await import(`../ui/view/dialogs/${name}-dialog.js`)
 }
 const prompts = await import('../ui/view/dialogs/confirm-prompts-dialog.js')
@@ -66,6 +67,23 @@ test('report deletion preserves the orphaned-triage choice on confirm and cancel
       }
     }
   }
+})
+
+test('a prompt says the remote copy goes where the delete reaches it, and that it stays and comes back where it doesn\'t', () => {
+  for (const name of ['delete-report', 'delete-bundle', 'detach-report', 'detach-bundle']) {
+    const text = props => templateText(createDialog(name, { name: 'a', inRemote: true, ...props }).dialog.render())
+    assert.match(text({}), /will be removed from there too/u, name)
+    assert.doesNotMatch(text({}), /stays there/u, name)
+    assert.match(text({ remoteKept: true }), /stays there, as sync is off\. The workspace downloads it again once sync is on/u, name)
+    assert.doesNotMatch(text({ remoteKept: true }), /removed/u, name)
+    if (name.startsWith('delete')) assert.doesNotMatch(text({ inRemote: false, remoteKept: true }), /remote/u, name)
+    else assert.match(text({ remoteKept: true }), /bytes stay on this device/u, name)
+  }
+})
+
+test('the leave prompt claims a copy on the sync server only of what was synced', () => {
+  const { dialog } = createDialog('leave-workspace')
+  assert.match(templateText(dialog.render()), /Anything the workspace synced stays on the sync server/u)
 })
 
 test('local triage confirmation focuses Cancel, cancels on close, and cannot approve zero matches', () => {

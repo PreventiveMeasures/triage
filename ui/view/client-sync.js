@@ -113,17 +113,19 @@ export const setRedraw = deferredSetter('setRedraw')
 export const setAuthenticationResolver = deferredSetter('setAuthenticationResolver')
 export const setHydrationConflictResolver = deferredSetter('setHydrationConflictResolver')
 
-// The presence sessions `setEnabled(false)` tore down, for `setEnabled(true)` to reopen.
-let presenceToReopen = []
-
-// Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
-async function callIfWanted(method, args) {
-  if (syncBlockedByMode()) return undefined
-  if (!userWantsSync() && !realModule) return undefined
+async function callIf(allowed, method, args) {
+  if (!allowed()) return undefined
   const mod = await loadSync()
-  if (!mod || syncBlockedByMode()) return undefined
+  if (!mod || !allowed()) return undefined
   return mod[method](...args)
 }
+
+// Explicit remote actions load sync when it's wanted, and no-op when the user opted out.
+const callIfWanted = (method, args) => callIf(() => !syncBlockedByMode() && triageSync.isEnabled(), method, args)
+
+// Once sync has loaded, deletes run even while it is switched off, or the file would
+// come back when it is switched on.
+export const canDeleteFromRemote = () => !syncBlockedByMode() && (realModule !== null || userWantsSync())
 
 export function downloadFileFromRemote(...args) { return callIfWanted('downloadFileFromRemote', args) }
 export function fetchBundleFromRemote(...args) { return callIfWanted('fetchBundleFromRemote', args) }
@@ -131,8 +133,8 @@ export function putFile(...args) { return callIfWanted('putFile', args) }
 // Resolves to the release function (undefined while sync isn't wanted).
 export function holdLocalChangeChecks(...args) { return callIfWanted('holdLocalChangeChecks', args) }
 export function putBundleToRemote(...args) { return callIfWanted('putBundleToRemote', args) }
-export function deleteFromRemote(...args) { return callIfWanted('deleteFromRemote', args) }
-export function deleteBundleFromRemote(...args) { return callIfWanted('deleteBundleFromRemote', args) }
+export function deleteFromRemote(...args) { return callIf(canDeleteFromRemote, 'deleteFromRemote', args) }
+export function deleteBundleFromRemote(...args) { return callIf(canDeleteFromRemote, 'deleteBundleFromRemote', args) }
 export function openWorkspace(...args) { return callIfWanted('openWorkspace', args) }
 // Teardown must still run after a switch to managed; it never loads sync, and has
 // nothing to do where it didn't load.
@@ -164,12 +166,10 @@ export const triageSync = {
       return loadSync().then((m) => {
         m.triageSync.setEnabled(true)
         // Without a live presence session nothing would refresh `isInRemote` until a
-        // navigation: reopen what disabling closed.
-        const ids = presenceToReopen
-        presenceToReopen = []
-        for (const id of ids) {
-          try { m.openWorkspace(id) } catch (err) {
-            console.warn(`client-sync: openWorkspace(${id}) failed during re-enable:`, err)
+        // navigation, so each open workspace gets one.
+        for (const { workspaceId } of m.triageSync.openSessions) {
+          try { m.openWorkspace(workspaceId) } catch (err) {
+            console.warn(`client-sync: openWorkspace(${workspaceId}) failed during re-enable:`, err)
           }
         }
         return null
@@ -180,8 +180,7 @@ export const triageSync = {
     }
     if (realModule) {
       // `openWorkspaceIds()` is a fresh array; closeWorkspace mutates the map.
-      presenceToReopen = realModule.openWorkspaceIds()
-      for (const id of presenceToReopen) {
+      for (const id of realModule.openWorkspaceIds()) {
         try { realModule.closeWorkspace(id) } catch (err) {
           console.warn(`client-sync: closeWorkspace(${id}) failed during disable:`, err)
         }

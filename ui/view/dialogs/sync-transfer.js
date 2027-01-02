@@ -19,7 +19,7 @@ const displayKind = (item) => item.kind === 'bundle' ? 'bundle' : isLinksFile(it
 // Subclasses give `copy` ({ verb, heading, one(label), many(count, kinds),
 // note }) and `transfer(item)`, which resolves a failure's reason or undefined,
 // and may follow up on what moved in `transferred(moved)`. Resolves the
-// `{ kind, identifier }` of each once all have moved, or null on close.
+// `{ kind, identifier }` of each that moved, also on close.
 export class TransferDialog extends AppDialog {
   static styles = [...AppDialog.styles, unsafeCSS(listCSS)]
 
@@ -30,6 +30,7 @@ export class TransferDialog extends AppDialog {
     this._running = false
     this._errors = []
     this._done = false
+    this._moved = []
   }
 
   get copy() { return this.constructor.copy }
@@ -38,13 +39,15 @@ export class TransferDialog extends AppDialog {
     this.renderRoot.querySelector(`button[data-role="${this.copy.verb.toLowerCase()}"]`)?.focus()
   }
 
+  _onClose = () => this._finish(this._moved)
+
   transferred() {}
 
   _onRun = async () => {
     if (this._running) return
     this._running = true
     this._errors = []
-    const moved = []
+    const moved = this._moved = []
     for (const item of this.items) {
       const { kind, identifier } = item
       let reason
@@ -59,7 +62,7 @@ export class TransferDialog extends AppDialog {
     this._running = false
     this._done = true
     await this.transferred(moved)
-    if (moved.length === this.items.length) this._finish(moved)
+    if (moved.length === this.items.length) this._onClose()
   }
 
   render() {
