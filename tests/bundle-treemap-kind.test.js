@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { nothing } from 'lit'
 import './_polyfills.js'
 import { templates } from './_lit.js'
 
@@ -48,4 +49,16 @@ test('the Code | Resources pill switches straight from one kind to the other, an
   press(treemap, 'Code')
   assert.deepEqual(pressed(treemap), [])
   assert.equal(shownFiles(treemap), 3)
+})
+
+test('a directory of several packages names none in its tooltip, drawn as a block or as an arc', () => {
+  const sizes = { 'src/index.js': 1e6, 'src/lib.js': 5e5, 'node_modules/a/i.js': 15_000, 'node_modules/b/i.js': 15_000 }
+  for (const mode of ['treemap', 'sunburst']) {
+    const treemap = Object.assign(new BundleTreemap(), { details: { integrity: `sha512-${mode}`, fileSizes: new Map(Object.entries(sizes)) }, _mode: mode, _w: 800, _h: 600 })
+    treemap._rebuild()
+    const packages = new Map(templates(treemap.render()).filter(({ strings }) => strings.some(text => text.endsWith('data-tt-pkg=')))
+      .map(({ strings, values }) => ['data-tt-path=', 'data-tt-pkg='].map(name => values[strings.findIndex(text => text.endsWith(name))])))
+    assert.equal(packages.get('node_modules/'), nothing, mode)
+    assert.equal(packages.get('src/index.js'), 'Own source', mode)
+  }
 })

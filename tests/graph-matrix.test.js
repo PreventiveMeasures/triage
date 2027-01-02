@@ -560,6 +560,21 @@ describe('matrix viewport', () => {
     assert.deepEqual(matrix.view, { cell: (650 - 118 - 12) / 60, x: 0, y: 0 }, 'the explicit Fit control still resets the viewport')
   })
 
+  test('Shift turns the wheel sideways, whether the browser does so itself, as on macOS, or not', t => {
+    globalThis.document = {}
+    globalThis.ResizeObserver = globalThis.MutationObserver = class { observe() {} disconnect() {} }
+    t.after(() => { for (const name of ['document', 'ResizeObserver', 'MutationObserver']) delete globalThis[name] })
+    const canvas = new EventTarget(), matrix = zoomedMatrix(t)
+    matrix.renderRoot = { querySelector: () => canvas }
+    matrix.paint = () => {}
+    matrix.firstUpdated()
+    for (const [deltaX, deltaY, shiftKey, x, y] of [[0, 30, true, 30, 0], [2, 30, true, 30, 0], [30, 0, true, 30, 0], [30, 20, false, 30, 20]]) {
+      const before = { ...matrix.view }
+      canvas.dispatchEvent(Object.assign(new Event('wheel'), { deltaX, deltaY, shiftKey }))
+      assert.deepEqual([matrix.view.x - before.x, matrix.view.y - before.y], [x, y])
+    }
+  })
+
   test('changing grid rows or their order still schedules a fit', t => {
     const matrix = zoomedMatrix(t)
     const before = matrix.model.rows.map(row => row.id)

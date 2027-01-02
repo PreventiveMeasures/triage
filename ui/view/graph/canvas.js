@@ -303,6 +303,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   function updateZoomLabel() {
     if (!dependenciesOn()) {
       if (zoomEl) zoomEl.textContent = `${Math.round(viewport.k * 100)}%`
+      // The buttons outlive a layout switch: undo what Dependencies disabled.
+      for (const button of [zIn, zOut]) if (button) button.disabled = false
       return
     }
     const metrics = graphZoomMetrics(viewport.k, computeFit().k, true)
@@ -451,6 +453,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
   // ── Resize / DPR handling ─────────────────────────────────────
   function resize() {
+    // A timer can outlive this attachment, and the next one draws on the same canvas.
+    if (destroyed) return
     const rect = stage.getBoundingClientRect()
     const prevH = H
     const prevW = W
@@ -720,8 +724,10 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   function drawPackageView(T, selected, sel) {
     const color = pkgColor(graph2.focusedPkg)
     const hubRing = T.hubRing(0.55)
-    const connected = neighborsOf(fileGraph, hovered).add(hovered)
+    const connected = new Set([hovered, selected].flatMap((file) => [file, ...neighborsOf(fileGraph, file)]))
     const active = selected || hovered
+    const dimOf = (n) => n.file === selected || n.file === hovered ? 1
+      : Math.min(active && !connected.has(n.file) ? 0.15 : 1, nodeIsDimmed(n) ? 0.1 : 1)
 
     for (const e of fileGraph.edges) {
       const na = fileGraph.nodeByFile.get(e.a)
@@ -730,9 +736,10 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       const { a, b, bidi } = directed(e, na, nb)
       const isHov = hovered && (e.a === hovered || e.b === hovered)
       const isSel = selected && (e.a === selected || e.b === selected)
-      const isDim = active && !isHov && !isSel
+      const bothDimmed = nodeIsDimmed(na) && nodeIsDimmed(nb)
+      const isDim = active && !isHov && !isSel || bothDimmed
       const c = curve(a, b, focusNodeRadius(a), focusNodeRadius(b))
-      const alpha = isSel ? 0.9 : isHov ? 0.85 : isDim ? 0.05 : Math.min(0.85, EDGE_OPACITY * 3)
+      const alpha = bothDimmed ? 0.05 : isSel ? 0.9 : isHov ? 0.85 : isDim ? 0.05 : Math.min(0.85, EDGE_OPACITY * 3)
       ctx.strokeStyle = color + alphaHex(alpha)
       ctx.lineWidth = isSel || isHov ? 1.5 : 0.85
       strokeCurve(c)
@@ -744,7 +751,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       const r = focusNodeRadius(n)
       const isHov = n.file === hovered
       const isSel = n.file === selected
-      const dim = active && !connected.has(n.file) && !isSel ? 0.15 : 1
+      const dim = dimOf(n)
       ctx.globalAlpha = dim
       // Halos weigh selection, hover and hubs without changing the radius
       // (which would shift the edges' rim anchors).
@@ -762,7 +769,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
 
     drawRichLabels(T, fileGraph.nodes, selected, focusNodeRadius,
       (n) => n.file === selected ? 3 : n.file === hovered ? 2 : (n.isHub ? 1 : 0),
-      (n) => active && !connected.has(n.file) && n.file !== selected ? 0.2 : 1)
+      (n) => Math.max(0.2, dimOf(n)))
 
     drawSelectionRing(T, sel, focusNodeRadius, 4, 1.8)
   }
@@ -911,6 +918,8 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       requestDraw()
       return
     }
+    // Off the stage only drags count: nodes past its edge lie under the side panel.
+    if (!e.composedPath().includes(stage)) return
     // Keyed by the active node set's `file` (the package name at package
     // altitude). Mode flips re-attach, so a key never leaks across modes.
     const hit = pickNode(...stagePoint(e))
@@ -918,7 +927,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
     hovered = hit?.file ?? null
     canvas.style.cursor = 'default'
     if (hit) (selectsPackages() ? showPkgTooltip : showTooltip)(hit, e.clientX, e.clientY)
-    else if (prev) hideTooltip()
+    else hideTooltip() // also one a previous attachment showed
     if (hovered !== prev) requestDraw()
   }
   const onMouseUp = (e) => {
@@ -983,9 +992,9 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
   const zIn = root.querySelector('#g2-zoom-in')
   const zOut = root.querySelector('#g2-zoom-out')
   const zFit = root.querySelector('#g2-zoom-fit')
-  zIn?.addEventListener('click', () => zoomAt(viewport.k * 1.4, W / 2, H / 2))
-  zOut?.addEventListener('click', () => zoomAt(viewport.k / 1.4, W / 2, H / 2))
-  zFit?.addEventListener('click', () => { fitToView(); requestDraw() })
+  zIn?.addEventListener('click', () => zoomAt(viewport.k * 1.4, W / 2, H / 2), { signal })
+  zOut?.addEventListener('click', () => zoomAt(viewport.k / 1.4, W / 2, H / 2), { signal })
+  zFit?.addEventListener('click', () => { fitToView(); requestDraw() }, { signal })
 
   // A resized stage (sidebar collapse, window resize) refits the viewport
   // but keeps the layout: relaying out on every drag of a window edge would
@@ -1024,7 +1033,7 @@ export function attachGraph2Interaction(container, graph, refreshSidebar, refres
       // is being replaced its stage can collapse, and resize() then refits
       // to the 80px floor, which would hand the next attach a near-zero zoom.
       const stageBox = stage.getBoundingClientRect()
-      graph2.keptViewport = keepViewport && stageBox.width > 0 && stageBox.height > 0
+      graph2.keptViewport = keepViewport && !needsFit && stageBox.width > 0 && stageBox.height > 0
         ? { key: viewKey, k: viewport.k, tx: viewport.tx, ty: viewport.ty, W, H, layoutW, layoutH }
         : null
       destroyed = true

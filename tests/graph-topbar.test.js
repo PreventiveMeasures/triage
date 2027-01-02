@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import './_polyfills.js'
+import { liveAt, templates } from './_lit.js'
 
 const { renderStage, renderTopBar } = await import('../ui/view/graph/render.js')
 const { graph2 } = await import('../ui/view/graph/state.js')
@@ -74,4 +75,14 @@ test('the findings graph leads with its view modes, All files and the status sel
 test('the stage footer counts issues only when the graph shows them', () => {
   assert.match(renderText(renderStage(graph)), /<b>1<\/b> issues/u)
   assert.doesNotMatch(renderText(renderStage({ ...graph, issuesHidden: true })), / issues</u)
+})
+
+test('the path filter box follows its filter even where only typing changed it since the last render', t => {
+  t.after(() => { graph2.pathFilter = '' })
+  // Typing redraws without a render, so once a report switch clears the filter only `live` sees what the box holds.
+  for (const pathFilter of ['', 'src/']) {
+    graph2.pathFilter = pathFilter
+    const box = templates(renderTopBar(graph, {})).find(({ strings }) => strings.some(part => part.includes('id="g2-path-filter"')))
+    assert.equal(liveAt(box, '.value'), pathFilter)
+  }
 })
