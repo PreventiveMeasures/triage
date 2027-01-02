@@ -86,8 +86,6 @@ export class ManagedPage extends SeededElement {
   }
 }
 
-const DRAG_EVENTS = ['dragenter', 'dragover', 'dragleave', 'drop']
-
 // Files dropped anywhere on a page are uploaded (`host._upload`) while it
 // `accepts` them; `active` while a drag carrying them is over it. Drags
 // carrying none (text, a link) are ignored.
@@ -97,16 +95,10 @@ export class FileDrop {
     this.accepts = accepts
     this.active = false
     host.addController(this)
+    for (const type of ['dragenter', 'dragover', 'dragleave', 'drop']) host.addEventListener(type, this)
   }
 
-  hostConnected() {
-    this.depth = 0
-    for (const type of DRAG_EVENTS) this.host.addEventListener(type, this)
-  }
-
-  hostDisconnected() {
-    for (const type of DRAG_EVENTS) this.host.removeEventListener(type, this)
-  }
+  hostConnected() { this.depth = 0 }
 
   // Enters and leaves are counted (`depth`), so moving over child nodes doesn't flicker the overlay.
   handleEvent(event) {

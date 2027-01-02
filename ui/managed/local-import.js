@@ -61,14 +61,12 @@ export class ManagedLocalImport {
     host.addController(this)
   }
 
-  // Every window or document listener, `[target, type, listener]`.
-  listeners() {
-    return [[globalThis, 'focus', this.onChange], [globalThis, 'blur', this.onBlur], [globalThis, 'storage', this.onChange],
-      [globalThis.document, 'visibilitychange', this.onVisibilityChange]]
-  }
-
   hostConnected() {
-    for (const [target, type, listener] of this.listeners()) target?.addEventListener(type, listener)
+    const { signal } = this.leaving = new AbortController()
+    globalThis.addEventListener('focus', this.onChange, { signal })
+    globalThis.addEventListener('blur', this.onBlur, { signal })
+    globalThis.addEventListener('storage', this.onChange, { signal })
+    globalThis.document?.addEventListener('visibilitychange', this.onVisibilityChange, { signal })
     this.connectSource()
   }
 
@@ -88,7 +86,7 @@ export class ManagedLocalImport {
     this.abort?.abort()
     this.unsubscribe?.()
     this.source = null
-    for (const [target, type, listener] of this.listeners()) target?.removeEventListener(type, listener)
+    this.leaving?.abort()
   }
 
   async refresh() {
