@@ -18,6 +18,9 @@ import browserStyles from './styles/repository-browser.css'
 import styles from './styles/create-bundle.css'
 
 const MAX_CACHED_DIRECTORIES = 100
+// The directory shown before one is read and while one loads. A read has its entries, and the
+// entry points it suggests: those its stasis.config.json lists, else the ones guessed.
+const NO_DIRECTORY = { entries: null, limited: false, configEntryPoints: [], packageEntryPoints: [], solidityEntryPoints: [], soliditySuggestionsLimited: false }
 
 const BROWSE_ERRORS = {
   'github-status-403': 'GitHub denied this request. Check repository access and the GitHub App’s read permissions.',
@@ -60,18 +63,16 @@ export class ManagedCreateBundle extends LitElement {
     initialRepoId: { attribute: false }, createBundle: { attribute: false },
     _repos: { state: true }, _loadingRepos: { state: true }, _reposError: { state: true },
     _repoId: { state: true }, _refs: { state: true }, _refKind: { state: true }, _refName: { state: true },
-    _path: { state: true }, _entries: { state: true }, _commit: { state: true },
-    _loadingRefs: { state: true }, _loading: { state: true }, _error: { state: true }, _refsError: { state: true }, _limited: { state: true },
+    _path: { state: true }, _directory: { state: true }, _commit: { state: true },
+    _loadingRefs: { state: true }, _loading: { state: true }, _error: { state: true }, _refsError: { state: true },
     _building: { state: true }, _opening: { state: true }, _buildError: { state: true }, _selected: { state: true },
-    _configEntryPoints: { state: true }, _packageEntryPoints: { state: true },
-    _solidityEntryPoints: { state: true }, _soliditySuggestionsLimited: { state: true },
   }
 
   constructor() {
     super()
     Object.assign(this, { _repos: [], _loadingRepos: true, _reposError: '', initialRepoId: null, _repoId: null, _refs: { branches: [], tags: [] },
-      _refKind: 'branch', _refName: '', _path: '', _entries: null, _commit: '', _loadingRefs: false, _loading: false, _error: '', _refsError: '',
-      _limited: false, _building: false, _opening: false, _buildError: '', _selected: new Set() })
+      _refKind: 'branch', _refName: '', _path: '', _directory: NO_DIRECTORY, _commit: '', _loadingRefs: false, _loading: false, _error: '', _refsError: '',
+      _building: false, _opening: false, _buildError: '', _selected: new Set() })
     // Resolved commits' directories, by repository, commit and path.
     this._directories = new Map()
     this._dismissedSuggestions = new Set()
@@ -81,7 +82,6 @@ export class ManagedCreateBundle extends LitElement {
     // Each entry a stasis.config.json lists -> its directory: the nearest
     // one's, at or above it, that lists it, as the build takes it.
     this._configs = new Map()
-    this.showDirectory(null)
   }
 
   firstUpdated() {
@@ -94,7 +94,8 @@ export class ManagedCreateBundle extends LitElement {
     this._opening = false
     this._dismissedSuggestions.clear()
     this._suggested.clear()
-    this.showDirectory(null)
+    // Its suggestions go; its entries stay, for a form put back.
+    this._directory = { ...NO_DIRECTORY, entries: this._directory.entries, limited: this._directory.limited }
     clearTimeout(this._browseTimer)
     this._reposRequest?.abort()
     this._refsRequest?.abort()
@@ -129,22 +130,12 @@ export class ManagedCreateBundle extends LitElement {
     }, () => { this._reposError = 'Could not load repositories. Try again.' })
   }
 
-  // A directory's entry point suggestions, none while one loads (`data`
-  // null): those its stasis.config.json lists, else the ones guessed.
-  showDirectory(data) {
-    this._configEntryPoints = data?.configEntryPoints ?? []
-    this._packageEntryPoints = data?.packageEntryPoints ?? []
-    this._solidityEntryPoints = data?.solidityEntryPoints ?? []
-    this._soliditySuggestionsLimited = data?.soliditySuggestionsLimited ?? false
-  }
-
   resetFiles() {
     this._buildError = ''
     clearTimeout(this._browseTimer)
     this._request?.abort()
     this._directories.clear()
-    Object.assign(this, { _loading: false, _entries: null, _path: '', _commit: '', _error: '', _limited: false })
-    this.showDirectory(null)
+    Object.assign(this, { _loading: false, _directory: NO_DIRECTORY, _path: '', _commit: '', _error: '' })
     this._selected = new Set()
     this._dismissedSuggestions.clear()
     this._suggested.clear()
@@ -206,9 +197,7 @@ export class ManagedCreateBundle extends LitElement {
     if (this._repoId == null || !this._refName.trim()) return
     if (fresh) this.resetFiles()
     this._request?.abort()
-    Object.assign(this, { _path: path, _entries: null, _error: '', _limited: false })
-    this.showDirectory(null)
-    this._loading = false
+    Object.assign(this, { _loading: false, _directory: NO_DIRECTORY, _path: path, _error: '' })
     const name = this._refName.trim()
     if (this._refKind === 'commit' && !/^[a-f\d]{7,40}$/iu.test(name)) {
       this._error = 'Enter a commit SHA with 7 to 40 hexadecimal characters.'
@@ -222,9 +211,7 @@ export class ManagedCreateBundle extends LitElement {
     if (cached) {
       this._directories.delete(key)
       this._directories.set(key, cached)
-      this._entries = cached.entries
-      this._limited = cached.limited
-      this.showDirectory(cached)
+      this._directory = cached
       return
     }
     await this._browse('_request', '_loading', 'contents', { repoId: this._repoId, ref, path }, data => this.useDirectory(data, path), error => {
@@ -239,20 +226,20 @@ export class ManagedCreateBundle extends LitElement {
   useDirectory(data, path) {
     this._path = path
     this._commit = data.commit
-    this._entries = data.entries.toSorted((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name))
-    this._limited = data.limited
-    this.showDirectory(data)
+    const entries = data.entries.toSorted((a, b) => Number(b.type === 'dir') - Number(a.type === 'dir') || a.name.localeCompare(b.name))
+    this._directory = { ...NO_DIRECTORY, ...data, entries }
+    const { configEntryPoints, packageEntryPoints, solidityEntryPoints } = this._directory
     if (/^[a-f\d]{40}$/iu.test(data.commit)) {
-      this._directories.set(JSON.stringify([this._repoId, data.commit, path]), { ...data, entries: this._entries })
+      this._directories.set(JSON.stringify([this._repoId, data.commit, path]), this._directory)
       if (this._directories.size > MAX_CACHED_DIRECTORIES) this._directories.delete(this._directories.keys().next().value)
     }
-    for (const entry of this._configEntryPoints) {
+    for (const entry of configEntryPoints) {
       const known = this._configs.get(entry)
       if (known === undefined || known.length < path.length) this._configs.set(entry, path)
     }
-    const suggestions = [...this._configEntryPoints, ...this._packageEntryPoints, ...this._solidityEntryPoints]
+    const suggestions = [...configEntryPoints, ...packageEntryPoints, ...solidityEntryPoints]
       .filter(entry => !this._dismissedSuggestions.has(entry))
-    const replace = this._configEntryPoints.length > 0 && this.configOf([...this._selected, ...suggestions]) === undefined
+    const replace = configEntryPoints.length > 0 && this.configOf([...this._selected, ...suggestions]) === undefined
     const selected = new Set([...[...this._selected].filter(entry => !replace || !this._suggested.has(entry)), ...suggestions])
     if (this.configOf(selected) === undefined) return
     for (const entry of this._suggested) if (!selected.has(entry)) this._suggested.delete(entry)
@@ -330,6 +317,7 @@ export class ManagedCreateBundle extends LitElement {
   // checkbox selecting it.
   renderBrowser() {
     const repo = this.repository()
+    const { entries, limited } = this._directory
     const parts = this._path.split('/').filter(Boolean)
     const treeUrl = repo && this._commit ? `https://github.com/${[...repo.fullName.split('/'), 'tree', this._commit, ...parts].map(encodeURIComponent).join('/')}` : null
     return html`<section class="browser" aria-label="Repository files" aria-busy=${this._loadingRepos || this._loading || this._loadingRefs}>
@@ -337,13 +325,13 @@ export class ManagedCreateBundle extends LitElement {
         <div class="file-browser">
           ${this._loadingRepos || this._loading || this._loadingRefs ? html`<p class="empty" role="status">${this._loadingRepos ? 'Loading repositories…' : this._loadingRefs ? 'Loading revisions…' : 'Loading files…'}</p>`
             : this._error ? html`<p class="empty error" role="alert">${this._error} <button type="button" class="text-action" @click=${() => this.loadDirectory(this._path)}>Retry</button></p>`
-              : this._entries == null ? html`<p class="empty">${repo ? 'Choose a revision to browse its files.' : this._repos.length > 0 ? 'Select a repository to browse its files.' : 'No accessible repositories available.'}</p>`
-                : this._entries.length === 0 ? html`<p class="empty">This directory is empty.</p>`
-                  : html`<div class="file-grid">${this._entries.map(entry => entry.type === 'dir'
+              : entries == null ? html`<p class="empty">${repo ? 'Choose a revision to browse its files.' : this._repos.length > 0 ? 'Select a repository to browse its files.' : 'No accessible repositories available.'}</p>`
+                : entries.length === 0 ? html`<p class="empty">This directory is empty.</p>`
+                  : html`<div class="file-grid">${entries.map(entry => entry.type === 'dir'
                     ? html`<button type="button" class="file-tile directory" @click=${() => this.loadDirectory(entry.path)}>${sourceFolderIcon}<span data-tooltip-truncated data-tooltip=${entry.path}>${entry.name}</span><span class="arrow" aria-hidden="true">›</span></button>`
                     : this._fileTile(entry))}</div>`}
         </div>
-        ${this._limited ? html`<p class="message ui-hint">Showing GitHub’s first 1,000 entries in this directory.</p>` : nothing}
+        ${limited ? html`<p class="message ui-hint">Showing GitHub’s first 1,000 entries in this directory.</p>` : nothing}
       </section>`
   }
 
@@ -354,14 +342,15 @@ export class ManagedCreateBundle extends LitElement {
   render() {
     const busy = this._building || this._opening
     const config = this.configOf()
+    const { configEntryPoints, packageEntryPoints, solidityEntryPoints, soliditySuggestionsLimited } = this._directory
     const select = paths => { this._selected = new Set([...this._selected, ...paths]) }
     return html`<p class="intro ui-hint">Choose a repository and revision, then select files to use as entry points.</p>
       <div ?inert=${busy}>
       ${this.renderSource()}
       ${this.renderBrowser()}
-      ${entryPointSuggestions(this._configEntryPoints, this._selected, select, html`Entry points listed in <code>stasis.config.json</code>`, 'Configured entry points')}
-      ${entryPointSuggestions(this._packageEntryPoints, this._selected, select, html`Entry points declared in <code>package.json</code>`, 'Suggested entry points')}
-      ${entryPointSuggestions(this._solidityEntryPoints, this._selected, select, 'Suggested Solidity sources', 'Suggested Solidity sources', this._soliditySuggestionsLimited)}
+      ${entryPointSuggestions(configEntryPoints, this._selected, select, html`Entry points listed in <code>stasis.config.json</code>`, 'Configured entry points')}
+      ${entryPointSuggestions(packageEntryPoints, this._selected, select, html`Entry points declared in <code>package.json</code>`, 'Suggested entry points')}
+      ${entryPointSuggestions(solidityEntryPoints, this._selected, select, 'Suggested Solidity sources', 'Suggested Solidity sources', soliditySuggestionsLimited)}
       <section class="entry-points" aria-label="Selected entry points"><div class="selection"><div class="selection-head"><h2>Entry points <span aria-live="polite">${this._selected.size}</span></h2>${this._selected.size > 0 ? html`<button type="button" class="btn clear-selection" @click=${this.clearFiles}>Clear all</button>` : nothing}</div>
         ${this._selected.size > 0 ? html`<ul>${[...this._selected].map(path => html`<li>${sourceFileIcon(path)}<span data-tooltip-truncated data-tooltip=${path}>${path}</span><button type="button" class="icon-btn chip-remove" aria-label=${`Remove ${path}`} @click=${() => this.toggleFile(path)}>${REMOVE_ICON}</button></li>`)}</ul>` : html`<p class="note ui-hint">Select files above. You can choose entry points from multiple directories.</p>`}
         ${config === undefined ? html`<p class="note error" role="alert">Entry points listed in a <code>stasis.config.json</code> are built with its options, alone. Select only those it lists, or only other files.</p>` : nothing}
