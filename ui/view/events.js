@@ -223,6 +223,13 @@ function showSourceFile(clearSearch, focus) {
   resetBundleSourceScroll(focus)
 }
 
+// A line is the file's as published: not a pretty-printed copy's
+// (pretty-source.js), nor a lockfile's package list.
+function showSourceAsPublished() {
+  state.bundleSourcePretty = false
+  state.bundleSourceLockfile = false
+}
+
 function goBundleTab(tab, options) {
   selectBundleTab(tab, options)
   if (state.selectedBundle) persistLastBundle(state.selectedBundle, tab, { push: true })
@@ -363,6 +370,17 @@ const SOURCE_CLICKS = [
     state.bundleSourceFindingIdx = null
     renderPreservingSourceScroll()
   }],
+  // The source popup and a graph's fullscreen would stay over the report.
+  // render() runs now, as switchToFile draws nothing if the report can't be read.
+  [near('[data-bundle-issue-report]'), (el) => {
+    if (!el.dataset.bundleIssueReport) return
+    if (bundleSourceModalShown()) {
+      selectBundleTab(state.bundleDetailsTab)
+      render()
+    }
+    document.body.classList.remove('report-fullscreen')
+    switchToFile(el.dataset.bundleIssueReport)
+  }],
   // The same gutter dot again dismisses the side panel.
   [near('[data-bundle-source-finding]'), (el) => {
     const idx = parseInt(el.dataset.bundleSourceFinding, 10)
@@ -452,6 +470,17 @@ function entityClicks([kind, keys]) {
   ]
 }
 
+function selectTreeFile(file) {
+  state.filesSelectedFile = file
+  if (!file.toLowerCase().includes(state.filesSearch.trim().toLowerCase())) state.filesSearch = ''
+}
+// Waits a frame for the render that shows the file.
+const revealTreeFile = file => requestAnimationFrame(() => {
+  const table = state.filesViewMode === 'table'
+  document.querySelector(table ? '.tree-table-row.selected' : `#${treeAnchor(file)}`)
+    ?.scrollIntoView({ behavior: 'smooth', block: table ? 'nearest' : 'start' })
+})
+
 const REPORT_CLICKS = [
   [deep('[data-finding-history]'), (_, e) => {
     const finding = focusedTabOf(e)
@@ -480,6 +509,7 @@ const REPORT_CLICKS = [
     state.bundleSourceFile = file || null
     state.bundleCodeHistory = null
     state.bundleSourceFindingIdx = null
+    if (Number.isFinite(line)) showSourceAsPublished()
     // The modal suppresses itself in the tabs that show source inline.
     if (state.bundleDetailsTab === 'code' || state.bundleDetailsTab === 'search') state.bundleDetailsTab = 'overview'
     // `instant`: a smooth scroll would visibly drift the line into place.
@@ -574,7 +604,6 @@ const REPORT_CLICKS = [
     retryBundleAdvisories(state.bundleDetails, render).catch(() => {})
     render()
   }],
-  [near('[data-bundle-issue-report]'), (el) => { if (el.dataset.bundleIssueReport) switchToFile(el.dataset.bundleIssueReport) }],
   ...SOURCE_CLICKS,
   // Cycles the side panel through the open file's findings in line order, wrapping.
   [near('[data-bundle-code-issue-step]'), (el) => {
@@ -598,12 +627,7 @@ const REPORT_CLICKS = [
     const findingIdx = el.dataset.bundleViewFindingIdx === undefined ? null : parseInt(el.dataset.bundleViewFindingIdx, 10)
     const line = el.dataset.bundleViewLine ? parseInt(el.dataset.bundleViewLine, 10) : null
     const hasLine = Number.isFinite(line)
-    // A line is the file's as published: not a pretty-printed copy's
-    // (pretty-source.js), nor a lockfile's package list.
-    if (hasLine) {
-      state.bundleSourcePretty = false
-      state.bundleSourceLockfile = false
-    }
+    if (hasLine) showSourceAsPublished()
     const pathChanged = state.bundleSourceFile !== path
     selectBundleSourceFile(path)
     if (Number.isFinite(findingIdx)) state.bundleSourceFindingIdx = findingIdx
@@ -682,9 +706,7 @@ const REPORT_CLICKS = [
   [deep('[data-g2-jump-findings]'), (el) => {
     // A bundle's file isn't in `state.reports`: its findings are the Issues tab.
     if (state.currentView === 'bundles') {
-      if (state.bundleDetailsTab === 'graph') cleanupGraph2()
-      goBundleTab('issues')
-      render()
+      switchBundleTab('issues')
       return
     }
     resetFilters()
@@ -694,20 +716,20 @@ const REPORT_CLICKS = [
     // The include filter has no UI in the graph, so land on a list.
     if (state.viewMode === 'graph') state.viewMode = 'table'
     cleanupGraph2()
+    document.body.classList.remove('report-fullscreen')
     if (navigateManagedReportView('findings')) return
     render()
   }],
   [deep('[data-g2-jump-file]'), (el) => {
     const targetFile = el.dataset.g2JumpFile
     cleanupGraph2()
-    const revealFile = () => requestAnimationFrame(() => {
-      document.querySelector(`#${treeAnchor(targetFile)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    })
+    document.body.classList.remove('report-fullscreen')
+    selectTreeFile(targetFile)
     const navigation = navigateManagedReportView('files')
-    if (navigation) { void navigation.then(ok => ok ? revealFile() : undefined); return }
+    if (navigation) { void navigation.then(ok => ok ? revealTreeFile(targetFile) : undefined); return }
     state.currentView = 'files'
     render()
-    revealFile()
+    revealTreeFile(targetFile)
   }],
   // CSS hides the clear button once the input is empty, so no render.
   [deep('#g2-path-filter-clear'), () => {
@@ -892,6 +914,12 @@ const REPORT_CLICKS = [
     const file = el.dataset.treeSelect
     state.filesSelectedFile = state.filesSelectedFile === file ? null : file
     render()
+  }],
+  [near('[data-tree-link]'), (el, e) => {
+    e.preventDefault()
+    selectTreeFile(el.dataset.treeLink)
+    render()
+    revealTreeFile(el.dataset.treeLink)
   }],
   [near('[data-tree-deselect]'), () => {
     state.filesSelectedFile = null
@@ -1342,7 +1370,8 @@ document.addEventListener('keydown', (e) => {
   const inKanban = state.viewMode === 'kanban' && state.kanbanPopoverGid !== null
   if (!inFocus && !inKanban) return
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
-  if (focusNavBlocked(e)) return
+  // The arrows scroll the code in the source viewer popup.
+  if (bundleSourceModalShown() || focusNavBlocked(e)) return
   let direction = 0
   if (e.key === 'ArrowRight') direction = 1
   else if (e.key === 'ArrowLeft') direction = -1
@@ -1453,6 +1482,7 @@ const withExportFilters = (fields, fn) => fields ? withFilterOverride(fields, fn
 document.addEventListener('download-requested', async () => {
   if (state.reports.length === 0) return
   const { confirmed, view, fields, mode, oneSamplePerGroup } = await openExportConfirmDialog('download')
+  if (!confirmed && !view) return
   // A team's findings are written with their detail, which may still be on its way.
   if (!(await managedDetailsReady())) {
     showToast('Could not load finding details to export. Open the team again to retry.')
@@ -1462,7 +1492,6 @@ document.addEventListener('download-requested', async () => {
     await openExportViewDialog({ markdown: withExportFilters(fields, () => reportsToMarkdown({ oneSamplePerGroup, shipped: bundleDependencyRepo })) })
     return
   }
-  if (!confirmed) return
   if (mode === 'print') {
     await runPrint(fields, { oneSamplePerGroup })
     return
@@ -1665,6 +1694,8 @@ report.addEventListener('view-mode-change', (e) => {
   // A stale focus gid would re-anchor the queue on what was read last.
   if (state.viewMode !== 'kanban') state.kanbanPopoverGid = null
   if (state.viewMode !== 'focus') state.focusGid = null
+  // Only the graph has a button that leaves fullscreen.
+  if (state.viewMode !== 'graph') document.body.classList.remove('report-fullscreen')
   render()
 })
 
