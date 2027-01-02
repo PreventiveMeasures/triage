@@ -1,41 +1,19 @@
-// Shared test utilities — currently only the server-spawn boilerplate
-// that every server-driven test repeats. Co-locates the contract so a
-// fix (e.g. pinning CONFIG_PATH to dodge a developer's local
-// `server-e2e/config.json`) lands in one place instead of 13.
+// A real server-e2e for a test to talk to, and the waits an in-process `ws` server needs.
 
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 
-// Boot a fresh `server-e2e/index.ts` against a per-test temp dir and
-// resolve when the listening banner appears on stdout. Returns the
-// spawned process, the temp dir, the resolved port, the derived URLs,
-// and a teardown that kills the proc and removes the dir.
-//
-// Defaults: PORT=0 (OS-assigned), HOST=127.0.0.1, DB_PATH +
-// OBJSTORE_DIR rooted at the temp dir, and CONFIG_PATH pointing at
-// `<dir>/config.json` — which may or may not exist. The server's
-// `loadConfig` treats ENOENT as `{}` (no password gate); tests that
-// want a real config just pre-write the file before calling.
-// Pinning CONFIG_PATH inside the temp dir matters because the
-// server's default resolves `server-e2e/config.json` next to the source,
-// which is git-ignored and can hold a password on a developer's
-// checkout — leaking that file into spawned-server tests turns every
-// "first action" (workspace create / save) into an unauthorized
-// failure.
-//
-// Options:
-//   `dir`  — reuse an existing serverDir (e.g. restart-style tests
-//            that need the DB to persist across spawns). Helper-
-//            created dirs are removed on teardown; caller-supplied
-//            dirs are left alone.
-//   `env`  — merge over the defaults. Use to override PORT (e.g.
-//            preferredPort for restart-style tests), HOST, or extra
-//            knobs like `MAX_INFLIGHT_PER_SOCKET`.
-export async function bootServer({ dir = null, env = {} } = {}) {
+// `server-e2e/index.ts` in a child process, up once its listening banner is out, with its data in a temp dir.
+//   `dir`    uses this dir instead, and leaves it in place, for a restart over the same DB.
+//   `config` is written as its config.json. There is none otherwise: CONFIG_PATH always points into the dir, as the
+//            default, a git-ignored file beside the source, may hold a developer's password and gate every test.
+//   `env`    goes over the defaults.
+export async function bootServer({ dir = null, config, env = {} } = {}) {
   const ownsDir = dir == null
   const serverDir = dir ?? mkdtempSync(path.join(tmpdir(), 'deepview-test-'))
+  if (config !== undefined) writeFileSync(path.join(serverDir, 'config.json'), JSON.stringify(config))
   const proc = spawn(process.execPath, ['server-e2e/index.ts'], {
     env: {
       ...process.env,
@@ -62,15 +40,7 @@ export async function bootServer({ dir = null, env = {} } = {}) {
     port,
     serverUrl: `ws://127.0.0.1:${port}/api/sync`,
     httpOrigin: `http://127.0.0.1:${port}`,
-    // Idempotent: safe to call after the test has already killed the
-    // proc (e.g. graceful-shutdown tests that send SIGTERM as part of
-    // the assertion). `exitCode == null` means the proc is still
-    // running; once it's exited, `'exit'` won't fire again, so we
-    // only await when there's still something to await. Falls back to
-    // SIGKILL if SIGTERM doesn't take within 3 s — a wedged server
-    // should not turn into an orphan process holding the tmp dir
-    // open. Tests that intentionally probe shutdown can pre-kill the
-    // proc; teardown then just cleans up.
+    // Fine on a server the test has already stopped. One that won't stop is killed, or it would outlive the run.
     async teardown() {
       if (proc.exitCode == null && proc.signalCode == null) {
         proc.kill('SIGTERM')
@@ -84,9 +54,7 @@ export async function bootServer({ dir = null, env = {} } = {}) {
   }
 }
 
-// Resolve when the server prints its listening banner on stdout.
-// Surfaces stderr if the server exits before the banner appears so
-// boot failures show the real reason instead of timing out.
+// Rejects with the server's own stderr if it exits first.
 function awaitListeningPort(proc, timeoutMs = 5_000) {
   return new Promise((resolve, reject) => {
     let buf = ''
@@ -121,25 +89,8 @@ function awaitListeningPort(proc, timeoutMs = 5_000) {
   })
 }
 
-// Shut down an in-process `ws` WebSocketServer without hanging.
-//
-// `wss.close(cb)` closes the underlying HTTP server, and node fires
-// that callback only once every connection has ended — so a still-open
-// client socket holds it OPEN INDEFINITELY (verified: no callback after
-// seconds, because a healthy peer has no reason to disconnect). A test
-// that awaited a bare `wss.close(resolve)` therefore deadlocked whenever
-// the client it was driving hadn't finished tearing its socket down
-// yet — a load-dependent race, invisible on an idle machine and fatal
-// under `--test-isolation=process` (the child never exits, the runner
-// waits on it forever, and `--test-timeout=0` means nothing intervenes).
-//
-// Terminating live sockets first is the same fallback the production
-// server uses for this exact hazard — see the round-11 F4 note in
-// sync-server.test.js about `ws`'s ~30 s `closeTimeout` when a peer
-// doesn't ack the close frame. `terminate()` is an immediate socket
-// destroy, not a close handshake, so it can't wait on the peer. The
-// deadline reports incomplete teardown rather than silently passing it.
-// Clear the guard on either outcome so successful shutdown leaves no timer.
+// Shuts an in-process `ws` WebSocketServer down without waiting for its peers: `wss.close()` calls back only once every
+// connection has ended, and one still open has no reason to. `terminate()` destroys a socket with no handshake.
 export async function closeWebSocketServer(wss, timeoutMs = 5_000) {
   for (const sock of wss.clients) sock.terminate()
   let timer
@@ -156,14 +107,7 @@ export async function closeWebSocketServer(wss, timeoutMs = 5_000) {
   try { await Promise.race([closed, timed]) } finally { clearTimeout(timer) }
 }
 
-// Await a WebSocketServer's `listening` event with an error path.
-//
-// A bare `once('listening', resolve)` has no failure branch: if the
-// listen fails (EADDRINUSE, or EMFILE when a loaded runner has many
-// suites holding sockets at once) the event never fires, `'error'` goes
-// unhandled, and the await hangs forever — the same shape as the
-// close-side deadlock above. Rejecting on `'error'` turns that into a
-// readable failure.
+// Resolves once `wss` is listening, and rejects if it can't be (EADDRINUSE, EMFILE), when 'listening' never fires.
 export function awaitListening(wss, timeoutMs = 5_000) {
   return new Promise((resolve, reject) => {
     const t = setTimeout(() => finish(new Error('WebSocketServer listen timeout')), timeoutMs)

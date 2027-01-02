@@ -1,22 +1,10 @@
-// `tests/_helpers.js` — `closeWebSocketServer`. Pins the teardown
-// contract the WS suites depend on: shutting down an in-process
-// WebSocketServer must not wait on the peer.
-//
-// Why this is worth a test of its own: the bare form it replaces
-// (`new Promise((resolve) => wss.close(resolve))`) resolves only once
-// every connection has ended, so a still-connected client held it open
-// forever. Under `--test-isolation=process` that deadlocked the whole
-// file — the child never exited, the runner waited on it indefinitely,
-// and the suite's `--test-timeout` was unset, so nothing intervened. It
-// surfaced only under load (when the client's teardown lagged the
-// server close), which is the worst way for a CI hang to behave.
+// The waits of tests/_helpers.js that the WebSocket suites end and begin with. Neither may hang: the runner would wait
+// for the file forever.
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-
+import { WebSocket, WebSocketServer } from 'ws'
 import { awaitListening, closeWebSocketServer } from './_helpers.js'
-
-const { WebSocket, WebSocketServer } = await import('ws')
 
 async function listeningServer() {
   const wss = new WebSocketServer({ port: 0, host: '127.0.0.1' })
@@ -34,32 +22,20 @@ async function connect(url) {
 }
 
 describe('closeWebSocketServer', () => {
-  it('resolves promptly with a live client still connected', async () => {
-    const { wss, url } = await listeningServer()
-    const sock = await connect(url)
-    assert.equal(wss.clients.size, 1, 'server sees the connection')
-    // The regression guard: a bare wss.close(resolve) never resolves
-    // here. Anything under the helper's own fallback proves it didn't
-    // wait on the peer (in practice this is ~1ms).
-    const started = Date.now()
-    await closeWebSocketServer(wss)
-    assert.ok(Date.now() - started < 2_000, 'closed without waiting on the peer')
-    sock.close()
-  })
-
-  it('resolves with several live clients', async () => {
+  // A bare `wss.close(resolve)` never resolves here.
+  it('resolves promptly with several live clients still connected', async () => {
     const { wss, url } = await listeningServer()
     const socks = await Promise.all([connect(url), connect(url), connect(url)])
     assert.equal(wss.clients.size, 3)
+    const started = Date.now()
     await closeWebSocketServer(wss)
-    for (const s of socks) s.close()
+    assert.ok(Date.now() - started < 2_000, 'closed without waiting on the peers')
+    for (const sock of socks) sock.close()
   })
 
   it('resolves on an idle server, and is safe to call twice', async () => {
     const { wss } = await listeningServer()
     await closeWebSocketServer(wss)
-    // ws reports an already closed server through its callback. Treat it
-    // as complete without waiting for the deadline.
     await closeWebSocketServer(wss, 100)
   })
 
@@ -91,11 +67,8 @@ describe('awaitListening', () => {
   })
 
   it('rejects instead of hanging when the listen fails', async () => {
-    // A bare once('listening') never settles here — the event doesn't
-    // fire and the 'error' goes unhandled.
-    const { wss, url } = await listeningServer()
-    const taken = Number(new URL(url).port)
-    const clash = new WebSocketServer({ port: taken, host: '127.0.0.1' })
+    const { wss } = await listeningServer()
+    const clash = new WebSocketServer({ port: wss.address().port, host: '127.0.0.1' })
     await assert.rejects(awaitListening(clash), 'listen error surfaces')
     await closeWebSocketServer(wss)
   })

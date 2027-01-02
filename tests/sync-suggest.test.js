@@ -62,19 +62,26 @@ describe('sync suggestion (auto-opened "Reports out of sync")', () => {
     assert.equal(h.opened.length, 1)
   })
 
-  it('another modal in the way: not remembered as closed, retried via a re-render', async () => {
-    const h = harness([{ shown: false, sync: false }, { shown: true, sync: false }])
-    let retries = 0
-    const retry = () => { retries += 1; h.suggester.suggestSync('ws1', ['a.json'], { retry }) }
-    h.suggester.suggestSync('ws1', ['a.json'], { retry })
-    await h.queue.shift().fn()
-    assert.equal(h.suggester.isClosedFor('ws1'), false)
-    assert.equal(h.queue.at(-1).ms, 1500, 'retry scheduled after a short delay')
-    await h.flush()
-    assert.equal(retries, 1)
-    assert.equal(h.opened.length, 2, 'shown on the retry')
-    assert.equal(h.suggester.isClosedFor('ws1'), true)
-  })
+  for (const [name, results, modals, openedAtFirst] of [
+    ['another modal in the way: not remembered as closed, retried via a re-render', [{ shown: false, sync: false }, { shown: true, sync: false }], [], 1],
+    // showModal() stacks a second modal instead of throwing, so this one has to be seen up front.
+    ['another dialog already open: does not open on top of it, retries (review r4099184485)', [{ shown: true, sync: false }], [true], 0],
+  ]) {
+    it(name, async () => {
+      const h = harness(results, modals)
+      let retries = 0
+      const retry = () => { retries += 1; h.suggester.suggestSync('ws1', ['a.json'], { retry }) }
+      h.suggester.suggestSync('ws1', ['a.json'], { retry })
+      await h.queue.shift().fn()
+      assert.equal(h.opened.length, openedAtFirst)
+      assert.equal(h.suggester.isClosedFor('ws1'), false)
+      assert.equal(h.queue.at(-1).ms, 1500, 'retry scheduled after a short delay')
+      await h.flush()
+      assert.equal(retries, 1)
+      assert.deepEqual(h.opened.slice(openedAtFirst), [['a.json']], 'shown on the retry')
+      assert.equal(h.suggester.isClosedFor('ws1'), true)
+    })
+  }
 
   it('does nothing without differing reports', async () => {
     const h = harness([])
@@ -82,21 +89,5 @@ describe('sync suggestion (auto-opened "Reports out of sync")', () => {
     h.suggester.suggestSync('', ['a.json'])
     await h.flush()
     assert.equal(h.opened.length, 0)
-  })
-
-  it('another dialog already open: does not open on top of it, retries (review r4099184485)', async () => {
-    // showModal() stacks a second modal instead of throwing, so the
-    // conflict has to be seen up front, not via modal-conflict.
-    const h = harness([{ shown: true, sync: false }], [true])
-    let retries = 0
-    const retry = () => { retries += 1; h.suggester.suggestSync('ws1', ['a.json'], { retry }) }
-    h.suggester.suggestSync('ws1', ['a.json'], { retry })
-    await h.queue.shift().fn()
-    assert.equal(h.opened.length, 0, 'not opened over the other dialog')
-    assert.equal(h.suggester.isClosedFor('ws1'), false)
-    assert.equal(h.queue.at(-1).ms, 1500)
-    await h.flush()
-    assert.equal(retries, 1)
-    assert.deepEqual(h.opened, [['a.json']], 'opened once the other dialog is gone')
   })
 })
