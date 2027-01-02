@@ -166,7 +166,7 @@ function runsOf(file, doc) {
 // the YamlError of one GitHub can't run.
 export function readWorkflow(kind, text) {
   try {
-    const file = { lines: text.split('\n'), positions: new WeakMap() }
+    const file = { lines: text.split(/\r?\n/u), positions: new WeakMap() }
     const doc = parseYaml(text, { workflow: true, lines: file.positions })
     if (!isMap(doc)) throw new YamlError(`${kind === 'action' ? 'an action' : 'a workflow'} is not a mapping`)
     if (kind === 'action') return { triggers: [], ...runsOf(file, doc) }

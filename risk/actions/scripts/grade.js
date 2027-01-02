@@ -2,6 +2,7 @@
 import { HOST_TAGS, npmExfiltration, npmHostTags } from '../../files/hosts.js'
 import { lineOf } from '../../files/script.js'
 import { installsOf, scriptFinds } from './commands.js'
+import { EXPRESSION } from './shell.js'
 
 // The events a workflow runs on with its secrets for anyone's pull request.
 const PRIVILEGED_TRIGGERS = new Set(['pull_request_target', 'workflow_run', 'issue_comment', 'issues', 'discussion', 'discussion_comment',
@@ -9,7 +10,7 @@ const PRIVILEGED_TRIGGERS = new Set(['pull_request_target', 'workflow_run', 'iss
 
 // The expressions anyone can write: a title, a body, a branch's name, a
 // commit's message, a fork's description.
-const INDEX = String.raw`(?:\s*\[[^\]]*\]|\.\*)`
+const INDEX = String.raw`(?:\s*\[[^\]]{0,200}\]|\.\*)`
 const AUTHOR = String.raw`(?:author|committer)\.(?:email|name)`
 const UNTRUSTED = new RegExp(String.raw`\bgithub\s*\.\s*(?:head_ref|event\s*\.\s*(?:`
   + [String.raw`issue\.(?:title|body)`,
@@ -32,14 +33,14 @@ export const dotted = text => text.replaceAll(/\[\s*'([\w-]+)'\s*\]/gu, '.$1')
 export function scriptInjections(text, triggers) {
   if (typeof text !== 'string' || !text.includes('${{')) return []
   const severity = triggers.some(event => PRIVILEGED_TRIGGERS.has(event)) ? 'critical' : 'high'
-  return [...text.matchAll(/\$\{\{([\s\S]*?)\}\}/gu)].flatMap(({ 1: inner, index }) =>
+  return [...text.matchAll(EXPRESSION)].filter(({ 2: end }) => end).flatMap(({ 1: inner, index }) =>
     [...dotted(inner).matchAll(UNTRUSTED)].map(({ 0: expression }) => ({ id: 'script-injection', severity, expression: expression.replaceAll(/\s+/gu, ''), index })))
 }
 
 // A ref or repository naming a pull request's own code as `actions/checkout`
 // takes it: its head commit or branch (a `workflow_run`'s PRs' too), or the
 // fork's repository, whose default branch it is then.
-const PULL_HEAD = new RegExp(String.raw`\bgithub\.(?:head_ref|event\.(?:number|pull_request\.(?:number|merge_commit_sha|head\.(?:sha|ref|repo\.(?:full_name|owner\.login)))|workflow_run\.(?:head_sha|head_branch|head_commit\.id|pull_requests\[[^\]]*\]\.head\.(?:sha|ref)|head_repository\.(?:full_name|owner\.login))))\b`
+const PULL_HEAD = new RegExp(String.raw`\bgithub\.(?:head_ref|event\.(?:number|pull_request\.(?:number|merge_commit_sha|head\.(?:sha|ref|repo\.(?:full_name|owner\.login)))|workflow_run\.(?:head_sha|head_branch|head_commit\.id|pull_requests\[[^\]]{0,200}\]\.head\.(?:sha|ref)|head_repository\.(?:full_name|owner\.login))))\b`
   .replaceAll('\\.', String.raw`\s*\.\s*`) + String.raw`|refs\/pull\/`, 'u')
 export const namesPullHead = text => typeof text === 'string' && PULL_HEAD.test(dotted(text))
 

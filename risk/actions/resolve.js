@@ -5,6 +5,7 @@ import { YamlError } from '@preventive/lockfile/yaml.js'
 import { readWorkflow } from './workflow.js'
 import { workflowFindings, workflowUses } from './findings.js'
 import { imageFinding, scriptFindings } from './scripts/grade.js'
+import { uncommented } from './scripts/shell.js'
 import { isVersion, isWorkflowPath, ownerKind, readImage, readUses, usesKey } from './uses.js'
 
 // An action's tags as versions: a release's (`v4.2.1`), and a major (`v4`) or
@@ -40,14 +41,24 @@ export function newestOfLines(tags) {
   return versionsOf(tags).filter(({ version }) => isRelease(version) && !seen.has(version[0]) && seen.add(version[0]))
 }
 
+// To BuildKit, a final `\` continues the line even with blanks after it. `\\` doesn't.
+const CONTINUED = /(?:^|[^\\])\\[ \t]*$/u
+
 // An instruction's lines, its continuations (`\` at a line's end) joined,
 // and each heredoc's (`<<EOF`) through its delimiter, as BuildKit reads one.
 function instructions(text) {
-  const lines = text.split('\n').map(line => line.replace(/\r$/u, ''))
+  // The added empty line is for a final `\` to continue onto.
+  const lines = `${text}\n`.split('\n').map(line => line.replace(/\r$/u, ''))
   const found = []
   for (let at = 0; at < lines.length; at++) {
     const start = at
-    while (lines[at].endsWith('\\') && at + 1 < lines.length) at++
+    if (/^\s*#/u.test(lines[at])) { found.push({ start, lines: [lines[at]] }); continue }
+    while (CONTINUED.test(lines[at])) {
+      lines[at] = lines[at].trimEnd()
+      at++
+      // A comment or a blank line after a continued one doesn't end the instruction.
+      if (/^\s*(?:#|$)/u.test(lines[at])) lines[at] = at + 1 < lines.length ? '\\' : ''
+    }
     for (const { 2: quoted, 3: bare } of lines.slice(start, at + 1).join('\n').matchAll(/(?<!<)<<-?\s*(?:(["'])(.+?)\1|([^\s"'<>|&;()]+))/gu)) {
       do at++
       while (at < lines.length - 1 && lines[at].trim() !== (quoted ?? bare))
@@ -56,6 +67,27 @@ function instructions(text) {
     at = Math.min(at, lines.length - 1)
   }
   return found
+}
+
+// A RUN's options (`--mount=…`, `--network=…`) aren't its command.
+function runLines(lines) {
+  const kept = [...lines]
+  for (let at = 0; at < kept.length; at++) {
+    kept[at] = kept[at].replace(/^\s*(?:--[a-z-]+(?:=\S*)?\s+)*/iu, '')
+    if (kept[at] === '\\') continue
+    kept[at] = runCommand(kept[at])
+    break
+  }
+  // Docker joins these lines before a shell reads them, so a comment runs on to the
+  // last of them. A heredoc's lines, after that, are a script of their own.
+  const last = kept.findIndex(line => !CONTINUED.test(line))
+  const end = last === -1 ? kept.length : last + 1
+  for (let at = 0, quote = null; at < end; at++) {
+    const read = uncommented(kept[at], quote)
+    if (read.code !== kept[at]) return kept.fill('', at + 1, end)
+    quote = read.quote
+  }
+  return kept
 }
 
 // A `RUN`'s command, its exec form (`RUN ["sh", "-c", "…"]`) as words.
@@ -70,12 +102,12 @@ function runCommand(text) {
 // A Docker action's Dockerfile: each `FROM` by a tag, a build argument's
 // yellow, and each `RUN` read as a script's (scripts/grade.js).
 export function dockerfileFindings(text) {
+  // Not spread into one `push` below: a call takes only so many arguments.
   const findings = [], script = [], stages = new Set()
   for (const { start, lines } of instructions(text)) {
     const first = /^\s*(FROM|RUN)\s+(.*)$/iu.exec(lines[0])
-    // A RUN's options (`--mount=…`, `--network=…`) aren't its command.
-    if (first?.[1].toUpperCase() === 'RUN') { script.push(runCommand(first[2].replace(/^(?:--[a-z-]+(?:=\S*)?\s+)*/iu, '')), ...lines.slice(1)); continue }
-    script.push(...lines.map(() => ''))
+    if (first?.[1].toUpperCase() === 'RUN') { for (const line of runLines([first[2], ...lines.slice(1)])) script.push(line); continue }
+    for (let at = 0; at < lines.length; at++) script.push('')
     if (!first) continue
     const words = lines.join(' ').replaceAll('\\', ' ').trim().split(/\s+/u).slice(1).filter(word => !word.startsWith('--'))
     const [image, as, stage] = words
@@ -87,7 +119,7 @@ export function dockerfileFindings(text) {
     else if (!read?.digest) findings.push({ ...imageFinding(image, read), line: start + 1 })
   }
   const run = { script: script.join('\n'), line: 1, start: 1 }
-  findings.push(...scriptFindings(run, { locked: () => false, installed: () => false, external: true, triggers: [] }))
+  for (const each of scriptFindings(run, { locked: () => false, installed: () => false, external: true, triggers: [] })) findings.push(each)
   return findings.toSorted((a, b) => a.line - b.line)
 }
 
@@ -246,7 +278,7 @@ async function codeOf(uses, info, commit, source) {
   const findings = workflowFindings(read, { owner: name.split('/')[0], external: true }).map(finding => ({ ...finding, file }))
   const dockerfile = read.dockerfile && `${dir}${read.dockerfile.path}`
   const docker = dockerfile && !dockerfile.split('/').includes('..') ? await source.file(name, dockerfile, commit) : null
-  if (docker !== null) findings.push(...dockerfileFindings(docker).map(finding => ({ ...finding, file: dockerfile })))
+  if (docker !== null) for (const finding of dockerfileFindings(docker)) findings.push({ ...finding, file: dockerfile })
   const nested = workflowUses(read).map(each => each.kind === 'local' ? (each.self || each.job) && selfRef(each, info, commit) : each)
   return { findings, uses: nested.filter(each => each?.kind === 'action' || each?.kind === 'workflow').map(usesKey) }
 }
