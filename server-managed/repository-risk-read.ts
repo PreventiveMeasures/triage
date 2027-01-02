@@ -157,13 +157,15 @@ async function readLockfile({ source, caches }: RepositoryReading<RepositoryRisk
       const [manifests, yarnrc] = await beside()
       return `${sha}@${LOCKFILE_READER}${manifests || yarnrc ? `+${createHash('sha256').update(JSON.stringify([manifests, yarnrc])).digest('hex').slice(0, 16)}` : ''}`
     }, () => !failed) : `${sha}@${LOCKFILE_READER}`
-    return { sha: kept, line: { ...at, ...await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
+    const told = await keptRead(caches.lockfiles, source.lockfiles, `${format}\0${kept}`, async (): Promise<LockfileRead> => {
       const [manifests, yarnrc] = format === 'yarn' ? await beside() : [null, null]
       const text = await opened.file(path)
       try { return { packages: lockedPackages(format, text, { manifests, yarnrc }) } } catch (error) {
         return { error: 'lockfile-unreadable', ...error instanceof Error ? { detail: error.message.slice(0, 500) } : {} }
       }
-    }, () => !failed) } }
+    }, () => !failed)
+    // After a failure, `kept` would let a later scan take this partial read for the whole one.
+    return { sha: failed ? sha : kept, line: { ...at, ...told } }
   } catch (error) { return { sha, line: { ...at, ...failureOf(error) } } }
 }
 

@@ -3363,7 +3363,7 @@ async function handleRepositoryRiskStasis({ res, deps, cookie, query }: Asked): 
 
 // With what its reader takes beside it: a yarn.lock's or npm 6's package.json,
 // and Yarn 4's .yarnrc.yml.
-const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock)$/u
+const RISK_LOCKFILE = /^(?:(?!\.\.?\/)[^/]+\/)*(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock(?:\.[^/]+)?\.yaml|yarn\.lock)$/u
 async function handleRepositoryRiskLockfile({ res, deps, cookie, query }: Asked): Promise<void> {
   const s = await readRiskSession(res, deps, cookie, query)
   if (!s) return
