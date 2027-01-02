@@ -1,6 +1,6 @@
 import type { State } from '../state.ts'
 import { type SyncHostWorkspace, onSyncHostInstalled } from './host.ts'
-import { RECOVERABLE_SAVE_ERROR_REASONS } from '../../common/save-error-reason.ts'
+import { MAX_CIPHERTEXT_LEN, RECOVERABLE_SAVE_ERROR_REASONS } from '../../common/save-error-reason.ts'
 import { applyChangeset, changesetEmpty, collectChainConflicts, computeChangeset, rebaseLocalState, statesEqual } from './triage-changeset.ts'
 import type { Changeset, Conflict, TriageStateMap } from './triage-changeset.ts'
 import { applyHydrationDecisions, applyToReactiveState, effectiveLocalState, hydrateStateFromBaseState } from './triage-state-projection.ts'
@@ -69,6 +69,8 @@ type Session = {
   // Keep this knowledge when recovery resets the revision cursor.
   hasBase: boolean
   savesSinceKeyframe: number
+  // The server last left, with the ids its base had filled by then.
+  left: { url: string, ids: Set<string> } | null
   localState: TriageStateMap
   pending: PendingSave | null
   pendingSave: boolean
@@ -79,6 +81,7 @@ type Session = {
   subscribed: boolean
   subscribeAcked: boolean
   resyncAttempted: boolean
+  resyncAcked: boolean
   // One keyframe reset per cycle when catch-up fails to clear a `stale-base`;
   // the next is terminal. Re-armed on ack, applied chain or reconnect, NOT by
   // `dismissError`, bounding a hostile relay's amplification.
@@ -626,6 +629,11 @@ function trySendSave(session: Session): void {
       }
       session.pending = { base: sentBase, id: revisionId, changeset, keyframe: isKeyframe }
       session.pendingSave = false
+      // Checked before sending: an oversized frame can close the socket all workspaces share.
+      if (ciphertext.length > MAX_CIPHERTEXT_LEN) {
+        handleSaveError(session, { base: sentBase, reason: 'too-large' })
+        return
+      }
       const wireMsg: { [k: string]: unknown } = {
         type: 'workspace-save',
         workspaceTag,
@@ -753,7 +761,7 @@ async function applyOverlayAndPersist(
   try {
     applyToReactiveState(session.localState, session.ids)
     if (decisions && conflicts.length > 0) {
-      applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions)
+      applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, session.baseState)
       session.localState = effectiveLocalState(session.baseState, session.ids)
     }
     // Before saveTriage's await, narrowing the crash window in which state.*
@@ -909,9 +917,12 @@ async function handleChain(session: Session, revisions: unknown): Promise<void> 
       session.pendingSave = false
       if (!session.resyncAttempted) {
         session.resyncAttempted = true
+        session.resyncAcked = false
         trySendSubscribe(session, true)
         return
       }
+      // This is another broadcast over the same gap; the catch-up is still to come.
+      if (!session.resyncAcked) return
       console.warn('Triage sync: catch-up also broke continuity; full state push')
       session.baseRevision = null
       session.appliedRevisions.clear()
@@ -952,11 +963,15 @@ async function handleMessage(wire: WireMessage): Promise<void> {
   if (wire.type === 'unauthorized') {
     if (wire.kind === 'gated') {
       // objstore handles gating with a resourceTag; the auth flow runs anyway.
-      if (typeof wire.workspaceTag === 'string') {
-        const session = getSessionByTag(wire.workspaceTag)
-        if (session && typeof wire.resourceTag !== 'string') handleUnauthorizedForSave(session, wire)
-      }
-      transport.runAuthFlow().catch((err) => { console.warn('Triage sync: auth flow failed:', err) })
+      const session = typeof wire.workspaceTag === 'string' && typeof wire.resourceTag !== 'string'
+        ? getSessionByTag(wire.workspaceTag)
+        : null
+      if (session) handleUnauthorizedForSave(session, wire)
+      transport.runAuthFlow().then((ok) => {
+        // `authenticated` resends the save, unless it came before this refusal.
+        if (ok && session) armBusyRetry(session)
+        return null
+      }).catch((err) => { console.warn('Triage sync: auth flow failed:', err) })
     }
     return
   }
@@ -972,6 +987,7 @@ async function handleMessage(wire: WireMessage): Promise<void> {
     handleSaveError(session, wire)
   } else if (wire.type === 'workspace-subscribed') {
     session.subscribeAcked = true
+    session.resyncAcked = true
     // An ack without `resources` has no inventory, which is not an empty
     // one: leave the waiters for an ack that has.
     if (Array.isArray(wire.resources)) {
@@ -1206,6 +1222,11 @@ export const triageSync = {
       session.baseState = restored?.baseState ?? Object.create(null)
       session.hasBase = restored?.hasBase === true || session.baseRevision !== null || Object.keys(session.baseState).length > 0
       session.savesSinceKeyframe = restored?.savesSinceKeyframe ?? 0
+      // Gap-fill first, as in openSession: this base may be new to the session. On return
+      // to a server, what an id it had filled lacks was cleared since.
+      const { left } = session
+      hydrateStateFromBaseState(session.baseState, left?.url === next ? [...session.ids].filter((id) => !left.ids.has(id)) : session.ids)
+      if (prev) session.left = { url: prev, ids: session.ids }
       session.localState = effectiveLocalState(session.baseState, session.ids)
       clearSessionErrorForRetry(session)
     }
@@ -1300,6 +1321,7 @@ export const triageSync = {
       appliedRevisions: new Set(),
       baseState: restoredBaseState,
       hasBase: restored?.hasBase === true || restored?.baseRevision != null || Object.keys(restoredBaseState).length > 0,
+      left: null,
       savesSinceKeyframe: restored?.savesSinceKeyframe ?? 0,
       localState: effectiveLocalState(restoredBaseState, ids),
       pending: null,
@@ -1314,6 +1336,7 @@ export const triageSync = {
       subscribeAcked: false,
       // A gap-filling re-subscribe was tried; the next break resets.
       resyncAttempted: false,
+      resyncAcked: false,
       staleResetAttempted: false,
       consecutiveFailures: 0,
       // Non-recoverable until `dismissError()`.
@@ -1491,7 +1514,9 @@ onSyncHostInstalled((host) => {
 // ids, and propagate. Without the hydration, the next save would delete every
 // such id whose triage never reached state.*.
 function refreshAndPropagate(session: Session): void {
-  const generation = session.generation
+  const url = serverUrl
+  // The base the dialog shows; a save while it is open replaces the session's.
+  const { baseState } = session
   const { conflicts, hydrated } = refreshSessionIds(session)
   ;(async () => {
     if (conflicts.length === 0) {
@@ -1502,13 +1527,14 @@ function refreshAndPropagate(session: Session): void {
     let decisions: { [key: string]: 'local' | 'imported' } | null | undefined = null
     if (hydrationConflictResolver) {
       try {
-        decisions = await hydrationConflictResolver(conflicts, session.baseState, 'attach')
+        decisions = await hydrationConflictResolver(conflicts, baseState, 'attach')
       } catch (err) {
         console.warn('Triage sync: hydration conflict resolver failed:', err)
       }
     }
-    if (!sessionIsLive(session) || session.generation !== generation) return
-    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions)
+    // Not `generation`: the choice outlives a reconnect while the dialog is open.
+    if (!sessionIsLive(session) || serverUrl !== url) return
+    if (decisions) applyHydrationDecisions(conflicts.filter(({ id }) => session.ids.has(id)), decisions, baseState)
     await saveTriage()
   })().catch((err) => { console.warn('Triage sync: refreshAndPropagate failed:', err) })
 }

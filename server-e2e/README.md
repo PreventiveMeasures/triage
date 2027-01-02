@@ -789,7 +789,7 @@ Only transport failures reconnect.
 | Save dropped by inflight cap | `workspace-save-error { busy }` before the handler IIFE | Open | Client clears `pending`, re-arms `pendingSave`, and schedules a timed retry (~2 s); no `session.error` (recoverable). |
 | Save `base` ≠ server head | `workspace-state` catch-up then `workspace-save-error { stale-base }` | Open | `handleChain` clears `pending` first; recoverable (catch-up rebases). Catch-up EMPTY or inapplicable (this deployment no longer has the client's base — wiped/migrated DB, rebuilt chain) → client re-anchors with one full-state push at `base=null` (CAS-rejected if the chain in fact survives); a repeat within the recovery cycle errors the session (the one-shot re-arms on ack / applied chain / reconnect). |
 | `objstore-put-begin` over the 100-resource cap (new resource) | `objstore-put-error { workspace-full }` after sig verify | Open | Re-uploads of existing resourceTags still succeed. |
-| Total WS frame > 4 MiB (`maxPayload`) | `ws` closes with 1009 | **Closed** | Reconnects; shouldn't happen given the 2 MiB ciphertext cap. |
+| Total WS frame > 4 MiB (`maxPayload`) | `ws` closes with 1009 | **Closed** | Reconnects; shouldn't happen, as the client doesn't send a save over the 2 MiB ciphertext cap, but reports it as `too-large` itself. |
 | Heartbeat: `ping` → no `pong` in timeout | n/a | **Closed by client** | Reconnects (backoff from 1 s); session flags reset, `session.error` preserved. |
 | Graceful shutdown (SIGTERM) | Close 1001 "going away" | **Closed by server** | Reconnects per backoff. |
 
