@@ -459,6 +459,25 @@ describe('reloadTriageFromStorage (cross-tab triage)', () => {
     })
   }
 
+  it("a report's ignore made while a sibling tab's save is read joins the one it holds, and one it dropped stays dropped", async (t) => {
+    const ignores = (...names) => ({ [FINDING_A]: { ignoredReports: names, scopedIgnoredReports: names } })
+    const theirs = await storeTriage(ignores('kept.json', 'theirs.json'))
+    await storeTriage(ignores('kept.json', 'dropped.json', 'undone.json'))
+    globalThis.localStorage.setItem('deepview.triage', theirs)
+
+    const { reloaded, letRead } = await startHeldReload(t)
+    patchEntry(state.triage, FINDING_A, ignores('kept.json', 'dropped.json', 'mine.json')[FINDING_A])
+    const saved = saveTriage()
+    await saved
+    globalThis.localStorage.setItem('deepview.triage', theirs)
+    letRead()
+    await reloaded
+
+    const expected = ignores('kept.json', 'theirs.json', 'mine.json')
+    assert.deepEqual(Object.fromEntries(state.triage), expected)
+    assert.deepEqual(await readTriageBlob(), expected)
+  })
+
   it('replace-mode without pending key still wipes stale local entries', async () => {
     // Sanity: when no in-flight saveTriage is pending (no pending
     // key), replace mode behaves as before — sibling's clear of an

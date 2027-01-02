@@ -265,9 +265,22 @@ function savedEditsSince(before) {
     if ('triage' in patch || 'ignoredReports' in patch) {
       Object.assign(patch, { triage: now.triage, ignoredReports: now.ignoredReports, scopedIgnoredReports: now.scopedIgnoredReports })
     }
-    if (Object.keys(patch).length > 0) edits.push([id, patch])
+    if (Object.keys(patch).length > 0) edits.push([id, patch, old])
   }
   return edits
+}
+
+// An ignore the sibling added or removed stands unless this tab changed that one too.
+function applySavedEdit(id, patch, old) {
+  const loaded = state.triage.get(id)
+  if ('ignoredReports' in patch && allowsReportIgnores(loaded) && allowsReportIgnores(patch)) {
+    const merged = (field) => {
+      const had = old[field] ?? [], has = patch[field] ?? []
+      return [...new Set([...(loaded?.[field] ?? []).filter((r) => has.includes(r) || !had.includes(r)), ...has.filter((r) => !had.includes(r))])]
+    }
+    patch = { ...patch, ignoredReports: merged('ignoredReports'), scopedIgnoredReports: merged('scopedIgnoredReports') }
+  }
+  patchEntry(state.triage, id, patch)
 }
 
 // One reload at a time, or another's changes would count as this tab's edits.
@@ -287,7 +300,7 @@ async function reloadTriage() {
     // A save made during the read lacks the sibling's changes, so its edits go on top of them.
     const edits = gen === saveGen ? [] : savedEditsSince(before)
     applyTriageEntries(entries, { replace: true })
-    for (const [id, patch] of edits) patchEntry(state.triage, id, patch)
+    for (const edit of edits) applySavedEdit(...edit)
     if (await migrateLocalStoredIgnores() || edits.length > 0) await saveTriage()
     triageReloadNotifier()
   } catch (err) {
