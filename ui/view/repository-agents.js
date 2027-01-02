@@ -12,6 +12,7 @@ import { activityPicker, activitySubtab, pickActivitySubtab, watchActivitySubtab
 import { commitAgent, githubUser, githubUserName } from './github-users.js'
 import { RETRY_MS, askedAgain, askedWith, filtered, modeButtons, moreButton, readingBody, sessionKept, shownElements, staleOf, staleText, withNew } from './activity-reads.js'
 import { grouped, plural } from './count.js'
+import { keep } from './kept-entries.js'
 
 const APP_AGENT = /^[a-z][a-z\d-]{0,31}$/u
 // An app agent's avatar, as the server serves it: a GitHub App's or account's.
@@ -160,12 +161,8 @@ function ask(repoId, entry, name, asked, older = false) {
 // What is held of `repoId`, each part asked for that is due: as drawn, so none
 // reads on that no longer shows.
 function agentsRead(repoId) {
-  const kept = agentReads()
-  if (!kept.has(repoId)) {
-    kept.set(repoId, { pulls: [], commits: [], branches: [], issues: [], older: [], agents: [], sessions: [],
-      parts: Object.fromEntries(Object.keys(PARTS).map(name => [name, newPart()])) })
-  }
-  const entry = kept.get(repoId)
+  const entry = keep(agentReads(), repoId, () => ({ pulls: [], commits: [], branches: [], issues: [], older: [], agents: [], sessions: [],
+    parts: Object.fromEntries(Object.keys(PARTS).map(name => [name, newPart()])) }))
   showing.shows(repoId)
   for (const [name, part] of Object.entries(entry.parts)) {
     if (part.asked) continue

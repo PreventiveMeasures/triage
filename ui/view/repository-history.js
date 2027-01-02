@@ -247,9 +247,8 @@ export function unmergedCommits(commits, pulls, tip) {
     queue.push(...bySha.get(sha).parents)
   }
   // The oldest of its own line read, unless it goes on to its root.
-  let line = bySha.get(tip)
-  for (const seen = new Set(); bySha.has(line.parents[0]) && !seen.has(line.sha); line = bySha.get(line.parents[0])) seen.add(line.sha)
-  const since = line.parents.length > 0 ? line.committedAt ?? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
+  const oldest = bySha.get([...firstParentLine(planted, tip)].at(-1))
+  const since = oldest.parents.length > 0 ? oldest.committedAt ?? Number.POSITIVE_INFINITY : Number.NEGATIVE_INFINITY
   return planted.filter(commit => !merged.has(commit.sha) && (commit.committedAt ?? Number.NEGATIVE_INFINITY) > since)
 }
 

@@ -37,14 +37,9 @@ export function repositoryChoices(options, query = '', organization = null, { in
   // searching. Unattached/no-repo entries participate in search normally.
   const pinned = entries.filter(entry => entry.reset || (entry.special && matches(entry)))
   const visible = entries.filter(entry => !entry.reset && !entry.special && matches(entry) && (activeOrganization == null || (activeOrganization === OTHER_REPOSITORIES ? isOther(entry) : entry.owner === activeOrganization)))
-  const groups = new Map()
-  for (const entry of visible) {
-    // Single-repository organizations share a flat section with full names;
-    // don't spend a header and a second row on every scattered repository.
-    const group = (owners.get(entry.owner) ?? 0) >= minimumGroupSize ? entry.owner : null
-    if (!groups.has(group)) groups.set(group, [])
-    groups.get(group).push(entry)
-  }
+  // Single-repository organizations share a flat section with full names;
+  // don't spend a header and a second row on every scattered repository.
+  const groups = Map.groupBy(visible, entry => isOther(entry) ? null : entry.owner)
   const sections = [...groups].toSorted(([a], [b]) => a == null ? 1 : b == null ? -1 : compare(a, b))
     .map(([owner, items]) => ({
       label: owner ?? (organizations.some(group => group.value !== OTHER_REPOSITORIES) ? 'Other' : null),

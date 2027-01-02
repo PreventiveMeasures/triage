@@ -12,7 +12,7 @@ import { appUser, commitAgent, commitAuthors } from './github-users.js'
 import { CLAUDE_MARK_PATH, COPILOT_MARK_PATH, OPENAI_MARK_PATH } from './icons.js'
 import { extensionOf } from '../../common/code-language.js'
 import { GITHUB_AGENTS } from '../../common/managed/github-agents.ts'
-import { readKept, trimKept } from './kept-entries.js'
+import { keep, readKept, trimKept } from './kept-entries.js'
 import { styleMap } from './style-map.js'
 import { Resizes, whileConnected } from './while-connected.js'
 import { BEAM_S, FADE_S, FILE_DOT, GLOW_S, IDLE_S, MAX_GAP, REMOVE_S, REPLAY_COUNTS, SPACE, advanceScene, assignColors, clusterRadius, createScene,
@@ -228,13 +228,7 @@ const markPath = mark => markPaths.get(mark) ?? markPaths.set(mark, new Path2D(M
 // An avatar to draw, once it has loaded; null till it has, or where it
 // failed to.
 function imageOf(src) {
-  let image = images.get(src)
-  if (!image) {
-    image = new Image()
-    image.decoding = 'async'
-    image.src = src
-    images.set(src, image)
-  }
+  const image = keep(images, src, () => Object.assign(new Image(), { decoding: 'async', src }))
   return image.complete && image.naturalWidth > 0 ? image : null
 }
 

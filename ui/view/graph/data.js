@@ -20,14 +20,11 @@ function buildAdj(edges) {
 // `cross` joins two packages. A new edge raises both nodes' degree.
 function mergeEdge(edgeMap, nodeById, from, to) {
   const [lo, hi] = from < to ? [from, to] : [to, from]
-  const key = `${lo}\0${hi}`
-  let edge = edgeMap.get(key)
-  if (!edge) {
+  const edge = keep(edgeMap, `${lo}\0${hi}`, () => {
     const a = nodeById.get(lo), b = nodeById.get(hi)
-    edge = { a: lo, b: hi, cross: a.pkg !== b.pkg, fromLo: false, fromHi: false }
-    edgeMap.set(key, edge)
     a.deg++; b.deg++
-  }
+    return { a: lo, b: hi, cross: a.pkg !== b.pkg, fromLo: false, fromHi: false }
+  })
   if (from === lo) edge.fromLo = true
   else edge.fromHi = true
   return edge

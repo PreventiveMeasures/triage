@@ -2,6 +2,7 @@
 // (dialogs/repository-item-dialog.js) draw alike: states, reviews and checks
 // by GitHub's icons, the agents' marks, and where a session opens.
 import { html, nothing, svg } from 'lit'
+import { GITHUB_AGENTS } from '../../common/managed/github-agents.ts'
 import { grouped } from './count.js'
 import { providerIcon } from './provider-icons.js'
 
@@ -59,23 +60,18 @@ export function issueState(kind, item) {
     : ['completed', 'Closed']
 }
 
-const AGENT_ICONS = {
-  claude: html`<span class="agent-logo" aria-hidden="true">${providerIcon('anthropic')}</span>`,
-  codex: html`<span class="agent-logo" aria-hidden="true">${providerIcon('openai')}</span>`,
-  copilot: html`<span class="agent-logo" aria-hidden="true">${providerIcon('github-copilot')}</span>`,
-}
-const AGENT_NAMES = { claude: 'Claude', codex: 'Codex' }
 // The agents known by their GitHub Apps or accounts, as the server named
 // them, by id: each its name and avatar.
 const appAgents = new Map()
 export function knowAgents(agents) {
   for (const agent of agents) appAgents.set(agent.id, agent)
 }
-// An app agent's mark is its GitHub App's or account's avatar, as the
+export const agentName = agent => appAgents.get(agent)?.name ?? GITHUB_AGENTS[agent]?.name ?? agent
+// An agent's own mark, else its GitHub App's or account's avatar, as the
 // server serves it.
-export const agentName = agent => AGENT_NAMES[agent] ?? appAgents.get(agent)?.name ?? agent
 export function agentIcon(agent) {
-  if (AGENT_ICONS[agent]) return AGENT_ICONS[agent]
+  const mark = GITHUB_AGENTS[agent]?.mark
+  if (mark) return html`<span class="agent-logo" aria-hidden="true">${providerIcon(mark)}</span>`
   const avatar = appAgents.get(agent)?.avatar
   return avatar ? html`<img class="agent-avatar" src=${`/api/avatar/${avatar}`} alt="" width="14" height="14" loading="lazy" decoding="async">` : nothing
 }
