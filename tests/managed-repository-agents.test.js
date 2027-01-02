@@ -145,6 +145,7 @@ const moving = now => body => {
 }
 
 test('the first page reads pull requests, the default branch\'s commits no pull request merged, issues and agents\' branches, and answers their agents\' marks, never their texts', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: START })
   const request = await fixture(t)
   const asked = mockGraphql(t, graphql)
   const { status, body } = await request({ repoId: '1' })
@@ -515,6 +516,7 @@ test('an answer an older server kept, as it read and told agents then, is not se
 })
 
 test('a later page reads on from the cursors it names alone, without issues and branches again', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: START })
   const request = await fixture(t)
   const asked = mockGraphql(t, () => ({ data: { repository: { pullRequests: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [pullNode(800, {}), pullNode(700, {})] } } } }))
   // Below the one it names, of those kept: all the repository has, none left.
@@ -535,7 +537,7 @@ test('a later page reads on from the cursors it names alone, without issues and 
 })
 
 test('each part is asked for apart, reading what it tells alone, all together what one answer holds of the year; kept, a part asked again reads nothing', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  t.mock.timers.enable({ apis: ['Date'], now: START })
   const nodes = firstPage().data.repository.pullRequests.nodes.slice(0, 9)
   const request = await fixture(t)
   const asked = mockGraphql(t, pullPages(nodes, graphql))
@@ -567,7 +569,7 @@ test('each part is asked for apart, reading what it tells alone, all together wh
 })
 
 test('a year of pull requests is told as it is read, a page first, then a few an answer, agents\' alone, two asking at once both by the one read; past it, every one GitHub\'s search finds, how many said', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  t.mock.timers.enable({ apis: ['Date'], now: START })
   const request = await fixture(t)
   const at = number => new Date(Date.now() - (1500 - number) * 3_600_000 * 7).toISOString()
   // 1500, seven hours apart, one in fifty an agent's: 1251 in the year.
@@ -601,7 +603,7 @@ test('a year of pull requests is told as it is read, a page first, then a few an
 })
 
 test('what was kept days ago is told at once, as of when it was read, and read again behind it, the next answer as it is now', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-10-16T00:00:00Z') })
+  t.mock.timers.enable({ apis: ['Date'], now: START })
   const request = await fixture(t)
   const nodes = [pullNode(4, { headRefName: 'codex/four' }), pullNode(3, { headRefName: 'codex/three', updatedAt: '2026-10-14T00:00:00Z' })]
   const asked = mockGraphql(t, body => pullPages(nodes, graphql)(body))
