@@ -1,7 +1,7 @@
 // Reading scripts for risk's file readers: JavaScript's and CSS's strings,
 // regexes and comments set apart from code, minification, which files node
 // runs, and offsets' lines.
-import { stretched } from './characters.js'
+import { TEXT_ENDS, stretched } from './characters.js'
 
 // Code minified into lines shorter than NPM_LONG_LINE: outside strings and
 // comments, lines average more than anyone writes and next to no spaces are
@@ -11,16 +11,16 @@ const MINIFIED_SPACES = .01
 // Stands in for a regex's body once set aside.
 const REGEX = '\uE000'
 // A template's text up to its end or the next `${`.
-const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?!\{)`)}(?:\x60|\$\{|(?![\s\S]))`
+const TEMPLATE_TEXT = String.raw`${stretched(String.raw`[^\x60\\$]|\\[\s\S]|\$(?!\{)`)}(?:\x60|\$\{|${TEXT_ENDS})`
 // A string to its quote or line end; a regex's character, escape or class,
 // which ends only one way.
-const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$)`
+const STRING = quote => String.raw`${quote}${stretched(String.raw`[^${quote}\\\n]|\\(?:\r\n|[\s\S])`)}(?:${quote}|$|${TEXT_ENDS})`
 const REGEX_PART = () => String.raw`[^/\\[\n]|\\.|\[${stretched(String.raw`[^\]\\\n]|\\.`)}(?:\]|(?![^\\\n]|\\.))`
 // Strings, templates (to a `${`) and regexes (the first group, where `context`
 // says one starts), comments and a hashbang (past a BOM). Linear on any text:
 // lookbehinds only at a `/`, and an unclosed literal reads to its line's or the text's end.
 const literalsSource = context => String.raw`((?=\/)${context}\/(?![/*])(?:${REGEX_PART()})${stretched(REGEX_PART)}(?:\/[a-z]*|(?=\\?$))|${STRING('"')}|${STRING("'")}|\x60${TEMPLATE_TEXT})`
-  + String.raw`|(?<![ \t])[ \t]*(?:\/\*${stretched(String.raw`[^*]|\*(?!\/)`)}(?:\*\/|(?![\s\S]))|\/\/${stretched('.')}|(?<![\s\S])\uFEFF?#!${stretched('.')})[ \t]*`
+  + String.raw`|(?:(?<![ \t])[ \t]+)?(?:\/\*${stretched(String.raw`[^*]|\*(?!\/)`)}(?:\*\/|(?![\s\S]))|\/\/${stretched('.')}|(?<![\s\S])\uFEFF?#!${stretched('.')})[ \t]*`
 // A keyword as a word of its own: not after a name's character or a braced
 // Unicode escape (`a\u{61}if` is the name `aaif`).
 const WORD_STARTS = String.raw`(?<![\p{ID_Continue}$#])(?<!\\u\{[\da-fA-F]+\})`
@@ -47,14 +47,13 @@ const JS = {
     || (code[index - 2] === REGEX && /[\p{ID_Continue}$\\\u200C\u200D]/u.test(code[index + run.length])),
 }
 // CSS has no `//` comments, so `url(https://…)` is code.
-const CSS_STRING_OR_COMMENT = /("(?:[^"\\\n]|\\(?:\r\n|[\s\S]))*"|'(?:[^'\\\n]|\\(?:\r\n|[\s\S]))*')|[ \t]*\/\*[\s\S]*?\*\/[ \t]*/gu
+const CSS_STRING_OR_COMMENT = new RegExp(String.raw`(${STRING('"')}|${STRING("'")})|(?:(?<![ \t])[ \t]+)?\/\*[\s\S]*?(?:\*\/|(?![\s\S]))[ \t]*`, 'gmu')
 const CSS = {
   matchAll: text => text.matchAll(CSS_STRING_OR_COMMENT),
   // Blanks beside punctuation, not those a selector or value needs (`.a .b`),
-  droppable: /(?<=[{};,:>(])[ \t]+|[ \t]+(?=[{};,>)!])|(?<=[+~])[ \t]+|[ \t]+(?=[+~])/gu,
+  droppable: /(?<=[{};,:>(+~])[ \t]+|(?<![ \t])[ \t]+(?=[{};,>)!+~])/gu,
   // nor `+`/`~` in parentheses (`calc(1px + 2px)`) or a custom property's value.
-  needed: (code, index, run, depth) => /[+~]/u.test(code[index - 1] + code[index + run.length])
-    && (depth > 0 || /^\s*--[^:]*:/u.test(code.slice(Math.max(...['{', ';', '}'].map(end => code.lastIndexOf(end, index))) + 1, index))),
+  needed: (code, index, run, depth, custom) => (depth > 0 || custom) && /[+~]/u.test(code[index - 1] + code[index + run.length]),
 }
 
 // A `/` after `)` or `}`: a regex after a condition or block (`if (x) /"/`),
@@ -89,7 +88,7 @@ function startsLine(text, at) {
 // Past an ambiguous `/` after an EITHER `}`, each reading may hide code from
 // the other: yield every possible literal, the reader's own matches, and the
 // rest whole, out of order. Linear, as literals of a kind never overlap.
-const ANY_LITERAL = new RegExp(String.raw`(?<!\\)(${STRING('"')}|${STRING("'")}|\u0060${stretched(String.raw`[^\u0060\\]|\\[\s\S]`)}(?:\u0060|(?![\s\S])))`, 'gmu')
+const ANY_LITERAL = new RegExp(String.raw`(?<!\\)(${STRING('"')}|${STRING("'")}|\u0060${stretched(String.raw`[^\u0060\\]|\\[\s\S]`)}(?:\u0060|${TEXT_ENDS}))`, 'gmu')
 const REST = new RegExp(`(${stretched(String.raw`[\s\S]`)})`, 'uy')
 function* readAny(text, own, from) {
   const next = (pattern, at) => {
@@ -278,10 +277,15 @@ export function minifiedAverage(whole, { matchAll, droppable, needed }) {
     .split('\n').filter(line => line.trim() !== '')
   const code = lines.join('\n'), length = code.length - (lines.length - 1)
   // Counted by character: a run aligning `=` is as many spaces as it is wide.
-  let depth = 0, dropped = 0, scanned = 0
+  // `custom`: whether this is a custom property's value, null until a statement's first `:`.
+  let custom = null, depth = 0, dropped = 0, scanned = 0, start = 0
   for (const { 0: run, index } of code.matchAll(droppable)) {
-    for (; scanned < index; scanned++) depth = Math.max(0, depth + (code[scanned] === '(' ? 1 : code[scanned] === ')' ? -1 : 0))
-    if (!needed(code, index, run, depth)) dropped += run.length
+    for (; scanned < index; scanned++) {
+      depth = Math.max(0, depth + (code[scanned] === '(' ? 1 : code[scanned] === ')' ? -1 : 0))
+      if ('{;}'.includes(code[scanned])) [custom, start] = [null, scanned + 1]
+      else if (code[scanned] === ':') custom ??= /^\s*--/u.test(code.slice(start, scanned))
+    }
+    if (!needed(code, index, run, depth, custom)) dropped += run.length
   }
   return lines.length > 0 && length > MINIFIED_AVERAGE * lines.length && dropped < MINIFIED_SPACES * length ? Math.round(length / lines.length) : 0
 }
@@ -298,10 +302,12 @@ export const npmNamesShell = path => SHELL_SCRIPT.test(path)
 // Places reported per finding, keeping memory bounded on huge files.
 export const NPM_MAX_FOUND = 100
 // lineOf keeps every LINE_MARKth line break and counts on from the nearest.
+// The last line found is kept too, as a megabyte-long line may hold many offsets.
 const LINE_MARK = 1024
 export function lineOf(text) {
-  let marks = null
+  let last = { from: 0, to: -1, line: 1 }, marks = null
   return offset => {
+    if (offset > last.from && offset <= last.to) return last.line
     if (!marks) {
       marks = []
       for (let at = text.indexOf('\n'), count = 0; at !== -1; at = text.indexOf('\n', at + 1), count++) if (count % LINE_MARK === 0) marks.push(at)
@@ -313,9 +319,13 @@ export function lineOf(text) {
       else high = middle
     }
     if (low === 0) return 1
-    let breaks = (low - 1) * LINE_MARK + 1
-    for (let at = text.indexOf('\n', marks[low - 1] + 1); at !== -1 && at < offset; at = text.indexOf('\n', at + 1)) breaks++
-    return breaks + 1
+    let breaks = (low - 1) * LINE_MARK + 1, from = marks[low - 1], to = text.indexOf('\n', from + 1)
+    for (; to !== -1 && to < offset; to = text.indexOf('\n', to + 1)) {
+      breaks++
+      from = to
+    }
+    last = { from, to: to === -1 ? text.length : to, line: breaks + 1 }
+    return last.line
   }
 }
 

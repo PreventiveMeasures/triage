@@ -8,8 +8,9 @@ import { npmCommandEvaluated } from './shell-commands.js'
 import { npmInstallCommands } from './install-commands.js'
 
 // Blanks and comments between a call's parts (`Function/* note */(…)`).
+// Bounded, or many comments in a row would each be read on to the end of the last.
 const COMMENT = String.raw`/\*(?:[^*]|\*(?!/)){0,100}\*/|//[^\n]{0,100}\n`
-const GAP = String.raw`(?:\s|${COMMENT})*`
+const GAP = String.raw`\s*(?:(?:${COMMENT})\s*){0,20}`
 // Called directly, optionally, or via call/apply.
 const FUNCTION_CALLED = String.raw`(?:${GAP}\??\.${GAP}(?:call|apply))?${GAP}(?:\?\.${GAP})?\(`
 // Not `Function('return this')`: how older code (lodash, core-js) finds the
@@ -142,15 +143,16 @@ const SHELL_KINDS = new Set(['gh-token', 'runner-worker', 'process-memory', 'tru
 const SHELL_HOLDS = HOLDS.filter(([kind]) => SHELL_KINDS.has(kind))
 // Comments, the first group the command before one: `#` outside quotes (and
 // PowerShell's `<# … #>` blocks), or a batch file's `::` and `REM`.
-const SHELL_COMMENT = new RegExp(String.raw`^(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched('.')}$`, 'gmu')
+// `(?<![^\n])`, as `^` also matches after a CR, which ends a line only in PowerShell.
+const SHELL_COMMENT = new RegExp(String.raw`(?<![^\n])(?:[ \t]*|(${stretched(() => String.raw`[^'"\n#\\]|\\.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\\]|\\.`)}"`)}[ \t;&|]))#${stretched(String.raw`[^\n]`)}`, 'gu')
 const POWERSHELL = /\.psm?1$/iu
 // A hashbang up to its shell, via a path or env with options, past a BOM.
 const HASHBANG = String.raw`^\uFEFF?#!\s*${stretched(String.raw`\S`)}\/(?:env\s+(?:(?:-\S${stretched(String.raw`\S`)}|\w+=${stretched(String.raw`\S`)})\s+)*)?`
 const POWERSHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}pwsh(?![\w-])`, 'u')
-const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`[^'"\n#\u0060]|\u0060.|'${stretched(String.raw`[^'\n]`)}'|"${stretched(String.raw`[^"\n\u0060]|\u0060.`)}"`)})`
+const POWERSHELL_COMMENT = new RegExp(String.raw`^(${stretched(() => String.raw`(?!['"#\u0060]).|\u0060.|'${stretched(String.raw`(?!').`)}'|"${stretched(String.raw`(?!["\u0060]).|\u0060.`)}"`)})`
   + String.raw`(?:(?<=^|[\s;({=,])<#${stretched(String.raw`[^#]|#(?!>)`)}(?:#>|(?![\s\S]))|(?<=^|[ \t;&|])#${stretched('.')}$)`, 'gmu')
 const BATCH = /\.(?:bat|cmd)$/iu
-const BATCH_COMMENT = new RegExp(String.raw`()(?:^[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched('.')}$`, 'gimu')
+const BATCH_COMMENT = new RegExp(String.raw`()(?:(?<![^\n])[ \t]*@?(?:::|rem(?![\w-]))|(?<=&|\|\|)[ \t]*@?rem(?![\w-]))${stretched(String.raw`[^\n]`)}`, 'giu')
 const SHELL_HASHBANG = new RegExp(String.raw`${HASHBANG}${SHELLS}(?![\w-])`, 'u')
 // By its name, or by its hashbang.
 export const npmIsShell = (path, text) => npmNamesShell(path) || SHELL_HASHBANG.test(text)

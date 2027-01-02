@@ -17,7 +17,7 @@ import { npmRiskScore } from './score.js'
 
 // Bump whenever a heuristic changes what it finds, so cached assessments
 // (`risk/npm/assessments`) are read anew.
-const RISK_VERSION = 30
+const RISK_VERSION = 31
 
 // A cap on a cached assessment's JSON, and on either version's file reads,
 // checked as they are read. Real packages need a few MiB at most.
@@ -105,7 +105,7 @@ async function addedDependencies(added, published, context, owned, unusedKeys = 
     let facts = npmAddedDependency({ downloads, published, unused }, context.now), missing = false
     if (facts.wanted) {
       const listed = await npmPublicFacts(row.opens, context, row.range)
-      missing = listed === null
+      missing = listed === null || listed.missing === true
       facts = npmAddedDependency({ downloads, listed: listed && { ...listed, private: false }, published, unused }, context.now)
     }
     const settled = npmSettledDownloads(downloads, context.now)

@@ -1946,6 +1946,8 @@ test('a CI npm trusts to publish is named as npm names it, never as an account',
   const manifest = npmManifest({ _npmUser: { name: 'GitHub Actions', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'github', oidcConfigId: 'oidc:1' } } })
   assert.equal(manifest.trustedPublisher, 'GitHub Actions')
   assert.equal(manifest.publisher, undefined)
+  const circle = npmManifest({ author: 'CircleCI', maintainers: [{ name: 'alice', email: 'a@example.com' }], _npmUser: { name: 'CircleCI', email: 'npm-oidc-no-reply@github.com', trustedPublisher: { id: 'circleci', oidcConfigId: 'oidc:1' } } })
+  assert.deepEqual([circle.trustedPublisher, circle.publisher, circle.authorAccount], ['CircleCI', undefined, undefined], 'one named in a word, as an account is')
   assert.equal(npmManifest({ _npmUser: { name: 'Not An Account', email: 'x@example.com' } }).trustedPublisher, undefined, 'only where npm says it trusted it')
   assert.equal(npmManifest({ _npmUser: { name: 'alice', email: 'a@example.com', trustedPublisher: { id: 'github' } } }).trustedPublisher, undefined, 'an account is named as one')
 })
