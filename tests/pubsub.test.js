@@ -6,13 +6,14 @@
 // see `_neon-pglite.js` and `tryCommitNeon`'s docstring).
 //
 // The Neon `Client` API the pubsub expects (`connect` / `query` /
-// `end` / `on('notification', cb)` / optional `once('error', cb)`)
+// `end` / `on('notification', cb)` / `on('error', cb)`)
 // doesn't match PGlite's callback-style `listen(channel, cb)`. The
 // adapter below maps PGlite's API into the Client shape so the
 // production pubsub code path runs unmodified under test.
 
 import assert from 'node:assert/strict'
-import { after, describe, it } from 'node:test'
+import { EventEmitter } from 'node:events'
+import { after, describe, it, mock } from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
 import { startPglite } from './_pglite.js'
 
@@ -39,30 +40,27 @@ after(async () => {
 // Options:
 //   `failConnects`     — first N connects throw before any succeed
 //                        (exercises the reconnect backoff).
-//   `hangConnect`      — connect Promise never resolves until `end()`
-//                        is called (simulates a Neon WS blackhole; the
-//                        connect Promise rejects via the abort path).
-function makeFakeClientFactory({ failConnects = 0, onConnect = null, hangConnect = false } = {}) {
+//   `connecting`       — a promise each connect waits for (one that never
+//                        settles simulates a Neon WS blackhole).
+//   `dropOnListen`     — the first N clients drop as their LISTEN resolves.
+//   `clients`          — collects every client made, newest last.
+function makeFakeClientFactory({ failConnects = 0, onConnect = null, connecting = null, dropOnListen = 0, clients = [] } = {}) {
   let connectsLeft = failConnects
   return () => {
     const pg = sharedInstance()
-    let notifListener = null
-    let errListener = null
     let unsub = null
-    // The hung-connect path: stash the in-flight connect's reject so
-    // a subsequent `end()` can abort it. Mirrors what a real Client
-    // does internally when the underlying WS is torn down mid-handshake.
-    let abortConnect = null
-    return {
+    // The real `end()` waits for the connection's 'end' event, so it never
+    // settles once that has fired.
+    let endSettles = true
+    // eslint-disable-next-line unicorn/prefer-event-target
+    const client = Object.assign(new EventEmitter(), {
       connect: async () => {
         if (connectsLeft > 0) {
           connectsLeft -= 1
+          endSettles = false
           throw new Error(`fake connect failure #${connectsLeft + 1}`)
         }
-        if (hangConnect) {
-          await new Promise((_resolve, reject) => { abortConnect = reject })
-          return  // unreachable in practice
-        }
+        if (connecting) await connecting
         if (onConnect) await onConnect()
       },
       query: async (text, params = []) => {
@@ -73,33 +71,28 @@ function makeFakeClientFactory({ failConnects = 0, onConnect = null, hangConnect
         // about the side effect.
         const m = /^LISTEN\s+(\w+)/iu.exec(text)
         if (m) {
-          unsub = await pg.listen(m[1], (payload) => {
-            const fn = notifListener
-            if (fn) fn({ channel: m[1], payload })
-          })
+          unsub = await pg.listen(m[1], (payload) => { client.emit('notification', { channel: m[1], payload }) })
+          if (clients.length <= dropOnListen) client.drop()
           return { rows: [] }
         }
         return await pg.query(text, params)
       },
       end: async () => {
-        // Abort a hung connect (if any) — real Client's `end()` rejects
-        // in-flight queries; mirror that here so `stop()`'s cancel path
-        // is exercised by the test.
-        if (abortConnect) { abortConnect(new Error('client end()')); abortConnect = null }
         if (unsub) { try { await unsub() } catch {} }
-        notifListener = null
-        errListener = null
+        client.removeAllListeners('notification')
+        if (!endSettles) await new Promise(() => {})
+        endSettles = false
       },
-      on: (event, listener) => {
-        if (event === 'notification') notifListener = listener
+      // Test-only helper: the connection drops without a close frame. The
+      // driver emits its WebSocket's error, then the end of the connection.
+      drop() {
+        endSettles = false
+        client.emit('error', new Error('fake socket error'))
+        client.emit('error', new Error('Connection terminated unexpectedly'))
       },
-      once: (event, listener) => {
-        if (event === 'error') errListener = listener
-      },
-      // Test-only helper: simulate a transport error so the pubsub
-      // exercises its reconnect path.
-      _fireError(err) { errListener?.(err) },
-    }
+    })
+    clients.push(client)
+    return client
   }
 }
 
@@ -246,6 +239,32 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     } finally { await ps.stop() }
   })
 
+  const survivesDrop = async (dropOnListen) => {
+    const clients = []
+    const ps = createNeonPubSub({
+      newClient: makeFakeClientFactory({ dropOnListen, clients }),
+      debug: false,
+      reconnectBaseMs: 5,
+      reconnectCapMs: 20,
+    })
+    const seen = []
+    await ps.start((msg) => { seen.push(msg); return Promise.resolve() })
+    try {
+      if (!dropOnListen) assert.doesNotThrow(() => clients[0].drop())
+      // Keeps sending until the new client listens.
+      const pg = sharedInstance()
+      const envelope = JSON.stringify({ sender: 'remote', kind: 'rev', tag: 't', id: 'after-drop' })
+      await waitFor(async () => {
+        if (clients.length === 2) await pg.query(`SELECT pg_notify($1, $2)`, [CHANNEL, envelope])
+        return seen.length > 0
+      })
+      assert.deepEqual(seen[0], { kind: 'rev', tag: 't', id: 'after-drop' })
+      assert.equal(clients.length, 2, 'one new client for the two errors')
+    } finally { await ps.stop() }
+  }
+  it('survives an abrupt drop, which the driver reports twice, and listens again', () => survivesDrop(0))
+  it('survives a drop just as LISTEN resolves, and listens again', () => survivesDrop(1))
+
   it('publish dropped silently when client is disconnected (start hasn\'t resolved yet)', () => {
     // Publishing BEFORE start (or during a reconnect window) drops on
     // the floor. Verified by constructing the pubsub but never calling
@@ -276,26 +295,33 @@ describe('createNeonPubSub — LISTEN/NOTIFY round-trip on PGlite', () => {
     await startPromise
   })
 
-  it('stop unblocks a hung `c.connect()` by ending the in-flight client', async () => {
-    // Neon WS blackhole during handshake: `c.connect()` never
-    // resolves. Without `tryConnect`'s eager `state.client = c`
-    // assignment + `stop()`'s `c.end()` call, `stop()` would await
-    // `state.connectAttempt` forever and SIGTERM would hang. Stage
-    // a hung connect, then assert `stop()` returns promptly (the
-    // fake `end()` rejects the connect Promise, the catch path
-    // unwinds, connectAttempt resolves).
+  const stopsInTime = (ps) => Promise.race([ps.stop().then(() => true), new Promise((resolve) => { setTimeout(resolve, 5_000, false) })])
+
+  it('stop waits for no client stuck in `c.connect()`, and one that connects later is ended', async () => {
+    // Waiting for a connect that Neon never answers would hang SIGTERM, and the
+    // driver's `end()` throws from a timer that early.
+    const clients = [], { promise: connecting, resolve: connected } = Promise.withResolvers()
     const ps = createNeonPubSub({
-      newClient: makeFakeClientFactory({ hangConnect: true }),
+      newClient: makeFakeClientFactory({ connecting, clients }),
       debug: false,
     })
-    const startPromise = ps.start(() => Promise.resolve()).catch(() => {})
-    // Let the connect Promise be created + state.client assigned.
-    await new Promise((resolve) => { setTimeout(resolve, 20) })
-    const t0 = Date.now()
-    await ps.stop()
-    const elapsed = Date.now() - t0
-    assert.ok(elapsed < 500, `stop should not hang on a stuck connect; took ${elapsed}ms`)
+    const startPromise = ps.start(() => Promise.resolve())
+    const end = mock.method(clients[0], 'end'), query = mock.method(clients[0], 'query')
+    assert.equal(await stopsInTime(ps), true, 'stop should not hang on a stuck connect')
+    assert.equal(end.mock.callCount(), 0)
+    connected()
     await startPromise
+    assert.equal(end.mock.callCount(), 1)
+    assert.equal(query.mock.callCount(), 0, 'no LISTEN after stop')
+  })
+
+  it('stop gives up on a session that never confirms its end', async () => {
+    const clients = []
+    const ps = createNeonPubSub({ newClient: makeFakeClientFactory({ clients }), debug: false })
+    await ps.start(() => Promise.resolve())
+    const end = mock.method(clients[0], 'end', () => new Promise(() => {}))
+    assert.equal(await stopsInTime(ps), true)
+    assert.equal(end.mock.callCount(), 1)
   })
 
   it('stop drains in-flight handler promises before returning', async () => {

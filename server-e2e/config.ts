@@ -87,7 +87,8 @@ Environment:
                              byte plane only; ignored when
                              an e2e database URL selects Neon
                              (bytes live in Vercel Blob).
-  OBJSTORE_REAP_INTERVAL_MS  orphan reaper period (default 600000)
+  OBJSTORE_REAP_INTERVAL_MS  orphan reaper period (default 600000, at most
+                             1073741824, about 12 days)
   OBJSTORE_REAP_DISABLED     set '1' / 'true' to disable automatic orphan
                              sweeps (boot and periodic). Explicit /api/reap
                              remains available. Schedule cleanup externally
@@ -164,7 +165,8 @@ export function loadConfig(): Config {
   const host = env['HOST'] ?? '127.0.0.1'
   const dbPath = env['DB_PATH'] ?? fileURLToPath(new URL('./data/data.db', import.meta.url))
   const objstoreDir = env['OBJSTORE_DIR'] ?? join(dirname(dbPath), 'objstore')
-  const reapIntervalMs = intEnv('OBJSTORE_REAP_INTERVAL_MS', 10 * 60 * 1000, 1, Number.MAX_SAFE_INTEGER)
+  // The first sweep waits up to twice this, and a timer past 2 ** 31 - 1 ms fires at once.
+  const reapIntervalMs = intEnv('OBJSTORE_REAP_INTERVAL_MS', 10 * 60 * 1000, 1, 2 ** 30)
   const reapDisabledEnv = env['OBJSTORE_REAP_DISABLED']
   const reapDisabled = reapDisabledEnv === '1' || reapDisabledEnv?.toLowerCase() === 'true'
   const debug = env['DEBUG'] === '1'
