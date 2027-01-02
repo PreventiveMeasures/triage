@@ -68,6 +68,21 @@ export function setupPeerConnection(socket: WebSocket, req: HttpRequest, deps: P
   // captured subscribe from another connection).
   send(socket, { type: 'challenge', nonce: peer.challenge })
   send(socket, { type: 'server-info', ...serverInfo })
+  // A typed `busy` NACK clears the client's pending save immediately
+  // instead of leaving it hanging. It may overtake an earlier save's
+  // `stale-base` reply; the client correlates on `base`.
+  function nackSave(parsed: IncomingMessage): void {
+    const { workspaceTag, base } = parsed as SaveMsg
+    if (parsed.type !== 'workspace-save' || typeof workspaceTag !== 'string') return
+    const baseField = typeof base === 'string' ? base : null
+    // The only emit site outside a handler's try/catch: keep a taxonomy
+    // throw from escaping to ws's emitter.
+    try {
+      sendSaveError(socket, workspaceTag, baseField, 'busy')
+    } catch (err) {
+      console.warn('Handler error (type=workspace-save):', errStack(err))
+    }
+  }
   // Frames aren't serialized per socket, so multi-workspace clients multiplex
   // without head-of-line blocking. Correctness rests on the gated-INSERT commit
   // and the objstore version CAS; `maxInflightPerSocket` caps the fan-out.
@@ -91,20 +106,7 @@ export function setupPeerConnection(socket: WebSocket, req: HttpRequest, deps: P
     }
     if (peer.inflight >= maxInflightPerSocket) {
       if (debug) console.warn(`drop message: socket inflight ${peer.inflight} >= ${maxInflightPerSocket}`)
-      // A typed `busy` NACK clears the client's pending save immediately
-      // instead of leaving it hanging. It may overtake an earlier save's
-      // `stale-base` reply; the client correlates on `base`.
-      const { workspaceTag, base } = parsed as SaveMsg
-      if (parsed.type === 'workspace-save' && typeof workspaceTag === 'string') {
-        const baseField = typeof base === 'string' ? base : null
-        // The only emit site outside a handler's try/catch: keep a taxonomy
-        // throw from escaping to ws's emitter.
-        try {
-          sendSaveError(socket, workspaceTag, baseField, 'busy')
-        } catch (err) {
-          console.warn('Handler error (type=workspace-save):', errStack(err))
-        }
-      }
+      nackSave(parsed)
       return
     }
     peer.inflight += 1
@@ -119,6 +121,7 @@ export function setupPeerConnection(socket: WebSocket, req: HttpRequest, deps: P
       } catch (err) {
         const typeStr = typeof parsed.type === 'string' ? parsed.type : '<unknown>'
         console.warn(`Handler error (type=${typeStr}):`, errStack(err))
+        nackSave(parsed)
       } finally {
         peer.inflight -= 1
       }

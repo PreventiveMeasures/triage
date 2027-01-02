@@ -4,7 +4,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { Buffer } from 'node:buffer'
-import { catchRequestError, errStack, writeJsonError } from './util.ts'
+import { catchRequestError, closeAfterResponse, errStack, writeJsonError } from './util.ts'
 import { NPM_ADVISORIES_TIMEOUT_MS, fetchNpmAdvisories } from '../server-common/npm-advisories.ts'
 
 type HasHeaders = { headers: IncomingMessage['headers'] }
@@ -97,10 +97,8 @@ async function handleNpmAdvisories(req: IncomingMessage, res: ServerResponse, de
       return
     }
     if (body === null) {
-      // Respond, then destroy: on a keep-alive connection the unread body
-      // tail would otherwise be parsed as the start of the next request.
+      closeAfterResponse(res)
       deny(res, 413, 'payload-too-large')
-      try { req.destroy() } catch {}
       return
     }
     const result = await fetchNpmAdvisories(body, controller.signal, debug)

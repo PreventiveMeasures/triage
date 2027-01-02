@@ -51,9 +51,12 @@ export type HttpServerDeps = {
 // Slow-loris guard: a client trickling its body would otherwise hold the
 // connection (and, for an objstore PUT, a staging fd) indefinitely.
 function abortWhenIdle(req: HttpRequest, ms: number, debug: boolean, label: string): void {
+  const { socket } = req
   req.setTimeout(ms, () => {
     if (debug) console.warn(`${label} idle ${ms}ms → abort`)
+    // The socket too, as a reader that stopped early has detached it from `req`.
     try { req.destroy(new Error('idle-timeout')) } catch {}
+    socket.destroy()
   })
 }
 
@@ -138,16 +141,20 @@ export function createHttpServer(deps: HttpServerDeps): Server {
 
 function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOriginAllowed: HttpServerDeps['isOriginAllowed']): void {
   httpServer.on('upgrade', (req, socket, head) => {
+    // Node removes its own listeners on upgrade, so a reset would be an uncaught error.
+    socket.on('error', () => {})
+    // Destroyed once sent: a client keeping its side open would hold up a shutdown.
+    const reject = (response: string): void => { socket.end(response, () => { socket.destroy() }) }
     // Combined deployments must not let a managed share capability enter the
     // unscoped sync transport, which bypasses the normal HTTP router.
     if (req.headers['x-deepview-share'] !== undefined) {
-      socket.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+      reject('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
       return
     }
     // Reject with a normal HTTP response so a misconfigured client sees the
     // body instead of ECONNRESET. `socket.end(body)` flushes before FIN.
     if (pathOf(req.url) !== WS_UPGRADE_PATH) {
-      socket.end(
+      reject(
         'HTTP/1.1 404 Not Found\r\n' +
         'Content-Type: application/json\r\n' +
         `Content-Length: ${Buffer.byteLength(NOT_FOUND_BODY)}\r\n` +
@@ -160,7 +167,7 @@ function installUpgradeHandler(httpServer: Server, wss: WebSocketServer, isOrigi
     // tab from opening a session to a 127.0.0.1 relay. Non-browser clients
     // omit it and are allowed (the network is their trust boundary).
     if (!isOriginAllowed(req)) {
-      socket.end(
+      reject(
         'HTTP/1.1 403 Forbidden\r\n' +
         'Content-Type: application/json\r\n' +
         'Content-Length: 26\r\n' +
