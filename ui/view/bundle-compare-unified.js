@@ -24,13 +24,16 @@ const headed = path => path === null || (!CONTROL.test(path) && !hasShownControl
 // Null unless every side and path is text the page shows (no binary or boxed
 // characters), as the copy must not carry what the page never shows.
 export function unifiedSections(rows) {
-  // Files moved from a path added anew, by that path.
-  const added = new Set(rows.filter(row => row.kind === 'added').map(row => row.path))
-  const left = new Map(rows.filter(row => added.has(row.renamedFrom)).map(row => [row.renamedFrom, row]))
-  const sections = rows.flatMap(row => {
-    const moved = left.get(row.path)
-    if (moved) return sectionsOf({ path: row.path, kind: 'changed', basePath: moved.basePath, before: moved.before, after: row.after })
-    return sectionsOf(left.has(row.renamedFrom) ? { ...row, kind: 'added' } : row)
+  const all = rows.flatMap(sectionsOf)
+  // A path is changed when its file moved away and another was added there.
+  const removed = new Map(all.filter(({ to }) => to === null).map(section => [section.from, section.before]))
+  const added = new Set(all.filter(({ from }) => from === null).map(({ to }) => to))
+  const sections = all.flatMap(section => {
+    const { from, to, after } = section
+    if (to === null) return added.has(from) ? [] : [section]
+    if (from !== null || !removed.has(to)) return [section]
+    const before = removed.get(to)
+    return before === after ? [] : [{ from: to, to, before, after }]
   })
   return sections.every(({ from, to, before, after }) => headed(from) && headed(to) && textual(before) && textual(after)) ? sections : null
 }

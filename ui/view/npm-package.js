@@ -30,7 +30,7 @@ import { npmEntryFile, npmEntryPath, npmLicenseParts } from './npm-entries.js'
 import { npmDependencyFlagTags } from './npm-dependency-checks.js'
 import { npmDependencies, npmDependencyChanges } from '../../risk/npm/dependencies.js'
 import { npmAlias } from '../../risk/npm/specs.js'
-import { npmRisk } from './npm-risk.js'
+import { npmRisk, npmRiskBase } from './npm-risk.js'
 import { sessionKept as keptForSession } from './activity-reads.js'
 import { readKept, trimKept } from './kept-entries.js'
 import { later, retryWait } from './server-asks.js'
@@ -402,7 +402,8 @@ export function renderNpmLookup() {
 // added one carrying the two versions (`compared`) for npmDependencyTags.
 function npmFlaggedDependencyChanges(base, other) {
   const changes = npmDependencyChanges(base?.npm?.manifest, other?.npm?.manifest)
-  const told = base?.npm && other?.npm ? npmRisk(other.npm, base.npm.version)?.dependencies : null
+  const against = base?.npm && other?.npm ? npmRiskBase(other.npm, base) : null
+  const told = against && npmRisk(other.npm, against)?.dependencies
   const compared = [base?.npm, other?.npm]
   const flagged = (rows, of) => rows.map(row => ({ flags: [], ...of?.find(({ key }) => key === row.key), ...row }))
   return { removed: changes.removed, added: flagged(changes.added, told?.added).map(row => ({ ...row, compared })), changed: flagged(changes.changed, told?.changed) }

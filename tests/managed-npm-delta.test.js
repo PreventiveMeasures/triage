@@ -5,8 +5,10 @@
 // kept by both sides' integrities, each version's access checked as it is
 // asked.
 import assert from 'node:assert/strict'
+import { on } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
 import { test } from 'node:test'
+import { Worker } from 'node:worker_threads'
 import { countedDeltas, deltaKey, keptVersionDeltas, npmDelta, versionDeltaKey } from '../server-managed/npm-delta.ts'
 import { VERSION_DELTA_KEPT_MS, npmDeltaStore, npmVersionDeltaStore, npmVersionStore, privateVersionDeltaStore } from '../server-managed/npm-kept.ts'
 import { ask, cookieOf, openDb, routesOf, signIn } from './_managed-server.js'
@@ -206,6 +208,19 @@ test('Compare\'s copies read where kept, those printed kept for it; a count not 
   t.mock.restoreAll()
   assert.deepEqual([late.best, late.partial, written], [{ additions: 5, deletions: 1 }, true, []], 'none printed in time')
   assert.equal(await npmDelta(side('sha512-late-base', before), side('sha512-late-other', after), store), late, 'held')
+})
+
+test('a count whose time runs out as it finds whether JSON is folded is not whole, though of the last file', async t => {
+  const items = from => `${JSON.stringify({ items: Array.from({ length: 20 }, (_, id) => ({ id: id + from, name: `item ${id}` })) }, null, 2)}\n`
+  // The worker's clock, past `prettyUntil` only inside foldsOffered, which looks for the file's folding.
+  const clock = late => `Date.now = () => new Error().stack.includes("at foldsOffered ") ? ${late} : 0`
+  const counted = async late => {
+    const worker = new Worker(new URL('../server-managed/npm-delta-worker.js', import.meta.url), { workerData: { base: [['items.json', items(0)]], other: [['items.json', items(100)]], copies: [], proves: true, prints: true, prettyUntil: 1 },
+      execArgv: ['--import', `data:text/javascript,${encodeURIComponent(clock(late))}`] })
+    t.after(() => worker.terminate())
+    for await (const [told] of on(worker, 'message')) if (!told.sofar) return [told.best, told.complete]
+  }
+  assert.deepEqual(await Promise.all([0, 1].map(counted)), [[{ additions: 20, deletions: 20 }, true], [{ additions: 20, deletions: 20 }, false]])
 })
 
 test('a symlink is no text to count, and told of as a binary file is', async () => {

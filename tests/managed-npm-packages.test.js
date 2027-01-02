@@ -1833,10 +1833,10 @@ test('a redirect is followed with the reader\'s token where GitHub takes it, and
 test('a version\'s publish commit\'s tags, from a public repository, asked with a token', async t => {
   const other = 'd'.repeat(40), sha = 'c'.repeat(40)
   const asked = []
-  let repository = null
+  let errors, repository = null
   t.mock.method(globalThis, 'fetch', (input, init = {}) => {
     asked.push({ url: String(input), auth: new Headers(init.headers).get('authorization'), body: JSON.parse(init.body) })
-    return Promise.resolve(Response.json({ data: { repository } }))
+    return Promise.resolve(Response.json({ data: { repository }, errors }))
   })
   const token = value => () => Promise.resolve(value)
   const commit = oid => ({ __typename: 'Commit', oid })
@@ -1860,6 +1860,15 @@ test('a version\'s publish commit\'s tags, from a public repository, asked with 
   assert.deepEqual(await npmCommitTags('org/internal', sha, '2.0.0', token('user-token')), [], 'nor an internal one\'s')
   repository = null
   assert.deepEqual(await npmCommitTags('org/gone', sha, '2.0.0', token('user-token')), [])
+  errors = [{ type: 'NOT_FOUND', path: ['repository'] }]
+  assert.deepEqual(await npmCommitTags('org/unnamed', sha, '2.0.0', token('user-token')), [], 'nor one GitHub has none of')
+  for (const type of ['RATE_LIMITED', 'FORBIDDEN', undefined]) {
+    errors = [{ type, message: 'no' }]
+    await assert.rejects(npmCommitTags('org/refused', sha, '2.0.0', token('user-token')), { message: 'upstream-unavailable' }, `${type}, answered with a 200`)
+  }
+  errors = undefined
+  repository = { visibility: 'PUBLIC', refs: { nodes: [{ name: 'v2.0.0', target: commit(sha) }] } }
+  assert.deepEqual(await npmCommitTags('org/refused', sha, '2.0.0', token('another-token')), ['v2.0.0'], 'what one reader is refused isn\'t kept for the next')
   asked.length = 0
   assert.deepEqual(await npmCommitTags('org/untold', sha, '3.0.0', token(null)), [])
   assert.equal(asked.length, 0, 'GraphQL needs a token: without one, nothing is asked')
@@ -1940,6 +1949,11 @@ test('a GitLab project a package names as its repository is kept, in any form np
     ['https://gitlab.com/group/project/-/tree/main/packages/x', 'group/project'],
     ['https://github.com/org/repo', null], ['https://gitlab.com/group', null], ['https://gitlab.com/../x', null], ['https://gitlab.example.com/a/b', null], [3, null],
   ]) assert.equal(gitlab(repository), project, JSON.stringify(repository))
+})
+
+test('a `bin` of one file is a command by the package\'s name, its scope aside, as npm installs it', () => {
+  const bin = name => npmManifest({ name, bin: './cli.js' }).bin
+  assert.deepEqual(['doctor', '@yarnpkg/doctor'].map(bin), [{ doctor: './cli.js' }, { doctor: './cli.js' }])
 })
 
 test('a CI npm trusts to publish is named as npm names it, never as an account', () => {

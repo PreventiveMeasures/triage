@@ -102,6 +102,7 @@ Review's URL keeps whether whitespace and type-only changes are hidden and wheth
 
 Risk is worked out on the server by [risk](../risk/README.md); the viewer shows it as told and computes none of it.
 The Overview compares against the version risk judges most likely free of an injected attack, Compare against the version picked, and Review with no base against an empty package.
+Risk compares a package's own versions alone, so Review against another package's version shows the chips the Overview does, and tags no file's new hosts nor an added dependency's tier.
 
 The score is out of 100, with four levels:
 

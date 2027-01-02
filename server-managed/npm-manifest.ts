@@ -63,7 +63,8 @@ export function npmManifest(json: Record<string, unknown>): Record<string, unkno
   const known = [...new Set([publisher, account?.name])].filter(name => name && KNOWN_PUBLISHERS.has(name.toLowerCase()))
   if (known.length > 0) pick['knownAccounts'] = known
   if (Array.isArray(json['keywords'])) pick['keywords'] = json['keywords'].filter(item => typeof item === 'string').slice(0, 50)
-  const bin = typeof json['bin'] === 'string' ? { [String(json['name'])]: json['bin'] } : stringRecord(json['bin'])
+  // npm names a `bin` of one file after the package, without its scope.
+  const bin = typeof json['bin'] === 'string' ? { [String(json['name']).replace(/^@[^/]*\//u, '')]: json['bin'] } : stringRecord(json['bin'])
   if (bin) pick['bin'] = bin
   for (const key of ['dependencies', 'peerDependencies', 'optionalDependencies', 'engines']) {
     const record = stringRecord(json[key])

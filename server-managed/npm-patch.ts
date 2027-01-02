@@ -319,18 +319,29 @@ export async function keptPatch(repoIds: number[], hash: string, kept: KeptStore
 // patch-commit writes them), up to MAX_FOUND, each kept for good by its hash so a commit is looked in once.
 export async function foundPatch(fullName: string, token: string, patch: Omit<NpmPatch, 'path'>, kept: KeptStore<KeptPatch>,
   listed: () => Promise<{ files: string[]; sizes: number[] } | null>, asked?: GithubAsked): Promise<ReadPatch> {
-  const ofIt = () => keptPatch([patch.repoId], patch.hash, kept), searched = `${patchKey(patch.repoId, '')}\0${patch.commit}`
-  let found = await ofIt()
+  const searched = `${patchKey(patch.repoId, '')}\0${patch.commit}`
+  let found = await keptPatch([patch.repoId], patch.hash, kept)
   const tree = found || located.get(searched) !== undefined ? null : await listed()
   if (tree) {
     if (asked) asked.github = true
     const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1)
     const beside = new Set(tree.files.filter(path => lockfileFormat(path) === 'pnpm' || isStasisConfig(path)).map(path => `${dirOf(path)}patches/`))
     const paths = tree.files.filter((path, at) => path.endsWith('.patch') && beside.has(dirOf(path)) && (tree.sizes[at] ?? 0) <= MAX_PATCH_BYTES)
-    await eachOf(paths.slice(0, MAX_FOUND), FIND_AT_ONCE, path => patchFileAt(fullName, token, path, patch.commit)
-      .then(text => text === null ? undefined : kept.write(patchKey(patch.repoId, hashOfPatch(text)), { commit: patch.commit, path, text }, Date.now())))
-    located.set(searched, '')
-    found = await ofIt()
+    const read: KeptPatch[] = []
+    const all = await eachOf(paths.slice(0, MAX_FOUND), FIND_AT_ONCE, async path => {
+      const text = await patchFileAt(fullName, token, path, patch.commit)
+      if (text === null) return true
+      const hash = hashOfPatch(text), key = patchKey(patch.repoId, hash), value = { commit: patch.commit, path, text }
+      if (hash === patch.hash) read.push(value)
+      await kept.write(key, value, Date.now())
+      // A failed write doesn't throw, so read it back. If it failed, the commit is looked in again.
+      return await kept.read(key) !== null
+    })
+    if (all.every(Boolean)) located.set(searched, '')
+    if (read[0]) {
+      found = { source: { repoId: patch.repoId, commit: read[0].commit, path: read[0].path }, files: parsePatch(read[0].text) }
+      patches.set(patchKey(patch.repoId, patch.hash), found)
+    }
   }
   if (!found) throw new NpmPackageError(404, 'patch-not-found')
   return found
