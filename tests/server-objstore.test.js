@@ -223,6 +223,26 @@ describe('beginPut → commitPut happy path', () => {
     } finally { cleanup() }
   })
 
+  it('a commit whose staging row cannot be dropped still succeeds; the reaper drops the row', async (t) => {
+    const { handle, cleanup } = freshHandle()
+    try {
+      const b = await beginPut(handle, fakeBegin())
+      writeStaging(b.filePath, Buffer.alloc(16))
+      t.mock.method(console, 'warn', () => {})
+      const failing = t.mock.method(handle.deleteStaging, 'run', () => Promise.reject(new Error('fetch failed')))
+      const c = await commitPut(handle, { workspaceTag: 'workspace-tag-1', resourceTag: 'resource-tag-1', stagingId: b.stagingId })
+      failing.mock.restore()
+      assert.equal(c.ok, true)
+      assert.equal(c.row.version, 1)
+      const row = () => handle.selectStaging.get('workspace-tag-1', 'resource-tag-1', b.stagingId)
+      assert.ok(await row())
+      await handle.refreshStagingBegunAt.run(1, 'workspace-tag-1', 'resource-tag-1', b.stagingId)
+      await reapOrphans(handle)
+      assert.equal(await row(), undefined)
+      assert.equal((await getLive(handle, 'workspace-tag-1', 'resource-tag-1')).version, 1)
+    } finally { cleanup() }
+  })
+
   it('a second PUT with prevVersion=1 bumps version to 2 and lands new bytes at a new content-addressed path', async () => {
     const { handle, objDir, cleanup } = freshHandle()
     try {

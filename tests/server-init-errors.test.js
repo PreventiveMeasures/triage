@@ -49,6 +49,7 @@ for (const mode of ['e2e', 'managed-e2e', 'e2e-managed']) {
           [{}, /Client export is not available/u],
           [{ PORT: 'invalid' }, /Invalid PORT/u],
           [{ OBJSTORE_REAP_INTERVAL_MS: '0' }, /Invalid OBJSTORE_REAP_INTERVAL_MS/u],
+          [{ OBJSTORE_REAP_INTERVAL_MS: '2592000000' }, /Invalid OBJSTORE_REAP_INTERVAL_MS/u],
           [{ MAX_INFLIGHT_PER_SOCKET: '0' }, /Invalid MAX_INFLIGHT_PER_SOCKET/u],
           [{ OBJSTORE_TOKEN_SECRET: '   ' }, /empty after trimming/u],
           [{ OBJSTORE_TOKEN_SECRET: '!' }, /non-base64/u],

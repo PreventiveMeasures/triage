@@ -81,10 +81,11 @@ Instances using that database must use the same schema names.
 ## Deployment
 
 Use a repository checkout and Node.js 24.x.
-The cloud adapters require both optional peer dependencies declared in [package.json](../package.json):
+The cloud adapters require both optional peer dependencies declared in [package.json](../package.json).
+Install them as dependencies with `-P`, as pnpm otherwise finds them declared and installs nothing:
 
 ```sh
-pnpm add '@neondatabase/serverless@^1.0.2' '@vercel/blob@^2.3.3'
+pnpm add -P '@neondatabase/serverless@^1.0.2' '@vercel/blob@^2.3.3'
 pnpm build
 vercel --local-config vercel.managed.json
 ```

@@ -421,7 +421,9 @@ export async function commitPut(handle: Handle, input: CommitPutInput): Promise<
   // Staging cleanup only AFTER the CAS, so a crash before it leaves the
   // staging blob for a retry. (FS: rename already removed the file → ENOENT no-op.)
   await handle.blob.unlinkStaging(input.workspaceTag, input.stagingId)
-  await handle.deleteStaging.run(input.workspaceTag, input.resourceTag, input.stagingId)
+  // The object is live, so this must not fail the PUT; the reaper removes a leftover row.
+  try { await handle.deleteStaging.run(input.workspaceTag, input.resourceTag, input.stagingId) }
+  catch (err) { console.warn('commitPut staging cleanup failed:', errMsg(err)) }
   return {
     ok: true,
     row: {

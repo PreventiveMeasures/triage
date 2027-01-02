@@ -33,6 +33,15 @@ describe('fetch-mint-guard', () => {
     assert.equal(g.admit('sig', 6500, 6500), 'ok')
   })
 
+  it('refuses a replay for as long as the timestamp stays fresh, also from a clock running ahead', () => {
+    const g = createFetchMintGuard({ windowMs: 1000 })
+    for (const [signature, ts] of [['exact', 10_000], ['ahead', 10_500]]) {
+      assert.equal(g.admit(signature, ts, 10_000), 'ok')
+      for (const now of [10_999, 11_000, ts + 1000]) assert.equal(g.admit(signature, ts, now), 'replay', `${signature} at ${now}`)
+      assert.equal(g.admit(signature, ts, ts + 1001), 'stale')
+    }
+  })
+
   it('front-prunes expired entries so the set stays bounded', () => {
     const g = createFetchMintGuard({ windowMs: 1000 })
     for (let i = 0; i < 50; i++) g.admit(`s${i}`, 1000 + i, 1000 + i)
