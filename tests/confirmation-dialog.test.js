@@ -7,6 +7,7 @@ mock.module('../ui/view/tooltip.js', { namedExports: { installShadowTooltipListe
 for (const name of ['delete-report', 'local-content-import', 'triage-comparison']) {
   await import(`../ui/view/dialogs/${name}-dialog.js`)
 }
+const { onEnter } = await import('../ui/view/dialogs/shared.js')
 const prompts = await import('../ui/view/dialogs/confirm-prompts-dialog.js')
 // The prompts that share one element, by what opens each.
 const OPENERS = {
@@ -21,6 +22,16 @@ function opened(open, props) {
   open(props)
   return dialog
 }
+
+test('Enter in a field runs its action, but not where it commits an IME composition', () => {
+  let prevented = 0, ran = 0
+  const press = event => onEnter(() => { ran++ })({ preventDefault() { prevented++ }, ...event })
+  press({ key: 'Enter', isComposing: true })
+  press({ key: 'a', isComposing: false })
+  assert.deepEqual([ran, prevented], [0, 0])
+  press({ key: 'Enter', isComposing: false })
+  assert.deepEqual([ran, prevented], [1, 1])
+})
 
 function createDialog(name, props = {}) {
   const Dialog = customElements.get(`${name}-dialog`)

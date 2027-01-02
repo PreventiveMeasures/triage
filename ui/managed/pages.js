@@ -1,7 +1,9 @@
 // Manage custom elements, registered by the lazy client-managed.js entry. The
 // host supplies session updates and renders composed navigation and notification events.
 import { getPreviewRole, managedFetch } from '../../client/managed/request.js'
-import { html, nothing, svg, unsafeCSS } from 'lit'
+import { html, noChange, nothing, svg, unsafeCSS } from 'lit'
+import { live } from 'lit/directives/live.js'
+import { repeat } from 'lit/directives/repeat.js'
 import { reportRepoGithub } from '@preventive/report'
 import { FileDrop, ManagedPage, emptyState, errorMessage, initially, loadingRows } from './page.js'
 import { appMarkup } from '../view/markup.js'
@@ -327,7 +329,7 @@ class ManagedAdminUsers extends ManagedPage {
         aria-label=${`Change ${u.login}’s role`}
         aria-description=${ROLE_TEXT[u.role]?.[1] ?? ''}
         @change=${(e) => this._changeRole(u, e.target.value, e.target)}>
-        ${ROLES.map((r) => html`<option value=${r} ?selected=${r === u.role}>${ROLE_TEXT[r][0]}</option>`)}
+        ${ROLES.map((r) => html`<option value=${r} .selected=${live(r === u.role)}>${ROLE_TEXT[r][0]}</option>`)}
       </select>
       </span>
       <span class="view-as">${isSelf ? nothing : html`<button type="button" class="icon-btn"
@@ -485,7 +487,7 @@ class ManagedAdminRepos extends ManagedPage {
       <div class="toolbar">
         <label class="search"><input type="search" aria-label=${connected ? 'Search connected repositories' : `Search ${this._scope} repositories`} placeholder="Search by repository or owner…" .value=${this._query} @input=${(e) => this._search(e.target.value)}></label>
         ${this._scope === 'installed' ? html`<label class="show-all"><input type="checkbox" role="switch" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label><label class="show-all-paper"><input type="checkbox" .checked=${this._showAll} @change=${(event) => this._setShowAll(event.target.checked)}><span>Show all</span></label>` : nothing}
-        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${plainPlural(choices.count, 'repository', 'repositories')} out of ` : ''}${this._data?.connectedCount ?? '…'} connected</span>`
+        ${connected ? html`<span class="result-count" role="status">${this._data && (this._query.trim() || choices.activeFacet != null) ? `${plainPlural(choices.count, 'repository', 'repositories')} out of ${choices.total}` : this._data?.connectedCount ?? '…'} connected</span>`
           : html`<button type="button" class="btn" ?disabled=${this._loading} @click=${() => { void this._load(true) }}>Refresh</button>`}
       </div>
       ${connected && this._publicRepoOpen && this._role === 'admin' && this._data?.canAddAnyPublicRepository ? this._publicRepositoryForm() : nothing}
@@ -730,7 +732,7 @@ class ManagedAdminRepos extends ManagedPage {
         ${read.status === 'loading' ? html`<p class="dependency-review-hint" role="status">Reading the default branch’s lockfiles…</p>`
           : read.status === 'error' ? html`<p class="dependency-review-hint is-warning" role="alert">Its lockfiles couldn’t be read (${read.error}); name them below.</p>` : nothing}
         ${listed.length > 0 ? html`<ul class="dependency-review-lockfile-list">${listed.map(path => html`<li><label>
-          <input type="checkbox" .checked=${paths.includes(path)} @change=${event => set({ mode, paths: event.target.checked ? [...paths, path].toSorted() : paths.filter(one => one !== path) })}>
+          <input type="checkbox" .checked=${live(paths.includes(path))} @change=${event => set({ mode, paths: event.target.checked ? [...paths, path].toSorted() : paths.filter(one => one !== path) })}>
           <code>${path}</code>${read.status === 'ready' && !listedThere.has(path) ? html`<span>${path.endsWith('/') ? 'every lockfile under it' : 'not on the default branch'}</span>` : nothing}
         </label></li>`)}</ul>` : read.status === 'ready' ? html`<p class="dependency-review-hint">Its default branch has no lockfile its review reads.</p>` : nothing}
         ${paths.some(isStasisConfig) ? html`<p class="dependency-review-hint">A <code>stasis.config.json</code> holds the review to the versions its entries reach, in place of
@@ -928,8 +930,9 @@ class ManagedUploadsPage extends ManagedPage {
     })
   }
 
+  // A save in flight closes whatever editor is open when it ends.
   _openLocation(item) {
-    if (item.canChangeRepo === false) return
+    if (this._locationBusy || item.canChangeRepo === false) return
     this._closeLocation()
     Object.assign(this, { _locationId: item.id, _locationRepo: item.repoId ?? null, _locationDirectory: item.repoDirectory ?? '', _error: null })
     if (this._suggests(item)) void this._loadLocationOrigin(item)
@@ -1061,7 +1064,7 @@ class ManagedAdminReports extends ManagedUploadsPage {
         <span class="report-meta report-size">${formatBytes(report.byteSize)}</span>
         <span class=${`status ${report.visible ? 'visible' : 'hidden'}`}>${report.visible ? 'Visible' : 'Hidden'}</span>
         <span class="report-actions">
-          ${canAssignLocation ? html`<button type="button" class="action" data-tooltip="Set repository location" aria-label=${`Set location for ${name}`} @click=${() => this._openLocation(report)}>${adminIcon('repo')}</button>` : html`<span class="action-spacer"></span>`}
+          ${canAssignLocation ? html`<button type="button" class="action" data-tooltip="Set repository location" aria-label=${`Set location for ${name}`} ?disabled=${this._locationBusy} @click=${() => this._openLocation(report)}>${adminIcon('repo')}</button>` : html`<span class="action-spacer"></span>`}
           ${opening ? html`<button type="button" class="action opening" aria-pressed=${report.confirmedDefault === true ? 'true' : 'false'} aria-label=${`Open ${name} on Confirmed by default`} data-tooltip=${report.confirmedDefault ? 'Opens on Confirmed by default. Click to open as detected' : 'Open on Confirmed by default, hiding findings the pass did not confirm'} ?disabled=${report.canChangeRepo === false || this._openingBusy === report.id} @click=${() => void this._setOpening(report, !report.confirmedDefault)}>${adminIcon('confirmed')}</button>` : html`<span class="action-spacer"></span>`}
           <button type="button" class="action" aria-label=${`Preview ${name}`} aria-expanded=${this._preview === report.id} @click=${() => void this._togglePreview(report)}>${adminIcon('preview')}</button>
           <button type="button" class="action" data-tooltip=${report.visible ? 'Hide from teams' : canMakeVisible ? 'Make visible to teams' : 'Assign a repository before publishing'} aria-label=${`${report.visible ? 'Hide' : 'Make visible'} ${name}`} ?disabled=${report.canChangeRepo === false || (!canMakeVisible && !report.visible)} @click=${() => void this._setVisible(report, !report.visible)}>${adminIcon(report.visible ? 'hide' : 'show')}</button>
@@ -1160,7 +1163,7 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   _visible(bundle) { return bundle.visible !== false }
   _suggests(bundle) { return bundle.kind === 'stasis' }
   _fetchOrigin(id, signal) { return fetchBundleOrigin(id, { signal }) }
-  _suggestion(repo) { return { github: repo.github, directory: typeof repo.directory === 'string' ? repo.directory : repo.root === true ? '/' : null } }
+  _suggestion(repo) { return { github: repo.github, directory: typeof repo.directory === 'string' ? repo.directory || '/' : repo.root === true ? '/' : null } }
 
   _originRepo(origin, repos) {
     const github = reportRepoGithub({ repo: origin })?.toLowerCase()
@@ -1236,10 +1239,6 @@ class ManagedAdminBundles extends ManagedUploadsPage {
   async _setVisible(bundle, visible) {
     if (bundle.canChangeRepo === false) return
     await this._whileBusy('_visibilityBusy', bundle.id, () => super._setVisible(bundle, visible))
-  }
-
-  _openLocation(bundle) {
-    if (!this._locationBusy) super._openLocation(bundle)
   }
 
   _saveLocation(bundle) {
@@ -1356,7 +1355,8 @@ class ManagedAdminTeams extends ManagedPage {
   static collection = ['teams', 'teams', fetchTeams]
 
   // Run a mutation then reload. A team change can change which reviews count for
-  // a repository's pull requests, so those read before are read again.
+  // a repository's pull requests, so those read before are read again. Busy until
+  // reloaded, as a permission or scope edit also sends the values shown beside it.
   async _do(fn) {
     if (this._busy) return
     this._busy = true
@@ -1365,7 +1365,7 @@ class ManagedAdminTeams extends ManagedPage {
       await this.appState.mutate(fn, ['teams', 'users', 'reports', 'history', 'repos'])
       globalThis.dispatchEvent?.(new Event('dependency-review-changed'))
     } catch (err) { this._error = String(err?.message ?? err) }
-    finally { this._busy = false; await this._load({ preserveError: true }) }
+    finally { await this._load({ preserveError: true }); this._busy = false }
   }
 
   _post(path, body, done = () => {}) {
@@ -1379,7 +1379,7 @@ class ManagedAdminTeams extends ManagedPage {
       <div class="create-team">
         <label class="sr-only" for="new-team-name">New team</label>
         <input id="new-team-name" class="new-name" type="text" placeholder="Team name" maxlength="100" ?disabled=${this._busy}
-          @keydown=${(e) => { if (e.key === 'Enter') this._create() }}>
+          @keydown=${(e) => { if (e.key === 'Enter' && !e.isComposing) this._create() }}>
         <button class="btn primary" ?disabled=${this._busy} @click=${() => this._create()}>${ADMIN_PLUS_ICON} Create team</button>
         <p class="access-note ui-hint">All members can view standard findings. Set dependencies and security access per member.</p>
       </div>
@@ -1391,9 +1391,10 @@ class ManagedAdminTeams extends ManagedPage {
     if (this._error != null && this._data == null) return html`<p class="msg error">Couldn't load teams: ${this._error}</p>`
     if (this._data == null) return loadingRows('Loading teams…')
     const teams = Array.isArray(this._data.teams) ? this._data.teams : []
+    // Keyed, so what is typed in a team's fields stays with that team.
     return html`
       ${this._error == null ? nothing : html`<p class="msg error">${this._error}</p>`}
-      ${teams.length === 0 ? html`<p class="msg">No teams yet. Create one above.</p>` : teams.map((t) => this._team(t))}`
+      ${teams.length === 0 ? html`<p class="msg">No teams yet. Create one above.</p>` : repeat(teams, t => t.id, t => this._team(t))}`
   }
 
   _team(team) {
@@ -1430,8 +1431,12 @@ class ManagedAdminTeams extends ManagedPage {
   }
 
   // Open the icon picker of `team`, reading its choices, or close it.
-  async _toggleIconPicker(team) {
+  _toggleIconPicker(team) {
     if (this._iconPicker?.teamId === team.id) { this._iconPicker = null; return }
+    return this._readIconPicker(team)
+  }
+
+  async _readIconPicker(team) {
     const picker = { teamId: team.id, choices: null, error: null }
     this._iconPicker = picker
     try {
@@ -1440,6 +1445,10 @@ class ManagedAdminTeams extends ManagedPage {
     } catch (err) {
       if (this._iconPicker === picker) this._iconPicker = { ...picker, error: String(err?.message ?? err) }
     }
+  }
+
+  _reposChanged(team) {
+    if (this._iconPicker?.teamId === team.id) void this._readIconPicker(team)
   }
 
   // The icons `team` may show: none, and the avatars of the organizations
@@ -1505,7 +1514,7 @@ class ManagedAdminTeams extends ManagedPage {
     return html`<li class="repo-row">
       ${REPO_ICON}
       <span class="repo-copy"><span class="ln">${r.fullName}</span>${r.path ? html`<span class="path">/${r.path.replace(/^\/+/u, '')}</span>` : nothing}</span>
-      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null })}>${REMOVE_ICON}</button>
+      <button class="icon-btn danger" aria-label=${`Remove ${r.fullName}${r.path ? `/${r.path}` : ''} from ${team.name}`} ?disabled=${this._busy} @click=${() => this._post('/remove-repo', { teamId: team.id, repoId: r.repoId, path: r.path ?? null }, () => this._reposChanged(team))}>${REMOVE_ICON}</button>
     </li>`
   }
 
@@ -1532,6 +1541,7 @@ class ManagedAdminTeams extends ManagedPage {
     return this._data.users?.some(user => user.id === member.userId && roleAtLeast(user.role, 'manage'))
   }
 
+  // While saving, a box keeps what was picked; `live` then resets one whose save failed.
   _memberRow(team, m) {
     const perms = Array.isArray(this._data.permissions) ? this._data.permissions : []
     const fullContentAccess = this._fullAccess(m)
@@ -1539,7 +1549,7 @@ class ManagedAdminTeams extends ManagedPage {
       <span class="member">${userAvatar(m.userId, m.login)}<span class="ln">${m.login}</span></span>
       <span class="perms">
         ${perms.map((p) => html`<label class="perm">
-          <input type="checkbox" .checked=${fullContentAccess || m[p] === true} ?disabled=${this._busy || fullContentAccess}
+          <input type="checkbox" .checked=${this._busy ? noChange : live(fullContentAccess || m[p] === true)} ?disabled=${this._busy || fullContentAccess}
             aria-label=${`${VISIBILITY_PERMISSION_LABELS[p] ?? p} access for ${m.login} in ${team.name}`}
             @change=${(e) => this._togglePerm(team, m, p, e.target.checked)}>
           ${VISIBILITY_PERMISSION_LABELS[p] ?? p}
@@ -1573,6 +1583,7 @@ class ManagedAdminTeams extends ManagedPage {
   }
 
   _renameKey(e, team) {
+    if (e.isComposing) return
     if (e.key === 'Enter') this._saveRename(team, e)
     else if (e.key === 'Escape') this._renamingId = null
   }
@@ -1593,6 +1604,7 @@ class ManagedAdminTeams extends ManagedPage {
     void this._post('/set-repo', { teamId: team.id, repoId, path: input?.value ?? '' }, () => {
       this._repoChoices = withoutKey(this._repoChoices, team.id)
       if (input) input.value = ''
+      this._reposChanged(team)
     })
   }
 

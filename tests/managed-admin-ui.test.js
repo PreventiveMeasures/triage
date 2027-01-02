@@ -4,10 +4,12 @@ import { test } from 'node:test'
 import './_polyfills.js'
 import '../ui/client-managed.js'
 import './_scan-bundle.js'
+import { answerFetch } from './_fetch.js'
 import { ManagedPage } from '../ui/managed/page.js'
 import { adminNavigation } from '../ui/managed/navigation.js'
+import { ROLES } from '../common/managed/roles.ts'
 import { ManagedAppState, managedAppState } from '../ui/managed/state.js'
-import { templateText, templates } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 
 function createPage(Page, appState = new ManagedAppState()) {
   const page = new Page()
@@ -77,6 +79,17 @@ test('a connected repository\'s row shows its team by icon and name, or its team
     [['Platform review', 'PR'], ['Security fixtures', 'SF']])
   page._scope = 'installed'
   assert.doesNotMatch(row([team('a', 'Security fixtures')]), /repo-teams/u, 'a repository to add is in none')
+})
+
+test('repositories found are counted out of all listed, deactivated ones too; the active alone counted where none are searched', () => {
+  const page = createPage(Repositories)
+  page._data = { repositories: ['acme/a', 'acme/b', 'acme/c', 'other/d'].map((fullName, id) => ({ id, fullName, active: id > 1 })), connectedCount: 2 }
+  const count = () => templateText(page.render()).match(/class="result-count" role="status">([^<]*)</u)[1]
+  assert.equal(count(), '2 connected')
+  page._query = 'acme'
+  assert.equal(count(), '3 repositories out of 4 connected')
+  Object.assign(page, { _query: '', _organization: 'other' })
+  assert.equal(count(), '1 repository out of 4 connected')
 })
 
 test('repository removal requires valid impact and confirmation, including after a failed load', async (t) => {
@@ -227,6 +240,18 @@ test('a repository\'s dependency review holds to every lockfile, all but those s
   assert.match(text, /aria-label="Lockfiles reviewed" \.value=include /u, 'as saved')
 })
 
+test('a lockfile a dependency review is held to stays ticked as one listed before it, unticked, is gone', async (t) => {
+  const page = createPage(Repositories)
+  answerFetch(t, () => ({ head: 'a'.repeat(40), lockfiles: [{ path: 'web/yarn.lock', format: 'yarn' }], configs: [] }))
+  const boxes = paths => templates(page._lockfileScope(repo, { adding: '', scope: { mode: 'exclude', paths } }, false))
+    .filter(template => template.strings[0].startsWith('<li>')).map(template => [template.values.find(value => typeof value === 'string'), liveAt(template, '.checked')])
+  boxes([])
+  await setImmediate()
+  assert.deepEqual(boxes(['old/yarn.lock', 'web/yarn.lock']), [['old/yarn.lock', true], ['web/yarn.lock', true]])
+  assert.deepEqual(boxes(['web/yarn.lock']), [['web/yarn.lock', true]], 'put back in the box just unticked')
+  assert.deepEqual(boxes([]), [['web/yarn.lock', false]])
+})
+
 test('a team\'s change reads its repositories again, which teams count reviews for, and pull requests\' reviews read before', async (t) => {
   const page = createPage(customElements.get('managed-admin-teams'))
   const mutate = t.mock.method(page.appState, 'mutate', work => work())
@@ -238,6 +263,25 @@ test('a team\'s change reads its repositories again, which teams count reviews f
   globalThis.removeEventListener('dependency-review-changed', changed)
   assert.ok(mutate.mock.calls[0].arguments[1].includes('repos'))
   assert.deepEqual(told, ['changed'])
+})
+
+test('a team\'s name is saved by an Enter, not by one that commits an IME composition', t => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  const team = { id: 'team', name: 'Team' }
+  const saved = []
+  t.mock.method(page, '_saveRename', () => saved.push('renamed'))
+  t.mock.method(page, '_create', () => saved.push('created'))
+  page._renamingId = team.id
+  const [create] = templates(page.render()).flatMap(({ strings, values }) => values.filter((_, at) => strings[at].endsWith('@keydown=')))
+  for (const isComposing of [true, false]) {
+    create({ key: 'Enter', isComposing })
+    page._renameKey({ key: 'Enter', isComposing }, team)
+    assert.deepEqual(saved, isComposing ? [] : ['created', 'renamed'])
+  }
+  page._renameKey({ key: 'Escape', isComposing: true }, team)
+  assert.equal(page._renamingId, team.id, 'Escape drops the composition alone')
+  page._renameKey({ key: 'Escape', isComposing: false }, team)
+  assert.equal(page._renamingId, null)
 })
 
 test('a team\'s repository picker leaves out the repositories it is granted whole', () => {
@@ -252,6 +296,69 @@ test('a team\'s repository picker leaves out the repositories it is granted whol
   const all = team([1, 2, 3].map(repoId => ({ repoId, fullName: '', path: null })))
   assert.match(templateText(page._addRepoRow(all)), /Every selected repository is linked\./u)
   assert.doesNotMatch(templateText(page._addRepoRow(all)), /repository-selector/u)
+})
+
+test('a team\'s controls wait for its list read again, as each change sends what the rest are there', async (t) => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  let answer
+  t.mock.method(page, '_load', () => new Promise(resolve => { answer = resolve }))
+  const work = t.mock.fn(() => Promise.resolve())
+  const changing = page._do(work)
+  await setImmediate()
+  assert.equal(page._busy, true, 'changed, its list not read yet')
+  await page._do(work)
+  assert.equal(work.mock.callCount(), 1, 'no other change meanwhile')
+  answer()
+  await changing
+  assert.equal(page._busy, false)
+})
+
+test('teams are drawn by id, so that a path or scope typed in one\'s stays with it as another is listed before it', () => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  page._data = { repos: [], users: [], teams: ['Alpha', 'Beta'].map(name => ({ id: name.toLowerCase(), name, repos: [], members: [] })) }
+  const [teams, key, draw] = page._body().values.at(-1).values
+  assert.deepEqual(teams.map(key), ['alpha', 'beta'])
+  assert.match(templateText(draw(teams[1])), /aria-label=Beta>/u)
+})
+
+test('an open icon picker reads its organizations again as its team\'s repositories change, another team\'s not', async (t) => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  const team = { id: 't', name: 'Team', repos: [], members: [] }
+  const other = { ...team, id: 'o', name: 'Other' }
+  const app = { repoId: 7, fullName: 'acme/app', path: null }
+  let asked = 0, linked = false
+  answerFetch(t, url => {
+    if (url === '/api/admin/teams') return { repos: [app], teams: [{ ...team, repos: linked ? [app] : [] }, other] }
+    if (url.startsWith('/api/admin/teams/icons')) {
+      asked++
+      return { organizations: linked ? [{ id: 5, login: 'acme' }] : [], unchecked: [] }
+    }
+    if (/\/(?:set|remove)-repo$/u.test(url)) linked = url.endsWith('/set-repo')
+    return { ok: true }
+  })
+  const settled = async () => { while (page._busy || page._iconPicker?.choices === null) await setImmediate() }
+  const link = to => { page._repoChoices = new Map([[to.id, 7]]); page._addRepo(to, { target: { closest: () => null } }); return settled() }
+  await page._toggleIconPicker(team)
+  assert.match(templateText(page._iconChoices(team)), /Link a repository owned by an organization/u)
+  await link(team)
+  assert.match(templateText(page._iconChoices(page._data.teams[0])), />acme<[^]*Organizations that own this team’s repositories\./u)
+  const remove = templates(page._repoRow(team, app))[0].values.findLast(value => typeof value === 'function')
+  remove()
+  await settled()
+  assert.match(templateText(page._iconChoices(page._data.teams[0])), /Link a repository owned by an organization/u)
+  await link(other)
+  assert.equal(asked, 3, 'opened, linked and removed')
+})
+
+test('a member\'s permission is put back as it is where a change of it failed', () => {
+  const page = createPage(customElements.get('managed-admin-teams'))
+  page._data = { permissions: ['dependencies', 'security'], users: [{ id: 'a', role: 'view' }, { id: 'm', role: 'manage' }] }
+  const shown = member => templates(page._memberRow({ id: 't', name: 'Team' }, member)).filter(template => template.strings[0].includes('class="perm"'))
+    .map(template => liveAt(template, '.checked'))
+  assert.deepEqual(shown({ userId: 'a', login: 'anna', dependencies: true, security: false }), [true, false])
+  assert.deepEqual(shown({ userId: 'm', login: 'mia', dependencies: false, security: false }), [true, true], 'a manager sees all')
+  page._busy = true
+  assert.deepEqual(shown({ userId: 'a', login: 'anna', dependencies: true, security: false }), [undefined, undefined], 'left as picked while it is saved')
 })
 
 test('late report preview success and failure cannot overwrite a newer request, even for the same report', async (t) => {
@@ -619,6 +726,9 @@ test('bundle metadata suggestions use current aliases without replacing the save
   shortcut.values.find(value => typeof value === 'function')()
   assert.equal(page._locationRepo, 8)
   assert.equal(page._locationDirectory, 'moved/a')
+  target = { ...target, directory: '' }
+  await page._loadLocationOrigin({ id: 'origin' })
+  assert.equal(page._locationOrigin.directory, '/', 'one now at a repository\'s root says so')
 })
 
 for (const abandon of ['close', 'switch', 'disconnect']) {
@@ -1143,6 +1253,29 @@ test('report location suggestions load per open editor, apply connected destinat
   assert.equal(page._locationId, null)
 })
 
+for (const kind of ['report', 'bundle']) {
+  test(`no other ${kind}'s location is opened while one is saved, which would close it`, async t => {
+    const page = createPage(customElements.get(`managed-admin-${kind}s`))
+    const items = ['a', 'b'].map(id => ({ id, filename: `${id}.json`, repoId: null }))
+    page._data = { [`${kind}s`]: items, repos: [] }
+    t.mock.method(page, '_loadLocationOrigin', () => {})
+    t.mock.method(page, '_load', () => Promise.resolve())
+    const saved = Promise.withResolvers()
+    t.mock.method(page.appState, 'mutate', () => saved.promise)
+    const button = () => templateText(page._row(items[1])).match(/<button [^>]*aria-label=Set location for b[^>]*>/u)[0]
+    page._openLocation(items[0])
+    const saving = page._saveLocation(items[0])
+    page._openLocation(items[1])
+    assert.equal(page._locationId, 'a')
+    assert.match(button(), /\?disabled=true/u)
+    saved.resolve()
+    await saving
+    assert.match(button(), /\?disabled=false/u)
+    page._openLocation(items[1])
+    assert.equal(page._locationId, 'b')
+  })
+}
+
 test('upload and location refusals name team access only when the server reports it', async t => {
   const { setRepo, uploadBundle, uploadReport } = await import('../ui/managed/admin-api.js')
   let refusal
@@ -1217,4 +1350,11 @@ test('history type filter offers each kind by the chip its rows show, Access to 
   page._filter = 'upload'
   assert.match(templateText(page._kindFilter()), /<option value=upload \?selected=true>/u)
   assert.match(templateText(page._kindFilter()), /<selectedcontent><\/selectedcontent>/u, 'the picked one shows its chip')
+})
+
+test('a user\'s role is put back in its list however it was picked before, as a search hands the row to another user', () => {
+  const page = createPage(customElements.get('managed-admin-users'))
+  page._teams = []
+  const options = templates(page._row({ id: 'a', login: 'anna', role: 'triage' })).filter(template => template.strings[0].startsWith('<option'))
+  assert.deepEqual(options.map(option => [option.values[0], liveAt(option, '.selected')]), ROLES.map(role => [role, role === 'triage']))
 })

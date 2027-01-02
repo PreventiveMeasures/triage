@@ -29,7 +29,7 @@ export const findingContext = (f) => findingHead(f, displayedSeverity(f, state.s
 
 // Enter runs `action`: single-line fields, no wrapping <form>.
 export const onEnter = (action) => (e) => {
-  if (e.key !== 'Enter') return
+  if (e.key !== 'Enter' || e.isComposing) return
   e.preventDefault()
   action()
 }
