@@ -49,15 +49,7 @@ header { padding-right: 1.5rem; }
   flex: 0 0 auto;
   display: flex; gap: .3rem;
 
-  & button {
-    background: transparent; border: 1px solid var(--border);
-    color: var(--text); border-radius: var(--ui-radius, 4px);
-    padding: .1rem .45rem;
-    font: inherit; font-size: .72rem;
-
-    &:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
-    &:disabled { opacity: .5; }
-  }
+  & button { padding: .1rem .45rem; border-radius: var(--ui-radius, 4px); font-size: .72rem; }
 }
 .rec-summary {
   margin: .1rem 0 .2rem;

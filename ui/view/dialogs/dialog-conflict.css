@@ -12,16 +12,7 @@ header p {
   border-bottom: 1px solid var(--border);
 }
 .bulk button,
-.actions button {
-  background: transparent; border: 1px solid var(--border);
-  color: var(--text); border-radius: var(--ui-radius, 5px);
-  padding: .3rem .8rem;
-  font: inherit; font-size: .78rem;
-
-  &:hover { border-color: var(--accent); color: var(--accent); }
-  &.primary { background: var(--accent); color: var(--surface); border-color: var(--accent); }
-  &.primary:hover { filter: brightness(1.08); }
-}
+.actions button { padding: .3rem .8rem; font-size: .78rem; }
 
 .list {
   list-style: none;
