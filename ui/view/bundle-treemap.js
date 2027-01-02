@@ -1,12 +1,13 @@
 // `<bundle-treemap>`: a squarified treemap (or sunburst) of a bundle's files by their
 // bytes. The layout depends on the plot's aspect ratio, so it lays out again on resize.
-import { LitElement, html, render as litRender, nothing, svg } from 'lit'
+import { html, render as litRender, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { bundleFileKinds, bundleFileSizes, bundlePackageDirs } from '../../common/bundle-sources.js'
 import { bundleScopes, scopeOptions } from '../../common/bundle-reasons.js'
 import { formatBytes, stripCommonPathPrefix } from './format.js'
+import { SeededElement, initially } from './initially.js'
 import { keep } from './kept-entries.js'
 import { placeAtPointer } from './place-popover.js'
 import { mixedColor, paletteColor, pkgColor } from './graph/utils.js'
@@ -227,32 +228,21 @@ function fitLabel(s, px) {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s
 }
 
-class BundleTreemap extends LitElement {
+class BundleTreemap extends SeededElement {
   static properties = {
-    details: { attribute: false },
-    _w: { state: true },
-    _h: { state: true },
+    details: { attribute: false, initial: null },
+    _w: initially(0),
+    _h: initially(0),
     // The node filling the plot: the root for the whole bundle, null before
     // the tree stands.
-    _focus: { state: true },
-    _mode: { state: true },
-    _reason: { state: true },
-    _kind: { state: true },
+    _focus: initially(null),
+    _mode: initially(() => _sharedMode),
+    _reason: initially(''),
+    _kind: initially(() => _sharedKind),
   }
 
   // Light DOM, so file cells' clicks reach events.js's `[data-bundle-view-source]` delegate.
   createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.details = null
-    this._w = 0
-    this._h = 0
-    this._focus = null
-    this._mode = _sharedMode
-    this._reason = ''
-    this._kind = _sharedKind
-  }
 
   willUpdate(changed) {
     if (changed.has('details')) this._reason = _reasonByBundle.get(this.details?.integrity) ?? ''

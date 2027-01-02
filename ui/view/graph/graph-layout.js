@@ -1,7 +1,7 @@
 // The graph view's shadow-DOM host. Clicks on data-g2-* targets reach
 // events.js's document delegate, which reads composedPath() since the shadow
 // boundary retargets `e.target`.
-import { LitElement, html, unsafeCSS } from 'lit'
+import { html, unsafeCSS } from 'lit'
 import graph2CSS from './graph2.css'
 import sidebarListCSS from './sidebar-list.css'
 import zoomControlsCSS from './zoom-controls.css'
@@ -10,6 +10,7 @@ import treeCountChipCSS from '../../styles/tree-count-chip.css'
 import popoverMenuCSS from '../../styles/popover-menu.css'
 import toolbarCSS from '../../styles/toolbar.css'
 import { renderRightPanel, renderStage, renderTopBar } from './render.js'
+import { SeededElement, initially } from '../initially.js'
 import { installShadowTooltipListener } from '../tooltip.js'
 import { Resizes } from '../while-connected.js'
 import { graph2 } from './state.js'
@@ -20,26 +21,21 @@ import '../mode-switch.js'
 // The layouts `<size-flow>` draws: Size flow and Package flow.
 const FLOW_LAYOUTS = new Set(['flow', 'package-flow'])
 
-class GraphLayout extends LitElement {
+class GraphLayout extends SeededElement {
   static properties = {
-    graph:   { attribute: false },
-    options: { attribute: false },
-    matrixControls: { state: true },
-    flowControls: { state: true },
+    graph:   { attribute: false, initial: null },
+    options: { attribute: false, initial: () => ({}) },
+    matrixControls: initially(null),
+    flowControls: initially(null),
     // Bundle Issues switch moved from the end of the first row to the
     // start of the issue row (see _placeIssues).
-    issuesWrapped: { state: true },
+    issuesWrapped: initially(false),
   }
 
   static styles = [unsafeCSS(severityCSS), unsafeCSS(popoverMenuCSS), unsafeCSS(toolbarCSS), unsafeCSS(treeCountChipCSS), unsafeCSS(graph2CSS), unsafeCSS(sidebarListCSS), unsafeCSS(zoomControlsCSS)]
 
   constructor() {
     super()
-    this.graph = null
-    this.options = {}
-    this.matrixControls = null
-    this.flowControls = null
-    this.issuesWrapped = false
     this._topbar = new Resizes(this, () => this._placeIssues())
     this._issuesWrapWidth = 0
   }

@@ -1,7 +1,7 @@
 // `<bundle-compare-code>`: Compare's Code view, the files that differ as a tree and the
 // selected one's diff beside it. `path` is owned by the slide so the Overview can open one.
 // Light DOM, so the tree takes the Code tab's styles and reaches the [data-copy-path] delegate.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { classMap } from 'lit/directives/class-map.js'
 import { keyed } from 'lit/directives/keyed.js'
 import { live } from 'lit/directives/live.js'
@@ -44,6 +44,7 @@ import { keep, readKept, remembered, trimKept } from './kept-entries.js'
 import { prefs } from './bundle-compare-prefs.js'
 import { showToast } from './toast.js'
 import { emit } from './emit.js'
+import { SeededElement, initially } from './initially.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
 
@@ -251,14 +252,14 @@ function containsFile(node, path) {
   return false
 }
 
-export class BundleCompareCode extends LitElement {
+export class BundleCompareCode extends SeededElement {
   static properties = {
-    base: { attribute: false },
-    other: { attribute: false },
-    files: { attribute: false },
+    base: { attribute: false, initial: null },
+    other: { attribute: false, initial: null },
+    files: { attribute: false, initial: null },
     // The reason scope the files are compared within (bundle-comparison.js).
-    scope: { attribute: false },
-    resolutions: { attribute: false },
+    scope: { attribute: false, initial: '' },
+    resolutions: { attribute: false, initial: () => [] },
     // A source's file signals (bundle-compare-view.js).
     baseAlerts: { attribute: false },
     otherAlerts: { attribute: false },
@@ -275,24 +276,16 @@ export class BundleCompareCode extends LitElement {
     path: {},
     // A line to open at once, `{ path, line, query }` (line from 0), as a search hit is.
     seek: { attribute: false },
-    _query: { state: true },
-    _kinds: { state: true },
+    _query: initially(''),
+    _kinds: initially(() => new Set(KINDS.map(entry => entry.kind))),
     // 'files' (the query filters the tree) or 'code' (it searches code).
-    _mode: { state: true },
+    _mode: initially('files'),
   }
 
   createRenderRoot() { return this }
 
   constructor() {
     super()
-    this.base = null
-    this.other = null
-    this.files = null
-    this.scope = ''
-    this.resolutions = []
-    this._query = ''
-    this._kinds = new Set(KINDS.map(entry => entry.kind))
-    this._mode = 'files'
     // The tree of the files that differ, as its filters last had it (_tree).
     this._trees = new WeakMap()
     // The search's change blocks, by whitespace setting and path, and its last results.

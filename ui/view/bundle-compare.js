@@ -1,7 +1,7 @@
 // `<bundle-compare>`: the Compare slide, what changed from a picked bundle (before) to
 // the open one (after). The selection lives here, so a re-render from elsewhere keeps it;
 // a new base (`integrity`) resets it.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { live } from 'lit/directives/live.js'
 import { repeat } from 'lit/directives/repeat.js'
 import { styleMap } from './style-map.js'
@@ -27,6 +27,7 @@ import { byFlags } from './file-flags.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { compareModeOf } from '../../common/managed/routes.js'
 import { emit } from './emit.js'
+import { SeededElement, initially } from './initially.js'
 import { orderButtons } from './bundle-overview-column.js'
 import { toggled } from './toggled.js'
 import { Resizes } from './while-connected.js'
@@ -50,27 +51,27 @@ const versionMove = (label, from, to, direction, glyph = null) => html`<span cla
       <span class=${`bundle-compare-ver-to ${direction}`}>${to}</span>${glyph ? [' ', html`<span class=${`bundle-compare-ver-dir ${direction}`} aria-hidden="true">${glyph}</span>`] : nothing}
     </span>`
 
-class BundleCompare extends LitElement {
+class BundleCompare extends SeededElement {
   static properties = {
-    details: { attribute: false },
-    integrity: { attribute: false },
+    details: { attribute: false, initial: null },
+    integrity: { attribute: false, initial: null },
     // `{ bundle, target, mode }`: compare `bundle` (when it's the one open) with `target`, in `mode`.
-    request: { attribute: false },
+    request: { attribute: false, initial: null },
     // npm-package.js npmCompareSource: offers what to compare with in place of the bundles
     // on hand; its ids stand where integrities do, and its `dependencies` replace Packages.
-    source: { attribute: false },
+    source: { attribute: false, initial: null },
     // The one picked to compare with (null: none yet), and its parsed details (null till read).
-    _targetIntegrity: { state: true },
-    _otherDetails: { state: true },
-    _scope: { state: true },
-    _fileSort: { state: true },
-    _pkgSort: { state: true },
+    _targetIntegrity: initially(null),
+    _otherDetails: initially(null),
+    _scope: initially(''),
+    _fileSort: initially(() => ({ removed: 'name', added: 'name', changed: 'name' })),
+    _pkgSort: initially(() => ({ removed: 'size', added: 'size', changed: 'size' })),
     // Sections that open on demand (Files, Import resolutions): a large comparison lists thousands of rows.
-    _openSections: { state: true },
+    _openSections: initially(() => new Set()),
     // 'overview' | 'code', the file Code shows (null: its first), and a line it is to open at once (_openLine).
-    _mode: { state: true },
-    _codePath: { state: true },
-    _codeSeek: { state: true },
+    _mode: initially('overview'),
+    _codePath: initially(null),
+    _codeSeek: initially(null),
   }
 
   // Light DOM so report.css applies and file-row clicks reach events.js's delegates.
@@ -78,19 +79,6 @@ class BundleCompare extends LitElement {
 
   constructor() {
     super()
-    this.details = null
-    this.integrity = null
-    this.request = null
-    this.source = null
-    this._targetIntegrity = null
-    this._otherDetails = null
-    this._scope = ''
-    this._fileSort = { removed: 'name', added: 'name', changed: 'name' }
-    this._pkgSort = { removed: 'size', added: 'size', changed: 'size' }
-    this._openSections = new Set()
-    this._mode = 'overview'
-    this._codePath = null
-    this._codeSeek = null
     // Painted again once the pair's comparison comes (bundle-comparison.js).
     this._repaint = () => this.requestUpdate()
     // The body Packages' lists fit, watched for a new width or height.

@@ -42,12 +42,11 @@ export function combinedDiffRows(base, other, files, { resolutions = [], max = C
 }
 
 export class BundleCompareAll extends BundleCompareCode {
-  static properties = { ...BundleCompareCode.properties, models: { attribute: false } }
+  static properties = { ...BundleCompareCode.properties, models: { attribute: false, initial: null } }
 
   // Every file's model is drawn on every render, so all are kept.
   constructor() {
     super()
-    this.models = null
     this._modelCap = Infinity
     this._fileLimit = FILE_BATCH
   }
