@@ -1272,6 +1272,7 @@ describe('managed finding selection routes', () => {
   it('Focus follows the rendered queue position when selection is removed by filtering or triage', () => {
     state.viewMode = 'focus'
     assert.equal(findingDetailGroup(groups, state), groups[0])
+    assert.equal(findingDetailGroup(groups, state, 1), groups[0], 'with none selected, wherever it was before')
     state.focusGid = groupKey(groups[1])
     assert.equal(findingDetailGroup(groups, state), groups[1])
     assert.equal(findingDetailGroup([groups[0]], state, 1), groups[0], 'clamp the old index to the remaining queue')

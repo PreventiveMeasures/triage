@@ -730,12 +730,11 @@ export async function switchToWorkspace(workspaceId) {
 }
 
 // Best-effort and BEFORE the local delete, so an auto-download can't re-pull
-// through a remaining tag. False once a newer navigation took over.
-async function deleteFromRemotes(workspaceIds, gen, what, remove) {
+// through a remaining tag.
+async function deleteFromRemotes(workspaceIds, what, remove) {
   for (const wsId of workspaceIds) {
     try {
       const result = await remove(wsId)
-      if (isStaleLoad(gen)) return false
       if (result && result.ok === false && result.reason !== 'not-found') {
         console.warn(`Failed to delete ${what} from workspace ${wsId} remote: ${result.reason}`)
       }
@@ -743,7 +742,6 @@ async function deleteFromRemotes(workspaceIds, gen, what, remove) {
       console.warn(`Failed to delete ${what} from workspace ${wsId} remote:`, err)
     }
   }
-  return true
 }
 
 async function pruneOrphans() {
@@ -752,7 +750,8 @@ async function pruneOrphans() {
 }
 
 // Also from every workspace listing it, so no export or other machine
-// resurrects it. `triage: 'wipe'` prunes orphaned triage.
+// resurrects it. `triage: 'wipe'` prunes orphaned triage. A newer navigation
+// doesn't stop it, unless that opened the report again.
 export async function deleteCurrent({ triage = 'keep', deleteFromRemoteWorkspaceIds = [] } = {}) {
   if (!state.currentFile) return
   const gen = beginViewNavigation()
@@ -761,13 +760,15 @@ export async function deleteCurrent({ triage = 'keep', deleteFromRemoteWorkspace
   // on a same-name re-import.
   removeCount(name)
   saveRepoUrlFor(name, '')
-  if (!await deleteFromRemotes(deleteFromRemoteWorkspaceIds, gen, `'${name}'`, (wsId) => deletePresence(wsId, name))) return
+  await deleteFromRemotes(deleteFromRemoteWorkspaceIds, `'${name}'`, (wsId) => deletePresence(wsId, name))
+  if (isStaleLoad(gen) && state.currentFile === name) return
+  const holders = workspacesWith(name).map((w) => w.id)
   await deleteFile(name)
-  if (isStaleLoad(gen)) return
   await setReportWorkspace(name, null)
-  if (triage === 'wipe' && !isStaleLoad(gen)) await pruneOrphans()
-  if (isStaleLoad(gen)) return
-  clearActiveView()
+  if (triage === 'wipe') await pruneOrphans()
+  if (!isStaleLoad(gen)) clearActiveView()
+  // A workspace opened meanwhile may have loaded the deleted report.
+  else if (holders.includes(state.currentWorkspace) && ['findings', 'files'].includes(state.currentView)) return switchToWorkspace(state.currentWorkspace)
   await renderSidebar()
 }
 
@@ -839,16 +840,17 @@ export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } 
   if (!state.selectedBundle) return
   const gen = beginViewNavigation()
   const integrity = state.selectedBundle
-  if (!await deleteFromRemotes(deleteFromRemoteWorkspaceIds, gen, 'bundle', (wsId) => deleteBundleFromRemote(wsId, integrity))) return
+  await deleteFromRemotes(deleteFromRemoteWorkspaceIds, 'bundle', (wsId) => deleteBundleFromRemote(wsId, integrity))
+  if (isStaleLoad(gen) && state.currentView === 'bundles' && state.selectedBundle === integrity) return
   await deleteBundle(integrity)
-  if (isStaleLoad(gen)) return
   await setBundleWorkspace(integrity, null)
-  if (isStaleLoad(gen)) return
-  state.selectedBundle = null
-  state.selectedBundleWorkspace = null
-  state.bundleDetails = null
-  state.bundleSourceFile = null
-  state.bundleSourceFindingIdx = null
+  if (state.selectedBundle === integrity) {
+    state.selectedBundle = null
+    state.selectedBundleWorkspace = null
+    state.bundleDetails = null
+    state.bundleSourceFile = null
+    state.bundleSourceFindingIdx = null
+  }
   // Only a pointer to THIS bundle (`b:<integrity>[ <tab>]`): the slot is
   // shared with workspace and report pointers.
   const lastFile = getSecureItem(LAST_FILE_KEY)
@@ -858,8 +860,12 @@ export async function deleteCurrentBundle({ deleteFromRemoteWorkspaceIds = [] } 
   }
   dropBundleFromHashIndex(integrity)
   state.bundles = await listBundles()
-  if (isStaleLoad(gen)) return
-  render()
+  if (isStaleLoad(gen)) return renderSidebar()
+  // With no bundle or report left, render() would leave the deleted bundle's page
+  // up. A workspace opened by its bundles hasn't loaded its reports yet.
+  if (state.bundles.length > 0 || state.reports.length > 0) render()
+  else if (state.currentWorkspace) return switchToWorkspace(state.currentWorkspace)
+  else clearActiveView({ forgetLastView: false })
   await renderSidebar()
 }
 

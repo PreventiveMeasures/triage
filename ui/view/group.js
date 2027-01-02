@@ -2,7 +2,7 @@ import { automaticFixFor } from './managed-issues.js'
 import { sharedFindingTriage, usesReportIgnore } from '../../client/ignored-triage.js'
 import { duplicatesOf, getPackagesIndex, isManagedUiMode, isReportIgnored, patchEntry, state } from '#client/index.js'
 import { stampSecurityGroups } from '@preventive/report'
-import { SEVERITY_ORDER, canDropRevalidation, depsDirName, displayedSeverity, isRevalidation, isRuledOut } from './format.js'
+import { SEVERITY_ORDER, canDropRevalidation, depsDirName, displayedSeverity, isModule, isRevalidation, isRuledOut } from './format.js'
 // filters.js imports this module too. The cycle is benign: both sides only
 // call across inside function bodies, never during module evaluation.
 import { matchesRunTab } from './filters.js'
@@ -29,15 +29,17 @@ export function underlyingFindingsShown() {
 }
 
 // A report without an App layer has no App-specific triage restriction.
-// Cached by the reports array: canTriageFinding runs for every tab and
-// control on every render.
+// Cached by the reports array and its length, which grows as a workspace loads:
+// canTriageFinding runs for every tab and control on every render.
 let appLayerReports = null
+let appLayerCount = 0
 let appLayerOn = true
 function appLayerAvailable() {
   const reports = state.reports
   if (!Array.isArray(reports) || reports.length === 0) return true
-  if (reports !== appLayerReports) {
+  if (reports !== appLayerReports || reports.length !== appLayerCount) {
     appLayerReports = reports
+    appLayerCount = reports.length
     appLayerOn = canDropRevalidation(reports)
   }
   return appLayerOn
@@ -186,12 +188,16 @@ export function findingRepoTarget(f) {
 // package the finding advises against is the report's (common/finding-repo.js).
 export function findingRepo(f) {
   if (f._repoIgnored || ignoresOwnRepo(f, findingRepoFallback(f))) return findingRepoFallback(f) || null
-  for (const bucket of getPackagesIndex().values()) {
-    if (bucket.files.has(f.file)) {
-      return bucket.repos?.size === 1 ? [...bucket.repos][0] : null
+  if (f.repo?.github) return f.repo.github
+  // The index spans all stored reports, where only dependency paths are unambiguous.
+  if (isModule(f.file)) {
+    for (const bucket of getPackagesIndex().values()) {
+      if (bucket.files.has(f.file)) {
+        return bucket.repos?.size === 1 ? [...bucket.repos][0] : null
+      }
     }
   }
-  return f.repo?.github || findingRepoFallback(f) || null
+  return findingRepoFallback(f) || null
 }
 
 // The members a group's triage speaks for: never the upstream code beneath the

@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict'
+import { beforeEach, mock, test } from 'node:test'
+import * as lit from 'lit'
+import './_polyfills.js'
+import { templateText } from './_lit.js'
+
+// Lit's own `render` needs a browser: here it only keeps the template each slot is handed.
+mock.module('lit', { namedExports: { ...lit, render: (value, slot) => { slot.value = value } } })
+let whileDeleting
+const deleteRemotely = async (id) => { await whileDeleting(id); return { ok: true } }
+mock.module('../ui/view/client-sync.js', { exports: { ...await import('../ui/view/client-sync.js'), deleteFromRemote: deleteRemotely, deleteBundleFromRemote: deleteRemotely } })
+
+class Slot extends EventTarget {
+  className = ''
+  children = []
+  classList = { add() {}, remove() {}, contains: () => false }
+  dataset = {}
+  get firstElementChild() { return this.children[0] ?? null }
+  append(...nodes) { this.children.push(...nodes) }
+  replaceChildren(...nodes) { this.children = nodes }
+  remove() {}
+  contains(node) { return this === node || this.children.some(child => child.contains(node)) }
+  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null }
+  querySelectorAll(selector) {
+    const name = selector.replace(':scope > ', '')
+    return this.children.flatMap(child => [
+      ...(name === `#${child.id}` || name === `.${child.className.split(' ')[0]}` ? [child] : []), ...child.querySelectorAll(selector)])
+  }
+}
+const report = Object.assign(new Slot(), { id: 'report' })
+globalThis.document = Object.assign(new Slot(), { createElement: () => new Slot(), body: new Slot() })
+document.append(Object.assign(new Slot(), { id: 'drop-zone' }), report)
+globalThis.requestAnimationFrame = callback => setImmediate(callback)
+globalThis.window = Object.assign(new EventTarget(), { location: new URL('https://triage.test/') })
+
+const { addBundleToWorkspace, addReportToWorkspace, createWorkspace, listFiles, saveFile,
+  state, workspaceById } = await import('../client/index.js')
+const { deleteCurrent, deleteCurrentBundle, switchToFile, switchToWorkspace } = await import('../ui/view/ingest.js')
+const { render } = await import('../ui/view/render.js')
+const { canTriageFinding, findingRepoTarget } = await import('../ui/view/group.js')
+const { findingUrl } = await import('../ui/view/format.js')
+const { closeLinksPreview, getLinksPreview, openFindingPreview, openLinksPreview } = await import('../ui/view/links-preview.js')
+
+const json = findings => JSON.stringify({ findings: findings.map(f => ({ severity: 'high', line: 1, ...f })) })
+const load = (name, findings) => window.__loadFile(name, json(findings))
+const save = (name, id, file) => saveFile(name, json([{ id, file }]))
+const drawn = id => templateText(document.querySelector(`#${id}`)?.value)
+const columns = () => Object.fromEntries([...drawn('findings-body-slot').matchAll(/data-kanban-target=(\w+)[\s\S]*?<span class="count">(\d+)<\/span>/gu)]
+  .map(([, key, count]) => [key, Number(count)]).filter(([, count]) => count > 0))
+
+beforeEach(() => {
+  closeLinksPreview()
+  report.replaceChildren()
+  state.triage.clear()
+  Object.assign(state, { reports: [], currentView: 'findings', viewMode: 'kanban', shownTriage: null,
+    currentWorkspace: null, sortBy: 'severity', currentFile: null, focusGid: null })
+})
+
+test('a report without a tree opened from the graph draws the whole board', async () => {
+  state.viewMode = 'graph'
+  state.triage.set('b2', { triage: 'fixed' })
+  await load('b.json', [{ id: 'b1', file: 'src/x.js' }, { id: 'b2', file: 'src/y.js' }])
+  assert.equal(state.viewMode, 'kanban')
+  assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
+  assert.match(drawn('toolbar-slot'), /2 of 2/u)
+  assert.doesNotMatch(drawn('toolbar-slot'), /<triage-selector/u)
+  assert.match(report.children[1].className, /\bwith-kanban\b/u)
+  render()
+  assert.deepEqual(columns(), { untriaged: 1, fixed: 1 })
+})
+
+test('App view keeps dependency findings from triage once a later report brings the App layer', async () => {
+  const triageable = () => Object.fromEntries(state.reports.flatMap(r => r.groups.flat()).map(f => [f.id, canTriageFinding(f)]))
+  await load('plain.json', [{ id: 'd1', file: 'node_modules/pkg/a.js', isApp: false }])
+  assert.deepEqual(triageable(), { d1: true })
+  await load('judged.json', [{ id: 'p1', file: 'src/p.js', isApp: true, revalidate: 'confirmed' },
+    { id: 'd2', file: 'node_modules/pkg/c.js', isApp: false, revalidate: 'confirmed' }])
+  assert.deepEqual(triageable(), { d1: false, p1: true, d2: false })
+})
+
+test('deleting the last bundle leaves its page where no report is open', async () => {
+  const shown = async () => {
+    Object.assign(state, { bundles: [{ integrity: 'sha512-x', name: 'x.js.map' }], selectedBundle: 'sha512-x', currentView: 'bundles' })
+    render()
+    assert.equal(report.firstElementChild.id, 'bundles-slot')
+    await deleteCurrentBundle()
+    assert.deepEqual(state.bundles, [])
+    return report.children.map(slot => slot.id)
+  }
+  assert.deepEqual(await shown(), [], 'the landing page')
+  const { id } = await createWorkspace('Mine')
+  state.currentWorkspace = id
+  assert.deepEqual(await shown(), ['empty-workspace-slot'], 'the workspace it was opened from')
+  await save('mine.json', 'm1', 'src/m.js')
+  await addReportToWorkspace('mine.json', id)
+  state.reports = []
+  assert.equal((await shown())[0], 'header-slot')
+  assert.deepEqual(columns(), { untriaged: 1 }, 'with the findings its bundles page had left unread')
+  state.currentWorkspace = null
+  state.reports = []
+  await load('a.json', [{ id: 'a1', file: 'src/a.js' }])
+  assert.equal((await shown())[0], 'header-slot', 'the report open under it')
+})
+
+test('a delete goes through in every workspace when another view is opened meanwhile, which stays', async () => {
+  const { id: one } = await createWorkspace('One')
+  const { id: two } = await createWorkspace('Two')
+  const holders = [one, two]
+  const deleteWhile = async (remove, navigate, { opened = false } = {}) => {
+    const asked = []
+    let navigated
+    whileDeleting = (id) => {
+      asked.push(id)
+      navigated ??= navigate()
+      return opened ? navigated : undefined
+    }
+    await remove({ deleteFromRemoteWorkspaceIds: holders })
+    await navigated
+    assert.deepEqual(asked, holders)
+  }
+  const gone = async () => {
+    await save('gone.json', 'g1', 'src/g.js')
+    for (const id of holders) await addReportToWorkspace('gone.json', id)
+    await switchToFile('gone.json')
+  }
+  await save('kept.json', 'k1', 'src/k.js')
+  await addReportToWorkspace('kept.json', one)
+
+  await gone()
+  await deleteWhile(deleteCurrent, () => switchToFile('kept.json'))
+  assert.equal(state.currentFile, 'kept.json')
+  assert.deepEqual(columns(), { untriaged: 1 })
+  assert.equal((await listFiles()).includes('gone.json'), false)
+  assert.deepEqual(holders.map(id => workspaceById(id).reports), [['kept.json'], []])
+
+  // Still opening, or open by then, on its findings or its files.
+  for (const [opened, currentView] of [[false, 'findings'], [true, 'findings'], [true, 'files']]) {
+    await gone()
+    await deleteWhile(deleteCurrent, async () => { await switchToWorkspace(one); Object.assign(state, { currentView }) }, { opened })
+    assert.equal(state.currentWorkspace, one)
+    assert.deepEqual(state.reports.map(r => r.fileName), ['kept.json'], `without its findings, from ${currentView}`)
+  }
+
+  // Opened again, it may be another report imported under its name.
+  await gone()
+  await deleteWhile(deleteCurrent, () => switchToFile('gone.json'))
+  assert.equal(state.currentFile, 'gone.json')
+  assert.equal((await listFiles()).includes('gone.json'), true)
+
+  for (const id of holders) await addBundleToWorkspace('sha512-gone', id)
+  Object.assign(state, { currentView: 'bundles', selectedBundle: 'sha512-gone' })
+  await deleteWhile(deleteCurrentBundle, () => switchToFile('kept.json'))
+  assert.equal(state.currentFile, 'kept.json')
+  assert.equal(state.selectedBundle, null)
+  assert.deepEqual(holders.map(id => workspaceById(id).bundles), [[], []])
+})
+
+test('the file sort orders by file, then line, in every view', async () => {
+  await load('a.json', [['z.js', 5], ['a.js', 9], ['m.js', 1], ['a.js', 2], ['z.js', 1]].map(([file, line]) => ({ id: `${file}:${line}`, file, line })))
+  // The table goes into this slot, which Lit would build from the template.
+  document.querySelector('#findings-body-slot').append(Object.assign(new Slot(), { className: 'finding-table-slot' }))
+  state.sortBy = 'file'
+  for (const viewMode of ['kanban', 'focus', 'list', 'grouped', 'table']) {
+    state.viewMode = viewMode
+    render()
+    const gids = viewMode === 'table' ? document.querySelector('.finding-table-slot').children[0].items.map(g => g[0].id)
+      : [...drawn('findings-body-slot').replace(/<div class=focus-main[\s\S]*?<aside/u, '').matchAll(/data-gid=(\S+)/gu)].map(m => m[1])
+    assert.deepEqual(gids, ['a.js:2', 'a.js:9', 'm.js:1', 'z.js:1', 'z.js:5'], viewMode)
+  }
+})
+
+test('a finding previewed with no report loaded links as it does on its report\'s page', async () => {
+  const data = { repo: { github: 'acme/app' }, findings: [
+    { id: 'own-repo', file: 'node_modules/lodash/index.js', line: 3, repo: { github: 'lodash/lodash' } },
+    { id: 'no-repo', file: 'node_modules/left-pad/index.js', line: 3 },
+    { id: 'own', file: 'vendor/a.js', line: 3 },
+  ] }
+  const links = () => findingUrl(getLinksPreview().group[0], findingRepoTarget(getLinksPreview().group[0]))
+  const expected = { 'own-repo': 'https://github.com/lodash/lodash/blob/HEAD/index.js#L3', 'no-repo': null, own: 'https://github.com/acme/app/blob/HEAD/vendor/a.js#L3' }
+  await saveFile('app.json', JSON.stringify(data))
+  state.currentView = 'links'
+  state.currentLinks = { name: 'l.links', groups: [['own', 'own-repo']], skipped: 0 }
+  for (const [id, url] of Object.entries(expected)) {
+    await openLinksPreview(id, 'app.json')
+    render()
+    assert.equal(links(), url, `Links: ${id}`)
+  }
+  state.currentView = 'findings'
+  const host = Object.assign(new Slot(), { isConnected: true })
+  for (const [id, url] of Object.entries(expected)) {
+    assert.equal(openFindingPreview(host, { id, report: { id: 'r', filename: 'app.json', repo: { github: 'acme/app', directory: '' }, data } }), true)
+    render()
+    assert.equal(links(), url, `another page: ${id}`)
+  }
+})
+
+test('Focus opens a report on its first finding, wherever the last one was left', async () => {
+  const open = async (name) => {
+    state.reports = []
+    state.currentFile = name
+    await load(name, [1, 2, 3].map(line => ({ id: `${name}:${line}`, file: 'src/a.js', line })))
+    render()
+  }
+  const position = () => /(\d+ \/ \d+)/u.exec(drawn('findings-body-slot').replace(/^[\s\S]*Up next/u, ''))[1]
+  state.viewMode = 'focus'
+  await open('a')
+  assert.equal(position(), '1 / 3')
+  state.focusGid = 'a:3'
+  render()
+  assert.equal(position(), '3 / 3')
+  // Read again, as after a sync.
+  await open('a')
+  assert.equal(position(), '3 / 3')
+  await open('b')
+  assert.equal(position(), '1 / 3', 'with the finding picked in another report')
+  state.focusGid = 'b:2'
+  render()
+  state.triage.set('b:2', { triage: 'fixed' })
+  render()
+  assert.equal(position(), '2 / 2', 'triaging the one shown moves on to the next')
+  // Left for the board, which forgets the pick (events.js).
+  Object.assign(state, { viewMode: 'kanban', focusGid: null })
+  render()
+  state.viewMode = 'focus'
+  render()
+  assert.equal(position(), '1 / 2')
+})
