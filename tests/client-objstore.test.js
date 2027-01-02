@@ -460,6 +460,68 @@ describe('client/objstore session', { concurrency: true }, () => {
     )
   })
 
+  it('many fetches at once stay within the frames the relay takes from one socket', async () => {
+    const { keys } = await makeKeys()
+    let consumer
+    let most = 0
+    const unanswered = []
+    const transport = {
+      addConsumer(added) { consumer = added; return { remove() {} } },
+      acquire: () => ({ release() {} }),
+      getNonce: () => 'nonce',
+      isSse: () => false,
+      send(frame) { unanswered.push(frame); most = Math.max(most, unanswered.length); return true },
+    }
+    const client = createObjstoreClient({ serverUrl: '', httpOrigin, transport })
+    const session = await client.openWorkspace(keys, { workspaceId: keys.workspaceTag, workspaceTag: keys.workspaceTag, resources: Promise.resolve([]) })
+    const fetched = Promise.all(Array.from({ length: 100 }, (_, i) => session.fetch(`${i}.json`)))
+    // Answers only once no more is asked meanwhile, as a slow relay would.
+    let answered = 0
+    let asked = 0
+    while (answered < 100) {
+      await new Promise((resolve) => { setTimeout(resolve, 20) })
+      if (unanswered.length > asked) { asked = unanswered.length; continue }
+      answered += unanswered.length
+      asked = 0
+      for (const { workspaceTag, resourceTag } of unanswered.splice(0)) consumer.onMessage({ type: 'objstore-fetch-not-found', workspaceTag, resourceTag })
+    }
+    assert.deepEqual(await fetched, Array.from({ length: 100 }, () => null))
+    // server-e2e's default MAX_INFLIGHT_PER_SOCKET.
+    assert.ok(most < 64, `${most} frames at once`)
+    client.close()
+  })
+
+  it('fetches queued when the connection is lost wait for the next one', async () => {
+    const { keys } = await makeKeys()
+    let consumer
+    let nonce = 'nonce-1'
+    const sentFrames = []
+    const transport = {
+      addConsumer(added) { consumer = added; return { remove() {} } },
+      acquire: () => ({ release() {} }),
+      getNonce: () => nonce,
+      isSse: () => false,
+      send(frame) { sentFrames.push(frame); return true },
+    }
+    const client = createObjstoreClient({ serverUrl: '', httpOrigin, transport })
+    const session = await client.openWorkspace(keys, { workspaceId: keys.workspaceTag, workspaceTag: keys.workspaceTag, resources: Promise.resolve([]) })
+    const atOnce = 16
+    const fetches = Promise.allSettled(Array.from({ length: atOnce + 4 }, (_, i) => session.fetch(`${i}.json`)))
+    const sent = async (count) => {
+      for (let i = 0; i < 400 && sentFrames.length < count; i++) await new Promise((resolve) => { setTimeout(resolve, 5) })
+      return sentFrames.splice(0)
+    }
+    await sent(atOnce)
+    nonce = null
+    consumer.onDisconnected('socket closed')
+    await new Promise((resolve) => { setImmediate(resolve) })
+    nonce = 'nonce-2'
+    consumer.onConnected()
+    for (const { workspaceTag, resourceTag } of await sent(4)) consumer.onMessage({ type: 'objstore-fetch-not-found', workspaceTag, resourceTag })
+    assert.deepEqual(Object.entries(Object.groupBy(await fetches, ({ status }) => status)).map(([status, all]) => [status, all.length]), [['rejected', atOnce], ['fulfilled', 4]])
+    client.close()
+  })
+
   it('operations after close() reject cleanly (no hang)', async () => {
     const { keys } = await makeKeys()
     const session = await createObjstoreSession({ serverUrl, httpOrigin, keys })

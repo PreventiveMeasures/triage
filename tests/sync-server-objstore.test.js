@@ -15,6 +15,7 @@ import assert from 'node:assert/strict'
 import { after, before, describe, it } from 'node:test'
 import { rmSync } from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { Buffer } from 'node:buffer'
 import { encodeUtf8 } from '../common/utf8.js'
 import { signObjstoreDeleteRest } from '../client/sync/objstore-crypto.ts'
@@ -74,6 +75,7 @@ function signFetch(sk, tag, resourceTag, connectionNonce) {
 }
 
 function syntheticHash() { return b64url(crypto.getRandomValues(new Uint8Array(32))) }
+function hashOf(bytes) { return createHash('sha256').update(bytes).digest('base64url') }
 // A wire-valid incarnation id (16 random bytes → 22 base64url chars,
 // matching server-e2e/objstore/store.ts:randomId + isValidIncarnation).
 // Used where a non-null prevIncarnation must accompany a non-null
@@ -177,7 +179,7 @@ async function putBlob(c, sk, tag, resourceTag, payloadBytes, prev = null, httpO
     prevVersion: prev?.version ?? null,
     prevIncarnation: prev?.incarnation ?? null,
     expectedLength: payloadBytes.byteLength,
-    contentHash: syntheticHash(),
+    contentHash: hashOf(payloadBytes),
   }
   const signature = await signPut(sk, fields, c.connectionNonce)
   c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
@@ -481,6 +483,30 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     c.ws.close()
   })
 
+  it('REST PUT whose bytes are not the signed ones → 400 hash-mismatch, nothing stored', async () => {
+    const { sk, tag } = await makeKp()
+    const c = await connect(serverUrl)
+    const signed = Buffer.from('upload 1', 'utf8')
+    const fields = {
+      workspaceTag: tag, resourceTag: 'r-bad-hash', prevVersion: null,
+      expectedLength: signed.byteLength,
+      contentHash: hashOf(signed),
+    }
+    const signature = await signPut(sk, fields, c.connectionNonce)
+    c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
+    const tok = await c.recv((m) => m.type === 'objstore-put-token' && m.resourceTag === 'r-bad-hash')
+    assert.equal(tok.contentHash, fields.contentHash, 'the token names the upload it is for')
+    const res = await fetch(httpOrigin + tok.urlPath, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${tok.token}`, 'content-type': 'application/octet-stream' },
+      body: Buffer.from('upload 2', 'utf8'),
+    })
+    assert.equal(res.status, 400)
+    assert.deepEqual(await res.json(), { error: 'hash-mismatch' })
+    assert.deepEqual(await fetchBlob(c, sk, tag, 'r-bad-hash', httpOrigin), { notFound: true })
+    c.ws.close()
+  })
+
   it('REST PUT replayed with the same token → 410 gone (single-use)', async () => {
     const { sk, tag } = await makeKp()
     const c = await connect(serverUrl)
@@ -489,7 +515,7 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     const fields = {
       workspaceTag: tag, resourceTag: 'r-once', prevVersion: null,
       expectedLength: payload.byteLength,
-      contentHash: syntheticHash(),
+      contentHash: hashOf(payload),
     }
     const signature = await signPut(sk, fields, c.connectionNonce)
     c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
@@ -787,7 +813,7 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
       return {
         workspaceTag: tag, resourceTag: 'r-race', prevVersion: null,
         expectedLength: payload.byteLength,
-        contentHash: syntheticHash(),
+        contentHash: hashOf(payload),
       }
     }
     const f1 = mkFields(); const f2 = mkFields()
@@ -1046,7 +1072,7 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     const fields = {
       workspaceTag: tag, resourceTag: 'r-concurrent-replay', prevVersion: null,
       expectedLength: payload.byteLength,
-      contentHash: syntheticHash(),
+      contentHash: hashOf(payload),
     }
     const signature = await signPut(sk, fields, c.connectionNonce)
     c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
@@ -1093,7 +1119,7 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     const fields = {
       workspaceTag: tag, resourceTag: 'r-inflight-fanout', prevVersion: null,
       expectedLength: payload.byteLength,
-      contentHash: syntheticHash(),
+      contentHash: hashOf(payload),
     }
     const signature = await signPut(sk, fields, c.connectionNonce)
     c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
@@ -1135,7 +1161,7 @@ describe('v1.objstore server (REST-primary)', { concurrency: true }, () => {
     const fields = {
       workspaceTag: tag, resourceTag: 'r-enoent', prevVersion: null,
       expectedLength: payload.byteLength,
-      contentHash: syntheticHash(),
+      contentHash: hashOf(payload),
     }
     const signature = await signPut(sk, fields, c.connectionNonce)
     c.ws.send(JSON.stringify({ type: 'objstore-put-begin', ...fields, signature }))
