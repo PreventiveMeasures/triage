@@ -178,7 +178,8 @@ export function pullDependencies(repoId, number, review = false, { background = 
 // Those showing `pull` told again once what it awaits may be built.
 const toldAgain = pull => { setTimeout(() => changed(pull), PENDING_MS).unref?.() }
 
-// What `told` is held as; on an abort, `entry` as read before, or none.
+// What `told` is held as; on an abort, `entry` as read before, or none. Any other failure
+// keeps it too, unless the server `kept` it from an earlier read, as it may be a week old.
 function answered(told, entry) {
   let failure = told instanceof Error ? told : null
   if (!failure) {
@@ -191,6 +192,7 @@ function answered(told, entry) {
     } catch (err) { failure = err }
   }
   if (failure?.name === 'AbortError') return entry?.status === 'ready' ? entry : null
+  if (entry?.status === 'ready' && !entry.kept) return { ...entry, until: Date.now() + RETRY_MS }
   return { status: 'error', until: Date.now() + RETRY_MS, error: failure?.message || 'Its lockfiles could not be read.' }
 }
 
