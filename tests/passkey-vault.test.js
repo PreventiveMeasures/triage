@@ -9,7 +9,7 @@
 
 import './_polyfills.js'
 import assert from 'node:assert/strict'
-import { describe, it } from 'node:test'
+import { after as afterAll, before as beforeAll, beforeEach, describe, it } from 'node:test'
 
 const { ENVELOPE_MAGIC, deriveContentKey, hasEnvelopeMagic, importContentKey } = await import('../client/passkey-crypto.ts')
 
@@ -223,6 +223,67 @@ describe('passkey-vault — hasOrphanedUserId / CLEAN_DISABLE_KEY semantics', ()
   })
 })
 
+describe('passkey-vault — enableEncryption', () => {
+  class PublicKeyCredential {
+    rawId = new Uint8Array(16).fill(9).buffer
+    getClientExtensionResults() { return { prf: { results: { first: new Uint8Array(32).fill(5).buffer } } } }
+  }
+  const browser = { window: globalThis, location: { hostname: 'deepview.test' }, PublicKeyCredential }
+
+  beforeAll(() => {
+    Object.assign(globalThis, browser)
+    Object.defineProperty(navigator, 'credentials', { configurable: true, value: { create: () => Promise.resolve(new PublicKeyCredential()) } })
+  })
+  afterAll(() => {
+    for (const name of Object.keys(browser)) delete globalThis[name]
+    delete navigator.credentials
+  })
+  beforeEach(() => {
+    resetVault()
+    globalThis.localStorage.clear()
+  })
+
+  async function cancelRegistration(t) {
+    const cancelled = () => Promise.reject(new DOMException('cancelled', 'NotAllowedError'))
+    t.mock.method(navigator.credentials, 'create', cancelled, { times: 1 })
+    await assert.rejects(() => vault.enableEncryption({}), { name: 'NotAllowedError' })
+  }
+
+  it('a cancelled registration leaves nothing behind, and enabling again works', async (t) => {
+    await cancelRegistration(t)
+    assert.equal(globalThis.localStorage.length, 0)
+    assert.equal(vault.hasOrphanedUserId(), false)
+    assert.equal(await vault.enableEncryption({}), true)
+    assert.equal(vault.isEncryptionEnabled(), true)
+  })
+
+  it('a full localStorage leaves the vault off, and later saves in plaintext', async (t) => {
+    const { setItem } = globalThis.localStorage
+    const full = t.mock.method(globalThis.localStorage, 'setItem', (key, value) => {
+      if (key === 'deepview.passkey.v1') throw new DOMException('full', 'QuotaExceededError')
+      setItem(key, value)
+    })
+    await assert.rejects(() => vault.enableEncryption({}), { name: 'QuotaExceededError' })
+    full.mock.restore()
+    assert.equal(vault.isEncryptionEnabled(), false)
+    assert.equal(vault.isUnlocked(), false)
+    assert.equal(vault.hasOrphanedUserId(), false)
+    const secureStorage = await import('../client/secure-storage.js')
+    await secureStorage.setItem('deepview.lastFile', 'report.md')
+    assert.equal(globalThis.localStorage.getItem('deepview.lastFile'), 'report.md')
+  })
+
+  it('a cancelled registration after a clean disable keeps the user id for the next', async (t) => {
+    await vault.enableEncryption({})
+    const userId = globalThis.localStorage.getItem('deepview.passkey.userId')
+    assert.notEqual(userId, null)
+    await vault.disableEncryption({})
+    await cancelRegistration(t)
+    assert.equal(globalThis.localStorage.getItem('deepview.passkey.userId'), userId)
+    assert.equal(vault.hasOrphanedUserId(), false)
+  })
+})
+
 describe('passkey-vault — wipeAllVaultData refuseIfEnabled flag', () => {
   // Regression: the lock-overlay's "Wipe local data and start
   // over" path was calling `wipeAllVaultData({ refuseIfEnabled:
@@ -253,6 +314,18 @@ describe('passkey-vault — wipeAllVaultData refuseIfEnabled flag', () => {
     assert.equal(globalThis.localStorage.getItem('deepview.passkey.v1'), null, 'metadata cleared')
     assert.equal(globalThis.localStorage.getItem('deepview.passkey.userId'), null, 'userId cleared')
     assert.equal(globalThis.localStorage.getItem('deepview.workspaces'), null, 'workspaces cleared')
+  })
+
+  it('a wipe leaves no secure-storage key and no cached cloud report names', async () => {
+    resetVault()
+    globalThis.localStorage.clear()
+    const { SECURE_KEYS } = await import('../client/secure-storage.js')
+    for (const key of SECURE_KEYS) globalThis.localStorage.setItem(key, 'some-data')
+    globalThis.localStorage.setItem('deepview.objstore-presence.ws1', '{"names":{"tag":"report.md"}}')
+    globalThis.localStorage.setItem('deepview.objstore-presence.ws2', '{}')
+    globalThis.localStorage.setItem('deepview.report:local.md', 'some-data')
+    await vault.wipeAllVaultData()
+    assert.deepEqual(Array.from({ length: globalThis.localStorage.length }, (_, i) => globalThis.localStorage.key(i)), [])
   })
 
   it('`wipeAllVaultData({ refuseIfEnabled: true })` throws when the vault is enabled (orphan-path sibling-race guard)', async () => {
