@@ -59,9 +59,21 @@ describe('build: minifying Lit templates', () => {
     assert.equal(minify('html`  ${n}`'), 'html` ${n}`')
   })
 
-  it('still drops a template\'s edge whitespace beside a tag, or a line\'s break and indent', () => {
+  it('keeps a nested template\'s edge space beside an inline tag too, or just within one', () => {
+    // Without it, repository-pulse.js showed "Thu, Oct 15today" and landing-managed.js "3/ 4".
+    assert.equal(minify('html`<span>${day}${today ? html` <span>today</span>` : nothing}</span>`'),
+      'html`<span>${day}${today ? html` <span>today</span>` : nothing}</span>`')
+    assert.equal(minify('html`<b>${done}</b>${total ? html`<span> / ${total}</span>` : nothing}`'),
+      'html`<b>${done}</b>${total ? html`<span> / ${total}</span>` : nothing}`')
+    assert.equal(minify('html`<span class="a > b"><em>  ${from} →  </em></span>`'), 'html`<span class="a > b"><em> ${from} → </em></span>`')
+    assert.equal(minify('html` <button  @click=${go}>${name}</button>  `'), 'html` <button @click="${go}">${name}</button> `')
+    assert.equal(minify('html`<span>\n      ${a}\n    </span>`'), 'html`<span>${a}</span>`', 'none for a line\'s break')
+  })
+
+  it('still drops a template\'s edge whitespace beside a block\'s tag, or a line\'s break and indent', () => {
     assert.equal(minify('html`\n    <li>${x}</li>\n  `'), 'html`<li>${x}</li>`')
     assert.equal(minify('html` <li>${x}</li> `'), 'html`<li>${x}</li>`')
+    assert.equal(minify('html`<li> ${x} </li>`'), 'html`<li>${x}</li>`')
     assert.equal(minify('html`\n      ${a}\n      ${b}\n    `'), 'html`${a} ${b}`')
   })
 

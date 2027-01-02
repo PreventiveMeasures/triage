@@ -2,20 +2,20 @@
 import { transformSync } from 'esbuild'
 import { defaultShouldMinifyCSS, defaultStrategy, minifyHTMLLiterals } from 'minify-html-literals'
 
-// A nested template is an inline fragment: edge whitespace beside text or an
-// expression is a word's space (`merged${by ? html` by …`}`), kept as one space.
-const SPACED_START = /^[\t ]+[^\s<]/u
-const SPACED_END = /[^\s>][\t ]+$/u
+// A nested template is an inline fragment: same-line whitespace at its edge, or
+// just inside its outer tags, separates words (`merged${by ? html` by …`}`). The
+// minifier trims it unless there is text beyond it, so EDGE stands in for that text.
+const SPACED_START = /^(?:<[a-z](?:"[^"]*"|[^">])*>)*[\t ]+\S/u
+const SPACED_END = /\S[\t ]+(?:<\/[^>]+>)*$/u
+const EDGE = '\uE000'
 // `<path d=${d}/>`: Lit reads the slash as the tag's, but the minifier quotes it
 // into the value (`d="${d}/"`) and nests the next tag inside. A space ends the value.
 const SLASH_AFTER_BINDING = /(=@TEMPLATE_EXPRESSION_*\(\);)\/>/gu
 function minifyFragment(html, options = {}) {
   // CSS minification off: it reads the semicolon of the parts' placeholder,
   // `@TEMPLATE_EXPRESSION();`, as a declaration end (`--w: ${n}ch` lost its unit).
-  const out = defaultStrategy.minifyHTML(html.replace(SLASH_AFTER_BINDING, '$1 />'), { ...options, minifyCSS: false })
-  const start = SPACED_START.test(html) && !/^\s/u.test(out) ? ' ' : ''
-  const end = SPACED_END.test(html) && !/\s$/u.test(out) ? ' ' : ''
-  return `${start}${out}${end}`
+  const edged = `${SPACED_START.test(html) ? EDGE : ''}${html}${SPACED_END.test(html) ? EDGE : ''}`
+  return defaultStrategy.minifyHTML(edged.replaceAll(SLASH_AFTER_BINDING, '$1 />'), { ...options, minifyCSS: false }).replaceAll(EDGE, '')
 }
 
 const litStrategy = {

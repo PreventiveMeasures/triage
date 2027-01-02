@@ -9,11 +9,10 @@
   &.is-draft, &.is-not-planned { --state: var(--issue-quiet); }
 }
 
-/* A box even while empty: its viewport observer sees nothing of one without.
-   A margin, not a space, as the minifier drops edge spaces (build-lit-minify.js). */
+/* A box even while empty: its viewport observer sees nothing of one without. */
 npm-delta { display: inline-block; flex: none; min-width: 1px; min-height: 1em; }
 .npm-delta { flex: none; color: var(--muted); font-size: .7rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.npm-delta-published { margin-left: .35em; opacity: .8; }
+.npm-delta-published { opacity: .8; }
 .is-added { color: var(--green); }
 .is-deleted { color: var(--critical); }
 

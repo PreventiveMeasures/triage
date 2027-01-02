@@ -3,6 +3,7 @@
 // `BACKEND_PORT=8766 PROXY_PORT=8016 node build.js serve`.
 /* eslint-disable max-lines */
 import { type IncomingMessage, type ServerResponse, createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { DEFAULT_MANAGED_SCAN_MODEL, MANAGED_SCAN_MODELS } from '../common/managed/scan-models.ts'
 import { MAX_TRIAGE_BODY_BYTES, MAX_TRIAGE_ENTRIES, type TriageEntryPatch, parseTriageEntryPatch } from '../common/managed/triage.ts'
 import { acceptsReportMetadata } from './report-response.ts'
@@ -1545,7 +1546,7 @@ async function serveScheduleFixture(req: IncomingMessage, url: URL, method: stri
 }
 
 async function handleAdmin(req: IncomingMessage, url: URL, method: string, res: ServerResponse): Promise<void> {
-  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|stasis-configs|changes|tree|issues|agents|item|pulse)$/u.test(url.pathname)
+  const repositoryBrowser = /^\/api\/admin\/repositories\/(?:browsable|refs|contents|code|history|last-commit|commit-weeks|stasis-configs|changes|tree|issues|agents|item|pulse(?:\/items)?)$/u.test(url.pathname)
   // A team's risk is its managers' too, as the server's is (http.ts mayReadRisk).
   const teamRisk = /^\/api\/admin\/repositories\/risk(?:\/(?:stasis|lockfile))?$/u.test(url.pathname) && role === 'manage'
     && !url.searchParams.has('repo') && adminTeams().some(team => team.id === url.searchParams.get('team') && team.members.some(member => member.userId === 'fixture-user'))
@@ -1835,7 +1836,9 @@ const READS = new Map<string, () => unknown>([
 ])
 
 function handle(req: IncomingMessage, res: ServerResponse): void {
-  const method = req.method ?? 'GET', url = new URL(req.url ?? '/', `http://${host}`)
+  const method = req.method ?? 'GET', url = URL.parse(req.url ?? '/', `http://${host}`)
+  // Null for a path like `//`, which reads as a URL with no host.
+  if (url === null) { sendJson(res, 404, { error: 'not-found' }); return }
 
   const read = READS.get(url.pathname)
   if (read) {
@@ -1901,12 +1904,13 @@ function handle(req: IncomingMessage, res: ServerResponse): void {
 export function start(): ReturnType<typeof createServer> {
   const server = createServer(handle)
   server.listen(port, host, () => {
-    console.log(`managed UI test server listening on http://${host}:${port} (role=${role})`)
+    console.log(`managed UI test server listening on http://${host}:${(server.address() as AddressInfo).port} (role=${role})`)
   })
   return server
 }
 
 if (import.meta.main) {
-  const server = start(); const stop = () => server.close(() => process.exit(0))
+  // An open page's feed would keep the server from closing.
+  const server = start(); const stop = () => { server.close(() => process.exit(0)); server.closeAllConnections() }
   process.once('SIGINT', stop); process.once('SIGTERM', stop)
 }
