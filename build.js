@@ -172,7 +172,9 @@ if (mode === 'build') {
 
   const proxy = createServer((req, res) => {
     // Apply the E2E static server's HTML transform to the source index.html.
-    const url = new URL(req.url ?? '/', 'http://dev.invalid')
+    const url = URL.parse(req.url ?? '/', 'http://dev.invalid')
+    // `//` doesn't parse: it reads as a URL with an empty host.
+    if (url === null) { res.writeHead(404); res.end(); return }
     const index = ['/', '/index.html'].includes(url.pathname)
     const managedPage = !index && parseManagedRoute(url) != null
     if (((scanServer && index) || managedPage) && ['GET', 'HEAD'].includes(req.method)) {
@@ -188,6 +190,8 @@ if (mode === 'build') {
     const upstream = httpRequest({ host: target.host, port: target.port, method: req.method, path: req.url, headers: req.headers }, (upstreamRes) => {
       res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers)
       upstreamRes.pipe(res)
+      // pipe() doesn't pass on a cut connection, so an event stream would never reconnect.
+      upstreamRes.on('close', () => { if (!upstreamRes.complete) res.destroy() })
     })
     upstream.on('error', (err) => {
       // A readable 502 for the common case of the backend not started yet.
@@ -196,6 +200,7 @@ if (mode === 'build') {
       res.end(`Dev proxy: ${target.label} (${target.host}:${target.port}) unreachable — ${err.message}\n`)
     })
     req.on('error', () => { upstream.destroy() })
+    res.on('close', () => { upstream.destroy() })
     req.pipe(upstream)
   })
 
