@@ -81,7 +81,8 @@ test('a period\'s figures: its commits, beside the same days of the week a perio
     deletions: 8, authors: 3 })
   assert.equal(pulseSummary({ ...read, weeks: 52, since: FIRST }, NOW).previous, null, 'the year before the year GitHub counts')
   assert.equal(pulseSummary({ ...read, stats: stats({ from: SINCE - DAY }) }, NOW).previous, null, 'the month before not read whole')
-  assert.equal(pulseSummary({ ...read, stats: stats({ from: SINCE - 4 * WEEK - DAY }) }, NOW).previous, 33, 'read whole as far back')
+  assert.equal(pulseSummary({ ...read, stats: stats({ from: SINCE - 4 * WEEK + DAY }) }, NOW).previous, null, 'nor its first day')
+  assert.equal(pulseSummary({ ...read, stats: stats({ from: SINCE - 4 * WEEK }) }, NOW).previous, 33, 'read whole as far back, as the server does')
   const large = pulseSummary({ ...read, stats: stats({ lines: false }) }, NOW)
   assert.deepEqual([large.additions, large.deletions], [null, null])
   assert.deepEqual(pulseSummary({ ...read, stats: null, pending: true }, NOW), { commits: null, previous: null, agents: null, previousAgents: null, releases: null,
@@ -345,6 +346,10 @@ test('a contributor clicked: their commits alone in the plots, named over them, 
   assert.doesNotMatch(text, /is-picking|is-person|class="pulse-rank-name" aria-pressed=true/u)
   view.showPerson('@grace')
   assert.match(templateText(view.render()), /<span>a day by<\/span>[^]*<p class="pulse-note">No commits by grace in the period\.<\/p>/u, 'one with none in the period')
+  // Keys pressed on the name are for its button, not for the plots around it.
+  const pressed = ['Enter', ' ', 'Home', 'Escape'].map(key => ({ key, target: {}, currentTarget: {}, prevented: false, preventDefault() { this.prevented = true } }))
+  for (const event of pressed) view.readColumns(event, pulseColumns(pulse(), NOW))
+  assert.deepEqual([pressed.map(event => event.prevented), view._picked, view._column], [[false, false, false, false], null, null])
   view.showPerson(null)
   assert.equal(view._person, null, 'their name over the plots clicked, everyone\'s')
 })
@@ -590,7 +595,7 @@ test('a quarter, a column a week, every other one named; this week\'s figures so
 test('a month counted from its weeks and as many before alone, shown so; the year not shown from it while the year is read', async t => {
   t.mock.timers.enable({ apis: ['Date'], now: NOW })
   let release
-  answer = (repoId, weeks) => weeks === 4 ? Promise.resolve(pulse({ stats: stats({ from: SINCE - 4 * WEEK - DAY }) }))
+  answer = (repoId, weeks) => weeks === 4 ? Promise.resolve(pulse({ stats: stats({ from: SINCE - 4 * WEEK }) }))
     : new Promise(resolve => { release = () => resolve(pulse({ weeks, since: FIRST, stats: stats() })) })
   const view = shown()
   view.render()

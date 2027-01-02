@@ -342,7 +342,9 @@ export const shownPull = ({ bot: _bot, merged: _merged, ...row }: AgentPull & Pa
 // read, as those kept hold none updated before the year they are read for.
 export async function latestIssues(fullName: string, token: string, kept: Kept['issues'], fetchImpl: typeof fetch = globalThis.fetch): Promise<AgentIssue[]> {
   const list = await kept()
-  if (list.rows.length >= AGENT_ISSUES || list.all) return list.rows.slice(0, AGENT_ISSUES).map(({ bot: _bot, closedAt: _closedAt, reason: _reason, ...row }) => row)
+  const read = pullsReadTo(list)
+  const rows = list.rows.filter(item => (item.updatedAt ?? 0) >= read)
+  if (rows.length >= AGENT_ISSUES || (list.all && read === Number.NEGATIVE_INFINITY)) return rows.slice(0, AGENT_ISSUES).map(({ bot: _bot, closedAt: _closedAt, reason: _reason, ...row }) => row)
   const repository = await repositoryGraphql<Issues>(fullName, ISSUES_QUERY, {}, token, fetchImpl)
   return (repository?.issues?.nodes ?? []).flatMap(node => issue(node) ?? [])
 }

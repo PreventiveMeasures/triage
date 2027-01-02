@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { setImmediate } from 'node:timers/promises'
 import { beforeEach, mock, test } from 'node:test'
 import './_polyfills.js'
-import { templateText } from './_lit.js'
+import { liveAt, templateText, templates } from './_lit.js'
 
 const state = {}
 const asked = []
@@ -207,6 +207,9 @@ test('sought, it stands as its commits left it, paused where it was; ended, it p
   view.repository = { ...view.repository, repo: 'org/repo' }
   view.seek(500)
   assert.equal(view.replay.next, 29, 'no further than what is read')
+  // A thumb dragged past the end is set back, though the value rendered hasn't changed.
+  const track = templates(view.render()).find(template => template.strings.some(part => part.includes('type="range"')))
+  assert.equal(liveAt(track, '.value'), '29')
   Object.assign(view.replay, { ended: true })
   assert.match(templateText(view.render()), /aria-label=Play again/u)
   view.toggle()
