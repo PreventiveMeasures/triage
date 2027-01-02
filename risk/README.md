@@ -442,7 +442,8 @@ A finding in a resolved reference's own code also has the `file` it is in.
     An action that installs counts as an install too: one whose name says it installs (`bahmutov/npm-install`), cypress-io/github-action, pnpm/action-setup's `run_install`, or one of the repository's own whose steps install or use another of its own that does.
     In another repository's action, an install that ran before is enough.
   - `unlocked-install`: an install resolving anew (`npm install`, `pnpm install --no-frozen-lockfile`), yellow; low for Yarn's and Bun's.
-  - `remote-script`: a script fetched and run (`curl … | sh`, `bash <(curl …)`, `iex (irm …)`, or saved and then run), orange.
+  - `remote-script`: a script fetched and run (`curl … | sh`, `bash <(curl …)`, `iex (irm …)`, or saved and then run, as a script or by an option that loads it (`node -r`)), orange.
+    Data piped to an interpreter's own code or script (`curl … | python -c '…'`) is not one.
   - `unpinned-image`: an image by a tag (`docker://`, `container:`, `services:`, `docker run`, a Dockerfile's `FROM`), yellow; orange with no tag or `latest`.
   - `clone`: low.
 - What else runs code no one expected:

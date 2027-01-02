@@ -42,7 +42,11 @@ export function optionsOf(argv, from, valued = VALUED) {
   for (let at = from; at < argv.length; at++) {
     const [, name, joined] = /^(--[\w-]+)=(.*)$/u.exec(argv[at]) ?? [], word = argv[at]
     if (word === '--') return { operands: [...operands, ...argv.slice(at + 1)], values }
-    if (name || valued.test(word)) values.set(name ?? word, [...values.get(name ?? word) ?? [], joined ?? argv[++at] ?? ''])
+    if (name || valued.test(word)) {
+      const option = name ?? word, value = joined ?? argv[++at] ?? ''
+      if (values.has(option)) values.get(option).push(value)
+      else values.set(option, [value])
+    }
     else if (!word.startsWith('-')) operands.push(word)
   }
   return { operands, values }
