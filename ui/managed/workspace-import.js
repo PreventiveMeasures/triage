@@ -26,8 +26,10 @@ class WorkspaceImport extends ManagedPage {
     this._localChanged = () => {
       this._workspaces = []; this._localId = ''
       if (this._unlocking) return
-      if (this._local) this._plan = null
-      if (this._local || this._again) {
+      // `_local` stays set after an import, when a change no longer matters.
+      const local = this._local && (this._plan || this._busy)
+      if (local) this._plan = null
+      if (local || this._again) {
         this._operation?.abort(); this._message = ''
         this._error = `Local data changed or was locked. ${this._again || 'Choose the workspace again.'}`
       }
@@ -52,7 +54,10 @@ class WorkspaceImport extends ManagedPage {
     const signal = AbortSignal.any([operation.signal, this.appState.sessionController.signal])
     this._busy = true; this._error = ''
     try { await work(signal); signal.throwIfAborted() }
-    catch (err) { if (!signal.aborted) this._error = String(err?.message ?? err) }
+    catch (err) {
+      this._message = ''
+      if (!signal.aborted) this._error = String(err?.message ?? err)
+    }
     finally { if (this._operation === operation) this._busy = false }
   }
   _api(signal) { return workspaceImportApi(managedFetch, this.session, signal) }
@@ -114,9 +119,11 @@ class WorkspaceImport extends ManagedPage {
     await this._action(async signal => {
       const reader = localWorkspaceReader(this.localDeps)
       if (!(await this._unlock(reader, signal))) return
+      let data
       this._readingLocal = true
-      try { await this._prepare(await reader.read(id, { signal }), signal) }
+      try { data = await reader.read(id, { signal }) }
       finally { this._readingLocal = false }
+      await this._prepare(data, signal)
     })
   }
   async _import() {
@@ -186,7 +193,9 @@ class WorkspaceImport extends ManagedPage {
       let comparison
       try {
         comparison = await prepareLocalTriageComparison({ source, signal,
-          readTriage: () => reader.read({ signal }), api: this._api(signal),
+          // The last local read: leaving the window no longer stops the comparison.
+          readTriage: async () => { const triage = await reader.read({ signal }); this._readingLocal = false; return triage },
+          api: this._api(signal),
           progress: message => { this._message = message },
         })
       } finally { this._message = '' }
@@ -199,6 +208,8 @@ class WorkspaceImport extends ManagedPage {
     await this._localWork('Choose files again to continue.', source, async (signal, imported) => {
       const api = this._api(signal)
       const plan = await prepareLocalContentImport(kind, { source, deps: this.localDeps, api, signal })
+      // The import reads each file again, and refuses one that changed.
+      this._readingLocal = false
       const decision = await this.confirmContentImport({ plan, signal })
       signal.throwIfAborted()
       if (!decision?.confirmed) return

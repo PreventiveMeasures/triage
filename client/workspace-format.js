@@ -7,15 +7,15 @@ const EXPORT_VERSION = 1
 // The import runs a locked read-modify-write per identifier, so a crafted
 // export with thousands of `bundles` or (tiny) `reports` would freeze the tab
 // and strip memberships from other workspaces before failing.
-const MAX_BUNDLES_PER_EXPORT = 1024
+export const MAX_BUNDLES_PER_EXPORT = 1024
 export const MAX_REPORTS_PER_EXPORT = 1024
 const MAX_BUNDLE_INTEGRITY_LEN = 200
 // Bounds import memory per `bundleBlobs.data` (base64, so ~4/3 larger encoded).
-const MAX_BUNDLE_BLOB_BYTES = 100 * 1024 * 1024
+export const MAX_BUNDLE_BLOB_BYTES = 100 * 1024 * 1024
 const MAX_BUNDLE_BLOB_DATA_LEN = Math.ceil(MAX_BUNDLE_BLOB_BYTES * 4 / 3) + 16
 const MAX_BUNDLE_BLOB_NAME_LEN = 512
 // Tighter than `bundles`: each blob carries bytes.
-const MAX_BUNDLE_BLOBS_PER_EXPORT = 64
+export const MAX_BUNDLE_BLOBS_PER_EXPORT = 64
 
 // Returns `null` when acceptable, else the reason.
 function validateExportShape(data) {
