@@ -15,22 +15,19 @@ export function isPlaceholderNpmPackage(npm) {
 
 // The stamped `package.npm.version` (unless placeholder), else the version in
 // pnpm's `.pnpm/<name>@<version>[_<peer-deps>]/node_modules/` dir, else null.
-// The peer-dep suffix is cut first, or the last `@` would be the peer's.
 export function packageVersionOf(f) {
   const npm = f?.package?.npm
   const stamped = npm?.version
   if (typeof stamped === 'string' && stamped && !isPlaceholderNpmPackage(npm)) return stamped
   const file = f?.file
   if (!file) return null
-  const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\//u.exec(file)
+  // Not a package nested inside the pnpm one: the dir doesn't give its version.
+  const m = /(?:^|\/)node_modules\/\.pnpm\/([^/]+)\/node_modules\/(?!.*\/node_modules\/)/u.exec(file)
   if (!m) return null
-  let segment = m[1]
-  const underIdx = segment.indexOf('_')
-  if (underIdx > 0) segment = segment.slice(0, underIdx)
-  const atIdx = segment.lastIndexOf('@')
-  if (atIdx <= 0) return null
-  const version = segment.slice(atIdx + 1)
-  return version || null
+  // The first `@` after a scope's: a peer adds another, and a name can contain a `_`.
+  const atIdx = m[1].indexOf('@', 1)
+  if (atIdx < 0) return null
+  return m[1].slice(atIdx + 1).split('_')[0] || null
 }
 
 // Package, repo and per-version buckets: `_keyReports` maps each dedupe key
@@ -56,11 +53,13 @@ export function addFindingToBucket(bucket, key, name, f) {
 }
 
 // The caller decides whether the bucket is now empty and recomputes `reports`.
-export function dropKeyFromBucket(bucket, key, file, keyOf) {
+// The path comes from the stored finding, as each report may give a different one.
+export function dropKeyFromBucket(bucket, key, keyOf) {
   bucket._keyReports.delete(key)
   bucket.keys.delete(key)
   const idx = bucket.findings.findIndex((f) => keyOf(f) === key)
-  if (idx >= 0) bucket.findings.splice(idx, 1)
+  if (idx < 0) return
+  const [{ file }] = bucket.findings.splice(idx, 1)
   const fileList = bucket.files.get(file)
   if (!fileList) return
   const fi = fileList.findIndex((f) => keyOf(f) === key)
@@ -86,13 +85,13 @@ export function indexFindingByVersion(pBucket, version, f, key, name) {
 }
 
 // An emptied version slot is removed, so no phantom zero-finding version shows.
-export function pruneVersionSlot(pBucket, version, key, file, name, keyOf) {
+export function pruneVersionSlot(pBucket, version, key, name, keyOf) {
   const vBucket = pBucket.byVersion.get(version)
   if (!vBucket) return
   const vKrSet = vBucket._keyReports.get(key)
   if (vKrSet) {
     vKrSet.delete(name)
-    if (vKrSet.size === 0) dropKeyFromBucket(vBucket, key, file, keyOf)
+    if (vKrSet.size === 0) dropKeyFromBucket(vBucket, key, keyOf)
   }
   if (vBucket._keyReports.size === 0) {
     pBucket.byVersion.delete(version)

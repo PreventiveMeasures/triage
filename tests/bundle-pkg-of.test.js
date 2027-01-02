@@ -45,6 +45,19 @@ describe('bundlePkgOf', () => {
     )
   })
 
+  it('files a nested install under its own package, not the one it is installed for', () => {
+    assert.equal(bundlePkgOf('node_modules/express/node_modules/debug/src/index.js'), 'debug')
+    assert.equal(bundlePkgOf('node_modules/a/node_modules/@s/p/i.js'), '@s/p')
+    assert.equal(bundlePkgOf('node_modules/.pnpm/npm@10.0.0/node_modules/npm/node_modules/abbrev/i.js'), 'abbrev')
+    assert.equal(bundlePkgOf('dependencies/foo-1.0/node_modules/bar/a.sol'), 'bar')
+  })
+
+  it('keeps a dependencies/ folder a package ships in that package', () => {
+    assert.equal(bundlePkgOf('node_modules/@aave/core-v3/contracts/dependencies/openzeppelin/contracts/IERC20.sol'), '@aave/core-v3')
+    assert.equal(bundlePkgOf('dependencies/aave-1.0/contracts/dependencies/openzeppelin/IERC20.sol'), 'aave-1.0')
+    assert.equal(bundlePkgOf('node_modules/webpack/lib/dependencies/ImportDependency.js'), 'webpack')
+  })
+
   it('classifies every ordinary source directory and root file as own source', () => {
     for (const path of ['src/foo/a.js', 'lib/x.js', 'playground/demo.js', 'index.js']) {
       assert.equal(bundlePkgOf(path), '__own__')

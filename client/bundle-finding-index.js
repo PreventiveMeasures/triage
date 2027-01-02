@@ -7,6 +7,7 @@ import { dropReportRows, indexReportRow } from './bundle-finding-rows.js'
 export { findingTitleForId, reportRowsCitingFindingIds, reportRowsForFindingIds, reportsForFindingId } from './bundle-finding-rows.js'
 import { addFindingToBucket, dropKeyFromBucket, indexFindingByVersion, isPlaceholderNpmPackage, newBucket, packageVersionOf, pruneVersionSlot, recomputeBucketReports } from './bundle-finding-versions.js'
 import { listFiles, onFileMutated, readFile } from './storage.js'
+import { npmPackageAt } from '../common/bundle-pkg-of.js'
 import { dropForeignRepo } from '../common/finding-repo.js'
 import { findingTitle, isAppFinding, loadFindings, reportEntries, reportRepoGithub, revalidateKindOf, stampSecurityGroups } from '@preventive/report'
 
@@ -26,13 +27,8 @@ const contributionsByName = new Map()
 function packageOf(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
-  if (!f?.file) return null
-  const re = /(?:^|\/)(?:node_modules|dependencies)\/(@[^/]+\/[^/]+|[^/]+)/gu
-  let m
-  while ((m = re.exec(f.file)) !== null) {
-    if (m[1] !== '.pnpm') return m[1]
-  }
-  return null
+  if (typeof f?.file !== 'string') return null
+  return npmPackageAt(f.file) ?? /(?:^|\/)dependencies\/(@[^/]+\/[^/]+|[^/]+)/u.exec(f.file)?.[1] ?? null
 }
 
 // Path-only, unlike packageOf: analyzers often stamp the user's own project
@@ -153,7 +149,7 @@ function indexFindingByPackage(f, key, name) {
   const wasNewReport = addFindingToBucket(pBucket, key, name, f)
   // Unconditional, like the `_repoReports` add above: invalidateName's repo
   // sweep needs a `contrib.pkg` entry; duplicates are no-ops there.
-  rememberContribution(name, 'pkg', { pkg, key, file: f.file, version })
+  rememberContribution(name, 'pkg', { pkg, key, version })
   return wasNewReport
 }
 
@@ -164,7 +160,7 @@ function indexFindingByRepo(f, key, name, reportFallback) {
   let rBucket = byRepo.get(repo)
   if (!rBucket) byRepo.set(repo, rBucket = newBucket())
   const wasNewReport = addFindingToBucket(rBucket, key, name, f)
-  if (wasNewReport) rememberContribution(name, 'repo', { repo, key, file: f.file })
+  if (wasNewReport) rememberContribution(name, 'repo', { repo, key })
   return wasNewReport
 }
 
@@ -193,14 +189,14 @@ function invalidateName(name) {
     if (bucket.keys.size === 0) byHash.delete(hash)
   }
   const cleanedPkgs = new Set()
-  for (const { pkg, key, file, version } of contrib.pkg) {
+  for (const { pkg, key, version } of contrib.pkg) {
     const pBucket = byPackage.get(pkg)
     if (!pBucket) continue
+    // Already gone when a finding has a second version, whose slot still needs pruning.
     const krSet = pBucket._keyReports.get(key)
-    if (!krSet) continue
-    if (krSet.delete(name)) dirty = true
-    if (krSet.size === 0) dropKeyFromBucket(pBucket, key, file, findingDedupeKey)
-    pruneVersionSlot(pBucket, version, key, file, name, findingDedupeKey)
+    if (krSet?.delete(name)) dirty = true
+    if (krSet?.size === 0) dropKeyFromBucket(pBucket, key, findingDedupeKey)
+    pruneVersionSlot(pBucket, version, key, name, findingDedupeKey)
     // A repo left in `repos` after its last report goes would break the
     // single-repo upstream-link rule.
     if (!cleanedPkgs.has(pkg)) {
@@ -217,13 +213,13 @@ function invalidateName(name) {
     if (pBucket._keyReports.size === 0) byPackage.delete(pkg)
     else recomputeBucketReports(pBucket)
   }
-  for (const { repo, key, file } of contrib.repo) {
+  for (const { repo, key } of contrib.repo) {
     const rBucket = byRepo.get(repo)
     if (!rBucket) continue
     const krSet = rBucket._keyReports.get(key)
     if (!krSet) continue
     if (krSet.delete(name)) dirty = true
-    if (krSet.size === 0) dropKeyFromBucket(rBucket, key, file, findingDedupeKey)
+    if (krSet.size === 0) dropKeyFromBucket(rBucket, key, findingDedupeKey)
     if (rBucket._keyReports.size === 0) byRepo.delete(repo)
     else recomputeBucketReports(rBucket)
   }

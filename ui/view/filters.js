@@ -6,6 +6,7 @@ import { NOT_REVALIDATED_FILTER, activeRevalidateKinds, canLockConfirmed, defaul
 export { rangeApplies } from '../../common/finding-filters.js'
 import { reportDuplicateIds } from './report-duplicates.js'
 import { ignoresOwnRepo } from '../../common/finding-repo.js'
+import { npmPackageAt } from '../../common/bundle-pkg-of.js'
 
 // Dropdown stand-ins for "no value", each a distinct control character so
 // they can't collide with a real name or couple two dropdowns. Escaped: a
@@ -360,8 +361,7 @@ function npmPackageOfFinding(f) {
   const npm = f?.package?.npm
   if (typeof npm?.name === 'string' && npm.name && !isPlaceholderNpmPackage(npm)) return npm.name
   const file = typeof f?.file === 'string' ? f.file : ''
-  const match = /(?:^|\/)(?:node_modules|dependencies|vendor)\/(@[^/]+\/[^/]+|[^/]+)(?:\/|$)/u.exec(file)
-  return match?.[1] ?? null
+  return npmPackageAt(file) ?? /(?:^|\/)(?:dependencies|vendor)\/(@[^/]+\/[^/]+|[^/]+)(?:\/|$)/u.exec(file)?.[1] ?? null
 }
 
 // The two filters below are offered in different modes.
