@@ -5,7 +5,7 @@
 // two commits (GET /api/admin/repositories/pull) are read as the code viewer
 // reads a repository (GET /api/admin/repositories/code), compared here, and
 // kept by this page alone, only while it shows.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { state } from '#client/index.js'
 import { managedRoutePath } from '../../common/managed/routes.js'
 import { fetchRepositoryCode, fetchRepositoryPull } from './client-managed.js'
@@ -16,6 +16,7 @@ import { unifiedDiff } from './bundle-compare-unified.js'
 import { renderComparisonViewer } from './bundle-compare-view.js'
 import { githubUser } from './github-users.js'
 import { REPO_ICON_SVG } from './icons.js'
+import { SeededElement, initially } from './initially.js'
 import { managedHistory } from './managed-history.js'
 import { appMarkup } from './markup.js'
 import { COMMIT, navigateToRepositoryCode, repositoryCodeDetails, repositoryCodeEntry, repositoryFullName } from './repository-code.js'
@@ -25,23 +26,19 @@ import { reviewLayout } from './review-layout.js'
 
 const short = commit => commit.slice(0, 7)
 
-export class RepositoryPull extends LitElement {
+export class RepositoryPull extends SeededElement {
   static properties = {
-    repoId: { attribute: false }, number: { attribute: false }, session: { attribute: false },
-    _pull: { state: true }, _compared: { state: true }, _error: { state: true }, _path: { state: true },
+    repoId: { attribute: false, initial: null }, number: { attribute: false, initial: null }, session: { attribute: false, initial: null },
+    // The pull request read, then both its commits' files compared
+    // (`{ base, other, diff, mode, copy }`), the file shown.
+    _pull: initially(null), _compared: initially(null), _error: initially(null), _path: initially(null),
   }
+
+  // What `_pull` and `_compared` are of, null to read them again.
+  _key = null
+  _controller = null
 
   createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.repoId = null; this.number = null; this.session = null
-    // The pull request read, then both its commits' files compared
-    // (`{ base, other, diff, mode, copy }`), the file shown; `_key` what they
-    // are of, null to read them again.
-    this._pull = null; this._compared = null; this._error = null; this._path = null
-    this._key = null; this._controller = null
-  }
 
   // What it reads given up once it is left, which lets go of it with the page.
   disconnectedCallback() {

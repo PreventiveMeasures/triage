@@ -59,12 +59,7 @@ export function commitTip(commit) {
 }
 
 class RepositoryLastCommitElement extends RowReadsElement {
-  static properties = { toldWeeks: { attribute: false } }
-
-  constructor() {
-    super()
-    this.toldWeeks = {}
-  }
+  static properties = { toldWeeks: { attribute: false, initial: () => ({}) } }
 
   render() {
     if (!Number.isSafeInteger(this.repoId)) return nothing

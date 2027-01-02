@@ -1,7 +1,7 @@
 // The managed npm viewer: a published version opens in the bundle view as a
 // bundle of its tarball's files; `/npm` alone is a lookup page. The server's
 // answers are kept in memory only, for the session and role they answered.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
 import { isNpmPackageName, isNpmPackageSpec } from '../../common/managed/npm-packages.js'
@@ -30,6 +30,7 @@ import { npmDependencies, npmDependencyChanges } from '../../risk/npm/dependenci
 import { npmAlias } from '../../risk/npm/specs.js'
 import { npmRisk } from './npm-risk.js'
 import { sessionKept as keptForSession } from './activity-reads.js'
+import { SeededElement } from './initially.js'
 import { readKept, trimKept } from './kept-entries.js'
 import { later, retryWait } from './server-asks.js'
 
@@ -535,18 +536,10 @@ export function npmOverviewExtras(entry, files = null, details = null) {
 }
 
 // The header's version picker, keeping the tab; disabled until the list arrives.
-class NpmVersionSelect extends LitElement {
-  static properties = { name: {}, version: {}, tab: {}, list: { attribute: false } }
+class NpmVersionSelect extends SeededElement {
+  static properties = { name: { initial: '' }, version: { initial: '' }, tab: { initial: 'overview' }, list: { attribute: false, initial: null } }
 
   createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.name = ''
-    this.version = ''
-    this.tab = 'overview'
-    this.list = null
-  }
 
   render() {
     const list = this.list?.status === 'ready' ? this.list : { versions: [], distTags: {} }

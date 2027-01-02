@@ -1,10 +1,11 @@
 // A repository revision (branch, tag or commit), typed or picked from `refs`.
 // The host owns `kind` and `name`: each change is a `revision-change` event
 // whose `detail.how` is `kind`, `input`, `pick` or `submit`.
-import { LitElement, css, html, nothing } from 'lit'
+import { css, html, nothing } from 'lit'
 import { ifDefined } from 'lit/directives/if-defined.js'
 import { live } from 'lit/directives/live.js'
 import { emit } from './emit.js'
+import { SeededElement, initially } from './initially.js'
 import { CHEVRON_DOWN } from './lit-icons.js'
 import { toggled } from './toggled.js'
 import { installShadowTooltipListener } from './tooltip.js'
@@ -62,10 +63,13 @@ function groupBranches(names, expanded, defaultBranch) {
   return entries
 }
 
-export class RevisionSelect extends LitElement {
+export class RevisionSelect extends SeededElement {
   static properties = {
-    refs: { attribute: false }, kind: { type: String }, name: { type: String }, disabled: { type: Boolean },
-    _open: { state: true }, _query: { state: true }, _active: { state: true }, _expanded: { state: true }, _keyboard: { state: true },
+    refs: { attribute: false, initial: null }, kind: { type: String, initial: 'branch' },
+    name: { type: String, initial: '' }, disabled: { type: Boolean, initial: false },
+    _open: initially(false), _query: initially(''), _active: initially(-1), _expanded: initially(() => new Set()),
+    // Whether focus came by the keyboard, for the ring.
+    _keyboard: initially(false),
   }
 
   static styles = css`
@@ -154,18 +158,8 @@ export class RevisionSelect extends LitElement {
 
   constructor() {
     super()
-    this.refs = null
-    this.kind = 'branch'
-    this.name = ''
-    this.disabled = false
-    this._open = false
-    this._query = ''
-    this._active = -1
-    this._expanded = new Set()
-    // Whether focus came by the keyboard, for the ring; a pointer pressing
-    // in it clears the ring, and says the next focus didn't come by the
-    // keyboard either, until a key is pressed.
-    this._keyboard = false
+    // A pointer pressing in it clears the ring, and says the next focus didn't
+    // come by the keyboard either, until a key is pressed.
     this._pointer = false
     this._onKey = () => { this._pointer = false }
     whileConnected(this, signal => {

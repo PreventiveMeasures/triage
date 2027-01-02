@@ -1,7 +1,7 @@
 // The managed code viewer: a connected repository's directory at a commit
 // opens in the bundle view as a bundle of its files, as an npm version does.
 // Read with the reader's own GitHub access, and kept only while shown.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { appMarkup } from './markup.js'
 import { isManagedUiMode, state } from '#client/index.js'
 import { REPOSITORY_CODE_TABS, REPOSITORY_FILELESS_TABS, compareModeField, compareModeOf } from '../../common/managed/routes.js'
@@ -20,6 +20,7 @@ import { shallowestNamed } from './bundle-source-tree.js'
 import { currentViewGeneration, currentViewSignal } from './view-navigation.js'
 import { failedRead, sessionKept } from './activity-reads.js'
 import { heldRead } from './held-read.js'
+import { SeededElement, initially } from './initially.js'
 import './repository-selector.js'
 import './revision-select.js'
 
@@ -385,24 +386,16 @@ export function revisionPicked({ how, kind, name }) {
 
 // The header of a repository's directory, or of one opening: the
 // repository, and on the tabs they change, the path, revision and commit.
-class RepositoryCodeSource extends LitElement {
+class RepositoryCodeSource extends SeededElement {
   static properties = {
-    repository: { attribute: false }, tab: { type: String }, repos: { attribute: false }, refs: { attribute: false },
-    _edit: { state: true },
+    repository: { attribute: false, initial: null }, tab: { type: String, initial: 'code' },
+    repos: { attribute: false, initial: null }, refs: { attribute: false, initial: null },
+    // The revision being picked, until it opens; null shows the one opened.
+    _edit: initially(null),
   }
+  _shownKey = null
 
   createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.repository = null
-    this.tab = 'code'
-    this.repos = null
-    this.refs = null
-    // The revision being picked, until it opens; null shows the one opened.
-    this._edit = null
-    this._shownKey = null
-  }
 
   willUpdate() {
     const { repoId, commit, path, revision } = this.repository ?? {}

@@ -1,19 +1,15 @@
 // A button copying `text`, the comment the server's host formats of one's own
 // dependency reviews (server-managed/dependency-review-comments.ts); nothing
 // where there is none.
-import { LitElement, html, nothing } from 'lit'
+import { html, nothing } from 'lit'
 import { Copied } from './copied.js'
+import { SeededElement } from './initially.js'
 import { COPY_ICON } from './lit-icons.js'
 
-export class DependencyReviewCopy extends LitElement {
-  static properties = { text: { attribute: false }, label: { attribute: false }, _error: { state: true } }
+export class DependencyReviewCopy extends SeededElement {
+  static properties = { text: { attribute: false, initial: null }, label: { attribute: false, initial: 'Copy dependency review' }, _error: { state: true } }
   _copied = new Copied(this, 2000)
   createRenderRoot() { return this }
-  constructor() {
-    super()
-    this.text = null
-    this.label = 'Copy dependency review'
-  }
   async _copy() {
     if (!this._copyable()) return
     this._error = false

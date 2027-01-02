@@ -24,6 +24,7 @@ import { managedRouteForIds, managedRoutePath } from '../../common/managed/route
 import { RETRY_MS, plainClick, sessionKept } from './activity-reads.js'
 import { grouped, plural, timeAgo } from './count.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { Seeded, initially } from './initially.js'
 import { toggled } from './toggled.js'
 import { keep } from './kept-entries.js'
 import { subscribers, whileConnected } from './while-connected.js'
@@ -447,17 +448,17 @@ export function masonrySpan(card) {
   card.style.gridRowEnd = `span ${Math.max(1, Math.ceil((card.getBoundingClientRect().height + (parseFloat(getComputedStyle(card).marginBottom) || 0)) / row))}`
 }
 
-class TeamDependencies extends StateElement {
-  static properties = { repositories: { attribute: false }, team: { attribute: false }, _open: { state: true } }
+class TeamDependencies extends Seeded(StateElement) {
+  static properties = {
+    repositories: { attribute: false, initial: () => [] }, team: { attribute: false, initial: null },
+    // The lists opened past those shown, by their keys.
+    _open: initially(() => new Set()),
+  }
 
   createRenderRoot() { return this }
 
   constructor() {
     super()
-    this.repositories = []
-    this.team = null
-    // The lists opened past those shown, by their keys.
-    this._open = new Set()
     const notify = () => this.requestUpdate()
     whileConnected(this, () => subscribe(notify))
     whileConnected(this, () => subscribePullDependencies(notify))

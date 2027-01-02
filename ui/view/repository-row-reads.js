@@ -1,7 +1,7 @@
 // What a team's Repositories tab reads per repository path, shared by its rows. A few reads at
 // once: a team may link many repositories, and each read may ask GitHub.
-import { LitElement } from 'lit'
 import { sessionKept } from './activity-reads.js'
+import { SeededElement } from './initially.js'
 import { subscribers, whileConnected } from './while-connected.js'
 
 const KEEP_MS = 2 * 60_000
@@ -81,15 +81,13 @@ function heldRead(kind, repoId, path, told) {
 export const heldReads = (kind, repoId, paths, told = {}) => (paths.length > 0 ? paths : ['']).map(path => heldRead(kind, repoId, path, told))
 
 // A row's element drawn from these reads, again as each is told.
-export class RowReadsElement extends LitElement {
-  static properties = { repoId: { attribute: false }, paths: { attribute: false }, told: { attribute: false } }
+export class RowReadsElement extends SeededElement {
+  static properties = { repoId: { attribute: false }, paths: { attribute: false, initial: () => [] }, told: { attribute: false, initial: () => ({}) } }
 
   createRenderRoot() { return this }
 
   constructor() {
     super()
-    this.paths = []
-    this.told = {}
     whileConnected(this, () => subscribe(() => this.requestUpdate()))
   }
 }

@@ -1,10 +1,11 @@
 // A repository directory's Compare: the same directory at another revision,
 // compared as npm versions are, without a package's risk, alerts or
 // dependencies. The other side is named by the commit read, as the route is.
-import { LitElement, html } from 'lit'
+import { html } from 'lit'
 import { fetchRepositoryCode } from './client-managed.js'
 import { COMMIT, navigateToRepositoryCode, rememberRevision, repositoryCodeDetails, repositoryCodeEntry, repositoryRefs, revisionNamed, revisionPicked,
   revisionRef, shownRevision } from './repository-code.js'
+import { SeededElement, initially } from './initially.js'
 import { fileIconFormat, isNotTextFormat, sourceFileIcon } from './source-file-icon.js'
 import { currentViewSignal } from './view-navigation.js'
 import './revision-select.js'
@@ -65,19 +66,11 @@ export function repositoryCompareSource(entry) {
 
 // One side of a repository's Compare: what is typed is kept till a revision
 // is picked (`revision-pick`) or another shown.
-class RepositoryRevisionPick extends LitElement {
-  static properties = { refs: { attribute: false }, revision: { attribute: false }, label: {}, _edit: { state: true } }
+class RepositoryRevisionPick extends SeededElement {
+  static properties = { refs: { attribute: false, initial: null }, revision: { attribute: false, initial: null }, label: { initial: '' }, _edit: initially(null) }
+  _shownKey = null
 
   createRenderRoot() { return this }
-
-  constructor() {
-    super()
-    this.refs = null
-    this.revision = null
-    this.label = ''
-    this._edit = null
-    this._shownKey = null
-  }
 
   willUpdate() {
     const key = JSON.stringify(this.revision)

@@ -1,9 +1,10 @@
 // A package's downloads over the last year, drawn at its own pixel width so
 // its text keeps its shape.
-import { LitElement, html, nothing, svg } from 'lit'
+import { html, nothing, svg } from 'lit'
 import { styleMap } from './style-map.js'
 import { dayOf, npmDownloadMonths, npmDownloadTier, npmDownloadWeeks, npmTierLevel, npmTierLow } from '../../risk/npm/downloads.js'
 import { orderButtons } from './bundle-overview-column.js'
+import { SeededElement, initially } from './initially.js'
 import { Resizes } from './while-connected.js'
 
 const HEIGHT = 72
@@ -50,23 +51,18 @@ export function niceCeiling(max) {
   return [1, 2, 2.5, 5, 10].map(step => step * power).find(value => value >= max)
 }
 
-class NpmDownloadsChart extends LitElement {
+class NpmDownloadsChart extends SeededElement {
   // `status` is its downloads' load (npmPackageData), `downloads` null where
   // the server has none; `known` why its tier is yellow at most (tierChip).
   static properties = {
-    downloads: { attribute: false }, status: {}, known: { attribute: false }, _width: { state: true }, _at: { state: true }, _unit: { state: true },
+    downloads: { attribute: false, initial: null }, status: { initial: 'loading' }, known: { attribute: false, initial: null },
+    _width: initially(0), _at: initially(null), _unit: initially('week'),
   }
 
   createRenderRoot() { return this }
 
   constructor() {
     super()
-    this.downloads = null
-    this.status = 'loading'
-    this.known = null
-    this._width = 0
-    this._at = null
-    this._unit = 'week'
     new Resizes(this, ([entry]) => { this._width = Math.floor(entry.contentRect.width) }).watch(this)
   }
 
